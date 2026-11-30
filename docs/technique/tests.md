@@ -45,7 +45,12 @@ s'appelle toujours `tests/integration*.rs`.
 - `fakes.rs` : implémentations en mémoire des ports.
 - `*_contracts.rs` : suites de contrat (`SecretStore`, `AccountRepository`,
   `MailStore`, `BlobStore`, `PendingOpStore`, `DraftStore`, `OutboxStore`,
-  `SearchIndex`, carnet d'adresses, session IMAP…).
+  `SearchIndex`, carnet d'adresses, session IMAP…) ;
+  `calendar_contracts.rs` pour l'agenda (`TimeZones`,
+  `RecurrenceExpander`, `CalendarCodec`), avec des faux fuseaux écrits à
+  la main (Europe/Paris, America/New_York) pour les passages à l'heure
+  d'été et d'hiver ; l'adaptateur `calendar` est en outre comparé à ce
+  faux par des tests de propriétés.
 
 Contre Dovecot, les capacités sont masquées par le connecteur
 (`ImapConnector::hiding_capabilities`) pour tester les chemins sans MOVE ou

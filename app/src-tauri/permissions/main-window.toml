@@ -91,6 +91,9 @@ permissions = [
   "allow-carddav-status",
   "allow-sync-carddav",
   "allow-disconnect-carddav",
+  "allow-list-calendars",
+  "allow-ensure-primary-calendars",
+  "allow-read-calendar-period",
   "allow-update-status",
   "allow-install-update",
 ]

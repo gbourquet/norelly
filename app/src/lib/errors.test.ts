@@ -69,6 +69,19 @@ describe("traduction des erreurs IPC", () => {
     );
   });
 
+  it("explique les refus de l'agenda", () => {
+    expect(errorText(new IpcFailure("invalid_input", "time_zone"))).toBe(
+      "Valeur refusée : fuseau horaire.",
+    );
+    expect(errorText(new IpcFailure("invalid_input", "period"))).toBe(
+      "Valeur refusée : période de l'agenda.",
+    );
+    expect(errorText(new IpcFailure("invalid_input", "calendar_name"))).toBe(
+      "Valeur refusée : nom de l'agenda.",
+    );
+    expect(errorText(new IpcFailure("not_found", "calendar"))).toBe("Introuvable : agenda.");
+  });
+
   it("explique les refus des listes de diffusion", () => {
     expect(errorText(new IpcFailure("contact_list_no_name", "list_name"))).toBe(
       "Donnez un nom à la liste.",
@@ -252,6 +265,10 @@ describe("traduction des erreurs IPC", () => {
       password: true,
       card_dav_server: true,
       card_dav_book: true,
+      calendar: true,
+      calendar_name: true,
+      period: true,
+      time_zone: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

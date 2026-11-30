@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod acl_tests;
 pub mod actions;
+pub mod calendar;
 pub mod carddav;
 #[cfg(test)]
 mod command_tests;
@@ -125,6 +126,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             carddav::carddav_status,
             carddav::sync_carddav,
             carddav::disconnect_carddav,
+            calendar::list_calendars,
+            calendar::ensure_primary_calendars,
+            calendar::read_calendar_period,
             updates::update_status,
             updates::install_update,
         ])

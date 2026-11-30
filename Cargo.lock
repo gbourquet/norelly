@@ -3178,6 +3178,7 @@ dependencies = [
  "libc",
  "norelly-application",
  "norelly-blobs",
+ "norelly-calendar",
  "norelly-contacts-io",
  "norelly-discovery",
  "norelly-domain",

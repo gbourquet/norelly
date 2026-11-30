@@ -379,6 +379,24 @@ export const commands = {
 	 *  gardés.
 	 */
 	disconnectCarddav: () => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("disconnect_carddav")),
+	/**
+	 *  Agendas, cet ordinateur d'abord, puis les comptes ; chacun avec son
+	 *  principal d'abord.
+	 */
+	listCalendars: () => typedError<CalendarDto[], IpcError_Serialize>(__TAURI_INVOKE("list_calendars")),
+	/**
+	 *  Crée l'agenda principal de cet ordinateur et de chaque compte qui n'en
+	 *  a pas, avec les noms choisis par l'interface ; renvoie le nombre
+	 *  d'agendas créés. Sans effet s'ils existent déjà : appelé au démarrage
+	 *  et après l'ajout d'un compte.
+	 */
+	ensurePrimaryCalendars: (names: PrimaryCalendarNamesDto) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("ensure_primary_calendars", { names })),
+	/**
+	 *  Occurrences des agendas affichés du jour `first` (compris) au jour
+	 *  `end` (exclu), de minuit à minuit dans le fuseau IANA `zone` de
+	 *  l'utilisateur, heures rendues dans ce fuseau.
+	 */
+	readCalendarPeriod: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarPeriodDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_period", { first, end, zone })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -577,6 +595,110 @@ export type BodyModeDto = "html" | "text" | "empty";
 /**  Avis sur un corps non affiché (texte localisé par l'interface). */
 export type BodyNoticeDto = "too_complex" | "too_long" | "not_available";
 
+/**  Agenda de la liste des agendas (lecture seule). */
+export type CalendarDto = {
+	id: number,
+	name: string,
+	/**
+	 *  Couleur de l'agenda (validée par le domaine) et texte lisible
+	 *  dessus.
+	 */
+	color: LabelColorDto,
+	/**  Affiché (ses événements sont lus) ou masqué. */
+	visible: boolean,
+	/**  Agenda principal de son propriétaire, créé d'office. */
+	primary: boolean,
+	owner: CalendarOwnerDto,
+};
+
+/**
+ *  Objet d'agenda impossible à développer (fuseau inconnu, série
+ *  refusée) : sans occurrence.
+ */
+export type CalendarObjectRefDto = {
+	calendar: number,
+	uid: string,
+	title: string,
+};
+
+/**
+ *  Occurrence d'un événement sur la période. Début et fin sont des
+ *  heures murales du fuseau demandé (`AAAA-MM-JJTHH:MM:SS`, fin exclue) ;
+ *  pour une journée entière, minuit du premier jour et minuit du
+ *  lendemain du dernier.
+ */
+export type CalendarOccurrenceDto = CalendarOccurrenceDto_Serialize | CalendarOccurrenceDto_Deserialize;
+
+/**
+ *  Occurrence d'un événement sur la période. Début et fin sont des
+ *  heures murales du fuseau demandé (`AAAA-MM-JJTHH:MM:SS`, fin exclue) ;
+ *  pour une journée entière, minuit du premier jour et minuit du
+ *  lendemain du dernier.
+ */
+export type CalendarOccurrenceDto_Deserialize = {
+	calendar: number,
+	uid: string,
+	/**  `None` : événement qui ne se répète pas. */
+	recurrence_id?: EventTimeDto | null,
+	/**  Texte brut, affiché échappé. */
+	title: string,
+	location: string,
+	start: string,
+	end: string,
+	all_day: boolean,
+	/**
+	 *  D'autres occurrences de la série sur la période ont été écartées
+	 *  par la borne du domaine.
+	 */
+	truncated: boolean,
+};
+
+/**
+ *  Occurrence d'un événement sur la période. Début et fin sont des
+ *  heures murales du fuseau demandé (`AAAA-MM-JJTHH:MM:SS`, fin exclue) ;
+ *  pour une journée entière, minuit du premier jour et minuit du
+ *  lendemain du dernier.
+ */
+export type CalendarOccurrenceDto_Serialize = {
+	calendar: number,
+	uid: string,
+	/**  `None` : événement qui ne se répète pas. */
+	recurrence_id: EventTimeDto | null,
+	/**  Texte brut, affiché échappé. */
+	title: string,
+	location: string,
+	start: string,
+	end: string,
+	all_day: boolean,
+	/**
+	 *  D'autres occurrences de la série sur la période ont été écartées
+	 *  par la borne du domaine.
+	 */
+	truncated: boolean,
+};
+
+/**  Propriétaire d'un agenda. */
+export type CalendarOwnerDto = 
+/**  « Sur cet ordinateur » : hors compte. */
+{ kind: "this_computer" } | 
+/**  Un compte mail. */
+{ kind: "account"; account: number };
+
+/**  Occurrences d'une période des agendas affichés, par début, puis fin. */
+export type CalendarPeriodDto = CalendarPeriodDto_Serialize | CalendarPeriodDto_Deserialize;
+
+/**  Occurrences d'une période des agendas affichés, par début, puis fin. */
+export type CalendarPeriodDto_Deserialize = {
+	occurrences: CalendarOccurrenceDto_Deserialize[],
+	failed: CalendarObjectRefDto[],
+};
+
+/**  Occurrences d'une période des agendas affichés, par début, puis fin. */
+export type CalendarPeriodDto_Serialize = {
+	occurrences: CalendarOccurrenceDto_Serialize[],
+	failed: CalendarObjectRefDto[],
+};
+
 /**  Compte CardDAV relié (sans mot de passe). */
 export type CardDavAccountDto = {
 	server: string,
@@ -675,6 +797,13 @@ export type CertificateProblemDto = {
 	name_mismatch: boolean,
 	/**  Une exception est possible (pas pour un certificat révoqué). */
 	can_trust: boolean,
+};
+
+/**  Date civile (sans fuseau), revalidée par le domaine. */
+export type CivilDateDto = {
+	year: number,
+	month: number,
+	day: number,
 };
 
 /**  Événement de la rédaction relayé à l'interface. */
@@ -1627,6 +1756,21 @@ export type ErrorCodeDto =
 /**  Erreur interne (journalisée). */
 "internal";
 
+/**
+ *  Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
+ *  du début de la série : la clé d'une exception. Dates `AAAA-MM-JJ`,
+ *  heures `AAAA-MM-JJTHH:MM:SS`.
+ */
+export type EventTimeDto = 
+/**  Journée entière. */
+{ kind: "date"; date: string } | 
+/**  Heure flottante (même heure murale partout). */
+{ kind: "floating"; local: string } | 
+/**  Heure UTC. */
+{ kind: "utc"; utc: string } | 
+/**  Heure murale d'un fuseau IANA. */
+{ kind: "zoned"; local: string; zone: string };
+
 /**  Liste dépliée en destinataires (noms et adresses lus par le domaine). */
 export type ExpandedListDto = {
 	recipients: RecipientDto[],
@@ -1741,7 +1885,15 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Adresse d'un serveur CardDAV. */
 "card_dav_server" | 
 /**  Carnet distant choisi (pas proposé par la recherche). */
-"card_dav_book";
+"card_dav_book" | 
+/**  Agenda (identifiant). */
+"calendar" | 
+/**  Nom d'un agenda. */
+"calendar_name" | 
+/**  Période de l'agenda demandée (dates, durée). */
+"period" | 
+/**  Fuseau horaire de l'utilisateur. */
+"time_zone";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -2012,6 +2164,17 @@ export type OutboxItemDto = {
 
 /**  État d'un message de la file d'envoi. */
 export type OutboxStateDto = { state: "queued"; not_before: number } | { state: "sending" } | { state: "sent" } | { state: "failed"; failure: SendFailureDto };
+
+/**
+ *  Noms des agendas principaux, dans la langue de l'utilisateur
+ *  (ADR-011) ; revalidés par le domaine.
+ */
+export type PrimaryCalendarNamesDto = {
+	/**  « Sur cet ordinateur ». */
+	this_computer: string,
+	/**  Agenda principal d'un compte. */
+	account: string,
+};
 
 export type ProtocolDto = "imap" | "smtp";
 

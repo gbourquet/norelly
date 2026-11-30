@@ -1,0 +1,251 @@
+//! Commandes IPC de l'agenda (ADR-018) : liste des agendas, agendas
+//! principaux créés d'office, occurrences d'une période.
+//!
+//! Les dates, le fuseau de l'utilisateur et les noms des agendas
+//! principaux reçus de l'interface sont revalidés par le domaine
+//! (`Date::new`, `TimeZoneId::new`, `local_days`, `CalendarName::new`) ;
+//! les refus deviennent des codes, aucun texte destiné à l'utilisateur
+//! (ADR-011).
+
+use norelly_application::calendar::{
+    CalendarFailure, EnsurePrimaryCalendars, Period, PrimaryCalendarNames, ReadPeriod,
+};
+use norelly_calendar::{CalcardExpander, JiffTimeZones};
+use norelly_domain::calendar::agenda::{CalendarName, CalendarOwner, StoredCalendar};
+use norelly_domain::calendar::event::{Event, EventTime};
+use norelly_domain::calendar::expansion::OccurrenceSource;
+use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::period::{PeriodError, local_days};
+use norelly_domain::calendar::time::{Date, Instant, TimeZoneId};
+use norelly_domain::ports::{CalendarQuery, TimeZones};
+use norelly_sqlite::calendar::SqliteCalendarStore;
+use tauri::State;
+
+use crate::ipc::{
+    CalendarDto, CalendarObjectRefDto, CalendarOccurrenceDto, CalendarOwnerDto, CalendarPeriodDto,
+    CivilDateDto, EventTimeDto, FieldDto, IpcError, LabelColorDto, PrimaryCalendarNamesDto, id32,
+};
+use crate::state::AppState;
+
+/// Agenda : stockage, fuseaux IANA embarqués, calcul des occurrences.
+#[derive(Debug)]
+pub struct CalendarServices {
+    pub store: SqliteCalendarStore,
+    pub zones: JiffTimeZones,
+    pub expander: CalcardExpander,
+}
+
+impl CalendarServices {
+    #[must_use]
+    pub fn new(store: SqliteCalendarStore) -> Self {
+        Self {
+            store,
+            zones: JiffTimeZones,
+            expander: CalcardExpander,
+        }
+    }
+}
+
+/// Période refusée par le domaine, en code : le fuseau, ou la période.
+pub(crate) fn period_error(e: PeriodError) -> IpcError {
+    match e {
+        PeriodError::UnknownZone => IpcError::invalid(FieldDto::TimeZone),
+        PeriodError::Empty | PeriodError::TooLong | PeriodError::OutOfRange => {
+            IpcError::invalid(FieldDto::Period)
+        }
+    }
+}
+
+fn failure(e: CalendarFailure) -> IpcError {
+    IpcError::storage(e)
+}
+
+fn date_of(dto: CivilDateDto) -> Result<Date, IpcError> {
+    Date::new(dto.year, dto.month, dto.day).map_err(|_| IpcError::invalid(FieldDto::Period))
+}
+
+fn calendar_name(raw: &str) -> Result<CalendarName, IpcError> {
+    CalendarName::new(raw).map_err(|_| IpcError::invalid(FieldDto::CalendarName))
+}
+
+pub(crate) fn calendar_dto(stored: &StoredCalendar) -> Result<CalendarDto, IpcError> {
+    let calendar = &stored.calendar;
+    Ok(CalendarDto {
+        id: id32(stored.id.get())?,
+        name: calendar.name.as_str().to_owned(),
+        color: LabelColorDto {
+            background: calendar.color.to_hex(),
+            text: calendar.color.text().color().to_hex(),
+        },
+        visible: calendar.visible,
+        primary: stored.primary,
+        owner: match calendar.owner {
+            CalendarOwner::ThisComputer => CalendarOwnerDto::ThisComputer,
+            CalendarOwner::Account(account) => CalendarOwnerDto::Account {
+                account: id32(account.get())?,
+            },
+        },
+    })
+}
+
+pub(crate) fn event_time_dto(time: &EventTime) -> EventTimeDto {
+    match time {
+        EventTime::Date(date) => EventTimeDto::Date {
+            date: date.to_string(),
+        },
+        EventTime::Floating(local) => EventTimeDto::Floating {
+            local: local.to_string(),
+        },
+        EventTime::Utc(utc) => EventTimeDto::Utc {
+            utc: utc.to_string(),
+        },
+        EventTime::Zoned { local, zone } => EventTimeDto::Zoned {
+            local: local.to_string(),
+            zone: zone.to_string(),
+        },
+    }
+}
+
+/// Événement qui porte une occurrence : la série, ou l'occurrence
+/// modifiée qui la remplace.
+fn event_of(object: &CalendarObject, source: OccurrenceSource) -> Option<&Event> {
+    let chosen = match source {
+        OccurrenceSource::Master => object.master(),
+        OccurrenceSource::Override(rank) => object.overrides().get(rank),
+    };
+    chosen
+        .or_else(|| object.master())
+        .or_else(|| object.overrides().first())
+}
+
+/// Période lue, heures rendues dans le fuseau `zone` ; un objet dont une
+/// heure sort des années 1 à 9999 dans ce fuseau rejoint les objets en
+/// échec.
+fn period_dto(
+    period: Period,
+    zone: &TimeZoneId,
+    zones: &impl TimeZones,
+) -> Result<CalendarPeriodDto, IpcError> {
+    let local = |instant: Instant| {
+        zones
+            .to_local(zone, instant)
+            .map(|time| time.local.to_string())
+    };
+    let mut failed: Vec<usize> = period.failed.clone();
+    let mut occurrences = Vec::with_capacity(period.occurrences.len());
+    for item in &period.occurrences {
+        let Some(entry) = period.objects.get(item.object) else {
+            continue;
+        };
+        let Some(event) = event_of(&entry.object, item.occurrence.source) else {
+            continue;
+        };
+        let (Ok(start), Ok(end)) = (local(item.occurrence.start), local(item.occurrence.end))
+        else {
+            if !failed.contains(&item.object) {
+                failed.push(item.object);
+            }
+            continue;
+        };
+        let input = event.input();
+        occurrences.push(CalendarOccurrenceDto {
+            calendar: id32(entry.calendar.get())?,
+            uid: entry.object.uid().to_owned(),
+            recurrence_id: item.occurrence.recurrence_id.as_ref().map(event_time_dto),
+            title: input.title.clone(),
+            location: input.location.clone(),
+            start,
+            end,
+            all_day: event.is_all_day(),
+            truncated: period.truncated.contains(&item.object),
+        });
+    }
+    let failed = failed
+        .into_iter()
+        .filter_map(|rank| period.objects.get(rank))
+        .map(|entry| {
+            Ok(CalendarObjectRefDto {
+                calendar: id32(entry.calendar.get())?,
+                uid: entry.object.uid().to_owned(),
+                title: entry
+                    .object
+                    .master()
+                    .or_else(|| entry.object.overrides().first())
+                    .map(|e| e.input().title.clone())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect::<Result<_, IpcError>>()?;
+    Ok(CalendarPeriodDto {
+        occurrences,
+        failed,
+    })
+}
+
+/// Agendas, cet ordinateur d'abord, puis les comptes ; chacun avec son
+/// principal d'abord.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_calendars(state: State<'_, AppState>) -> Result<Vec<CalendarDto>, IpcError> {
+    state
+        .calendar
+        .store
+        .calendars()
+        .await
+        .map_err(IpcError::storage)?
+        .iter()
+        .map(|summary| calendar_dto(&summary.stored))
+        .collect()
+}
+
+/// Crée l'agenda principal de cet ordinateur et de chaque compte qui n'en
+/// a pas, avec les noms choisis par l'interface ; renvoie le nombre
+/// d'agendas créés. Sans effet s'ils existent déjà : appelé au démarrage
+/// et après l'ajout d'un compte.
+#[tauri::command]
+#[specta::specta]
+pub async fn ensure_primary_calendars(
+    state: State<'_, AppState>,
+    names: PrimaryCalendarNamesDto,
+) -> Result<u32, IpcError> {
+    let names = PrimaryCalendarNames {
+        this_computer: calendar_name(&names.this_computer)?,
+        account: calendar_name(&names.account)?,
+    };
+    let created = EnsurePrimaryCalendars {
+        accounts: &state.accounts,
+        store: &state.calendar.store,
+    }
+    .execute(&names)
+    .await
+    .map_err(failure)?;
+    u32::try_from(created.len()).map_err(|_| IpcError::internal("nombre d'agendas créés"))
+}
+
+/// Occurrences des agendas affichés du jour `first` (compris) au jour
+/// `end` (exclu), de minuit à minuit dans le fuseau IANA `zone` de
+/// l'utilisateur, heures rendues dans ce fuseau.
+#[tauri::command]
+#[specta::specta]
+pub async fn read_calendar_period(
+    state: State<'_, AppState>,
+    first: CivilDateDto,
+    end: CivilDateDto,
+    zone: String,
+) -> Result<CalendarPeriodDto, IpcError> {
+    let zone = TimeZoneId::new(&zone).map_err(|_| IpcError::invalid(FieldDto::TimeZone))?;
+    let services = &state.calendar;
+    let range =
+        local_days(date_of(first)?, date_of(end)?, &zone, &services.zones).map_err(period_error)?;
+    let period = ReadPeriod {
+        query: &services.store,
+        expander: &services.expander,
+    }
+    .execute(range, &zone)
+    .await
+    .map_err(IpcError::storage)?;
+    period_dto(period, &zone, &services.zones)
+}
+
+#[cfg(test)]
+mod tests;

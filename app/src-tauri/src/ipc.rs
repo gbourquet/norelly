@@ -300,6 +300,14 @@ pub enum FieldDto {
     CardDavServer,
     /// Carnet distant choisi (pas proposé par la recherche).
     CardDavBook,
+    /// Agenda (identifiant).
+    Calendar,
+    /// Nom d'un agenda.
+    CalendarName,
+    /// Période de l'agenda demandée (dates, durée).
+    Period,
+    /// Fuseau horaire de l'utilisateur.
+    TimeZone,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -2559,4 +2567,104 @@ pub struct CardDavStatusDto {
     pub last_sync: Option<CardDavSyncDto>,
     /// Une synchronisation est en cours.
     pub syncing: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Agenda (ADR-018)
+// ---------------------------------------------------------------------------
+
+/// Propriétaire d'un agenda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CalendarOwnerDto {
+    /// « Sur cet ordinateur » : hors compte.
+    ThisComputer,
+    /// Un compte mail.
+    Account { account: u32 },
+}
+
+/// Agenda de la liste des agendas (lecture seule).
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct CalendarDto {
+    pub id: u32,
+    pub name: String,
+    /// Couleur de l'agenda (validée par le domaine) et texte lisible
+    /// dessus.
+    pub color: LabelColorDto,
+    /// Affiché (ses événements sont lus) ou masqué.
+    pub visible: bool,
+    /// Agenda principal de son propriétaire, créé d'office.
+    pub primary: bool,
+    pub owner: CalendarOwnerDto,
+}
+
+/// Noms des agendas principaux, dans la langue de l'utilisateur
+/// (ADR-011) ; revalidés par le domaine.
+#[derive(Debug, Clone, Deserialize, Type)]
+pub struct PrimaryCalendarNamesDto {
+    /// « Sur cet ordinateur ».
+    pub this_computer: String,
+    /// Agenda principal d'un compte.
+    pub account: String,
+}
+
+/// Date civile (sans fuseau), revalidée par le domaine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct CivilDateDto {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
+/// du début de la série : la clé d'une exception. Dates `AAAA-MM-JJ`,
+/// heures `AAAA-MM-JJTHH:MM:SS`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventTimeDto {
+    /// Journée entière.
+    Date { date: String },
+    /// Heure flottante (même heure murale partout).
+    Floating { local: String },
+    /// Heure UTC.
+    Utc { utc: String },
+    /// Heure murale d'un fuseau IANA.
+    Zoned { local: String, zone: String },
+}
+
+/// Occurrence d'un événement sur la période. Début et fin sont des
+/// heures murales du fuseau demandé (`AAAA-MM-JJTHH:MM:SS`, fin exclue) ;
+/// pour une journée entière, minuit du premier jour et minuit du
+/// lendemain du dernier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarOccurrenceDto {
+    pub calendar: u32,
+    pub uid: String,
+    /// `None` : événement qui ne se répète pas.
+    pub recurrence_id: Option<EventTimeDto>,
+    /// Texte brut, affiché échappé.
+    pub title: String,
+    pub location: String,
+    pub start: String,
+    pub end: String,
+    pub all_day: bool,
+    /// D'autres occurrences de la série sur la période ont été écartées
+    /// par la borne du domaine.
+    pub truncated: bool,
+}
+
+/// Objet d'agenda impossible à développer (fuseau inconnu, série
+/// refusée) : sans occurrence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarObjectRefDto {
+    pub calendar: u32,
+    pub uid: String,
+    pub title: String,
+}
+
+/// Occurrences d'une période des agendas affichés, par début, puis fin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarPeriodDto {
+    pub occurrences: Vec<CalendarOccurrenceDto>,
+    pub failed: Vec<CalendarObjectRefDto>,
 }

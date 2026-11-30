@@ -70,6 +70,10 @@ import {
   type CardDavBookDto,
   type CardDavReportDto,
   type CardDavStatusDto_Serialize,
+  type CalendarDto,
+  type CalendarPeriodDto_Serialize,
+  type CivilDateDto,
+  type PrimaryCalendarNamesDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -176,6 +180,9 @@ export type SearchPage = SearchPageDto_Serialize;
 export type Draft = DraftDto_Serialize;
 /** Compte CardDAV relié et dernière synchronisation du carnet. */
 export type CardDavStatus = CardDavStatusDto_Serialize;
+export type { CalendarDto, CivilDateDto, PrimaryCalendarNamesDto };
+export type CalendarPeriod = CalendarPeriodDto_Serialize;
+export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 
 export { IpcFailure } from "../errors";
 
@@ -554,6 +561,22 @@ export const api = {
 
   /** Oublie le carnet distant (les contacts restent). */
   disconnectCarddav: (): Promise<null> => unwrap(commands.disconnectCarddav()),
+
+  /** Agendas (cet ordinateur, puis les comptes), lecture seule. */
+  listCalendars: (): Promise<CalendarDto[]> => unwrap(commands.listCalendars()),
+
+  /** Crée les agendas principaux qui manquent (noms dans la langue de
+   * l'utilisateur) ; renvoie le nombre d'agendas créés. */
+  ensurePrimaryCalendars: (names: PrimaryCalendarNamesDto): Promise<number> =>
+    unwrap(commands.ensurePrimaryCalendars(names)),
+
+  /** Occurrences des agendas affichés du jour `first` au jour `end`
+   * (exclu), dans le fuseau IANA `zone` de l'utilisateur. */
+  readCalendarPeriod: (
+    first: CivilDateDto,
+    end: CivilDateDto,
+    zone: string,
+  ): Promise<CalendarPeriod> => unwrap(commands.readCalendarPeriod(first, end, zone)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

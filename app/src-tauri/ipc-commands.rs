@@ -89,6 +89,9 @@ const APP_COMMANDS: &[&str] = &[
     "carddav_status",
     "sync_carddav",
     "disconnect_carddav",
+    "list_calendars",
+    "ensure_primary_calendars",
+    "read_calendar_period",
     "update_status",
     "install_update",
 ];

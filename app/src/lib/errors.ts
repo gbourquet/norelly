@@ -131,6 +131,14 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_carddav_server();
     case "card_dav_book":
       return m.field_carddav_book();
+    case "calendar":
+      return m.field_calendar();
+    case "calendar_name":
+      return m.field_calendar_name();
+    case "period":
+      return m.field_period();
+    case "time_zone":
+      return m.field_time_zone();
     case null:
       return "?";
   }

@@ -65,6 +65,91 @@ pub struct Calendar {
     pub owner: CalendarOwner,
 }
 
+/// Identifiant d'un agenda enregistré (strictement positif).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CalendarId(i64);
+
+impl CalendarId {
+    #[must_use]
+    pub fn new(raw: i64) -> Option<Self> {
+        (raw > 0).then_some(Self(raw))
+    }
+
+    #[must_use]
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// Agenda enregistré. Chaque compte et cet ordinateur ont un agenda
+/// principal, créé d'office ([`missing_primary_owners`]), au plus un
+/// chacun.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredCalendar {
+    pub id: CalendarId,
+    pub calendar: Calendar,
+    pub primary: bool,
+}
+
+impl StoredCalendar {
+    /// Un agenda principal ne se supprime pas : il serait recréé.
+    #[must_use]
+    pub const fn can_be_deleted(&self) -> bool {
+        !self.primary
+    }
+}
+
+/// Couleurs des agendas principaux : cet ordinateur prend la première,
+/// les comptes les suivantes à tour de rôle (selon leur identifiant).
+pub const PRIMARY_CALENDAR_COLORS: [LabelColor; 8] = [
+    LabelColor::new(0x33, 0x66, 0xcc),
+    LabelColor::new(0x2e, 0x85, 0x40),
+    LabelColor::new(0xd9, 0x82, 0x2b),
+    LabelColor::new(0x7d, 0x4c, 0xdb),
+    LabelColor::new(0xc0, 0x39, 0x2b),
+    LabelColor::new(0x13, 0x8d, 0x90),
+    LabelColor::new(0xc2, 0x18, 0x5b),
+    LabelColor::new(0x8d, 0x6e, 0x63),
+];
+
+/// Propriétaires qui n'ont pas encore d'agenda principal : cet
+/// ordinateur, puis chaque compte de `accounts` dans leur ordre. Les
+/// agendas d'un compte absent de `accounts` sont ignorés.
+#[must_use]
+pub fn missing_primary_owners(
+    accounts: &[AccountId],
+    existing: &[StoredCalendar],
+) -> Vec<CalendarOwner> {
+    let has_primary = |owner: CalendarOwner| {
+        existing
+            .iter()
+            .any(|stored| stored.primary && stored.calendar.owner == owner)
+    };
+    std::iter::once(CalendarOwner::ThisComputer)
+        .chain(accounts.iter().copied().map(CalendarOwner::Account))
+        .filter(|owner| !has_primary(*owner))
+        .collect()
+}
+
+/// Agenda principal de `owner`, affiché, nommé `name` (nom choisi par
+/// l'interface, dans la langue de l'utilisateur), de la couleur de
+/// [`PRIMARY_CALENDAR_COLORS`] qui revient au propriétaire.
+#[must_use]
+pub fn primary_calendar(owner: CalendarOwner, name: CalendarName) -> Calendar {
+    let rank = match owner {
+        CalendarOwner::ThisComputer => 0,
+        CalendarOwner::Account(id) => {
+            usize::try_from(id.get().rem_euclid(PRIMARY_CALENDAR_COLORS.len() as i64)).unwrap_or(0)
+        }
+    };
+    Calendar {
+        name,
+        color: PRIMARY_CALENDAR_COLORS[rank],
+        visible: true,
+        owner,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -87,6 +172,83 @@ mod tests {
             CalendarName::new("Travail\u{202E}"),
             Err(CalendarError::InvalidCharacter)
         );
+    }
+
+    fn stored(id: i64, owner: CalendarOwner, primary: bool) -> StoredCalendar {
+        StoredCalendar {
+            id: CalendarId::new(id).unwrap(),
+            calendar: Calendar {
+                name: CalendarName::new("Agenda").unwrap(),
+                color: LabelColor::new(1, 2, 3),
+                visible: true,
+                owner,
+            },
+            primary,
+        }
+    }
+
+    #[test]
+    fn identifiant_positif() {
+        assert_eq!(CalendarId::new(0), None);
+        assert_eq!(CalendarId::new(-1), None);
+        assert_eq!(CalendarId::new(7).unwrap().get(), 7);
+    }
+
+    #[test]
+    fn agendas_principaux_manquants() {
+        let one = AccountId::new(1).unwrap();
+        let two = AccountId::new(2).unwrap();
+        // Base vide : cet ordinateur puis chaque compte, dans l'ordre.
+        assert_eq!(
+            missing_primary_owners(&[one, two], &[]),
+            vec![
+                CalendarOwner::ThisComputer,
+                CalendarOwner::Account(one),
+                CalendarOwner::Account(two)
+            ]
+        );
+        // Un agenda qui n'est pas principal ne compte pas.
+        let existing = [
+            stored(1, CalendarOwner::ThisComputer, true),
+            stored(2, CalendarOwner::Account(one), false),
+            stored(3, CalendarOwner::Account(two), true),
+        ];
+        assert_eq!(
+            missing_primary_owners(&[one, two], &existing),
+            vec![CalendarOwner::Account(one)]
+        );
+        // Agenda d'un compte disparu : ignoré.
+        assert_eq!(missing_primary_owners(&[two], &existing), vec![]);
+    }
+
+    #[test]
+    fn agenda_principal_cree_affiche_et_colore() {
+        let name = CalendarName::new("Agenda").unwrap();
+        let local = primary_calendar(CalendarOwner::ThisComputer, name.clone());
+        assert_eq!(local.name, name);
+        assert!(local.visible);
+        assert_eq!(local.owner, CalendarOwner::ThisComputer);
+        assert_eq!(local.color, PRIMARY_CALENDAR_COLORS[0]);
+        // Les comptes prennent les couleurs suivantes, à tour de rôle.
+        let account = |id| {
+            primary_calendar(
+                CalendarOwner::Account(AccountId::new(id).unwrap()),
+                name.clone(),
+            )
+            .color
+        };
+        assert_eq!(account(1), PRIMARY_CALENDAR_COLORS[1]);
+        assert_ne!(account(1), account(2));
+        let n = i64::try_from(PRIMARY_CALENDAR_COLORS.len()).unwrap();
+        assert_eq!(account(n), PRIMARY_CALENDAR_COLORS[0]);
+        // Couleurs du design : lisibles avec un texte blanc ou noir.
+        assert!(PRIMARY_CALENDAR_COLORS.len() >= 6);
+    }
+
+    #[test]
+    fn agenda_principal_non_supprimable() {
+        assert!(!stored(1, CalendarOwner::ThisComputer, true).can_be_deleted());
+        assert!(stored(2, CalendarOwner::ThisComputer, false).can_be_deleted());
     }
 
     #[test]

@@ -11,6 +11,10 @@ use super::time::Weekday;
 
 /// Intervalle maximal d'une règle (`INTERVAL`).
 pub const MAX_RECURRENCE_INTERVAL: u32 = 1000;
+/// Nombre maximal d'occurrences d'une série comptée (`COUNT`) : son
+/// calcul part toujours du début de la série (provisoire, à fixer par le
+/// banc du stockage).
+pub const MAX_RECURRENCE_COUNT: u32 = 10_000;
 /// Valeurs au plus dans une partie `BYxxx` (366 jours de l'année et
 /// quelques doublons).
 pub const MAX_RULE_PART_VALUES: usize = 400;
@@ -95,7 +99,7 @@ pub enum RulePart {
 pub enum RecurrenceRuleError {
     #[error("intervalle hors de 1 à {MAX_RECURRENCE_INTERVAL}")]
     InvalidInterval,
-    #[error("nombre d'occurrences nul")]
+    #[error("nombre d'occurrences nul ou au-delà de {MAX_RECURRENCE_COUNT}")]
     InvalidCount,
     #[error("fin de série (UNTIL) dans un fuseau : UTC, date ou heure flottante attendue")]
     ZonedUntil,
@@ -158,7 +162,8 @@ pub struct RecurrenceRule(RecurrenceRuleInput);
 
 impl RecurrenceRule {
     /// Règle validée selon RFC 5545 (§ 3.3.10) : intervalle de 1 à
-    /// [`MAX_RECURRENCE_INTERVAL`], `COUNT` non nul, `UNTIL` sans fuseau,
+    /// [`MAX_RECURRENCE_INTERVAL`], `COUNT` de 1 à [`MAX_RECURRENCE_COUNT`],
+    /// `UNTIL` sans fuseau,
     /// valeurs de chaque partie dans leurs bornes (zéro exclu des parties
     /// signées), au plus [`MAX_RULE_PART_VALUES`] valeurs par partie ;
     /// `BYMONTHDAY` interdit en hebdomadaire, `BYYEARDAY` en quotidien,
@@ -173,7 +178,9 @@ impl RecurrenceRule {
             return Err(RecurrenceRuleError::InvalidInterval);
         }
         match &input.end {
-            RecurrenceEnd::Count(0) => return Err(RecurrenceRuleError::InvalidCount),
+            RecurrenceEnd::Count(n) if *n == 0 || *n > MAX_RECURRENCE_COUNT => {
+                return Err(RecurrenceRuleError::InvalidCount);
+            }
             RecurrenceEnd::Until(EventTime::Zoned { .. }) => {
                 return Err(RecurrenceRuleError::ZonedUntil);
             }
@@ -359,6 +366,14 @@ mod tests {
         assert!(bad(MAX_RECURRENCE_INTERVAL).is_ok());
         assert_eq!(
             rule(with(Frequency::Daily, |r| r.end = RecurrenceEnd::Count(0))),
+            Err(RecurrenceRuleError::InvalidCount)
+        );
+        // Une série comptée se calcule depuis son début : son nombre est
+        // borné, contre une règle démesurée reçue d'un fichier.
+        let count = |n| rule(with(Frequency::Daily, |r| r.end = RecurrenceEnd::Count(n)));
+        assert!(count(MAX_RECURRENCE_COUNT).is_ok());
+        assert_eq!(
+            count(MAX_RECURRENCE_COUNT + 1),
             Err(RecurrenceRuleError::InvalidCount)
         );
     }

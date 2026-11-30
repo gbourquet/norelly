@@ -15,6 +15,9 @@ use crate::actions::{
 use crate::address::EmailAddress;
 use crate::auth::{AuthError, AuthMechanism};
 use crate::capabilities::ServerCapabilities;
+use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
+use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
+use crate::calendar::object::CalendarObject;
 use crate::calendar::time::{DateTime, Instant, TimeZoneId};
 use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
 use crate::compose::ReplySource;
@@ -1832,6 +1835,47 @@ pub trait TimeZones: Send + Sync {
     /// décalage en vigueur. Fuseau absent de la base : `UnknownZone` ;
     /// heure murale hors des années 1 à 9999 : `OutOfRange`.
     fn to_local(&self, zone: &TimeZoneId, instant: Instant) -> Result<LocalTime, TimeZoneError>;
+}
+
+/// Calcul des occurrences d'un objet d'agenda sur une période (ADR-018,
+/// dérogation à l'ADR-008 : l'expansion des récurrences est confiée à un
+/// adaptateur). Calcul pur, synchrone.
+pub trait RecurrenceExpander: Send + Sync {
+    /// Occurrences de `object` qui recoupent `range`
+    /// ([`ExpansionRange::overlaps`]) : celles de la règle, des `RDATE` et
+    /// du début, moins les `EXDATE`, chaque occurrence modifiée à la place
+    /// de celle qu'elle remplace (à sa nouvelle date). Une date seule et
+    /// une heure flottante sont lues dans `floating_zone` ; une heure dans
+    /// un trou ou en double suit RFC 5545 (§ 3.3.5). Au plus `limit`
+    /// occurrences, dans l'ordre de leur début, troncature signalée
+    /// ([`Expansion::bounded`]) ; le calcul s'arrête à la fin de la
+    /// période, même pour une série sans fin.
+    fn expand(
+        &self,
+        object: &CalendarObject,
+        range: ExpansionRange,
+        limit: OccurrenceLimit,
+        floating_zone: &TimeZoneId,
+    ) -> Result<Expansion, ExpansionError>;
+}
+
+/// Lecture et écriture iCalendar (RFC 5545) : import d'un fichier,
+/// invitations, CalDAV (ADR-018). Calcul pur, synchrone.
+pub trait CalendarCodec: Send + Sync {
+    /// Objets d'agenda d'un fichier iCalendar : les VEVENT regroupés par
+    /// `UID`, les propriétés inconnues gardées en données opaques ; les
+    /// autres composants (tâches, journaux) ignorés ; un événement que le
+    /// domaine refuse est écarté et compté. Fichier de plus de
+    /// [`crate::calendar::codec::MAX_ICALENDAR_BYTES`] octets : `TooLarge`,
+    /// avant toute analyse ; plus de
+    /// [`crate::calendar::codec::MAX_ICALENDAR_EVENTS`] événements :
+    /// `TooManyEvents`.
+    fn decode(&self, bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError>;
+
+    /// Fichier iCalendar (un VCALENDAR) portant `objects`, propriétés
+    /// inconnues réécrites ; relu par [`Self::decode`], il rend les mêmes
+    /// objets.
+    fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError>;
 }
 
 /// Position dans la liste des contacts, triée par [`ContactDraft::sort_key`]

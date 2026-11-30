@@ -2,7 +2,25 @@
 //! agendas, sans E/S.
 //!
 //! - [`time`] : date, heure, instant UTC, identifiant de fuseau IANA ;
-//! - [`zone`] : heure locale d'un fuseau, heure dans un trou ou en double.
+//! - [`zone`] : heure locale d'un fuseau, heure dans un trou ou en double ;
+//! - [`event`] : événement validé (journée entière, flottant, fuseau) ;
+//! - [`recurrence`] : règle de récurrence validée (`RRULE`) ;
+//! - [`object`] : un événement, ou une série et ses occurrences modifiées ;
+//! - [`expansion`] : occurrences d'une série sur une période, bornées ;
+//! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
+//! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur).
+//!
+//! Le domaine ne lit jamais l'horloge ni la base des fuseaux : l'instant
+//! courant est reçu en paramètre, les fuseaux passent par le port
+//! [`crate::ports::TimeZones`], le calcul des occurrences par
+//! [`crate::ports::RecurrenceExpander`], la lecture et l'écriture
+//! iCalendar par [`crate::ports::CalendarCodec`].
 
+pub mod agenda;
+pub mod codec;
+pub mod event;
+pub mod expansion;
+pub mod object;
+pub mod recurrence;
 pub mod time;
 pub mod zone;

@@ -1,0 +1,875 @@
+//! Événement validé (VEVENT, RFC 5545 § 3.6.1), calqué sur iCalendar
+//! (ADR-018).
+//!
+//! Un événement commence et finit en date seule (journée entière), en
+//! heure flottante (la même heure murale partout) ou à une heure UTC ou
+//! d'un fuseau IANA. Il garde son `UID`, sa `SEQUENCE`, sa règle de
+//! récurrence, ses `RDATE` et `EXDATE`, son `RECURRENCE-ID` s'il remplace
+//! une occurrence d'une série, et les propriétés qu'il ne connaît pas, en
+//! données opaques réécrites telles quelles.
+
+use super::recurrence::{RecurrenceEnd, RecurrenceRule};
+use super::time::{Date, DateTime, Instant, TimeZoneId};
+use super::zone::{TimeZoneError, zoned_instant};
+use crate::ports::TimeZones;
+
+/// Longueur maximale d'un `UID`, en caractères.
+pub const MAX_EVENT_UID_CHARS: usize = 1000;
+/// Longueur maximale d'un titre, en caractères.
+pub const MAX_EVENT_TITLE_CHARS: usize = 1000;
+/// Longueur maximale d'un lieu, en caractères.
+pub const MAX_EVENT_LOCATION_CHARS: usize = 1000;
+/// Longueur maximale d'une description, en caractères.
+pub const MAX_EVENT_DESCRIPTION_CHARS: usize = 100_000;
+/// Dates ajoutées (`RDATE`) ou retirées (`EXDATE`) au plus, chacune.
+pub const MAX_EVENT_EXCEPTIONS: usize = 1000;
+/// Durée maximale d'un événement, en jours (une dizaine d'années).
+pub const MAX_EVENT_DURATION_DAYS: u32 = 3660;
+/// Taille maximale des propriétés inconnues conservées, en octets.
+pub const MAX_OPAQUE_PROPERTIES_BYTES: usize = 1 << 20;
+
+/// Début, fin ou date d'exception d'un événement.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum EventTime {
+    /// Journée entière (valeur `DATE`).
+    Date(Date),
+    /// Heure flottante : la même heure murale quel que soit le fuseau.
+    Floating(DateTime),
+    /// Heure UTC (suffixe `Z`).
+    Utc(DateTime),
+    /// Heure murale d'un fuseau IANA (`TZID`).
+    Zoned { local: DateTime, zone: TimeZoneId },
+}
+
+/// Forme d'un [`EventTime`], qui doit être la même pour le début, la fin
+/// et les exceptions d'un événement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeKind {
+    AllDay,
+    Floating,
+    /// Heure UTC ou d'un fuseau : un instant précis.
+    Fixed,
+}
+
+impl EventTime {
+    #[must_use]
+    pub const fn kind(&self) -> TimeKind {
+        match self {
+            Self::Date(_) => TimeKind::AllDay,
+            Self::Floating(_) => TimeKind::Floating,
+            Self::Utc(_) | Self::Zoned { .. } => TimeKind::Fixed,
+        }
+    }
+
+    /// Fuseau de cette heure, s'il en a un.
+    #[must_use]
+    pub const fn zone(&self) -> Option<&TimeZoneId> {
+        match self {
+            Self::Zoned { zone, .. } => Some(zone),
+            _ => None,
+        }
+    }
+
+    /// Instant de cette heure. Une date seule est lue à minuit et une
+    /// heure flottante telle quelle dans `floating_zone` (le fuseau de
+    /// l'utilisateur) ; une heure dans un trou ou en double suit RFC 5545
+    /// (§ 3.3.5).
+    pub fn instant(
+        &self,
+        floating_zone: &TimeZoneId,
+        zones: &impl TimeZones,
+    ) -> Result<Instant, TimeZoneError> {
+        match self {
+            Self::Date(date) => zoned_instant(
+                zones,
+                floating_zone,
+                DateTime::new(*date, super::time::Time::MIDNIGHT),
+            ),
+            Self::Floating(local) => zoned_instant(zones, floating_zone, *local),
+            Self::Utc(utc) => Ok(Instant::from_utc(*utc)),
+            Self::Zoned { local, zone } => zoned_instant(zones, zone, *local),
+        }
+    }
+}
+
+/// Durée d'un événement (`DURATION`) : des jours nominaux, qui gardent
+/// l'heure murale à travers un changement d'heure, puis des secondes
+/// exactes (RFC 5545 § 3.3.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EventDuration {
+    days: u32,
+    seconds: u32,
+}
+
+impl EventDuration {
+    /// Durée validée : au plus [`MAX_EVENT_DURATION_DAYS`] jours au total.
+    pub fn new(days: u32, seconds: u32) -> Result<Self, EventError> {
+        let total = u64::from(days) * 86_400 + u64::from(seconds);
+        if total > u64::from(MAX_EVENT_DURATION_DAYS) * 86_400 {
+            return Err(EventError::DurationTooLong);
+        }
+        Ok(Self { days, seconds })
+    }
+
+    #[must_use]
+    pub const fn days(self) -> u32 {
+        self.days
+    }
+
+    #[must_use]
+    pub const fn seconds(self) -> u32 {
+        self.seconds
+    }
+}
+
+/// Fin d'un événement : une date ou une heure (`DTEND`), ou une durée.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum EventEnd {
+    At(EventTime),
+    Duration(EventDuration),
+}
+
+/// Propriétés et sous-composants (rappels compris, tant qu'ils ne sont pas
+/// interprétés) qu'un événement ne connaît pas, gardés tels quels par le
+/// traducteur iCalendar pour les réécrire : opaques pour le domaine, qui
+/// n'en borne que la taille.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct OpaqueProperties(String);
+
+impl OpaqueProperties {
+    /// Au plus [`MAX_OPAQUE_PROPERTIES_BYTES`] octets.
+    pub fn new(raw: String) -> Result<Self, EventError> {
+        if raw.len() > MAX_OPAQUE_PROPERTIES_BYTES {
+            return Err(EventError::OpaqueTooLarge);
+        }
+        Ok(Self(raw))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Champ texte d'un événement, pour situer une erreur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventField {
+    Uid,
+    Title,
+    Location,
+    Description,
+}
+
+/// Événement refusé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EventError {
+    #[error("événement sans UID")]
+    NoUid,
+    #[error("champ {0:?} trop long")]
+    TooLong(EventField),
+    #[error("champ {0:?} avec un caractère de contrôle")]
+    InvalidCharacter(EventField),
+    #[error("fin avant le début")]
+    EndBeforeStart,
+    #[error("fin d'une autre forme que le début")]
+    EndKindMismatch,
+    #[error("durée d'une journée entière en jours seulement, au moins un")]
+    AllDayDuration,
+    #[error("durée de plus de {MAX_EVENT_DURATION_DAYS} jours")]
+    DurationTooLong,
+    #[error("fuseau inconnu")]
+    UnknownTimeZone,
+    #[error("heure hors des années 1 à 9999")]
+    OutOfRange,
+    #[error("règle à l'heure ou plus fréquente que le jour pour une journée entière")]
+    RuleNotAllDay,
+    #[error("fin de série (UNTIL) d'une autre forme que le début")]
+    UntilKindMismatch,
+    #[error("date d'exception d'une autre forme que le début")]
+    ExceptionKindMismatch,
+    #[error("plus de {MAX_EVENT_EXCEPTIONS} dates d'exception")]
+    TooManyExceptions,
+    #[error("occurrence modifiée avec sa propre récurrence")]
+    RecurringOverride,
+    #[error("propriétés inconnues trop volumineuses")]
+    OpaqueTooLarge,
+}
+
+impl From<TimeZoneError> for EventError {
+    fn from(error: TimeZoneError) -> Self {
+        match error {
+            TimeZoneError::UnknownZone => Self::UnknownTimeZone,
+            TimeZoneError::OutOfRange => Self::OutOfRange,
+        }
+    }
+}
+
+/// Événement saisi ou lu, non validé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventInput {
+    pub uid: String,
+    pub sequence: u32,
+    pub start: EventTime,
+    /// Sans fin : un jour pour une journée entière, une durée nulle sinon.
+    pub end: Option<EventEnd>,
+    pub title: String,
+    pub location: String,
+    pub description: String,
+    pub rule: Option<RecurrenceRule>,
+    pub rdates: Vec<EventTime>,
+    pub exdates: Vec<EventTime>,
+    /// Occurrence de la série remplacée par cet événement.
+    pub recurrence_id: Option<EventTime>,
+    pub extra: OpaqueProperties,
+}
+
+impl EventInput {
+    /// Événement `uid` commençant à `start`, sans fin, texte, récurrence
+    /// ni propriété inconnue.
+    #[must_use]
+    pub fn new(uid: impl Into<String>, start: EventTime) -> Self {
+        Self {
+            uid: uid.into(),
+            sequence: 0,
+            start,
+            end: None,
+            title: String::new(),
+            location: String::new(),
+            description: String::new(),
+            rule: None,
+            rdates: Vec::new(),
+            exdates: Vec::new(),
+            recurrence_id: None,
+            extra: OpaqueProperties::default(),
+        }
+    }
+}
+
+/// Événement validé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event(EventInput);
+
+impl Event {
+    /// Événement validé :
+    /// - `UID` non vide, sans caractère de contrôle ; titre et lieu sans
+    ///   caractère de contrôle, description sans autre que saut de ligne
+    ///   et tabulation ; longueurs bornées ;
+    /// - fin de la même forme que le début (journée entière, flottante,
+    ///   UTC ou fuseau), pas avant lui ; une journée entière finit au plus
+    ///   tôt le lendemain, sa durée est en jours ;
+    /// - fuseaux connus du port `zones` ;
+    /// - règle sans heure fixée ni fréquence sous le jour pour une journée
+    ///   entière ; `UNTIL` en date pour une journée entière, flottant pour
+    ///   un début flottant, UTC sinon ; `RDATE`, `EXDATE` et
+    ///   `RECURRENCE-ID` de la forme du début, au plus
+    ///   [`MAX_EVENT_EXCEPTIONS`] de chaque ;
+    /// - une occurrence modifiée (`RECURRENCE-ID`) n'a ni règle, ni
+    ///   `RDATE`, ni `EXDATE`.
+    pub fn new(input: EventInput, zones: &impl TimeZones) -> Result<Self, EventError> {
+        check_text(EventField::Uid, &input.uid, MAX_EVENT_UID_CHARS, false)?;
+        if input.uid.trim().is_empty() {
+            return Err(EventError::NoUid);
+        }
+        check_text(
+            EventField::Title,
+            &input.title,
+            MAX_EVENT_TITLE_CHARS,
+            false,
+        )?;
+        check_text(
+            EventField::Location,
+            &input.location,
+            MAX_EVENT_LOCATION_CHARS,
+            false,
+        )?;
+        check_text(
+            EventField::Description,
+            &input.description,
+            MAX_EVENT_DESCRIPTION_CHARS,
+            true,
+        )?;
+
+        let kind = input.start.kind();
+        check_known_zone(&input.start, zones)?;
+        check_end(&input, zones)?;
+
+        if input.recurrence_id.is_some()
+            && (input.rule.is_some() || !input.rdates.is_empty() || !input.exdates.is_empty())
+        {
+            return Err(EventError::RecurringOverride);
+        }
+        if let Some(rule) = &input.rule {
+            if kind == TimeKind::AllDay && rule.sets_time_of_day() {
+                return Err(EventError::RuleNotAllDay);
+            }
+            if let RecurrenceEnd::Until(until) = rule.end() {
+                let expected = match kind {
+                    TimeKind::AllDay => matches!(until, EventTime::Date(_)),
+                    TimeKind::Floating => matches!(until, EventTime::Floating(_)),
+                    TimeKind::Fixed => matches!(until, EventTime::Utc(_)),
+                };
+                if !expected {
+                    return Err(EventError::UntilKindMismatch);
+                }
+            }
+        }
+        if input.rdates.len() > MAX_EVENT_EXCEPTIONS || input.exdates.len() > MAX_EVENT_EXCEPTIONS {
+            return Err(EventError::TooManyExceptions);
+        }
+        for time in input
+            .rdates
+            .iter()
+            .chain(&input.exdates)
+            .chain(&input.recurrence_id)
+        {
+            if time.kind() != kind {
+                return Err(EventError::ExceptionKindMismatch);
+            }
+            check_known_zone(time, zones)?;
+        }
+        Ok(Self(input))
+    }
+
+    #[must_use]
+    pub const fn input(&self) -> &EventInput {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_input(self) -> EventInput {
+        self.0
+    }
+
+    #[must_use]
+    pub fn uid(&self) -> &str {
+        &self.0.uid
+    }
+
+    #[must_use]
+    pub const fn start(&self) -> &EventTime {
+        &self.0.start
+    }
+
+    #[must_use]
+    pub const fn recurrence_id(&self) -> Option<&EventTime> {
+        self.0.recurrence_id.as_ref()
+    }
+
+    /// Journée entière ?
+    #[must_use]
+    pub const fn is_all_day(&self) -> bool {
+        matches!(self.0.start, EventTime::Date(_))
+    }
+
+    /// Série : une règle ou des dates ajoutées.
+    #[must_use]
+    pub fn is_recurring(&self) -> bool {
+        self.0.rule.is_some() || !self.0.rdates.is_empty()
+    }
+}
+
+/// Texte borné à `max_chars` caractères, sans caractère de contrôle (sauf
+/// saut de ligne et tabulation si `multi_line`).
+fn check_text(
+    field: EventField,
+    text: &str,
+    max_chars: usize,
+    multi_line: bool,
+) -> Result<(), EventError> {
+    if text.chars().count() > max_chars {
+        return Err(EventError::TooLong(field));
+    }
+    let allowed = |c: char| !c.is_control() || (multi_line && matches!(c, '\n' | '\t'));
+    if text.chars().all(allowed) {
+        Ok(())
+    } else {
+        Err(EventError::InvalidCharacter(field))
+    }
+}
+
+/// Le fuseau d'une heure, s'il en a un, est connu du port.
+fn check_known_zone(time: &EventTime, zones: &impl TimeZones) -> Result<(), EventError> {
+    if let EventTime::Zoned { local, zone } = time {
+        zones.resolve(zone, *local)?;
+    }
+    Ok(())
+}
+
+/// Fin de la même forme que le début, pas avant lui.
+fn check_end(input: &EventInput, zones: &impl TimeZones) -> Result<(), EventError> {
+    let start = &input.start;
+    let Some(end) = &input.end else {
+        return Ok(());
+    };
+    let end = match end {
+        EventEnd::Duration(duration) => {
+            if start.kind() == TimeKind::AllDay && (duration.seconds() != 0 || duration.days() == 0)
+            {
+                return Err(EventError::AllDayDuration);
+            }
+            return Ok(());
+        }
+        EventEnd::At(end) => end,
+    };
+    if end.kind() != start.kind() {
+        return Err(EventError::EndKindMismatch);
+    }
+    check_known_zone(end, zones)?;
+    let in_order = match (start, end) {
+        (EventTime::Date(start), EventTime::Date(end)) => end > start,
+        (EventTime::Floating(start), EventTime::Floating(end)) => end >= start,
+        _ => {
+            // Heures UTC ou de fuseaux : le fuseau flottant ne sert pas.
+            let utc = TimeZoneId::utc();
+            end.instant(&utc, zones)? >= start.instant(&utc, zones)?
+        }
+    };
+    if in_order {
+        Ok(())
+    } else {
+        Err(EventError::EndBeforeStart)
+    }
+}
+
+/// Texte d'une ligne reçu d'un fichier ou d'un serveur, rendu acceptable
+/// : caractères de contrôle remplacés par une espace, blancs de début et
+/// de fin retirés, tronqué à `max_chars` caractères.
+#[must_use]
+pub fn clean_single_line(raw: &str, max_chars: usize) -> String {
+    let spaced: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    spaced.trim().chars().take(max_chars).collect()
+}
+
+/// Texte de plusieurs lignes reçu d'un fichier ou d'un serveur, rendu
+/// acceptable : fins de ligne ramenées à `\n`, autres caractères de
+/// contrôle que la tabulation retirés, tronqué à `max_chars` caractères.
+#[must_use]
+pub fn clean_multi_line(raw: &str, max_chars: usize) -> String {
+    raw.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .take(max_chars)
+        .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::calendar::recurrence::{Frequency, RecurrenceRuleInput};
+    use crate::calendar::time::{Time, UtcOffset};
+    use crate::calendar::zone::{LocalResolution, LocalTime};
+
+    /// Fuseaux d'essai à décalage fixe : Paris +1, New York -5, UTC ;
+    /// tout autre est inconnu.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct ZoneTable;
+
+    impl ZoneTable {
+        fn offset(zone: &TimeZoneId) -> Result<UtcOffset, TimeZoneError> {
+            let hours = match zone.as_str() {
+                "Europe/Paris" => 1,
+                "America/New_York" => -5,
+                "UTC" => 0,
+                _ => return Err(TimeZoneError::UnknownZone),
+            };
+            Ok(UtcOffset::from_seconds(hours * 3600).unwrap())
+        }
+    }
+
+    impl TimeZones for ZoneTable {
+        fn resolve(
+            &self,
+            zone: &TimeZoneId,
+            _local: DateTime,
+        ) -> Result<LocalResolution, TimeZoneError> {
+            Ok(LocalResolution::Unique(Self::offset(zone)?))
+        }
+
+        fn to_local(
+            &self,
+            zone: &TimeZoneId,
+            instant: Instant,
+        ) -> Result<LocalTime, TimeZoneError> {
+            let offset = Self::offset(zone)?;
+            let local = instant
+                .to_utc()
+                .add_seconds(i64::from(offset.seconds()))
+                .ok_or(TimeZoneError::OutOfRange)?;
+            Ok(LocalTime { local, offset })
+        }
+    }
+
+    pub(crate) fn day(y: i32, m: u8, d: u8) -> Date {
+        Date::new(y, m, d).unwrap()
+    }
+
+    pub(crate) fn wall(d: Date, h: u8, mi: u8) -> DateTime {
+        DateTime::new(d, Time::new(h, mi, 0).unwrap())
+    }
+
+    pub(crate) fn paris(local: DateTime) -> EventTime {
+        EventTime::Zoned {
+            local,
+            zone: TimeZoneId::new("Europe/Paris").unwrap(),
+        }
+    }
+
+    pub(crate) fn new_york(local: DateTime) -> EventTime {
+        EventTime::Zoned {
+            local,
+            zone: TimeZoneId::new("America/New_York").unwrap(),
+        }
+    }
+
+    fn meeting() -> EventInput {
+        let mut input = EventInput::new("uid-1@norelly", paris(wall(day(2025, 6, 2), 10, 0)));
+        input.end = Some(EventEnd::At(paris(wall(day(2025, 6, 2), 11, 0))));
+        input.title = "Réunion".to_owned();
+        input
+    }
+
+    fn all_day() -> EventInput {
+        let mut input = EventInput::new("uid-2@norelly", EventTime::Date(day(2025, 6, 2)));
+        input.end = Some(EventEnd::At(EventTime::Date(day(2025, 6, 3))));
+        input
+    }
+
+    fn check(input: EventInput) -> Result<Event, EventError> {
+        Event::new(input, &ZoneTable)
+    }
+
+    #[test]
+    fn instant_selon_la_forme() {
+        let floating_zone = TimeZoneId::new("Europe/Paris").unwrap();
+        let utc = |d, h| Instant::from_utc(wall(d, h, 0));
+        let at = |time: EventTime| time.instant(&floating_zone, &ZoneTable).unwrap();
+        assert_eq!(
+            at(EventTime::Date(day(2025, 6, 2))),
+            utc(day(2025, 6, 1), 23)
+        );
+        assert_eq!(
+            at(EventTime::Floating(wall(day(2025, 6, 2), 10, 0))),
+            utc(day(2025, 6, 2), 9)
+        );
+        assert_eq!(
+            at(EventTime::Utc(wall(day(2025, 6, 2), 10, 0))),
+            utc(day(2025, 6, 2), 10)
+        );
+        assert_eq!(
+            at(new_york(wall(day(2025, 6, 2), 10, 0))),
+            utc(day(2025, 6, 2), 15)
+        );
+        let mars = EventTime::Zoned {
+            local: wall(day(2025, 6, 2), 10, 0),
+            zone: TimeZoneId::new("Mars/Olympus").unwrap(),
+        };
+        assert_eq!(
+            mars.instant(&floating_zone, &ZoneTable),
+            Err(TimeZoneError::UnknownZone)
+        );
+        assert_eq!(EventTime::Date(day(2025, 6, 2)).kind(), TimeKind::AllDay);
+        assert_eq!(
+            EventTime::Floating(wall(day(2025, 6, 2), 1, 0)).kind(),
+            TimeKind::Floating
+        );
+        assert_eq!(
+            EventTime::Utc(wall(day(2025, 6, 2), 1, 0)).kind(),
+            TimeKind::Fixed
+        );
+        assert_eq!(
+            new_york(wall(day(2025, 6, 2), 1, 0)).kind(),
+            TimeKind::Fixed
+        );
+        assert_eq!(
+            new_york(wall(day(2025, 6, 2), 1, 0))
+                .zone()
+                .map(TimeZoneId::as_str),
+            Some("America/New_York")
+        );
+    }
+
+    #[test]
+    fn evenements_valides() {
+        let event = check(meeting()).unwrap();
+        assert_eq!(event.uid(), "uid-1@norelly");
+        assert!(!event.is_all_day());
+        assert!(!event.is_recurring());
+        assert!(check(all_day()).unwrap().is_all_day());
+        // Sans fin, ou d'une durée nulle.
+        let mut open = meeting();
+        open.end = None;
+        assert!(check(open).is_ok());
+        let mut zero = meeting();
+        zero.end = Some(EventEnd::Duration(EventDuration::new(0, 0).unwrap()));
+        assert!(check(zero).is_ok());
+        // Fin dans un autre fuseau, après le début : 10 h à Paris (9 h
+        // UTC), 5 h à New York (10 h UTC).
+        let mut across = meeting();
+        across.end = Some(EventEnd::At(new_york(wall(day(2025, 6, 2), 5, 0))));
+        assert!(check(across).is_ok());
+        let mut utc_end = meeting();
+        utc_end.end = Some(EventEnd::At(EventTime::Utc(wall(day(2025, 6, 2), 9, 0))));
+        assert!(check(utc_end).is_ok());
+    }
+
+    #[test]
+    fn fin_avant_le_debut() {
+        let mut before = meeting();
+        before.end = Some(EventEnd::At(paris(wall(day(2025, 6, 2), 9, 59))));
+        assert_eq!(check(before), Err(EventError::EndBeforeStart));
+        // 10 h à Paris (9 h UTC) contre 3 h à New York (8 h UTC).
+        let mut across = meeting();
+        across.end = Some(EventEnd::At(new_york(wall(day(2025, 6, 2), 3, 0))));
+        assert_eq!(check(across), Err(EventError::EndBeforeStart));
+        let mut same_day = all_day();
+        same_day.end = Some(EventEnd::At(EventTime::Date(day(2025, 6, 2))));
+        assert_eq!(check(same_day), Err(EventError::EndBeforeStart));
+        let mut floating = EventInput::new("f", EventTime::Floating(wall(day(2025, 6, 2), 10, 0)));
+        floating.end = Some(EventEnd::At(EventTime::Floating(wall(
+            day(2025, 6, 2),
+            9,
+            0,
+        ))));
+        assert_eq!(check(floating), Err(EventError::EndBeforeStart));
+    }
+
+    #[test]
+    fn fin_de_la_meme_forme() {
+        let mut dated = meeting();
+        dated.end = Some(EventEnd::At(EventTime::Date(day(2025, 6, 3))));
+        assert_eq!(check(dated), Err(EventError::EndKindMismatch));
+        let mut timed = all_day();
+        timed.end = Some(EventEnd::At(paris(wall(day(2025, 6, 3), 0, 0))));
+        assert_eq!(check(timed), Err(EventError::EndKindMismatch));
+        let mut floating = meeting();
+        floating.end = Some(EventEnd::At(EventTime::Floating(wall(
+            day(2025, 6, 2),
+            11,
+            0,
+        ))));
+        assert_eq!(check(floating), Err(EventError::EndKindMismatch));
+    }
+
+    #[test]
+    fn duree_d_une_journee_entiere() {
+        let mut hours = all_day();
+        hours.end = Some(EventEnd::Duration(EventDuration::new(1, 3600).unwrap()));
+        assert_eq!(check(hours), Err(EventError::AllDayDuration));
+        let mut zero = all_day();
+        zero.end = Some(EventEnd::Duration(EventDuration::new(0, 0).unwrap()));
+        assert_eq!(check(zero), Err(EventError::AllDayDuration));
+        let mut week = all_day();
+        week.end = Some(EventEnd::Duration(EventDuration::new(7, 0).unwrap()));
+        assert!(check(week).is_ok());
+        assert!(EventDuration::new(MAX_EVENT_DURATION_DAYS, 0).is_ok());
+        assert_eq!(
+            EventDuration::new(MAX_EVENT_DURATION_DAYS, 1),
+            Err(EventError::DurationTooLong)
+        );
+        assert_eq!(
+            EventDuration::new(0, MAX_EVENT_DURATION_DAYS * 86_400 + 1),
+            Err(EventError::DurationTooLong)
+        );
+    }
+
+    #[test]
+    fn fuseau_inconnu_refuse() {
+        let mars = TimeZoneId::new("Mars/Olympus").unwrap();
+        let mut start = meeting();
+        start.start = EventTime::Zoned {
+            local: wall(day(2025, 6, 2), 10, 0),
+            zone: mars.clone(),
+        };
+        start.end = None;
+        assert_eq!(check(start), Err(EventError::UnknownTimeZone));
+        let mut exdate = meeting();
+        exdate.rule =
+            Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Daily)).unwrap());
+        exdate.exdates = vec![EventTime::Zoned {
+            local: wall(day(2025, 6, 3), 10, 0),
+            zone: mars,
+        }];
+        assert_eq!(check(exdate), Err(EventError::UnknownTimeZone));
+    }
+
+    #[test]
+    fn textes_controles() {
+        let mut empty = meeting();
+        empty.uid = "  ".to_owned();
+        assert_eq!(check(empty), Err(EventError::NoUid));
+        let mut long = meeting();
+        long.title = "a".repeat(MAX_EVENT_TITLE_CHARS + 1);
+        assert_eq!(check(long), Err(EventError::TooLong(EventField::Title)));
+        let mut at_max = meeting();
+        at_max.title = "é".repeat(MAX_EVENT_TITLE_CHARS);
+        assert!(check(at_max).is_ok());
+        let mut uid = meeting();
+        uid.uid = "a".repeat(MAX_EVENT_UID_CHARS + 1);
+        assert_eq!(check(uid), Err(EventError::TooLong(EventField::Uid)));
+        let mut place = meeting();
+        place.location = "a".repeat(MAX_EVENT_LOCATION_CHARS + 1);
+        assert_eq!(check(place), Err(EventError::TooLong(EventField::Location)));
+        let mut text = meeting();
+        text.description = "a".repeat(MAX_EVENT_DESCRIPTION_CHARS + 1);
+        assert_eq!(
+            check(text),
+            Err(EventError::TooLong(EventField::Description))
+        );
+        let mut newline = meeting();
+        newline.title = "Réunion\nfausse".to_owned();
+        assert_eq!(
+            check(newline),
+            Err(EventError::InvalidCharacter(EventField::Title))
+        );
+        let mut place = meeting();
+        place.location = "Salle\u{7}".to_owned();
+        assert_eq!(
+            check(place),
+            Err(EventError::InvalidCharacter(EventField::Location))
+        );
+        let mut uid = meeting();
+        uid.uid = "a\u{0}b".to_owned();
+        assert_eq!(
+            check(uid),
+            Err(EventError::InvalidCharacter(EventField::Uid))
+        );
+        let mut lines = meeting();
+        lines.description = "Ordre du jour :\n\t- budget".to_owned();
+        assert!(check(lines).is_ok());
+        let mut escape = meeting();
+        escape.description = "a\u{1b}[31m".to_owned();
+        assert_eq!(
+            check(escape),
+            Err(EventError::InvalidCharacter(EventField::Description))
+        );
+        assert_eq!(
+            OpaqueProperties::new("x".repeat(MAX_OPAQUE_PROPERTIES_BYTES + 1)),
+            Err(EventError::OpaqueTooLarge)
+        );
+        assert!(OpaqueProperties::new("X-FOO:bar\r\n".to_owned()).is_ok());
+    }
+
+    #[test]
+    fn regle_d_une_journee_entiere() {
+        let daily = || RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Daily)).unwrap();
+        let mut ok = all_day();
+        ok.rule = Some(daily());
+        assert!(check(ok).unwrap().is_recurring());
+        let mut hourly = all_day();
+        hourly.rule =
+            Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Hourly)).unwrap());
+        assert_eq!(check(hourly), Err(EventError::RuleNotAllDay));
+        let mut at_nine = all_day();
+        let mut input = RecurrenceRuleInput::new(Frequency::Daily);
+        input.by_hour = vec![9];
+        at_nine.rule = Some(RecurrenceRule::new(input).unwrap());
+        assert_eq!(check(at_nine), Err(EventError::RuleNotAllDay));
+    }
+
+    #[test]
+    fn fin_de_serie_de_la_forme_du_debut() {
+        let until = |time: EventTime| {
+            let mut input = RecurrenceRuleInput::new(Frequency::Daily);
+            input.end = RecurrenceEnd::Until(time);
+            Some(RecurrenceRule::new(input).unwrap())
+        };
+        let utc = EventTime::Utc(wall(day(2025, 7, 1), 0, 0));
+        let date = EventTime::Date(day(2025, 7, 1));
+        let floating = EventTime::Floating(wall(day(2025, 7, 1), 0, 0));
+
+        let mut zoned = meeting();
+        zoned.rule = until(utc.clone());
+        assert!(check(zoned).is_ok());
+        for bad in [date.clone(), floating.clone()] {
+            let mut zoned = meeting();
+            zoned.rule = until(bad);
+            assert_eq!(check(zoned), Err(EventError::UntilKindMismatch));
+        }
+        let mut whole = all_day();
+        whole.rule = until(date);
+        assert!(check(whole).is_ok());
+        let mut whole = all_day();
+        whole.rule = until(utc.clone());
+        assert_eq!(check(whole), Err(EventError::UntilKindMismatch));
+        let mut drifting = EventInput::new("f", EventTime::Floating(wall(day(2025, 6, 2), 10, 0)));
+        drifting.rule = until(floating);
+        assert!(check(drifting.clone()).is_ok());
+        drifting.rule = until(utc);
+        assert_eq!(check(drifting), Err(EventError::UntilKindMismatch));
+    }
+
+    #[test]
+    fn exceptions_de_la_forme_du_debut() {
+        let daily = || RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Daily)).unwrap();
+        let mut ok = meeting();
+        ok.rule = Some(daily());
+        ok.exdates = vec![
+            paris(wall(day(2025, 6, 3), 10, 0)),
+            EventTime::Utc(wall(day(2025, 6, 4), 8, 0)),
+        ];
+        ok.rdates = vec![paris(wall(day(2025, 6, 10), 15, 0))];
+        assert!(check(ok).is_ok());
+
+        let mut dated = meeting();
+        dated.rule = Some(daily());
+        dated.exdates = vec![EventTime::Date(day(2025, 6, 3))];
+        assert_eq!(check(dated), Err(EventError::ExceptionKindMismatch));
+        let mut timed = all_day();
+        timed.rdates = vec![paris(wall(day(2025, 6, 3), 0, 0))];
+        assert_eq!(check(timed), Err(EventError::ExceptionKindMismatch));
+        let mut override_kind = all_day();
+        override_kind.recurrence_id = Some(EventTime::Floating(wall(day(2025, 6, 3), 0, 0)));
+        assert_eq!(check(override_kind), Err(EventError::ExceptionKindMismatch));
+
+        let mut many = meeting();
+        many.rule = Some(daily());
+        many.exdates = vec![EventTime::Utc(wall(day(2025, 6, 4), 8, 0)); MAX_EVENT_EXCEPTIONS + 1];
+        assert_eq!(check(many), Err(EventError::TooManyExceptions));
+        let mut many = meeting();
+        many.rdates = vec![EventTime::Utc(wall(day(2025, 6, 4), 8, 0)); MAX_EVENT_EXCEPTIONS + 1];
+        assert_eq!(check(many), Err(EventError::TooManyExceptions));
+
+        // RDATE seul : une série.
+        let mut extra_dates = meeting();
+        extra_dates.rdates = vec![paris(wall(day(2025, 6, 10), 15, 0))];
+        assert!(check(extra_dates).unwrap().is_recurring());
+    }
+
+    #[test]
+    fn occurrence_modifiee_sans_recurrence() {
+        let mut moved = meeting();
+        moved.recurrence_id = Some(paris(wall(day(2025, 6, 9), 10, 0)));
+        let event = check(moved.clone()).unwrap();
+        assert!(event.recurrence_id().is_some());
+        assert!(!event.is_recurring());
+        moved.rule = Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Daily)).unwrap());
+        assert_eq!(check(moved.clone()), Err(EventError::RecurringOverride));
+        moved.rule = None;
+        moved.exdates = vec![paris(wall(day(2025, 6, 9), 10, 0))];
+        assert_eq!(check(moved), Err(EventError::RecurringOverride));
+    }
+
+    #[test]
+    fn textes_recus_nettoyes() {
+        assert_eq!(
+            clean_single_line("  Réunion\r\n\tbudget ", 100),
+            "Réunion   budget"
+        );
+        assert_eq!(clean_single_line("ééé", 2), "éé");
+        assert_eq!(
+            clean_multi_line("Ligne 1\r\nLigne 2\rLigne 3\u{1b}\t!", 100),
+            "Ligne 1\nLigne 2\nLigne 3\t!"
+        );
+        assert_eq!(clean_multi_line("abc", 2), "ab");
+    }
+}

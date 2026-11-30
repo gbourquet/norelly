@@ -70,6 +70,7 @@ relecture prioritaire du mainteneur.
 | `contact_import` | Plan d'import d'un carnet : noms en NFC (port `TextNormalizer`), nom imitant une adresse retiré, caractères invisibles refusés, doublons par `AddressKey`, rejets motivés, politique « ignorer » ou « compléter » ; listes de diffusion revalidées comme la saisie, membres retrouvés par adresse, doublons de nom |
 | `contact_photo` | Photos de contact : photo intégrée seulement, taille, formats (signature PNG, JPEG, WebP), dimensions bornées avant décodage, taille de la vignette réencodée ; plan des photos de l'import (`plan_import_with_photos`) |
 | `notify`, `settings` | Notifications à émettre ; paramètres |
+| `calendar` | Agenda (ADR-018) : dates civiles sans dépendance (`time` : date, heure, instant UTC, identifiant de fuseau IANA validé par sa forme), heure dans un trou ou en double selon RFC 5545 § 3.3.5 (`zone`, port `TimeZones`), événement validé (`event` : journée entière, flottant, UTC ou fuseau, `UID`, `SEQUENCE`, propriétés inconnues opaques), règle `RRULE` validée (`recurrence`), série et occurrences modifiées (`object`), période et nombre d'occurrences bornés, troncature signalée (`expansion`, port `RecurrenceExpander`), bornes iCalendar (`codec`, port `CalendarCodec`), agenda (`agenda` : nom, couleur, affiché, compte ou « Sur cet ordinateur ») |
 | `ports` | Tous les traits (≈ 27) : `RemoteMailboxConnector`, `RemoteMailboxSession`, `MailSender`, `SecretStore`, `MailStore`, `BlobStore`, `PendingOpStore`, `DraftStore`, `OutboxStore`, `SearchIndex`, carnet (`ContactBook`, `DuplicateDismissals`), requêtes d'écran (`FolderTreeQuery`, `ConversationQuery`, `MessageListQuery`, `ContactDirectory`)… |
 
 Les ports asynchrones renvoient `impl Future + Send` (dispatch statique dans
@@ -104,6 +105,7 @@ Orchestration async des ports, sans règle métier propre :
 | `oauth` | `OAuthClient` : navigateur du système (`BrowserOpener`), redirection locale sur `127.0.0.1` (port éphémère), PKCE S256, échange et rafraîchissement des jetons par HTTPS (`norelly-tls`) | `state` vérifié par le domaine, retour forgé ignoré, corps des réponses jamais recopié (ADR-013) |
 | `render` | Rendu MIME → vue, assainissement HTML et CSS, agent, construction MIME sortante, extraction du texte indexé | fichiers sensibles (`sanitize.rs`, `css.rs`, `agent.js`) |
 | `webdav` | `CardDavClient` : découverte des carnets (`/.well-known/carddav`, principal, dossier des carnets), liste des fiches et ETag, `addressbook-multiget`, écritures conditionnelles (`If-Match`, `If-None-Match: *`), HTTP Basic sur HTTPS (`norelly-tls`, vérification de la plateforme sans exception) | adresses citées par le serveur revalidées sur l'origine du carnet par le domaine, redirections suivies en découverte seulement, réponses bornées, DTD refusée (ADR-014) |
+| `calendar` | `TimeZones` (`jiff`, base IANA embarquée), `RecurrenceExpander` (`calcard-next`, `expand_dates_between` ; début d'une série sans `COUNT` avancé jusque peu avant la période), `CalendarCodec` (lecture et écriture iCalendar par `calcard-next`, fuseaux propriétaires ramenés à IANA, propriétés inconnues gardées et réécrites dans leur VEVENT, VTIMEZONE ajoutés) | seul à dépendre de `calcard-next` et `jiff` ; entrées hostiles bornées (taille, événements, occurrences), fuzzé (`ical_parse`, `rrule_expand`) ; fichier sensible |
 | `contacts-io` | `ContactCodec` (lecture vCard, CSV Google/Outlook/Thunderbird, LDIF ; écriture vCard 4.0/3.0, CSV Google, LDIF Thunderbird, d'un seul tenant ou par pages, `ContactEncoder`), `TextNormalizer` (NFC, NFD), `PhotoCodec` (photos réencodées en JPEG par la crate `image`, PNG, JPEG et WebP seulement) | entrées et sorties bornées, fuzzé (`contact_import`, `contact_export`) ; fichier lu et écrit par le shell, jamais d'URL suivie |
 
 ### Point d'assemblage et adaptateur entrant (`app/src-tauri`)
@@ -289,9 +291,13 @@ sequenceDiagram
   Note over W,O: au démarrage, Sending → Failed(Uncertain), jamais renvoyé seul
 ```
 
-## Agenda (prévu)
+## Agenda (en construction)
 
-Architecture décidée par l'ADR-018, pas encore implémentée.
+Architecture décidée par l'ADR-018. En place : le module
+`domain::calendar`, les ports `TimeZones`, `RecurrenceExpander` et
+`CalendarCodec`, l'adaptateur `calendar`, leurs faux et suites de
+contrat (`test-support`, `calendar_contracts`). À venir : stockage
+(`CalendarStore`, `CalendarQuery`), cas d'usage, commandes et vues.
 
 ```mermaid
 flowchart LR

@@ -654,6 +654,10 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/adapters/smtp/src/stream.rs` ;
 - `crates/adapters/render/src/sanitize.rs`, `css.rs`, `compose.rs`,
   `agent.js`, `oracle.rs` (oracle du fuzzing de l'assainissement) ;
+- agenda : `crates/adapters/calendar/src/` (lecture et écriture
+  iCalendar hostile, développement borné des récurrences),
+  `crates/domain/src/calendar/` (bornes, validation d'un événement),
+  `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs` ;
 - `crates/adapters/contacts-io/src/` (lecture et écriture de fichiers
   externes, décodage des photos `photo.rs`),
   `crates/domain/src/contact_import.rs`, `contact_export.rs`,

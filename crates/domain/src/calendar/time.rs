@@ -306,6 +306,18 @@ impl fmt::Display for DateTime {
 pub struct Instant(i64);
 
 impl Instant {
+    /// Premier instant représentable : 1er janvier de l'an 1 à minuit UTC.
+    pub const MIN: Self = Self(-62_135_596_800);
+    /// Dernier instant représentable : 31 décembre 9999 à 23:59:59 UTC.
+    pub const MAX: Self = Self(253_402_300_799);
+
+    /// Instant `seconds` (secondes Unix) ramené entre [`Self::MIN`] et
+    /// [`Self::MAX`].
+    #[must_use]
+    pub fn saturating_from_unix_seconds(seconds: i64) -> Self {
+        Self(seconds.clamp(Self::MIN.0, Self::MAX.0))
+    }
+
     /// Instant reçu en secondes Unix, s'il tombe dans les années 1 à 9999.
     pub fn from_unix_seconds(seconds: i64) -> Result<Self, CivilTimeError> {
         DateTime::from_seconds_since_epoch(seconds)
@@ -493,6 +505,17 @@ mod tests {
             at(date(1969, 12, 31), 23, 59, 59)
         );
         let last = Instant::from_utc(at(date(9999, 12, 31), 23, 59, 59));
+        assert_eq!(last, Instant::MAX);
+        assert_eq!(Instant::MIN, Instant::from_utc(at(date(1, 1, 1), 0, 0, 0)));
+        assert_eq!(Instant::saturating_from_unix_seconds(i64::MAX), last);
+        assert_eq!(
+            Instant::saturating_from_unix_seconds(i64::MIN),
+            Instant::MIN
+        );
+        assert_eq!(
+            Instant::saturating_from_unix_seconds(-1),
+            Instant::from_unix_seconds(-1).unwrap()
+        );
         assert_eq!(last.checked_add(1), None);
         assert_eq!(
             Instant::from_unix_seconds(last.unix_seconds() + 1),

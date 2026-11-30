@@ -4,7 +4,9 @@
 
 use std::collections::HashSet;
 
-use super::event::{Event, EventTime};
+use super::event::{Event, EventEnd, EventTime};
+use super::recurrence::{Frequency, RecurrenceEnd, RecurrenceRule};
+use super::time::{Instant, SECONDS_PER_DAY};
 
 /// Occurrences modifiées (`RECURRENCE-ID`) au plus par série.
 pub const MAX_OVERRIDES: usize = 1000;
@@ -98,15 +100,158 @@ impl CalendarObject {
     pub fn overrides(&self) -> &[Event] {
         &self.overrides
     }
+
+    /// Plage où peuvent tomber les occurrences de l'objet, quels que
+    /// soient les fuseaux, calculée sans eux : elle sert au stockage à
+    /// retrouver les objets d'une période, que le développement
+    /// ([`crate::ports::RecurrenceExpander`]) filtre ensuite exactement.
+    ///
+    /// Les heures murales sont lues comme si elles étaient en UTC (un
+    /// décalage fait moins d'un jour), la plage élargie de
+    /// [`SPAN_MARGIN_DAYS`] jours de chaque côté. Elle va du plus tôt des
+    /// débuts (événement principal, `RDATE`, occurrences modifiées) à la
+    /// fin de la dernière occurrence possible : fin de l'événement, de la
+    /// dernière `RDATE`, ou de la dernière occurrence de la règle quand
+    /// elle se borne sans calcul (`UNTIL` ; `COUNT` d'une règle à une
+    /// occurrence au moins par période : [`last_rule_start`]). Sinon, ou
+    /// pour une série sans fin, la plage n'a pas de fin (`None`).
+    #[must_use]
+    pub fn span(&self) -> ObjectSpan {
+        let mut low = i64::MAX;
+        let mut high = Some(i64::MIN);
+        for event in self.master.iter().chain(&self.overrides) {
+            let (event_low, event_high) = event_span(event);
+            low = low.min(event_low);
+            high = high.zip(event_high).map(|(a, b)| a.max(b));
+        }
+        let margin = SPAN_MARGIN_DAYS * SECONDS_PER_DAY;
+        ObjectSpan {
+            start: Instant::saturating_from_unix_seconds(low.saturating_sub(margin)),
+            end: high.map(|h| Instant::saturating_from_unix_seconds(h.saturating_add(margin))),
+        }
+    }
+}
+
+/// Marge ajoutée de part et d'autre de la plage d'un objet, en jours :
+/// couvre le décalage d'un fuseau (moins d'un jour) au début et à la fin
+/// d'une occurrence, et un passage à l'heure d'été.
+pub const SPAN_MARGIN_DAYS: i64 = 3;
+
+/// Plage où peuvent tomber les occurrences d'un objet
+/// ([`CalendarObject::span`]) : de `start` à `end`, sans fin si `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectSpan {
+    pub start: Instant,
+    pub end: Option<Instant>,
+}
+
+/// Secondes de l'heure murale `time` comme si elle était en UTC (une date
+/// seule : à minuit).
+fn wall_seconds(time: &EventTime) -> i64 {
+    match time {
+        EventTime::Date(date) => date.days_since_epoch() * SECONDS_PER_DAY,
+        EventTime::Floating(local) | EventTime::Utc(local) | EventTime::Zoned { local, .. } => {
+            local.seconds_since_epoch()
+        }
+    }
+}
+
+/// Durée d'une occurrence en heure murale : fin moins début, durée
+/// donnée, ou par défaut un jour (journée entière) ou rien.
+fn wall_duration(event: &Event) -> i64 {
+    let input = event.input();
+    match &input.end {
+        None if event.is_all_day() => SECONDS_PER_DAY,
+        None => 0,
+        Some(EventEnd::At(end)) => (wall_seconds(end) - wall_seconds(&input.start)).max(0),
+        Some(EventEnd::Duration(duration)) => {
+            i64::from(duration.days()) * SECONDS_PER_DAY + i64::from(duration.seconds())
+        }
+    }
+}
+
+/// Premier début et fin de la dernière occurrence possible d'un événement,
+/// en heure murale ; fin `None` si elle ne se borne pas sans calcul.
+fn event_span(event: &Event) -> (i64, Option<i64>) {
+    let input = event.input();
+    let start = wall_seconds(&input.start);
+    let mut low = start;
+    let mut high = start;
+    for rdate in &input.rdates {
+        let at = wall_seconds(rdate);
+        low = low.min(at);
+        high = high.max(at);
+    }
+    let high = match &input.rule {
+        None => Some(high),
+        Some(rule) => last_rule_start(rule, start).map(|last| last.max(high)),
+    };
+    (low, high.map(|h| h.saturating_add(wall_duration(event))))
+}
+
+/// Début (heure murale) de la dernière occurrence possible d'une règle
+/// commencée à `start`, quand il se borne sans développer :
+/// - `UNTIL` : cette date ;
+/// - `COUNT` sans partie `BYxxx`, à la seconde, minute, heure, au jour ou
+///   à la semaine : une occurrence par période, la dernière
+///   `COUNT - 1` périodes après le début ;
+/// - `COUNT` d'une règle quotidienne ou hebdomadaire dont la seule partie
+///   est `BYDAY` sans rang : au moins une occurrence toutes les
+///   `INTERVAL` semaines, la dernière au plus `COUNT × INTERVAL` semaines
+///   après le début.
+///
+/// Toute autre règle (sans fin, mensuelle, annuelle, autres parties) :
+/// `None`.
+fn last_rule_start(rule: &RecurrenceRule, start: i64) -> Option<i64> {
+    const WEEK: i64 = 7 * SECONDS_PER_DAY;
+    let count = match rule.end() {
+        RecurrenceEnd::Forever => return None,
+        RecurrenceEnd::Until(until) => return Some(wall_seconds(until).max(start)),
+        RecurrenceEnd::Count(count) => i64::from(*count),
+    };
+    let parts = rule.parts();
+    let interval = i64::from(parts.interval);
+    let other_parts = !(parts.by_second.is_empty()
+        && parts.by_minute.is_empty()
+        && parts.by_hour.is_empty()
+        && parts.by_month_day.is_empty()
+        && parts.by_year_day.is_empty()
+        && parts.by_week_no.is_empty()
+        && parts.by_month.is_empty()
+        && parts.by_set_pos.is_empty());
+    let period = match parts.frequency {
+        Frequency::Secondly => 1,
+        Frequency::Minutely => 60,
+        Frequency::Hourly => 3600,
+        Frequency::Daily => SECONDS_PER_DAY,
+        Frequency::Weekly => WEEK,
+        Frequency::Monthly | Frequency::Yearly => return None,
+    };
+    if other_parts {
+        return None;
+    }
+    let after = if parts.by_day.is_empty() {
+        (count - 1).saturating_mul(interval).saturating_mul(period)
+    } else if matches!(parts.frequency, Frequency::Daily | Frequency::Weekly)
+        && parts.by_day.iter().all(|day| day.ordinal.is_none())
+    {
+        count.saturating_mul(interval).saturating_mul(WEEK)
+    } else {
+        return None;
+    };
+    Some(start.saturating_add(after))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::calendar::event::EventInput;
     use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
-    use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
+    use crate::calendar::event::{EventDuration, EventEnd, EventInput};
+    use crate::calendar::recurrence::{
+        Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
+    };
+    use crate::calendar::time::{SECONDS_PER_DAY, Weekday};
 
     fn series() -> Event {
         let mut input = EventInput::new("serie@norelly", paris(wall(day(2025, 6, 2), 10, 0)));
@@ -137,6 +282,182 @@ mod tests {
         .unwrap();
         assert_eq!(alone.uid(), "serie@norelly");
         assert!(CalendarObject::single(series()).is_ok());
+    }
+
+    /// Secondes de l'heure murale `d` à `h` h, comme si elle était en UTC.
+    fn secs(d: crate::calendar::time::Date, h: u8) -> i64 {
+        wall(d, h, 0).seconds_since_epoch()
+    }
+
+    fn span_of(master: Option<Event>, overrides: Vec<Event>) -> (i64, Option<i64>) {
+        let span = CalendarObject::new(master, overrides).unwrap().span();
+        (
+            span.start.unix_seconds(),
+            span.end.map(Instant::unix_seconds),
+        )
+    }
+
+    fn event(input: EventInput) -> Event {
+        Event::new(input, &ZoneTable).unwrap()
+    }
+
+    fn with_rule(
+        mut input: EventInput,
+        frequency: Frequency,
+        tune: impl FnOnce(&mut RecurrenceRuleInput),
+    ) -> Event {
+        let mut rule = RecurrenceRuleInput::new(frequency);
+        tune(&mut rule);
+        input.rule = Some(RecurrenceRule::new(rule).unwrap());
+        event(input)
+    }
+
+    const MARGIN: i64 = SPAN_MARGIN_DAYS * SECONDS_PER_DAY;
+    const WEEK: i64 = 7 * SECONDS_PER_DAY;
+
+    #[test]
+    fn plage_d_un_evenement_simple() {
+        let mut input = EventInput::new("simple@norelly", paris(wall(day(2025, 6, 2), 10, 0)));
+        input.end = Some(EventEnd::At(paris(wall(day(2025, 6, 2), 11, 0))));
+        assert_eq!(
+            span_of(Some(event(input.clone())), vec![]),
+            (
+                secs(day(2025, 6, 2), 10) - MARGIN,
+                Some(secs(day(2025, 6, 2), 11) + MARGIN)
+            )
+        );
+        // Durée en jours et secondes.
+        input.end = Some(EventEnd::Duration(EventDuration::new(1, 3600).unwrap()));
+        assert_eq!(
+            span_of(Some(event(input)), vec![]).1,
+            Some(secs(day(2025, 6, 3), 11) + MARGIN)
+        );
+        // Journée entière sans fin : un jour.
+        let all_day = EventInput::new("jour@norelly", EventTime::Date(day(2025, 6, 2)));
+        assert_eq!(
+            span_of(Some(event(all_day)), vec![]),
+            (
+                secs(day(2025, 6, 2), 0) - MARGIN,
+                Some(secs(day(2025, 6, 3), 0) + MARGIN)
+            )
+        );
+    }
+
+    #[test]
+    fn plage_d_une_serie() {
+        let start = || {
+            let mut input = EventInput::new("serie@norelly", paris(wall(day(2025, 6, 2), 10, 0)));
+            input.end = Some(EventEnd::At(paris(wall(day(2025, 6, 2), 11, 0))));
+            input
+        };
+        let low = secs(day(2025, 6, 2), 10) - MARGIN;
+        // Sans fin.
+        assert_eq!(
+            span_of(Some(with_rule(start(), Frequency::Weekly, |_| {})), vec![]),
+            (low, None)
+        );
+        // Jusqu'à une date : la dernière occurrence peut y commencer.
+        let until = EventTime::Utc(wall(day(2025, 9, 1), 8, 0));
+        let series = with_rule(start(), Frequency::Daily, |r| {
+            r.end = RecurrenceEnd::Until(until);
+        });
+        assert_eq!(
+            span_of(Some(series), vec![]),
+            (low, Some(secs(day(2025, 9, 1), 9) + MARGIN))
+        );
+        // Nombre d'occurrences, une par période.
+        let series = with_rule(start(), Frequency::Weekly, |r| {
+            r.interval = 2;
+            r.end = RecurrenceEnd::Count(3);
+        });
+        assert_eq!(
+            span_of(Some(series), vec![]),
+            (low, Some(secs(day(2025, 6, 2), 11) + 4 * WEEK + MARGIN))
+        );
+        // Jours de la semaine : au moins une occurrence par semaine.
+        let series = with_rule(start(), Frequency::Weekly, |r| {
+            r.by_day = vec![
+                WeekdayNum::every(Weekday::Monday),
+                WeekdayNum::every(Weekday::Wednesday),
+            ];
+            r.end = RecurrenceEnd::Count(6);
+        });
+        assert_eq!(
+            span_of(Some(series), vec![]),
+            (low, Some(secs(day(2025, 6, 2), 11) + 6 * WEEK + MARGIN))
+        );
+        let series = with_rule(start(), Frequency::Daily, |r| {
+            r.interval = 2;
+            r.by_day = vec![WeekdayNum::every(Weekday::Friday)];
+            r.end = RecurrenceEnd::Count(3);
+        });
+        assert_eq!(
+            span_of(Some(series), vec![]),
+            (low, Some(secs(day(2025, 6, 2), 11) + 6 * WEEK + MARGIN))
+        );
+        // Mensuel, ou autre partie BYxxx : fin non bornée sans calcul.
+        let series = with_rule(start(), Frequency::Monthly, |r| {
+            r.end = RecurrenceEnd::Count(3);
+        });
+        assert_eq!(span_of(Some(series), vec![]), (low, None));
+        let series = with_rule(start(), Frequency::Weekly, |r| {
+            r.by_month = vec![1];
+            r.end = RecurrenceEnd::Count(3);
+        });
+        assert_eq!(span_of(Some(series), vec![]), (low, None));
+    }
+
+    #[test]
+    fn plage_avec_dates_ajoutees_et_occurrences_modifiees() {
+        // RDATE avant et après le début, sans règle.
+        let mut input = EventInput::new("rdate@norelly", paris(wall(day(2025, 6, 2), 10, 0)));
+        input.rdates = vec![
+            paris(wall(day(2025, 5, 1), 10, 0)),
+            paris(wall(day(2025, 7, 1), 10, 0)),
+        ];
+        assert_eq!(
+            span_of(Some(event(input)), vec![]),
+            (
+                secs(day(2025, 5, 1), 10) - MARGIN,
+                Some(secs(day(2025, 7, 1), 10) + MARGIN)
+            )
+        );
+        // Occurrence déplacée au-delà de la fin de la série.
+        let series = with_rule(
+            EventInput::new("serie@norelly", paris(wall(day(2025, 6, 2), 10, 0))),
+            Frequency::Weekly,
+            |r| r.end = RecurrenceEnd::Count(2),
+        );
+        let mut far = EventInput::new("serie@norelly", paris(wall(day(2025, 8, 1), 14, 0)));
+        far.recurrence_id = Some(paris(wall(day(2025, 6, 9), 10, 0)));
+        assert_eq!(
+            span_of(Some(series), vec![event(far.clone())]),
+            (
+                secs(day(2025, 6, 2), 10) - MARGIN,
+                Some(secs(day(2025, 8, 1), 14) + MARGIN)
+            )
+        );
+        // Occurrence seule.
+        assert_eq!(
+            span_of(None, vec![event(far)]),
+            (
+                secs(day(2025, 8, 1), 14) - MARGIN,
+                Some(secs(day(2025, 8, 1), 14) + MARGIN)
+            )
+        );
+    }
+
+    #[test]
+    fn plage_bornee_aux_instants_representables() {
+        let first = EventInput::new("an1@norelly", EventTime::Date(day(1, 1, 1)));
+        let last = EventInput::new("an9999@norelly", EventTime::Date(day(9999, 12, 31)));
+        let early = span_of(Some(event(first)), vec![]);
+        assert_eq!(early.0, secs(day(1, 1, 1), 0));
+        let late = span_of(Some(event(last)), vec![]);
+        assert_eq!(
+            late.1,
+            Some(wall(day(9999, 12, 31), 23, 59).seconds_since_epoch() + 59)
+        );
     }
 
     #[test]

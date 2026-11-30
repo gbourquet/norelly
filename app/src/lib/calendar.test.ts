@@ -1,0 +1,269 @@
+import { describe, expect, it, vi } from "vitest";
+import type { CalendarDto, CalendarOccurrence, CalendarPeriod, CivilDateDto } from "./ipc/api";
+import { IpcFailure } from "./errors";
+import { CALENDAR_VIEWS, CalendarState, type CalendarApi } from "./calendar.svelte";
+import { formatHour, formatTime, periodTitle } from "./calendar-format";
+
+const calendar = (id: number, color = "#3366cc"): CalendarDto => ({
+  id,
+  name: `Agenda ${id}`,
+  color: { background: color, text: "#ffffff" },
+  visible: true,
+  primary: id === 1,
+  owner: { kind: "this_computer" },
+});
+
+const occurrence = (
+  uid: string,
+  start: string,
+  end: string,
+  extra: Partial<CalendarOccurrence> = {},
+): CalendarOccurrence => ({
+  calendar: 1,
+  uid,
+  recurrence_id: null,
+  title: uid,
+  location: "",
+  start,
+  end,
+  all_day: false,
+  truncated: false,
+  ...extra,
+});
+
+const iso = (d: CivilDateDto): string =>
+  `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
+
+function fakeApi(period: Partial<CalendarPeriod> = {}) {
+  const api = {
+    listCalendars: vi.fn(async () => [calendar(1), calendar(2, "#2e8540")]),
+    ensurePrimaryCalendars: vi.fn(async () => 0),
+    readCalendarPeriod: vi.fn(
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      async (first: CivilDateDto, end: CivilDateDto, zone: string): Promise<CalendarPeriod> => ({
+        occurrences: [],
+        failed: [],
+        ...period,
+      }),
+    ),
+  } satisfies CalendarApi;
+  return api;
+}
+
+/** Mardi 1er décembre 2026, 10 h 30, heure du système. */
+const clock = () => new Date(2026, 11, 1, 10, 30);
+
+function state(api = fakeApi(), locale = "fr") {
+  return new CalendarState(api, { clock, zone: () => "Europe/Paris", locale: () => locale });
+}
+
+/** Période demandée au dernier appel. */
+function lastPeriod(api: ReturnType<typeof fakeApi>): [string, string, string] {
+  const call = api.readCalendarPeriod.mock.calls.at(-1);
+  if (call === undefined) throw new Error("aucune lecture");
+  return [iso(call[0]), iso(call[1]), call[2]];
+}
+
+describe("état de l'agenda", () => {
+  it("s'ouvre sur la semaine en cours, lue dans le fuseau de l'utilisateur", async () => {
+    const api = fakeApi();
+    const s = state(api);
+    await s.open();
+    expect(s.view).toBe("week");
+    expect(s.days).toEqual([
+      "2026-11-30",
+      "2026-12-01",
+      "2026-12-02",
+      "2026-12-03",
+      "2026-12-04",
+      "2026-12-05",
+      "2026-12-06",
+    ]);
+    expect(lastPeriod(api)).toEqual(["2026-11-30", "2026-12-07", "Europe/Paris"]);
+    expect(s.calendars.map((c) => c.id)).toEqual([1, 2]);
+    expect(s.today).toBe("2026-12-01");
+    expect(s.month).toBe("2026-12-01");
+  });
+
+  it("la semaine commence le dimanche en anglais (États-Unis)", async () => {
+    const s = state(fakeApi(), "en");
+    await s.open();
+    expect(s.days[0]).toBe("2026-11-29");
+  });
+
+  it("vue jour, puis navigation d'un jour, puis retour à aujourd'hui", async () => {
+    const api = fakeApi();
+    const s = state(api);
+    await s.open();
+    await s.setView("day");
+    expect(s.days).toEqual(["2026-12-01"]);
+    expect(lastPeriod(api)).toEqual(["2026-12-01", "2026-12-02", "Europe/Paris"]);
+    await s.next();
+    expect(s.days).toEqual(["2026-12-02"]);
+    await s.previous();
+    await s.previous();
+    expect(s.days).toEqual(["2026-11-30"]);
+    await s.goToday();
+    expect(s.days).toEqual(["2026-12-01"]);
+    expect(s.showsToday).toBe(true);
+  });
+
+  it("en semaine, avance et recule d'une semaine ; le mini-calendrier suit", async () => {
+    const s = state();
+    await s.open();
+    await s.next();
+    await s.next();
+    await s.next();
+    expect(s.days[0]).toBe("2026-12-21");
+    await s.next();
+    expect(s.days[0]).toBe("2026-12-28");
+    expect(s.month).toBe("2026-12-01");
+    await s.next();
+    expect(s.month).toBe("2027-01-01");
+    expect(s.showsToday).toBe(false);
+    await s.previous();
+    expect(s.days[0]).toBe("2026-12-28");
+  });
+
+  it("le mini-calendrier change de mois sans changer la période, puis saute à une date", async () => {
+    const api = fakeApi();
+    const s = state(api);
+    await s.open();
+    const reads = api.readCalendarPeriod.mock.calls.length;
+    s.showMonth(1);
+    expect(s.month).toBe("2027-01-01");
+    expect(s.days[0]).toBe("2026-11-30");
+    expect(api.readCalendarPeriod.mock.calls.length).toBe(reads);
+    expect(s.monthWeeks[0]?.[0]).toBe("2026-12-28");
+    await s.goTo("2027-01-14");
+    expect(s.days[0]).toBe("2027-01-11");
+    expect(lastPeriod(api)[0]).toBe("2027-01-11");
+    expect(s.inPeriod("2027-01-17")).toBe(true);
+    expect(s.inPeriod("2027-01-18")).toBe(false);
+  });
+
+  it("garde les occurrences de la période et leur agenda", async () => {
+    const s = state(
+      fakeApi({
+        occurrences: [occurrence("rdv", "2026-12-01T09:00:00", "2026-12-01T10:00:00")],
+        failed: [{ calendar: 2, uid: "x", title: "Illisible" }],
+      }),
+    );
+    await s.open();
+    expect(s.occurrences.map((o) => o.uid)).toEqual(["rdv"]);
+    expect(s.failed).toHaveLength(1);
+    expect(s.calendarOf(2)?.color.background).toBe("#2e8540");
+    expect(s.calendarOf(9)).toBeNull();
+    expect(s.truncated).toBe(false);
+  });
+
+  it("une série tronquée est signalée", async () => {
+    const s = state(
+      fakeApi({
+        occurrences: [
+          occurrence("hebdo", "2026-12-01T09:00:00", "2026-12-01T10:00:00", { truncated: true }),
+        ],
+      }),
+    );
+    await s.open();
+    expect(s.truncated).toBe(true);
+  });
+
+  it("une réponse dépassée est ignorée", async () => {
+    const api = fakeApi();
+    const s = state(api);
+    await s.open();
+    let release: (p: CalendarPeriod) => void = () => undefined;
+    api.readCalendarPeriod.mockImplementationOnce(
+      () => new Promise<CalendarPeriod>((resolve) => (release = resolve)),
+    );
+    const slow = s.next();
+    api.readCalendarPeriod.mockImplementationOnce(async () => ({
+      occurrences: [occurrence("recent", "2026-12-15T09:00:00", "2026-12-15T10:00:00")],
+      failed: [],
+    }));
+    await s.next();
+    release({
+      occurrences: [occurrence("ancien", "2026-12-08T09:00:00", "2026-12-08T10:00:00")],
+      failed: [],
+    });
+    await slow;
+    expect(s.occurrences.map((o) => o.uid)).toEqual(["recent"]);
+  });
+
+  it("une erreur de lecture est affichée, puis effacée par une lecture réussie", async () => {
+    const api = fakeApi();
+    api.readCalendarPeriod.mockRejectedValueOnce(new IpcFailure("storage"));
+    const s = state(api);
+    await s.open();
+    expect(s.error).not.toBeNull();
+    await s.next();
+    expect(s.error).toBeNull();
+  });
+
+  it("l'heure actuelle est suivie : ligne dans la journée d'aujourd'hui", async () => {
+    let now = new Date(2026, 11, 1, 10, 30);
+    const s = new CalendarState(fakeApi(), {
+      clock: () => now,
+      zone: () => "Europe/Paris",
+      locale: () => "fr",
+    });
+    await s.open();
+    expect(s.nowMinutes).toBe(630);
+    now = new Date(2026, 11, 1, 23, 5);
+    s.tick();
+    expect(s.nowMinutes).toBe(1385);
+    now = new Date(2026, 11, 2, 0, 1);
+    s.tick();
+    expect(s.today).toBe("2026-12-02");
+  });
+
+  it("les agendas principaux sont créés avec les noms de l'interface, puis relus", async () => {
+    const api = fakeApi();
+    api.ensurePrimaryCalendars.mockResolvedValueOnce(2);
+    const s = state(api);
+    await s.open();
+    const lists = api.listCalendars.mock.calls.length;
+    await s.ensurePrimary({ this_computer: "Sur cet ordinateur", account: "Agenda" });
+    expect(api.ensurePrimaryCalendars).toHaveBeenCalledWith({
+      this_computer: "Sur cet ordinateur",
+      account: "Agenda",
+    });
+    expect(api.listCalendars.mock.calls.length).toBe(lists + 1);
+    // Rien de créé : rien à relire.
+    await s.ensurePrimary({ this_computer: "Sur cet ordinateur", account: "Agenda" });
+    expect(api.listCalendars.mock.calls.length).toBe(lists + 1);
+  });
+
+  it("vues proposées : jour et semaine, extensibles", () => {
+    expect(Object.keys(CALENDAR_VIEWS)).toEqual(["day", "week"]);
+  });
+});
+
+describe("textes de l'agenda selon la langue", () => {
+  it("heures au format de la langue", () => {
+    expect(formatTime("2026-12-01T14:05:00", "fr")).toBe("14:05");
+    expect(formatTime("2026-12-01T14:05:00", "en")).toMatch(/^2:05\s?PM$/);
+    expect(formatHour(9, "fr")).toBe("09:00");
+    expect(formatHour(14, "en")).toMatch(/^2\s?PM$/);
+  });
+
+  it("titre de la période : un jour, ou la semaine", () => {
+    expect(periodTitle(["2026-12-01"], "fr")).toBe("mardi 1 décembre 2026");
+    const week = periodTitle(
+      [
+        "2026-11-30",
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-05",
+        "2026-12-06",
+      ],
+      "fr",
+    );
+    expect(week).toContain("30");
+    expect(week).toContain("6");
+    expect(week).toContain("2026");
+  });
+});

@@ -42,6 +42,7 @@ norelly-render = { path = "crates/adapters/render" }
 norelly-contacts-io = { path = "crates/adapters/contacts-io" }
 norelly-oauth = { path = "crates/adapters/oauth" }
 norelly-webdav = { path = "crates/adapters/webdav" }
+norelly-calendar = { path = "crates/adapters/calendar" }
 # Infra
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 testcontainers = "0.28"

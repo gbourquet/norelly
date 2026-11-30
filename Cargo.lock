@@ -3213,7 +3213,9 @@ dependencies = [
 name = "norelly-application"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "norelly-blobs",
+ "norelly-calendar",
  "norelly-contacts-io",
  "norelly-domain",
  "norelly-imap",

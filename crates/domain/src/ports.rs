@@ -15,6 +15,8 @@ use crate::actions::{
 use crate::address::EmailAddress;
 use crate::auth::{AuthError, AuthMechanism};
 use crate::capabilities::ServerCapabilities;
+use crate::calendar::time::{DateTime, Instant, TimeZoneId};
+use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
 use crate::compose::ReplySource;
 use crate::compose::draft::{ComposeError, Draft, DraftSync, Recipient, RemoteCopy};
 use crate::compose::outbox::OutboxEntry;
@@ -1812,6 +1814,24 @@ pub trait TextNormalizer: Send + Sync {
     /// accentuée devient la lettre de base suivie de ses accents
     /// combinants.
     fn nfd(&self, text: &str) -> String;
+}
+
+/// Fuseaux horaires (ADR-018) : conversion entre heure murale d'un fuseau
+/// IANA et instant, d'après une base des fuseaux que le domaine
+/// n'embarque pas. Calcul pur, synchrone.
+///
+/// La règle qui choisit l'instant d'une heure dans un trou ou en double
+/// reste dans le domaine ([`crate::calendar::zone::zoned_instant`]).
+pub trait TimeZones: Send + Sync {
+    /// Ce qu'est l'heure murale `local` dans le fuseau `zone` : unique,
+    /// dans un trou ou en double. Fuseau absent de la base : `UnknownZone`.
+    fn resolve(&self, zone: &TimeZoneId, local: DateTime)
+    -> Result<LocalResolution, TimeZoneError>;
+
+    /// Heure murale de l'instant `instant` dans le fuseau `zone`, avec le
+    /// décalage en vigueur. Fuseau absent de la base : `UnknownZone` ;
+    /// heure murale hors des années 1 à 9999 : `OutOfRange`.
+    fn to_local(&self, zone: &TimeZoneId, instant: Instant) -> Result<LocalTime, TimeZoneError>;
 }
 
 /// Position dans la liste des contacts, triée par [`ContactDraft::sort_key`]

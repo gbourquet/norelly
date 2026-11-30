@@ -14,12 +14,12 @@ use crate::actions::{
 };
 use crate::address::EmailAddress;
 use crate::auth::{AuthError, AuthMechanism};
-use crate::capabilities::ServerCapabilities;
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
 use crate::calendar::object::CalendarObject;
 use crate::calendar::time::{DateTime, Instant, TimeZoneId};
 use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
+use crate::capabilities::ServerCapabilities;
 use crate::compose::ReplySource;
 use crate::compose::draft::{ComposeError, Draft, DraftSync, Recipient, RemoteCopy};
 use crate::compose::outbox::OutboxEntry;

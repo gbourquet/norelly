@@ -3,7 +3,8 @@
 //! - comptes et exceptions de certificats ;
 //! - boîtes, messages et état de synchronisation ([`mail`]) : `MailStore`
 //!   côté écriture, `FolderTreeQuery` et `MessageListQuery` côté lecture ;
-//! - carnet d'adresses ([`contacts`]) : `ContactBook` et `ContactDirectory`.
+//! - carnet d'adresses ([`contacts`]) : `ContactBook` et `ContactDirectory` ;
+//! - agenda ([`calendar`]) : `CalendarStore` et `CalendarQuery`.
 //!
 //! Mode WAL : un seul rédacteur (connexion protégée par un verrou) et un
 //! pool de lecteurs en lecture seule, utilisés depuis `spawn_blocking`.
@@ -14,6 +15,7 @@
 //! une base modifiée à la main ne peut pas produire un compte invalide.
 
 pub mod actions;
+pub mod calendar;
 pub mod carddav;
 pub mod compose;
 pub mod contact_dismissals;
@@ -98,6 +100,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0027_contact_photos.sql")),
         M::up(include_str!("../migrations/0028_carddav_book_full.sql")),
         M::up(include_str!("../migrations/0029_gmail_message_id.sql")),
+        M::up(include_str!("../migrations/0030_agenda.sql")),
     ])
 }
 
@@ -786,6 +789,13 @@ mod tests {
          book_full) VALUES (1, 28, 0, 0, 2, NULL, 1);",
         // v29 : identifiant Gmail d'un message (au-delà de i64::MAX).
         "UPDATE messages SET gmail_msgid = -2 WHERE id = 1;",
+        // v30 : agenda principal du compte, un événement.
+        "INSERT INTO calendars (id, account_id, name, color, is_primary) \
+         VALUES (1, 1, 'V30', '#3366cc', 1); \
+         INSERT INTO calendar_objects (id, calendar_id, uid, span_start, span_end, long_span) \
+         VALUES (1, 1, 'v30@norelly', 0, 3600, 0); \
+         INSERT INTO calendar_events (object_id, position, data) \
+         VALUES (1, 0, '{\"start\":{\"u\":0}}');",
     ];
 
     /// Montée vers la version 24 : les fiches existantes ne sont pas

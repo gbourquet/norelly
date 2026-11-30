@@ -70,7 +70,7 @@ relecture prioritaire du mainteneur.
 | `contact_import` | Plan d'import d'un carnet : noms en NFC (port `TextNormalizer`), nom imitant une adresse retiré, caractères invisibles refusés, doublons par `AddressKey`, rejets motivés, politique « ignorer » ou « compléter » ; listes de diffusion revalidées comme la saisie, membres retrouvés par adresse, doublons de nom |
 | `contact_photo` | Photos de contact : photo intégrée seulement, taille, formats (signature PNG, JPEG, WebP), dimensions bornées avant décodage, taille de la vignette réencodée ; plan des photos de l'import (`plan_import_with_photos`) |
 | `notify`, `settings` | Notifications à émettre ; paramètres |
-| `calendar` | Agenda (ADR-018) : dates civiles sans dépendance (`time` : date, heure, instant UTC, identifiant de fuseau IANA validé par sa forme), heure dans un trou ou en double selon RFC 5545 § 3.3.5 (`zone`, port `TimeZones`), événement validé (`event` : journée entière, flottant, UTC ou fuseau, `UID`, `SEQUENCE`, propriétés inconnues opaques), règle `RRULE` validée (`recurrence`), série et occurrences modifiées (`object`), période et nombre d'occurrences bornés, troncature signalée (`expansion`, port `RecurrenceExpander`), bornes iCalendar (`codec`, port `CalendarCodec`), agenda (`agenda` : nom, couleur, affiché, compte ou « Sur cet ordinateur ») |
+| `calendar` | Agenda (ADR-018) : dates civiles sans dépendance (`time` : date, heure, instant UTC, identifiant de fuseau IANA validé par sa forme), heure dans un trou ou en double selon RFC 5545 § 3.3.5 (`zone`, port `TimeZones`), événement validé (`event` : journée entière, flottant, UTC ou fuseau, `UID`, `SEQUENCE`, propriétés inconnues opaques), règle `RRULE` validée (`recurrence`), série et occurrences modifiées, plage possible de leurs occurrences calculée sans les fuseaux pour le stockage (`object`, `CalendarObject::span`), période et nombre d'occurrences bornés, troncature signalée (`expansion`, port `RecurrenceExpander`), bornes iCalendar (`codec`, port `CalendarCodec`), agenda (`agenda` : nom, couleur, affiché, compte ou « Sur cet ordinateur » ; agenda principal créé d'office, non supprimable, `missing_primary_owners`, `primary_calendar`) ; ports de stockage `CalendarStore` et `CalendarQuery` |
 | `ports` | Tous les traits (≈ 27) : `RemoteMailboxConnector`, `RemoteMailboxSession`, `MailSender`, `SecretStore`, `MailStore`, `BlobStore`, `PendingOpStore`, `DraftStore`, `OutboxStore`, `SearchIndex`, carnet (`ContactBook`, `DuplicateDismissals`), requêtes d'écran (`FolderTreeQuery`, `ConversationQuery`, `MessageListQuery`, `ContactDirectory`)… |
 
 Les ports asynchrones renvoient `impl Future + Send` (dispatch statique dans
@@ -90,6 +90,7 @@ Orchestration async des ports, sans règle métier propre :
 | `labels` | `ListLabels`, `CreateLabel`, `SetLabelColor`, `RenameLabel`, `DeleteLabel`, `ReplayRewrites` (réécriture sur le serveur, rejouée par l'acteur), `LabelMenuFor` |
 | `compose`, `compose_worker` | `SaveDraft`, `QueueMessage`, `PrepareReply`, `DeliverOutbox`, `RecoverOutbox`, `FileSentCopies`, `SyncDrafts` ; un travailleur par compte |
 | `contacts` | `CreateContact`, `UpdateContact`, `DeleteContacts`, `ListContacts`, `GetContact` |
+| `calendar` | `ReadPeriod` (objets de la période par `CalendarQuery`, occurrences par `RecurrenceExpander`, triées ; troncatures et échecs signalés), `EnsurePrimaryCalendars` (agendas principaux de cet ordinateur et des comptes, au démarrage et après l'ajout d'un compte) |
 
 ### Adaptateurs (`crates/adapters/*`)
 
@@ -98,7 +99,7 @@ Orchestration async des ports, sans règle métier propre :
 | `tls` | `ClientConfig` rustls : vérificateur de la plateforme + exception par empreinte | fichier sensible |
 | `imap` | `RemoteMailboxConnector`, `RemoteMailboxSession` : pilote d'E/S maison au-dessus d'`imap-next` (lignes bornées, délais, rejet des octets reçus après `STARTTLS`) | fichier sensible (`connection.rs`) |
 | `smtp` | `MailSender` : TLS par `norelly-tls`, puis `lettre` | STARTTLS exigé |
-| `sqlite` | `MailStore`, `AccountRepository`, requêtes d'écran, `PendingOpStore`, `DraftStore`, `OutboxStore`, `SearchIndex`, `SettingsStore`, `ContactBook`, `ContactDirectory`, `DuplicateDismissals`… | SQL paramétré uniquement (`check-sql.sh`) |
+| `sqlite` | `MailStore`, `AccountRepository`, requêtes d'écran, `PendingOpStore`, `DraftStore`, `OutboxStore`, `SearchIndex`, `SettingsStore`, `ContactBook`, `ContactDirectory`, `DuplicateDismissals`, `CalendarStore`, `CalendarQuery` (agendas, objets d'agenda par `UID`, séries en règle et exceptions, lecture par période sur la plage possible des objets)… | SQL paramétré uniquement (`check-sql.sh`) |
 | `blobs` | `BlobStore` : `.eml.zst` par compte et empreinte, écriture atomique ; `ContactPhotoStore` : photos de contact réencodées par empreinte, lecture bornée et revérifiée | — |
 | `keyring` | `SecretStore` : Secret Service, Credential Manager ; fichier 0600 en dérogation | — |
 | `discovery` | `AutoconfigClient`, `SrvResolver`, `PortProber` | HTTPS seulement |
@@ -294,10 +295,12 @@ sequenceDiagram
 ## Agenda (en construction)
 
 Architecture décidée par l'ADR-018. En place : le module
-`domain::calendar`, les ports `TimeZones`, `RecurrenceExpander` et
-`CalendarCodec`, l'adaptateur `calendar`, leurs faux et suites de
-contrat (`test-support`, `calendar_contracts`). À venir : stockage
-(`CalendarStore`, `CalendarQuery`), cas d'usage, commandes et vues.
+`domain::calendar`, les ports `TimeZones`, `RecurrenceExpander`,
+`CalendarCodec`, `CalendarStore` et `CalendarQuery`, l'adaptateur
+`calendar`, le stockage SQLite (`sqlite::calendar`), les cas d'usage
+`ReadPeriod` et `EnsurePrimaryCalendars`, leurs faux et suites de contrat
+(`test-support`, `calendar_contracts`, `calendar_store_contracts`). À
+venir : commandes et vues.
 
 ```mermaid
 flowchart LR
@@ -318,6 +321,18 @@ flowchart LR
   calculées à la lecture par `RecurrenceExpander`, dans l'adaptateur
   `calendar` (dérogation à l'ADR-008), sur une période et un nombre
   d'occurrences bornés.
+- Lecture d'une période (`ReadPeriod`) : `CalendarQuery::objects_in` rend
+  les objets des agendas affichés dont la plage possible
+  (`CalendarObject::span`, écrite par le stockage) recoupe la période,
+  puis le cas d'usage en calcule les occurrences par
+  `RecurrenceExpander` : SQLite n'appelle jamais l'adaptateur `calendar`.
+  Bancs : `cargo bench -p norelly-sqlite --bench calendar` (requête) et
+  `cargo bench -p norelly-application --bench calendar_period` (requête
+  et développement), sur 20 000 événements et 500 séries.
+- Agendas principaux : `EnsurePrimaryCalendars` crée celui de cet
+  ordinateur et de chaque compte qui n'en a pas (règle :
+  `missing_primary_owners`), avec le nom choisi par l'interface dans la
+  langue de l'utilisateur.
 - `crates/adapters/calendar` est le seul crate qui dépend de
   `calcard-next` et de `jiff`.
 

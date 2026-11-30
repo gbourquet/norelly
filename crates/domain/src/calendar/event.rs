@@ -271,6 +271,20 @@ impl Event {
     /// - une occurrence modifiée (`RECURRENCE-ID`) n'a ni règle, ni
     ///   `RDATE`, ni `EXDATE`.
     pub fn new(input: EventInput, zones: &impl TimeZones) -> Result<Self, EventError> {
+        Self::validate(input, Some(zones))
+    }
+
+    /// Événement relu par un adaptateur de stockage, et seulement pour
+    /// cela (toute saisie passe par [`Self::new`]) : mêmes règles que
+    /// `new`, sans consulter les fuseaux. Un fuseau retiré de la base
+    /// depuis l'écriture ne rend pas l'événement illisible (son
+    /// développement le signale) ; une fin à l'heure d'un fuseau n'est
+    /// comparée au début que si les deux sont en UTC.
+    pub fn from_stored(input: EventInput) -> Result<Self, EventError> {
+        Self::validate(input, None::<&NoZones>)
+    }
+
+    fn validate<Z: TimeZones>(input: EventInput, zones: Option<&Z>) -> Result<Self, EventError> {
         check_text(EventField::Uid, &input.uid, MAX_EVENT_UID_CHARS, false)?;
         if input.uid.trim().is_empty() {
             return Err(EventError::NoUid);
@@ -392,16 +406,40 @@ fn check_text(
     }
 }
 
-/// Le fuseau d'une heure, s'il en a un, est connu du port.
-fn check_known_zone(time: &EventTime, zones: &impl TimeZones) -> Result<(), EventError> {
-    if let EventTime::Zoned { local, zone } = time {
+/// Fuseaux jamais consultés : relecture d'un événement enregistré
+/// ([`Event::from_stored`]).
+struct NoZones;
+
+impl TimeZones for NoZones {
+    fn resolve(
+        &self,
+        _zone: &TimeZoneId,
+        _local: DateTime,
+    ) -> Result<super::zone::LocalResolution, TimeZoneError> {
+        Err(TimeZoneError::UnknownZone)
+    }
+
+    fn to_local(
+        &self,
+        _zone: &TimeZoneId,
+        _instant: Instant,
+    ) -> Result<super::zone::LocalTime, TimeZoneError> {
+        Err(TimeZoneError::UnknownZone)
+    }
+}
+
+/// Le fuseau d'une heure, s'il en a un, est connu du port (sans port :
+/// rien à vérifier).
+fn check_known_zone<Z: TimeZones>(time: &EventTime, zones: Option<&Z>) -> Result<(), EventError> {
+    if let (EventTime::Zoned { local, zone }, Some(zones)) = (time, zones) {
         zones.resolve(zone, *local)?;
     }
     Ok(())
 }
 
-/// Fin de la même forme que le début, pas avant lui.
-fn check_end(input: &EventInput, zones: &impl TimeZones) -> Result<(), EventError> {
+/// Fin de la même forme que le début, pas avant lui (sans port de
+/// fuseaux : comparée seulement en date, flottant ou UTC).
+fn check_end<Z: TimeZones>(input: &EventInput, zones: Option<&Z>) -> Result<(), EventError> {
     let start = &input.start;
     let Some(end) = &input.end else {
         return Ok(());
@@ -423,7 +461,11 @@ fn check_end(input: &EventInput, zones: &impl TimeZones) -> Result<(), EventErro
     let in_order = match (start, end) {
         (EventTime::Date(start), EventTime::Date(end)) => end > start,
         (EventTime::Floating(start), EventTime::Floating(end)) => end >= start,
+        (EventTime::Utc(start), EventTime::Utc(end)) => end >= start,
         _ => {
+            let Some(zones) = zones else {
+                return Ok(());
+            };
             // Heures UTC ou de fuseaux : le fuseau flottant ne sert pas.
             let utc = TimeZoneId::utc();
             end.instant(&utc, zones)? >= start.instant(&utc, zones)?
@@ -857,6 +899,45 @@ pub(crate) mod tests {
         moved.rule = None;
         moved.exdates = vec![paris(wall(day(2025, 6, 9), 10, 0))];
         assert_eq!(check(moved), Err(EventError::RecurringOverride));
+    }
+
+    #[test]
+    fn evenement_relu_sans_consulter_les_fuseaux() {
+        // Fuseau absent de la base actuelle : relu tel quel, le
+        // développement le signalera.
+        let tokyo = |h| EventTime::Zoned {
+            local: wall(day(2025, 6, 2), h, 0),
+            zone: TimeZoneId::new("Asia/Tokyo").unwrap(),
+        };
+        let mut stored = meeting();
+        stored.start = tokyo(10);
+        stored.end = Some(EventEnd::At(tokyo(11)));
+        assert_eq!(check(stored.clone()), Err(EventError::UnknownTimeZone));
+        let event = Event::from_stored(stored.clone()).unwrap();
+        assert_eq!(event.input(), &stored);
+        // Fin d'un autre fuseau : l'ordre n'est pas vérifiable sans eux.
+        stored.end = Some(EventEnd::At(paris(wall(day(2025, 6, 2), 9, 0))));
+        assert!(Event::from_stored(stored).is_ok());
+        // Les autres règles restent.
+        let mut utc = meeting();
+        utc.start = EventTime::Utc(wall(day(2025, 6, 2), 10, 0));
+        utc.end = Some(EventEnd::At(EventTime::Utc(wall(day(2025, 6, 2), 9, 0))));
+        assert_eq!(Event::from_stored(utc), Err(EventError::EndBeforeStart));
+        let mut empty = meeting();
+        empty.uid = " ".to_owned();
+        assert_eq!(Event::from_stored(empty), Err(EventError::NoUid));
+        let mut mismatch = all_day();
+        mismatch.end = Some(EventEnd::At(tokyo(11)));
+        assert_eq!(
+            Event::from_stored(mismatch),
+            Err(EventError::EndKindMismatch)
+        );
+        let mut moved = meeting();
+        moved.recurrence_id = Some(EventTime::Date(day(2025, 6, 9)));
+        assert_eq!(
+            Event::from_stored(moved),
+            Err(EventError::ExceptionKindMismatch)
+        );
     }
 
     #[test]

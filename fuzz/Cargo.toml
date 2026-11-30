@@ -21,6 +21,7 @@ norelly-domain = { path = "../crates/domain" }
 norelly-render = { path = "../crates/adapters/render", features = ["fuzz-oracle"] }
 norelly-discovery = { path = "../crates/adapters/discovery" }
 norelly-contacts-io = { path = "../crates/adapters/contacts-io" }
+norelly-calendar = { path = "../crates/adapters/calendar" }
 
 [[bin]]
 name = "mime_message"
@@ -67,6 +68,20 @@ bench = false
 [[bin]]
 name = "contact_export"
 path = "fuzz_targets/contact_export.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ical_parse"
+path = "fuzz_targets/ical_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rrule_expand"
+path = "fuzz_targets/rrule_expand.rs"
 test = false
 doc = false
 bench = false

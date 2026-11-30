@@ -834,9 +834,119 @@ where
     Ok(())
 }
 
+// ---------------------------------------------------------------------
+// Agenda synthétique (bancs)
+// ---------------------------------------------------------------------
+
+/// Premier jour des événements synthétiques : 1er janvier 2024.
+const SYNTHETIC_FIRST_DAY: i64 = 19_723;
+/// Jours couverts par les événements synthétiques (2024 à 2026).
+const SYNTHETIC_DAYS: i64 = 3 * 365;
+/// Premier jour des séries synthétiques : 1er janvier 2020.
+const SYNTHETIC_SERIES_FIRST_DAY: i64 = 18_262;
+/// Jours où commencent les séries synthétiques (2020 à 2026).
+const SYNTHETIC_SERIES_DAYS: i64 = 7 * 365;
+
+fn synthetic_day(days: i64) -> Date {
+    Date::from_days_since_epoch(days).unwrap_or_else(|| panic!("jour {days}"))
+}
+
+/// Agenda synthétique, déterministe : `events` événements simples
+/// répartis de 2024 à 2026 (de 7 h à 19 h à Paris, d'une demi-heure à
+/// deux heures ; un sur dix en journée entière), puis `series` séries
+/// commencées de 2020 à 2026 : quatre sur dix hebdomadaires sur deux jours
+/// sans fin, deux quotidiennes jusqu'à une date, deux hebdomadaires d'un
+/// nombre d'occurrences, une mensuelle et une annuelle sans fin ; une
+/// série sur cinq a trois dates retirées et deux occurrences déplacées.
+#[must_use]
+pub fn synthetic_agenda(events: usize, series: usize) -> Vec<CalendarObject> {
+    let mut objects = Vec::with_capacity(events + series);
+    for i in 0..events {
+        let n = i64::try_from(i).unwrap_or(i64::MAX);
+        let day =
+            synthetic_day(SYNTHETIC_FIRST_DAY + n.wrapping_mul(7_919).rem_euclid(SYNTHETIC_DAYS));
+        let uid = format!("ev{i}@bench.norelly");
+        let mut input = if i % 10 == 0 {
+            EventInput::new(uid, EventTime::Date(day))
+        } else {
+            let hour = 7 + u8::try_from(n % 12).unwrap_or(0);
+            let minute = 15 * u8::try_from(n % 4).unwrap_or(0);
+            let mut input = EventInput::new(uid, paris(day, hour, minute));
+            let seconds = 1800 * (1 + u32::try_from(n % 4).unwrap_or(0));
+            input.end = Some(EventEnd::Duration(
+                EventDuration::new(0, seconds).unwrap_or_else(|e| panic!("durée : {e}")),
+            ));
+            input
+        };
+        input.title = format!("Rendez-vous {i}");
+        objects.push(object(Some(event(input)), vec![]));
+    }
+    for i in 0..series {
+        let n = i64::try_from(i).unwrap_or(i64::MAX);
+        let first =
+            SYNTHETIC_SERIES_FIRST_DAY + n.wrapping_mul(104_729).rem_euclid(SYNTHETIC_SERIES_DAYS);
+        let day = synthetic_day(first);
+        let hour = 8 + u8::try_from(n % 10).unwrap_or(0);
+        let uid = format!("serie{i}@bench.norelly");
+        let mut input = EventInput::new(uid.clone(), paris(day, hour, 0));
+        input.end = Some(EventEnd::Duration(
+            EventDuration::new(0, 3600).unwrap_or_else(|e| panic!("durée : {e}")),
+        ));
+        input.title = format!("Série {i}");
+        let weekday = day.weekday();
+        let other = Weekday::ALL[(usize::from(weekday.index()) + 2) % 7];
+        let (frequency, step_days) = match i % 10 {
+            0..=3 => (Frequency::Weekly, 7),
+            4 | 5 => (Frequency::Daily, 1),
+            6 | 7 => (Frequency::Weekly, 7),
+            8 => (Frequency::Monthly, 28),
+            _ => (Frequency::Yearly, 365),
+        };
+        input.rule = Some(rule(frequency, |r| match i % 10 {
+            0..=3 => {
+                r.by_day = vec![WeekdayNum::every(weekday), WeekdayNum::every(other)];
+            }
+            4 | 5 => {
+                let until = synthetic_day(first + 30 + n % 200);
+                r.end = RecurrenceEnd::Until(EventTime::Utc(wall(until, 23, 0)));
+            }
+            6 | 7 => r.end = RecurrenceEnd::Count(10 + u32::try_from(n % 40).unwrap_or(0)),
+            _ => {}
+        }));
+        let mut overrides = Vec::new();
+        if i % 5 == 0 {
+            let at = |k: i64| paris(synthetic_day(first + k * step_days), hour, 0);
+            input.exdates = vec![at(1), at(2), at(3)];
+            for k in [4, 5] {
+                let mut moved = EventInput::new(
+                    uid.clone(),
+                    paris(synthetic_day(first + k * step_days), hour + 1, 0),
+                );
+                moved.recurrence_id = Some(at(k));
+                moved.title = format!("Série {i} (déplacée)");
+                overrides.push(event(moved));
+            }
+        }
+        objects.push(object(Some(event(input)), overrides));
+    }
+    objects
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synthetic_agenda_is_deterministic_and_valid() {
+        let agenda = synthetic_agenda(200, 50);
+        assert_eq!(agenda.len(), 250);
+        assert_eq!(agenda, synthetic_agenda(200, 50));
+        let uids: std::collections::BTreeSet<&str> =
+            agenda.iter().map(CalendarObject::uid).collect();
+        assert_eq!(uids.len(), 250, "UID en double");
+        assert!(agenda.iter().any(|o| !o.overrides().is_empty()));
+        assert!(agenda.iter().any(|o| o.span().end.is_none()));
+    }
 
     fn accounts() -> (AccountId, AccountId) {
         let id = |n| AccountId::new(n).unwrap_or_else(|_| panic!("compte {n}"));

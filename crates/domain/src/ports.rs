@@ -14,6 +14,7 @@ use crate::actions::{
 };
 use crate::address::EmailAddress;
 use crate::auth::{AuthError, AuthMechanism};
+use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar};
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
 use crate::calendar::object::CalendarObject;
@@ -39,7 +40,7 @@ use crate::discovery::{
 };
 use crate::endpoint::{Host, Protocol, ServerEndpoint};
 use crate::fetch_policy::{BodyFetch, MimePart, PartPath};
-use crate::labels::{KeywordPermission, LabelRewrite, StoredLabel};
+use crate::labels::{KeywordPermission, LabelColor, LabelRewrite, StoredLabel};
 use crate::mailbox::{
     Correspondent, Flags, Keyword, ListedMailbox, MailboxId, MailboxName, MailboxRole, MessageMeta,
     ModSeq, RemoteMailbox, Uid,
@@ -1876,6 +1877,133 @@ pub trait CalendarCodec: Send + Sync {
     /// inconnues réécrites ; relu par [`Self::decode`], il rend les mêmes
     /// objets.
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError>;
+}
+
+/// Écriture d'agenda refusée, sans effet.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CalendarStoreError {
+    #[error("agenda inconnu")]
+    UnknownCalendar,
+    /// Le propriétaire a déjà un agenda principal.
+    #[error("agenda principal déjà présent")]
+    DuplicatePrimary,
+    /// Un agenda principal ne se supprime pas
+    /// ([`StoredCalendar::can_be_deleted`]).
+    #[error("agenda principal non supprimable")]
+    PrimaryCalendar,
+    /// Un objet de même `UID` est déjà dans l'agenda.
+    #[error("UID déjà présent dans l'agenda")]
+    DuplicateUid,
+    /// Aucun objet de ce `UID` dans l'agenda.
+    #[error("objet d'agenda inconnu")]
+    UnknownObject,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Écritures des agendas et de leurs objets (ADR-018). Une série est
+/// enregistrée comme règle et exceptions ; ses occurrences sont calculées
+/// à la lecture ([`RecurrenceExpander`]). Un objet est désigné par son
+/// `UID` dans son agenda. Supprimer un compte supprime ses agendas.
+pub trait CalendarStore: Send + Sync {
+    /// Enregistre un agenda, principal de son propriétaire si `primary`
+    /// (`DuplicatePrimary` s'il en a déjà un).
+    fn create_calendar(
+        &self,
+        calendar: &Calendar,
+        primary: bool,
+    ) -> impl Future<Output = Result<StoredCalendar, CalendarStoreError>> + Send;
+
+    fn rename_calendar(
+        &self,
+        id: CalendarId,
+        name: &CalendarName,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    fn set_calendar_color(
+        &self,
+        id: CalendarId,
+        color: LabelColor,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Affiche ou masque l'agenda.
+    fn set_calendar_visible(
+        &self,
+        id: CalendarId,
+        visible: bool,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Supprime l'agenda et ses objets ; renvoie le nombre d'objets
+    /// supprimés. Agenda principal : `PrimaryCalendar`.
+    fn delete_calendar(
+        &self,
+        id: CalendarId,
+    ) -> impl Future<Output = Result<usize, CalendarStoreError>> + Send;
+
+    /// Enregistre un nouvel objet dans l'agenda `calendar`
+    /// (`DuplicateUid` si son `UID` y est déjà).
+    fn create_object(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Remplace l'objet de même `UID` de l'agenda `calendar`, série,
+    /// occurrences modifiées et propriétés inconnues comprises
+    /// (`UnknownObject` s'il n'y est pas).
+    fn replace_object(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Supprime l'objet `uid` de l'agenda `calendar` ; `false` s'il n'y
+    /// était pas.
+    fn delete_object(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+    ) -> impl Future<Output = Result<bool, CalendarStoreError>> + Send;
+}
+
+/// Ligne de la liste des agendas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarSummary {
+    pub stored: StoredCalendar,
+    /// Nombre d'objets (événements et séries) de l'agenda.
+    pub objects: usize,
+}
+
+/// Objet d'agenda lu, avec son agenda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarEntry {
+    pub calendar: CalendarId,
+    pub object: CalendarObject,
+}
+
+/// Lectures d'écran de l'agenda (ADR-018, CQRS léger). Un agenda ou un
+/// objet illisible (base modifiée à la main) est écarté.
+pub trait CalendarQuery: Send + Sync {
+    /// Agendas : cet ordinateur d'abord, puis les comptes par identifiant ;
+    /// pour chacun, le principal d'abord, puis par ordre de création.
+    fn calendars(&self) -> impl Future<Output = Result<Vec<CalendarSummary>, StoreError>> + Send;
+
+    /// Objets des agendas affichés dont la plage possible
+    /// ([`CalendarObject::span`]) recoupe `range` : événements de la
+    /// période et séries qui peuvent y avoir une occurrence, dans un ordre
+    /// quelconque. Les occurrences sont calculées ensuite
+    /// ([`RecurrenceExpander`]) ; un objet rendu peut n'en avoir aucune.
+    fn objects_in(
+        &self,
+        range: ExpansionRange,
+    ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
+
+    /// Objet `uid` de l'agenda `calendar`, s'il y est.
+    fn object(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+    ) -> impl Future<Output = Result<Option<CalendarObject>, StoreError>> + Send;
 }
 
 /// Position dans la liste des contacts, triée par [`ContactDraft::sort_key`]

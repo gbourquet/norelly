@@ -97,6 +97,12 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 # Photos de contact (ADR-012) : décodage PNG, JPEG et WebP, réencodage JPEG.
 # Formats limités à ces trois (pas de GIF, TIFF, AVIF…), sans rayon.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+# Agenda (ADR-018) : iCalendar et récurrences par calcard-next, version
+# figée exactement (fork d'un seul mainteneur, montée délibérée), sans
+# JMAP ni jeux de caractères anciens ; fuseaux par jiff, même version que
+# celle tirée par calcard-next, base IANA embarquée dans le binaire.
+calcard-next = { version = "=3.0.1", default-features = false }
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 # Messages bruts compressés (.eml.zst, ADR-003).
 zstd = "0.13"
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }

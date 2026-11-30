@@ -1,0 +1,432 @@
+//! Suites de contrat des ports de l'agenda jouées contre l'adaptateur, et
+//! cas propres à `calcard-next` et `jiff` (règles que le faux ne sait pas
+//! développer, fuseaux propriétaires, règles hostiles).
+#![allow(clippy::unwrap_used)]
+
+use std::time::Instant as Clock;
+
+use norelly_calendar::{CalcardExpander, ICalendarCodec, JiffTimeZones};
+use norelly_domain::calendar::codec::CalendarCodecError;
+use norelly_domain::calendar::event::{Event, EventEnd, EventInput, EventTime};
+use norelly_domain::calendar::expansion::{
+    ExpansionRange, MAX_OCCURRENCES_PER_SERIES, OccurrenceLimit, OccurrenceSource,
+};
+use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::recurrence::{
+    Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
+};
+use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
+use norelly_domain::calendar::zone::TimeZoneError;
+use norelly_domain::ports::{CalendarCodec, RecurrenceExpander, TimeZones};
+use norelly_test_support::calendar_contracts::{
+    SAMPLE_ICALENDAR, calendar_codec_contract, recurrence_expander_contract, sample_calendar,
+    time_zones_contract,
+};
+
+fn date(y: i32, m: u8, d: u8) -> Date {
+    Date::new(y, m, d).unwrap()
+}
+
+fn wall(d: Date, h: u8, mi: u8) -> DateTime {
+    DateTime::new(d, Time::new(h, mi, 0).unwrap())
+}
+
+fn utc(d: Date, h: u8, mi: u8) -> Instant {
+    Instant::from_utc(wall(d, h, mi))
+}
+
+fn zone(name: &str) -> TimeZoneId {
+    TimeZoneId::new(name).unwrap()
+}
+
+fn paris_at(d: Date, h: u8, mi: u8) -> EventTime {
+    EventTime::Zoned {
+        local: wall(d, h, mi),
+        zone: zone("Europe/Paris"),
+    }
+}
+
+fn series(
+    start: EventTime,
+    edit: impl FnOnce(&mut RecurrenceRuleInput),
+    frequency: Frequency,
+) -> CalendarObject {
+    let mut rule = RecurrenceRuleInput::new(frequency);
+    edit(&mut rule);
+    let mut input = EventInput::new("serie@norelly.test", start);
+    input.rule = Some(RecurrenceRule::new(rule).unwrap());
+    CalendarObject::single(Event::new(input, &JiffTimeZones).unwrap()).unwrap()
+}
+
+fn range(start: Instant, end: Instant) -> ExpansionRange {
+    ExpansionRange::new(start, end).unwrap()
+}
+
+fn starts(object: &CalendarObject, range: ExpansionRange, limit: usize) -> Vec<Instant> {
+    CalcardExpander
+        .expand(
+            object,
+            range,
+            OccurrenceLimit::new(limit).unwrap(),
+            &zone("Europe/Paris"),
+        )
+        .unwrap()
+        .occurrences
+        .iter()
+        .map(|o| o.start)
+        .collect()
+}
+
+#[test]
+fn fuseaux_jiff_respectent_le_contrat() {
+    time_zones_contract(&JiffTimeZones);
+}
+
+#[test]
+fn developpement_calcard_respecte_le_contrat() {
+    recurrence_expander_contract(&CalcardExpander);
+}
+
+#[test]
+fn traducteur_calcard_respecte_le_contrat() {
+    calendar_codec_contract(
+        &ICalendarCodec,
+        SAMPLE_ICALENDAR.as_bytes(),
+        &sample_calendar(),
+    );
+}
+
+#[test]
+fn chaque_fuseau_de_la_base_a_un_identifiant_valide() {
+    let names: Vec<String> = jiff::tz::db()
+        .available()
+        .map(|name| name.to_string())
+        .collect();
+    assert!(names.len() > 300, "base des fuseaux embarquée");
+    for name in names {
+        let id = TimeZoneId::new(&name).unwrap_or_else(|_| panic!("{name}"));
+        assert!(
+            JiffTimeZones
+                .resolve(&id, wall(date(2025, 6, 1), 12, 0))
+                .is_ok(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn instant_hors_bornes() {
+    let last = utc(date(9999, 12, 31), 23, 0);
+    assert_eq!(
+        JiffTimeZones.to_local(&zone("Asia/Tokyo"), last),
+        Err(TimeZoneError::OutOfRange)
+    );
+}
+
+#[test]
+fn dernier_jour_ouvre_du_mois() {
+    let object = series(
+        paris_at(date(2025, 6, 2), 9, 0),
+        |r| {
+            r.by_day = [
+                Weekday::Monday,
+                Weekday::Tuesday,
+                Weekday::Wednesday,
+                Weekday::Thursday,
+                Weekday::Friday,
+            ]
+            .map(WeekdayNum::every)
+            .to_vec();
+            r.by_set_pos = vec![-1];
+        },
+        Frequency::Monthly,
+    );
+    let summer = range(utc(date(2025, 6, 3), 0, 0), utc(date(2025, 9, 1), 0, 0));
+    assert_eq!(
+        starts(&object, summer, 10),
+        vec![
+            utc(date(2025, 6, 30), 7, 0),
+            utc(date(2025, 7, 31), 7, 0),
+            utc(date(2025, 8, 29), 7, 0),
+        ]
+    );
+}
+
+#[test]
+fn le_29_fevrier_les_annees_bissextiles() {
+    let object = series(
+        EventTime::Date(date(2024, 2, 29)),
+        |r| {
+            r.by_month = vec![2];
+            r.by_month_day = vec![29];
+        },
+        Frequency::Yearly,
+    );
+    let leap = range(utc(date(2024, 1, 1), 0, 0), utc(date(2025, 1, 31), 0, 0));
+    assert_eq!(
+        starts(&object, leap, 10),
+        vec![utc(date(2024, 2, 28), 23, 0)]
+    );
+    let next = range(utc(date(2027, 6, 1), 0, 0), utc(date(2028, 6, 1), 0, 0));
+    assert_eq!(
+        starts(&object, next, 10),
+        vec![utc(date(2028, 2, 28), 23, 0)]
+    );
+    let none = range(utc(date(2025, 1, 1), 0, 0), utc(date(2025, 12, 31), 0, 0));
+    assert!(starts(&object, none, 10).is_empty());
+}
+
+#[test]
+fn le_31_saute_les_mois_courts() {
+    let object = series(
+        EventTime::Floating(wall(date(2025, 1, 31), 18, 0)),
+        |r| r.by_month_day = vec![31],
+        Frequency::Monthly,
+    );
+    let year = range(utc(date(2025, 1, 1), 0, 0), utc(date(2025, 12, 31), 0, 0));
+    let months: Vec<u8> = starts(&object, year, 20)
+        .iter()
+        .map(|s| s.to_utc().date().month())
+        .collect();
+    assert_eq!(months, vec![1, 3, 5, 7, 8, 10]);
+}
+
+#[test]
+fn regle_demesuree_bornee_et_rapide() {
+    // Chaque seconde depuis l'an 2000, sans fin : la borne s'applique et
+    // le calcul ne part pas du début de la série.
+    let object = series(
+        EventTime::Utc(wall(date(2000, 1, 1), 0, 0)),
+        |_| {},
+        Frequency::Secondly,
+    );
+    let window = range(utc(date(2025, 6, 1), 0, 0), utc(date(2026, 6, 1), 0, 0));
+    let clock = Clock::now();
+    let found = CalcardExpander
+        .expand(&object, window, OccurrenceLimit::MAX, &zone("UTC"))
+        .unwrap();
+    assert!(clock.elapsed().as_secs() < 5, "{:?}", clock.elapsed());
+    assert!(found.truncated);
+    assert_eq!(found.occurrences.len(), MAX_OCCURRENCES_PER_SERIES);
+    assert_eq!(found.occurrences[0].start, utc(date(2025, 6, 1), 0, 0));
+
+    // Chaque heure depuis l'an 1, jusqu'à une date passée : rien.
+    let ended = series(
+        EventTime::Utc(wall(date(1, 1, 1), 0, 0)),
+        |r| r.end = RecurrenceEnd::Until(EventTime::Utc(wall(date(2024, 1, 1), 0, 0))),
+        Frequency::Hourly,
+    );
+    let clock = Clock::now();
+    assert!(starts(&ended, window, 10).is_empty());
+    assert!(clock.elapsed().as_secs() < 5, "{:?}", clock.elapsed());
+
+    // Tous les jours à 9 h depuis l'an 1 : les occurrences de la période.
+    let daily = series(
+        paris_at(date(1, 1, 1), 9, 0),
+        |r| r.interval = 3,
+        Frequency::Daily,
+    );
+    let june = range(utc(date(2025, 6, 1), 0, 0), utc(date(2025, 7, 1), 0, 0));
+    let found = starts(&daily, june, 100);
+    assert_eq!(found.len(), 10);
+    let gaps: Vec<i64> = found
+        .windows(2)
+        .map(|w| w[1].unix_seconds() - w[0].unix_seconds())
+        .collect();
+    assert!(gaps.iter().all(|&g| g == 3 * 86_400), "{gaps:?}");
+}
+
+#[test]
+fn hebdomadaire_rebasee_garde_ses_jours() {
+    // Lundi et jeudi depuis 1990, toutes les deux semaines.
+    let object = series(
+        paris_at(date(1990, 1, 1), 18, 30),
+        |r| {
+            r.interval = 2;
+            r.by_day = vec![
+                WeekdayNum::every(Weekday::Monday),
+                WeekdayNum::every(Weekday::Thursday),
+            ];
+        },
+        Frequency::Weekly,
+    );
+    let june = range(utc(date(2025, 6, 1), 0, 0), utc(date(2025, 7, 1), 0, 0));
+    let found = starts(&object, june, 100);
+    assert!(!found.is_empty());
+    for start in &found {
+        let local = JiffTimeZones
+            .to_local(&zone("Europe/Paris"), *start)
+            .unwrap()
+            .local;
+        assert!(
+            matches!(local.date().weekday(), Weekday::Monday | Weekday::Thursday),
+            "{local}"
+        );
+        assert_eq!((local.time().hour(), local.time().minute()), (18, 30));
+        // Semaines paires depuis le 1er janvier 1990.
+        let weeks = (local.date().days_since_epoch() - date(1990, 1, 1).days_since_epoch()) / 7;
+        assert_eq!(weeks % 2, 0, "{local}");
+    }
+}
+
+#[test]
+fn occurrence_modifiee_d_une_serie_rebasee() {
+    let mut input = EventInput::new("ancienne@norelly.test", paris_at(date(2000, 1, 3), 10, 0));
+    input.rule = Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Weekly)).unwrap());
+    input.exdates = vec![paris_at(date(2025, 6, 9), 10, 0)];
+    let master = Event::new(input, &JiffTimeZones).unwrap();
+    let mut moved = EventInput::new("ancienne@norelly.test", paris_at(date(2025, 6, 17), 15, 0));
+    moved.recurrence_id = Some(paris_at(date(2025, 6, 16), 10, 0));
+    moved.end = Some(EventEnd::At(paris_at(date(2025, 6, 17), 16, 0)));
+    let moved = Event::new(moved, &JiffTimeZones).unwrap();
+    let object = CalendarObject::new(Some(master), vec![moved]).unwrap();
+    let june = range(utc(date(2025, 6, 1), 0, 0), utc(date(2025, 7, 1), 0, 0));
+    let found = CalcardExpander
+        .expand(&object, june, OccurrenceLimit::MAX, &zone("Europe/Paris"))
+        .unwrap();
+    let summary: Vec<(Instant, OccurrenceSource)> = found
+        .occurrences
+        .iter()
+        .map(|o| (o.start, o.source))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (utc(date(2025, 6, 2), 8, 0), OccurrenceSource::Master),
+            (utc(date(2025, 6, 17), 13, 0), OccurrenceSource::Override(0)),
+            (utc(date(2025, 6, 23), 8, 0), OccurrenceSource::Master),
+            (utc(date(2025, 6, 30), 8, 0), OccurrenceSource::Master),
+        ]
+    );
+    assert_eq!(
+        found.occurrences[0].recurrence_id,
+        Some(paris_at(date(2025, 6, 2), 10, 0))
+    );
+}
+
+#[test]
+fn fuseau_d_outlook_ramene_a_iana() {
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Microsoft Corporation//Outlook 16.0 MIMEDIR//EN\r\n\
+BEGIN:VTIMEZONE\r\nTZID:W. Europe Standard Time\r\nBEGIN:STANDARD\r\nDTSTART:16011028T030000\r\n\
+RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\n\
+BEGIN:DAYLIGHT\r\nDTSTART:16010325T020000\r\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\r\n\
+TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\n\
+BEGIN:VEVENT\r\nUID:outlook@norelly.test\r\nDTSTAMP:20250501T120000Z\r\n\
+DTSTART;TZID=W. Europe Standard Time:20250602T100000\r\n\
+DTEND;TZID=W. Europe Standard Time:20250602T110000\r\nSUMMARY:Réunion Outlook\r\n\
+RRULE:FREQ=WEEKLY;UNTIL=20250630;BYDAY=MO\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let decoded = ICalendarCodec.decode(ics.as_bytes()).unwrap();
+    assert_eq!(decoded.skipped, 0);
+    let event = decoded.objects[0].master().unwrap();
+    // Fuseau d'Outlook « W. Europe Standard Time » : Europe/Berlin (CLDR).
+    assert_eq!(
+        event.start(),
+        &EventTime::Zoned {
+            local: wall(date(2025, 6, 2), 10, 0),
+            zone: zone("Europe/Berlin"),
+        }
+    );
+    assert_eq!(event.input().title, "Réunion Outlook");
+    // UNTIL en date pour un début dans un fuseau : ramené à un instant UTC
+    // (fin de la journée à Berlin), comme RFC 5545 l'exige.
+    let until = match event.input().rule.as_ref().unwrap().end() {
+        RecurrenceEnd::Until(until) => until.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        until,
+        EventTime::Utc(DateTime::new(
+            date(2025, 6, 30),
+            Time::new(21, 59, 59).unwrap()
+        ))
+    );
+    // DTSTAMP gardé dans les propriétés inconnues.
+    assert!(
+        event
+            .input()
+            .extra
+            .as_str()
+            .contains("DTSTAMP:20250501T120000Z")
+    );
+    let june = range(utc(date(2025, 6, 1), 0, 0), utc(date(2025, 7, 1), 0, 0));
+    assert_eq!(starts(&decoded.objects[0], june, 10).len(), 5);
+}
+
+#[test]
+fn evenements_invalides_ecartes_et_comptes() {
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+BEGIN:VEVENT\r\nUID:sans-debut@norelly.test\r\nSUMMARY:Sans début\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nDTSTART:20250602T100000Z\r\nSUMMARY:Sans UID\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:a-l-envers@norelly.test\r\nDTSTART:20250602T100000Z\r\nDTEND:20250602T090000Z\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:regle@norelly.test\r\nDTSTART:20250602T100000Z\r\nRRULE:FREQ=WEEKLY;BYMONTHDAY=1\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:bon@norelly.test\r\nDTSTART:20250602T100000Z\r\nSUMMARY:Titre\r\n sur deux lignes\r\nEND:VEVENT\r\n\
+END:VCALENDAR\r\n";
+    let decoded = ICalendarCodec.decode(ics.as_bytes()).unwrap();
+    assert_eq!(
+        decoded.skipped,
+        4,
+        "{:#?}",
+        decoded
+            .objects
+            .iter()
+            .map(CalendarObject::uid)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(decoded.objects.len(), 1);
+    let event = decoded.objects[0].master().unwrap();
+    assert_eq!(event.uid(), "bon@norelly.test");
+    assert_eq!(event.input().title, "Titresur deux lignes");
+    assert_eq!(
+        event.start(),
+        &EventTime::Utc(wall(date(2025, 6, 2), 10, 0))
+    );
+}
+
+#[test]
+fn texte_qui_n_est_pas_de_l_icalendar() {
+    let vcard = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice\r\nEND:VCARD\r\n";
+    assert_eq!(
+        ICalendarCodec.decode(vcard.as_bytes()),
+        Err(CalendarCodecError::NotICalendar)
+    );
+    assert_eq!(
+        ICalendarCodec.decode(b"\xff\xfe\x00BEGIN"),
+        Err(CalendarCodecError::NotICalendar)
+    );
+    // Un agenda vide est un agenda.
+    let empty = ICalendarCodec
+        .decode(b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")
+        .unwrap();
+    assert!(empty.objects.is_empty());
+}
+
+#[test]
+fn ecriture_relue_avec_ses_fuseaux() {
+    let written = ICalendarCodec.encode(&sample_calendar().objects).unwrap();
+    let text = String::from_utf8(written).unwrap();
+    assert!(text.starts_with("BEGIN:VCALENDAR\r\n"), "{text}");
+    assert!(
+        text.contains("BEGIN:VTIMEZONE\r\nTZID:Europe/Paris\r\n"),
+        "{text}"
+    );
+    assert!(text.contains("DTSTART;VALUE=DATE:20250714\r\n"), "{text}");
+    assert!(
+        text.contains("RRULE:FREQ=WEEKLY;COUNT=6;BYDAY=MO,WE\r\n"),
+        "{text}"
+    );
+    assert!(text.contains("X-NORELLY-TEST:valeur\r\n"), "{text}");
+    // Une propriété opaque ne peut pas fermer l'événement pour en ouvrir un
+    // autre.
+    let mut forged = EventInput::new("forge@norelly.test", EventTime::Date(date(2025, 1, 1)));
+    forged.extra = norelly_domain::calendar::event::OpaqueProperties::new(
+        "X-A:1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:intrus\r\nDTSTART:20250101T000000Z\r\n"
+            .to_owned(),
+    )
+    .unwrap();
+    let forged = CalendarObject::single(Event::new(forged, &JiffTimeZones).unwrap()).unwrap();
+    let written = ICalendarCodec.encode(&[forged]).unwrap();
+    let decoded = ICalendarCodec.decode(&written).unwrap();
+    assert_eq!(decoded.objects.len(), 1);
+    assert_eq!(decoded.objects[0].uid(), "forge@norelly.test");
+    assert!(!String::from_utf8(written).unwrap().contains("intrus"));
+}

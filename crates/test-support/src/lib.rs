@@ -4,6 +4,7 @@
 //! - [`fake_server`] : faux serveurs IMAP et SMTP scriptés ;
 //! - [`fake_imap`] : faux serveur IMAP en mémoire (synchronisation) ;
 //! - [`contracts`] : suites de contrat des ports et faux en mémoire ;
+//! - [`calendar_contracts`] : agenda (fuseaux, récurrences, iCalendar) ;
 //! - [`mail_contracts`] : idem pour le stockage des messages ;
 //! - [`reading_contracts`] : conversations et préférences de lecture ;
 //! - [`search_contracts`] : recherche plein texte ;
@@ -23,6 +24,7 @@
 //! lancés par `cargo nextest run --workspace --profile integration`.
 
 pub mod actions_contracts;
+pub mod calendar_contracts;
 pub mod carddav_contracts;
 pub mod carddav_server;
 pub mod certs;

@@ -5,6 +5,8 @@
 //! - [`fake_imap`] : faux serveur IMAP en mémoire (synchronisation) ;
 //! - [`contracts`] : suites de contrat des ports et faux en mémoire ;
 //! - [`calendar_contracts`] : agenda (fuseaux, récurrences, iCalendar) ;
+//! - [`calendar_store_contracts`] : stockage de l'agenda (agendas, objets,
+//!   lecture par période) ;
 //! - [`mail_contracts`] : idem pour le stockage des messages ;
 //! - [`reading_contracts`] : conversations et préférences de lecture ;
 //! - [`search_contracts`] : recherche plein texte ;
@@ -25,6 +27,7 @@
 
 pub mod actions_contracts;
 pub mod calendar_contracts;
+pub mod calendar_store_contracts;
 pub mod carddav_contracts;
 pub mod carddav_server;
 pub mod certs;

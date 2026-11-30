@@ -1,0 +1,856 @@
+//! Suite de contrat du stockage de l'agenda ([`CalendarStore`] et
+//! [`CalendarQuery`], ADR-018), jouée contre le faux en mémoire
+//! ([`InMemoryCalendarStore`]) et contre SQLite.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
+use norelly_domain::account::AccountId;
+use norelly_domain::calendar::agenda::{
+    Calendar, CalendarId, CalendarName, CalendarOwner, StoredCalendar,
+};
+use norelly_domain::calendar::event::{
+    Event, EventDuration, EventEnd, EventInput, EventTime, OpaqueProperties,
+};
+use norelly_domain::calendar::expansion::ExpansionRange;
+use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::recurrence::{
+    Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
+};
+use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
+use norelly_domain::labels::LabelColor;
+use norelly_domain::ports::{
+    CalendarEntry, CalendarQuery, CalendarStore, CalendarStoreError, CalendarSummary, StoreError,
+};
+
+use crate::calendar_contracts::FakeTimeZones;
+
+// ---------------------------------------------------------------------
+// Faux en mémoire
+// ---------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+struct FakeState {
+    last_id: i64,
+    /// Dans l'ordre de création.
+    calendars: Vec<StoredCalendar>,
+    objects: BTreeMap<(CalendarId, String), CalendarObject>,
+}
+
+/// Faux stockage de l'agenda, en mémoire : `CalendarStore` et
+/// `CalendarQuery`.
+#[derive(Debug, Default)]
+pub struct InMemoryCalendarStore {
+    state: Mutex<FakeState>,
+}
+
+impl InMemoryCalendarStore {
+    fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl FakeState {
+    fn calendar_mut(&mut self, id: CalendarId) -> Result<&mut Calendar, CalendarStoreError> {
+        self.calendars
+            .iter_mut()
+            .find(|stored| stored.id == id)
+            .map(|stored| &mut stored.calendar)
+            .ok_or(CalendarStoreError::UnknownCalendar)
+    }
+
+    fn is_visible(&self, id: CalendarId) -> bool {
+        self.calendars
+            .iter()
+            .any(|stored| stored.id == id && stored.calendar.visible)
+    }
+}
+
+/// Ordre de la liste des agendas : cet ordinateur, puis les comptes par
+/// identifiant ; le principal d'abord, puis par ordre de création.
+fn list_order(stored: &StoredCalendar) -> (i64, bool, CalendarId) {
+    let owner = match stored.calendar.owner {
+        CalendarOwner::ThisComputer => 0,
+        CalendarOwner::Account(id) => id.get(),
+    };
+    (owner, !stored.primary, stored.id)
+}
+
+impl CalendarStore for InMemoryCalendarStore {
+    async fn create_calendar(
+        &self,
+        calendar: &Calendar,
+        primary: bool,
+    ) -> Result<StoredCalendar, CalendarStoreError> {
+        let mut state = self.state();
+        if primary
+            && state
+                .calendars
+                .iter()
+                .any(|s| s.primary && s.calendar.owner == calendar.owner)
+        {
+            return Err(CalendarStoreError::DuplicatePrimary);
+        }
+        state.last_id += 1;
+        let id = CalendarId::new(state.last_id).ok_or_else(|| fail("identifiant"))?;
+        let stored = StoredCalendar {
+            id,
+            calendar: calendar.clone(),
+            primary,
+        };
+        state.calendars.push(stored.clone());
+        Ok(stored)
+    }
+
+    async fn rename_calendar(
+        &self,
+        id: CalendarId,
+        name: &CalendarName,
+    ) -> Result<(), CalendarStoreError> {
+        self.state().calendar_mut(id)?.name = name.clone();
+        Ok(())
+    }
+
+    async fn set_calendar_color(
+        &self,
+        id: CalendarId,
+        color: LabelColor,
+    ) -> Result<(), CalendarStoreError> {
+        self.state().calendar_mut(id)?.color = color;
+        Ok(())
+    }
+
+    async fn set_calendar_visible(
+        &self,
+        id: CalendarId,
+        visible: bool,
+    ) -> Result<(), CalendarStoreError> {
+        self.state().calendar_mut(id)?.visible = visible;
+        Ok(())
+    }
+
+    async fn delete_calendar(&self, id: CalendarId) -> Result<usize, CalendarStoreError> {
+        let mut state = self.state();
+        let stored = state
+            .calendars
+            .iter()
+            .find(|stored| stored.id == id)
+            .ok_or(CalendarStoreError::UnknownCalendar)?;
+        if !stored.can_be_deleted() {
+            return Err(CalendarStoreError::PrimaryCalendar);
+        }
+        state.calendars.retain(|stored| stored.id != id);
+        let before = state.objects.len();
+        state.objects.retain(|(calendar, _), _| *calendar != id);
+        Ok(before - state.objects.len())
+    }
+
+    async fn create_object(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+    ) -> Result<(), CalendarStoreError> {
+        let mut state = self.state();
+        state.calendar_mut(calendar)?;
+        let key = (calendar, object.uid().to_owned());
+        if state.objects.contains_key(&key) {
+            return Err(CalendarStoreError::DuplicateUid);
+        }
+        state.objects.insert(key, object.clone());
+        Ok(())
+    }
+
+    async fn replace_object(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+    ) -> Result<(), CalendarStoreError> {
+        let mut state = self.state();
+        let slot = state
+            .objects
+            .get_mut(&(calendar, object.uid().to_owned()))
+            .ok_or(CalendarStoreError::UnknownObject)?;
+        *slot = object.clone();
+        Ok(())
+    }
+
+    async fn delete_object(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+    ) -> Result<bool, CalendarStoreError> {
+        Ok(self
+            .state()
+            .objects
+            .remove(&(calendar, uid.to_owned()))
+            .is_some())
+    }
+}
+
+impl CalendarQuery for InMemoryCalendarStore {
+    async fn calendars(&self) -> Result<Vec<CalendarSummary>, StoreError> {
+        let state = self.state();
+        let mut listed: Vec<CalendarSummary> = state
+            .calendars
+            .iter()
+            .map(|stored| CalendarSummary {
+                stored: stored.clone(),
+                objects: state
+                    .objects
+                    .keys()
+                    .filter(|(c, _)| *c == stored.id)
+                    .count(),
+            })
+            .collect();
+        listed.sort_by_key(|summary| list_order(&summary.stored));
+        Ok(listed)
+    }
+
+    async fn objects_in(&self, range: ExpansionRange) -> Result<Vec<CalendarEntry>, StoreError> {
+        let state = self.state();
+        Ok(state
+            .objects
+            .iter()
+            .filter(|((calendar, _), _)| state.is_visible(*calendar))
+            .filter(|(_, object)| {
+                let span = object.span();
+                span.start < range.end() && span.end.is_none_or(|end| end > range.start())
+            })
+            .map(|((calendar, _), object)| CalendarEntry {
+                calendar: *calendar,
+                object: object.clone(),
+            })
+            .collect())
+    }
+
+    async fn object(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+    ) -> Result<Option<CalendarObject>, StoreError> {
+        Ok(self
+            .state()
+            .objects
+            .get(&(calendar, uid.to_owned()))
+            .cloned())
+    }
+}
+
+// ---------------------------------------------------------------------
+// Données d'essai
+// ---------------------------------------------------------------------
+
+fn date(year: i32, month: u8, day: u8) -> Date {
+    Date::new(year, month, day).unwrap_or_else(|_| panic!("date {year}-{month}-{day}"))
+}
+
+fn wall(day: Date, hour: u8, minute: u8) -> DateTime {
+    DateTime::new(
+        day,
+        Time::new(hour, minute, 0).unwrap_or_else(|_| panic!("heure {hour}:{minute}")),
+    )
+}
+
+/// Heure murale de Paris.
+#[must_use]
+pub fn paris(day: Date, hour: u8, minute: u8) -> EventTime {
+    EventTime::Zoned {
+        local: wall(day, hour, minute),
+        zone: TimeZoneId::new("Europe/Paris").unwrap_or_else(|_| TimeZoneId::utc()),
+    }
+}
+
+fn event(input: EventInput) -> Event {
+    Event::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("événement refusé : {e}"))
+}
+
+fn rule(frequency: Frequency, edit: impl FnOnce(&mut RecurrenceRuleInput)) -> RecurrenceRule {
+    let mut input = RecurrenceRuleInput::new(frequency);
+    edit(&mut input);
+    RecurrenceRule::new(input).unwrap_or_else(|e| panic!("règle refusée : {e}"))
+}
+
+fn object(master: Option<Event>, overrides: Vec<Event>) -> CalendarObject {
+    CalendarObject::new(master, overrides).unwrap_or_else(|e| panic!("objet refusé : {e}"))
+}
+
+/// Événement seul `uid`, de `start` (Paris) pendant une heure.
+#[must_use]
+pub fn single_event(uid: &str, start: EventTime) -> CalendarObject {
+    let mut input = EventInput::new(uid, start);
+    input.end = Some(EventEnd::Duration(
+        EventDuration::new(0, 3600).unwrap_or_else(|e| panic!("durée : {e}")),
+    ));
+    input.title = format!("Événement {uid}");
+    object(Some(event(input)), vec![])
+}
+
+/// Série `uid` de fréquence `frequency` depuis `start`, d'une heure, de
+/// fin `end`.
+#[must_use]
+pub fn series(
+    uid: &str,
+    start: EventTime,
+    frequency: Frequency,
+    end: RecurrenceEnd,
+) -> CalendarObject {
+    let mut input = EventInput::new(uid, start);
+    input.end = Some(EventEnd::Duration(
+        EventDuration::new(0, 3600).unwrap_or_else(|e| panic!("durée : {e}")),
+    ));
+    input.title = format!("Série {uid}");
+    input.rule = Some(rule(frequency, |r| r.end = end));
+    object(Some(event(input)), vec![])
+}
+
+/// Série mensuelle à l'heure de Paris qui porte toutes les parties d'une
+/// règle mensuelle, des `RDATE`, `EXDATE`, une occurrence modifiée en UTC
+/// et des propriétés inconnues.
+#[must_use]
+pub fn rich_series() -> CalendarObject {
+    let mut master = EventInput::new("riche@norelly.test", paris(date(2025, 6, 2), 10, 0));
+    master.sequence = 3;
+    master.end = Some(EventEnd::At(paris(date(2025, 6, 2), 11, 30)));
+    master.title = "Réunion « budget »".to_owned();
+    master.location = "Salle 2".to_owned();
+    master.description = "Ligne 1\nLigne 2\t!".to_owned();
+    master.rule = Some(rule(Frequency::Monthly, |r| {
+        r.interval = 2;
+        r.by_day = vec![
+            WeekdayNum::nth(-1, Weekday::Friday),
+            WeekdayNum::every(Weekday::Monday),
+        ];
+        r.by_month_day = vec![1, -1];
+        r.by_month = vec![1, 6, 12];
+        r.by_set_pos = vec![1, -1];
+        r.by_hour = vec![10];
+        r.by_minute = vec![0, 30];
+        r.by_second = vec![0];
+        r.week_start = Weekday::Sunday;
+        r.end = RecurrenceEnd::Until(EventTime::Utc(wall(date(2026, 6, 1), 0, 0)));
+    }));
+    master.rdates = vec![paris(date(2025, 6, 20), 15, 0)];
+    master.exdates = vec![
+        paris(date(2025, 8, 1), 10, 0),
+        paris(date(2025, 10, 31), 10, 0),
+    ];
+    master.extra = OpaqueProperties::new(
+        "X-NORELLY-TEST:valeur\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n".to_owned(),
+    )
+    .unwrap_or_else(|e| panic!("propriétés : {e}"));
+
+    let mut moved = EventInput::new(
+        "riche@norelly.test",
+        EventTime::Utc(wall(date(2025, 6, 3), 8, 0)),
+    );
+    moved.sequence = 4;
+    moved.recurrence_id = Some(EventTime::Utc(wall(date(2025, 6, 2), 8, 0)));
+    moved.end = Some(EventEnd::Duration(
+        EventDuration::new(1, 1800).unwrap_or_else(|e| panic!("durée : {e}")),
+    ));
+    moved.title = "Réunion déplacée".to_owned();
+    object(Some(event(master)), vec![event(moved)])
+}
+
+/// Série annuelle flottante (jours de l'année, semaines) et journée
+/// entière avec dates ajoutées.
+#[must_use]
+pub fn other_shapes() -> Vec<CalendarObject> {
+    let mut yearly = EventInput::new(
+        "annuel@norelly.test",
+        EventTime::Floating(wall(date(2025, 4, 10), 7, 15)),
+    );
+    yearly.end = Some(EventEnd::At(EventTime::Floating(wall(
+        date(2025, 4, 10),
+        8,
+        0,
+    ))));
+    yearly.rule = Some(rule(Frequency::Yearly, |r| {
+        r.by_year_day = vec![100, -1];
+        r.by_week_no = vec![1, -53];
+        r.by_day = vec![WeekdayNum::every(Weekday::Thursday)];
+        r.end = RecurrenceEnd::Count(5);
+    }));
+
+    let mut all_day = EventInput::new("jour@norelly.test", EventTime::Date(date(2025, 7, 14)));
+    all_day.end = Some(EventEnd::Duration(
+        EventDuration::new(2, 0).unwrap_or_else(|e| panic!("durée : {e}")),
+    ));
+    all_day.rdates = vec![EventTime::Date(date(2026, 7, 14))];
+    all_day.title = "Fête nationale".to_owned();
+
+    let alone = {
+        let mut input = EventInput::new("seule@norelly.test", paris(date(2025, 9, 9), 9, 0));
+        input.recurrence_id = Some(paris(date(2025, 9, 8), 9, 0));
+        object(None, vec![event(input)])
+    };
+    vec![
+        object(Some(event(yearly)), vec![]),
+        object(Some(event(all_day)), vec![]),
+        alone,
+    ]
+}
+
+fn name(raw: &str) -> CalendarName {
+    CalendarName::new(raw).unwrap_or_else(|e| panic!("nom : {e}"))
+}
+
+fn calendar(raw: &str, owner: CalendarOwner) -> Calendar {
+    Calendar {
+        name: name(raw),
+        color: LabelColor::new(0x33, 0x66, 0xcc),
+        visible: true,
+        owner,
+    }
+}
+
+fn unknown() -> CalendarId {
+    CalendarId::new(i64::MAX).unwrap_or_else(|| panic!("identifiant"))
+}
+
+fn fail(what: &str) -> CalendarStoreError {
+    CalendarStoreError::Store(StoreError(format!("contrat de l'agenda : {what}")))
+}
+
+/// Instant UTC du `day` à `hour` h.
+fn utc(day: Date, hour: u8) -> Instant {
+    Instant::from_utc(wall(day, hour, 0))
+}
+
+fn range(start: Instant, end: Instant) -> ExpansionRange {
+    ExpansionRange::new(start, end).unwrap_or_else(|e| panic!("période : {e}"))
+}
+
+// ---------------------------------------------------------------------
+// Contrats
+// ---------------------------------------------------------------------
+
+/// Contrat des agendas et des objets (base sans agenda au départ) ;
+/// `account` et `other` sont deux comptes existants, `account` créé avant
+/// `other` (identifiant plus petit).
+#[allow(clippy::too_many_lines)]
+pub async fn calendar_store_contract<S>(
+    store: &S,
+    account: AccountId,
+    other: AccountId,
+) -> Result<(), CalendarStoreError>
+where
+    S: CalendarStore + CalendarQuery,
+{
+    assert!(account < other, "comptes dans l'ordre");
+    assert_eq!(store.calendars().await?, vec![], "agendas au départ");
+
+    // Création : un principal par propriétaire.
+    let mine = CalendarOwner::Account(account);
+    let theirs = CalendarOwner::Account(other);
+    let local = store
+        .create_calendar(
+            &calendar("Sur cet ordinateur", CalendarOwner::ThisComputer),
+            true,
+        )
+        .await?;
+    assert!(local.primary);
+    assert_eq!(local.calendar.name.as_str(), "Sur cet ordinateur");
+    assert_eq!(local.calendar.owner, CalendarOwner::ThisComputer);
+    assert_eq!(
+        store
+            .create_calendar(&calendar("Doublon", CalendarOwner::ThisComputer), true)
+            .await,
+        Err(CalendarStoreError::DuplicatePrimary)
+    );
+    let mut hidden = calendar("Abonnements", CalendarOwner::ThisComputer);
+    hidden.visible = false;
+    hidden.color = LabelColor::new(0xc0, 0x39, 0x2b);
+    let subscriptions = store.create_calendar(&hidden, false).await?;
+    assert_eq!(subscriptions.calendar, hidden, "agenda relu différent");
+    assert!(!subscriptions.primary);
+    let other_primary = store
+        .create_calendar(&calendar("Agenda", theirs), true)
+        .await?;
+    let work = store
+        .create_calendar(&calendar("Travail", mine), false)
+        .await?;
+    let main = store
+        .create_calendar(&calendar("Agenda", mine), true)
+        .await?;
+    assert_eq!(
+        store.create_calendar(&calendar("Autre", mine), true).await,
+        Err(CalendarStoreError::DuplicatePrimary)
+    );
+
+    // Ordre : cet ordinateur, puis les comptes ; le principal d'abord.
+    let listed = store.calendars().await?;
+    let ids: Vec<CalendarId> = listed.iter().map(|s| s.stored.id).collect();
+    assert_eq!(
+        ids,
+        vec![
+            local.id,
+            subscriptions.id,
+            main.id,
+            work.id,
+            other_primary.id
+        ],
+        "ordre des agendas"
+    );
+    assert_eq!(listed[1].stored, subscriptions);
+    assert!(listed.iter().all(|s| s.objects == 0), "agendas vides");
+
+    // Nom, couleur, affichage.
+    store.rename_calendar(work.id, &name("Bureau")).await?;
+    store
+        .set_calendar_color(work.id, LabelColor::new(0x13, 0x8d, 0x90))
+        .await?;
+    store.set_calendar_visible(work.id, false).await?;
+    let renamed = store
+        .calendars()
+        .await?
+        .into_iter()
+        .find(|s| s.stored.id == work.id)
+        .ok_or_else(|| fail("agenda renommé absent"))?;
+    assert_eq!(renamed.stored.calendar.name.as_str(), "Bureau");
+    assert_eq!(
+        renamed.stored.calendar.color,
+        LabelColor::new(0x13, 0x8d, 0x90)
+    );
+    assert!(!renamed.stored.calendar.visible);
+    assert_eq!(renamed.stored.calendar.owner, mine);
+    store.set_calendar_visible(work.id, true).await?;
+    assert_eq!(
+        store.rename_calendar(unknown(), &name("X")).await,
+        Err(CalendarStoreError::UnknownCalendar)
+    );
+    assert_eq!(
+        store
+            .set_calendar_color(unknown(), LabelColor::new(0, 0, 0))
+            .await,
+        Err(CalendarStoreError::UnknownCalendar)
+    );
+    assert_eq!(
+        store.set_calendar_visible(unknown(), true).await,
+        Err(CalendarStoreError::UnknownCalendar)
+    );
+
+    // Objets : relus à l'identique, toutes formes comprises.
+    let rich = rich_series();
+    store.create_object(work.id, &rich).await?;
+    assert_eq!(
+        store.object(work.id, rich.uid()).await?,
+        Some(rich.clone()),
+        "série relue différente"
+    );
+    for shape in other_shapes() {
+        store.create_object(work.id, &shape).await?;
+        assert_eq!(
+            store.object(work.id, shape.uid()).await?,
+            Some(shape.clone()),
+            "objet {} relu différent",
+            shape.uid()
+        );
+    }
+    assert_eq!(store.object(local.id, rich.uid()).await?, None);
+    assert_eq!(store.object(work.id, "absent@norelly.test").await?, None);
+    assert_eq!(
+        store.create_object(work.id, &rich).await,
+        Err(CalendarStoreError::DuplicateUid)
+    );
+    assert_eq!(
+        store.create_object(unknown(), &rich).await,
+        Err(CalendarStoreError::UnknownCalendar)
+    );
+    // Même UID dans un autre agenda.
+    store.create_object(local.id, &rich).await?;
+    let counts: Vec<(CalendarId, usize)> = store
+        .calendars()
+        .await?
+        .into_iter()
+        .map(|s| (s.stored.id, s.objects))
+        .collect();
+    assert_eq!(
+        counts,
+        vec![
+            (local.id, 1),
+            (subscriptions.id, 0),
+            (main.id, 0),
+            (work.id, 4),
+            (other_primary.id, 0)
+        ],
+        "nombre d'objets par agenda"
+    );
+
+    // Remplacement : série sans son occurrence modifiée, autre titre.
+    let mut master = rich
+        .master()
+        .ok_or_else(|| fail("série"))?
+        .clone()
+        .into_input();
+    master.title = "Réunion renommée".to_owned();
+    master.sequence = 5;
+    let replaced = object(Some(event(master)), vec![]);
+    store.replace_object(work.id, &replaced).await?;
+    assert_eq!(store.object(work.id, rich.uid()).await?, Some(replaced));
+    assert_eq!(
+        store.object(local.id, rich.uid()).await?,
+        Some(rich.clone()),
+        "l'autre agenda garde son objet"
+    );
+    assert_eq!(
+        store.replace_object(subscriptions.id, &rich).await,
+        Err(CalendarStoreError::UnknownObject)
+    );
+    assert_eq!(
+        store.replace_object(unknown(), &rich).await,
+        Err(CalendarStoreError::UnknownObject)
+    );
+
+    // Suppression d'un objet.
+    assert!(store.delete_object(local.id, rich.uid()).await?);
+    assert!(!store.delete_object(local.id, rich.uid()).await?);
+    assert_eq!(store.object(local.id, rich.uid()).await?, None);
+
+    // Suppression d'un agenda, avec ses objets ; jamais d'un principal.
+    assert_eq!(store.delete_calendar(work.id).await?, 4);
+    assert_eq!(store.object(work.id, rich.uid()).await?, None);
+    assert_eq!(
+        store.delete_calendar(work.id).await,
+        Err(CalendarStoreError::UnknownCalendar)
+    );
+    assert_eq!(
+        store.create_object(work.id, &rich).await,
+        Err(CalendarStoreError::UnknownCalendar)
+    );
+    assert_eq!(
+        store.delete_calendar(local.id).await,
+        Err(CalendarStoreError::PrimaryCalendar)
+    );
+    assert_eq!(store.delete_calendar(subscriptions.id).await?, 0);
+    let ids: Vec<CalendarId> = store
+        .calendars()
+        .await?
+        .iter()
+        .map(|s| s.stored.id)
+        .collect();
+    assert_eq!(ids, vec![local.id, main.id, other_primary.id]);
+    Ok(())
+}
+
+/// UID des objets lus.
+fn uids(entries: &[CalendarEntry]) -> Vec<String> {
+    let mut uids: Vec<String> = entries.iter().map(|e| e.object.uid().to_owned()).collect();
+    uids.sort();
+    uids
+}
+
+/// `found` contient tous les `wanted` et aucun des `absent`.
+fn check_period(found: &[CalendarEntry], wanted: &[&str], absent: &[&str], period: &str) {
+    let found = uids(found);
+    for uid in wanted {
+        assert!(
+            found.iter().any(|f| f == uid),
+            "{uid} absent de la période {period} : {found:?}"
+        );
+    }
+    for uid in absent {
+        assert!(
+            !found.iter().any(|f| f == uid),
+            "{uid} rendu pour la période {period} : {found:?}"
+        );
+    }
+}
+
+/// Contrat de la lecture par période (base sans agenda au départ ;
+/// `account` existe) : événements de la période, séries qui peuvent y
+/// tomber, agendas masqués écartés, l'agenda de chaque objet rendu.
+#[allow(clippy::too_many_lines)]
+pub async fn calendar_period_contract<S>(
+    store: &S,
+    account: AccountId,
+) -> Result<(), CalendarStoreError>
+where
+    S: CalendarStore + CalendarQuery,
+{
+    let local = store
+        .create_calendar(
+            &calendar("Sur cet ordinateur", CalendarOwner::ThisComputer),
+            true,
+        )
+        .await?;
+    let work = store
+        .create_calendar(&calendar("Travail", CalendarOwner::Account(account)), true)
+        .await?;
+    let hidden = store
+        .create_calendar(&calendar("Masqué", CalendarOwner::ThisComputer), false)
+        .await?;
+    store.set_calendar_visible(hidden.id, false).await?;
+
+    let put = |calendar: CalendarId, object: CalendarObject| async move {
+        store.create_object(calendar, &object).await
+    };
+    // Événement de la semaine du 9 juin 2025.
+    put(
+        local.id,
+        single_event("juin@", paris(date(2025, 6, 11), 10, 0)),
+    )
+    .await?;
+    // Série sans fin commencée en 2020.
+    put(
+        work.id,
+        series(
+            "hebdo@",
+            paris(date(2020, 1, 6), 9, 0),
+            Frequency::Weekly,
+            RecurrenceEnd::Forever,
+        ),
+    )
+    .await?;
+    // Série finie le 1er mars 2025.
+    put(
+        local.id,
+        series(
+            "fini@",
+            paris(date(2025, 1, 1), 8, 0),
+            Frequency::Daily,
+            RecurrenceEnd::Until(EventTime::Utc(wall(date(2025, 3, 1), 0, 0))),
+        ),
+    )
+    .await?;
+    // Trois semaines en mai 2025.
+    put(
+        local.id,
+        series(
+            "compte@",
+            paris(date(2025, 5, 5), 9, 0),
+            Frequency::Weekly,
+            RecurrenceEnd::Count(3),
+        ),
+    )
+    .await?;
+    // Série de janvier dont une occurrence est déplacée en juin.
+    let moved = {
+        let mut master = EventInput::new("deplace@", paris(date(2025, 1, 6), 9, 0));
+        master.rule = Some(rule(Frequency::Weekly, |r| {
+            r.end = RecurrenceEnd::Count(2);
+        }));
+        let mut later = EventInput::new("deplace@", paris(date(2025, 6, 12), 14, 0));
+        later.recurrence_id = Some(paris(date(2025, 1, 13), 9, 0));
+        object(Some(event(master)), vec![event(later)])
+    };
+    put(work.id, moved).await?;
+    // Journée entière et heure flottante de la semaine.
+    put(
+        local.id,
+        object(
+            Some(event(EventInput::new(
+                "jour@",
+                EventTime::Date(date(2025, 6, 10)),
+            ))),
+            vec![],
+        ),
+    )
+    .await?;
+    put(
+        local.id,
+        object(
+            Some(event(EventInput::new(
+                "flottant@",
+                EventTime::Floating(wall(date(2025, 6, 13), 18, 0)),
+            ))),
+            vec![],
+        ),
+    )
+    .await?;
+    // Événement de 2024 répété par une date ajoutée dans la semaine.
+    let repeated = {
+        let mut input = EventInput::new("rdate@", paris(date(2024, 1, 1), 9, 0));
+        input.rdates = vec![paris(date(2025, 6, 12), 9, 0)];
+        object(Some(event(input)), vec![])
+    };
+    put(local.id, repeated).await?;
+    // Agenda masqué.
+    put(
+        hidden.id,
+        single_event("masque@", paris(date(2025, 6, 11), 10, 0)),
+    )
+    .await?;
+
+    let week = range(utc(date(2025, 6, 9), 0), utc(date(2025, 6, 16), 0));
+    let found = store.objects_in(week).await?;
+    check_period(
+        &found,
+        &[
+            "deplace@",
+            "flottant@",
+            "hebdo@",
+            "jour@",
+            "juin@",
+            "rdate@",
+        ],
+        &["compte@", "fini@", "masque@"],
+        "semaine du 9 juin 2025",
+    );
+    let in_calendar = |uid: &str| {
+        found
+            .iter()
+            .find(|e| e.object.uid() == uid)
+            .map(|e| e.calendar)
+    };
+    assert_eq!(in_calendar("hebdo@"), Some(work.id));
+    assert_eq!(in_calendar("juin@"), Some(local.id));
+    assert_eq!(
+        found
+            .iter()
+            .find(|e| e.object.uid() == "deplace@")
+            .map(|e| e.object.overrides().len()),
+        Some(1),
+        "série rendue avec ses occurrences modifiées"
+    );
+    assert_eq!(found.len(), uids(&found).len(), "objet rendu deux fois");
+
+    // Février 2025 : la série finie et la série sans fin.
+    let february = range(utc(date(2025, 2, 10), 0), utc(date(2025, 2, 17), 0));
+    check_period(
+        &store.objects_in(february).await?,
+        &["fini@", "hebdo@"],
+        &["compte@", "flottant@", "jour@", "juin@", "masque@"],
+        "février 2025",
+    );
+    // Avant tout.
+    let before = range(utc(date(2019, 6, 1), 0), utc(date(2019, 7, 1), 0));
+    assert_eq!(store.objects_in(before).await?, vec![], "juin 2019");
+    // Mois entier, puis agenda affiché de nouveau.
+    let july = range(utc(date(2025, 6, 1), 0), utc(date(2025, 7, 1), 0));
+    check_period(
+        &store.objects_in(july).await?,
+        &["hebdo@", "juin@"],
+        &["masque@", "fini@"],
+        "juin 2025",
+    );
+    store.set_calendar_visible(hidden.id, true).await?;
+    check_period(
+        &store.objects_in(week).await?,
+        &["masque@", "juin@"],
+        &[],
+        "semaine du 9 juin 2025, agenda affiché",
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn accounts() -> (AccountId, AccountId) {
+        let id = |n| AccountId::new(n).unwrap_or_else(|_| panic!("compte {n}"));
+        (id(1), id(2))
+    }
+
+    #[tokio::test]
+    async fn in_memory_calendar_store_passes_contract() -> Result<(), CalendarStoreError> {
+        let (account, other) = accounts();
+        calendar_store_contract(&InMemoryCalendarStore::default(), account, other).await
+    }
+
+    #[tokio::test]
+    async fn in_memory_calendar_period_passes_contract() -> Result<(), CalendarStoreError> {
+        calendar_period_contract(&InMemoryCalendarStore::default(), accounts().0).await
+    }
+}

@@ -289,6 +289,32 @@ sequenceDiagram
   Note over W,O: au démarrage, Sending → Failed(Uncertain), jamais renvoyé seul
 ```
 
+## Agenda (prévu)
+
+Architecture décidée par l'ADR-018, pas encore implémentée.
+
+```mermaid
+flowchart LR
+  ui["app/src : vues jour, semaine, mois, planning"] --> cmd["Commandes IPC de l'agenda"]
+  cmd --> uc["Cas d'usage de l'agenda"]
+  uc --> dom["domain::calendar : dates civiles, événement, règle, découpage de série, exceptions, rappels dus"]
+  uc --> store["sqlite : CalendarStore, CalendarQuery (lecture par période)"]
+  uc --> exp["calendar : RecurrenceExpander (calcard-next), borné"]
+  dom -. port .-> tz["calendar : TimeZones (jiff, base IANA embarquée)"]
+  uc --> codec["calendar : CalendarCodec (iCalendar)"]
+```
+
+- Le domaine ne dépend d'aucune crate de dates : il reçoit l'instant
+  courant en paramètre et convertit heure locale et instant par le port
+  `TimeZones`, puis applique la règle de RFC 5545 pour une heure dans un
+  trou ou en double.
+- Une série est stockée comme règle et exceptions ; ses occurrences sont
+  calculées à la lecture par `RecurrenceExpander`, dans l'adaptateur
+  `calendar` (dérogation à l'ADR-008), sur une période et un nombre
+  d'occurrences bornés.
+- `crates/adapters/calendar` est le seul crate qui dépend de
+  `calcard-next` et de `jiff`.
+
 ## Pour aller plus loin
 
 - Choix et alternatives écartées : [DECISIONS.md](../DECISIONS.md).

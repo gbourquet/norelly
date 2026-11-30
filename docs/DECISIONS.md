@@ -435,6 +435,11 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     d'aucune crate de Norelly : sa compilation dans la chaîne de
     publication reste minimale (en exemple de `norelly-app`, il tirait les
     dépendances de test de l'application).
+- **Dérogation (2026-11-30, acceptée par le mainteneur)** : l'expansion
+  des récurrences de l'agenda (occurrences d'une série sur une période)
+  est calculée dans l'adaptateur `calendar`, derrière le port
+  `RecurrenceExpander`, et non dans le domaine. Le domaine garde les
+  règles d'édition des séries. Détail : ADR-018.
 
 ## ADR-009 : licence et politique de dépendances
 
@@ -1215,3 +1220,139 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     fois ;
   - dossier `site/` de ce dépôt : choix du mainteneur de garder le site à
     part de l'application.
+
+## ADR-018 : agenda (modèle iCalendar, fuseaux, récurrences)
+
+- **Statut** : Acceptée (2026-11-30). Les grandes lignes sont des
+  décisions du mainteneur du 2026-11-30 ; le choix des crates
+  (`calcard-next`, `jiff`), les noms des ports et les bornes, proposés par
+  l'agent, ont été validés par le mainteneur le même jour.
+- **Contexte** : Norelly ne gère que le courrier et les contacts. L'agenda
+  ajoute des événements, plusieurs agendas, des récurrences, des fuseaux
+  et des rappels. Le modèle conditionne la synchronisation CalDAV, les
+  invitations par mail et l'import, qui viendront ensuite : il doit les
+  accueillir sans reprise du schéma, comme le carnet calqué sur vCard
+  (ADR-012).
+- **Options** :
+  - dates dans le domaine : types de date civile propres au domaine ;
+    crate de dates (`jiff`, `chrono`) dans le domaine, ce qui dérogerait
+    à `check-domain-deps.sh` ;
+  - iCalendar et RRULE : crates existantes ; analyseur et expansion
+    écrits pour le projet ;
+  - expansion des récurrences : dans le domaine (avec les calculs de
+    calendrier et de fuseaux) ; dans un adaptateur derrière un port ;
+  - stockage des séries : règle et exceptions, occurrences calculées à la
+    lecture ; occurrences matérialisées en base ;
+  - base des fuseaux : celle du système ; embarquée dans le binaire.
+- **Décision** :
+  - **Dates dans le domaine** (décision du mainteneur) : types de date
+    civile propres au domaine, sans dépendance (date, heure, date et
+    heure, instant en secondes UTC, identifiant de fuseau IANA validé par
+    sa forme). Le domaine ne lit jamais l'horloge : l'instant courant est
+    reçu en paramètre. La conversion heure locale ↔ instant passe par un
+    **port de fuseaux** (`TimeZones`), qui rend pour une heure locale
+    trois cas : unique, dans un trou (passage à l'heure d'été) ou en
+    double (retour à l'heure d'hiver). La règle qui choisit reste dans le
+    domaine, celle de RFC 5545 (§ 3.3.5) : une heure dans un trou est
+    décalée de la durée du trou, une heure en double prend la première
+    occurrence. Pas de dérogation à `check-domain-deps.sh`.
+  - **Modèle calqué sur iCalendar** (RFC 5545, propriétés de RFC 7986) :
+    un événement garde son `UID`, sa `SEQUENCE`, son début et sa fin (ou
+    sa durée) en date seule (journée entière), en heure flottante ou en
+    heure d'un fuseau, sa règle `RRULE`, ses `RDATE`, `EXDATE` et ses
+    occurrences modifiées (`RECURRENCE-ID`), ses rappels (`VALARM`). Les
+    propriétés et paramètres inconnus sont conservés tels quels et
+    réécrits, pour un aller-retour fidèle avec un serveur CalDAV ou une
+    invitation.
+  - **Analyse, écriture et expansion par la crate `calcard-next`**
+    (Apache-2.0 ou MIT), sans ses fonctionnalités par défaut (pas de
+    JMAP ni de jeux de caractères anciens), version figée exactement
+    (`=3.x.y`) et montée délibérément. Elle lit et écrit iCalendar en
+    gardant les propriétés inconnues, résout les `VTIMEZONE`
+    propriétaires (Outlook, Exchange) vers les fuseaux IANA, et développe
+    les récurrences (`RRULE`, `RDATE`, `EXDATE`, `RECURRENCE-ID`) entre
+    deux instants avec un nombre maximal d'occurrences
+    (`expand_dates_between`).
+  - **Fuseaux par la crate `jiff`** (MIT ou Unlicense), avec la base IANA
+    **embarquée** dans le binaire (`tzdb-bundle-always`, décision du
+    mainteneur) : même résultat sous Windows et Linux, base mise à jour
+    avec les versions de Norelly. Même version majeure que celle de
+    `calcard-next`, pour une seule copie de la base.
+  - **Expansion dans l'adaptateur** : **dérogation à l'ADR-008 validée
+    par le mainteneur le 2026-11-30**. Les occurrences d'une série sur
+    une période sont calculées par un port (`RecurrenceExpander`) avec sa
+    suite de contrat, jouée contre son faux et contre l'adaptateur. Le
+    domaine garde les règles d'édition : validation d'un événement et
+    d'une règle saisie, découpage d'une série (« celui-ci et les
+    suivants »), exceptions (« cet événement »), choix des rappels.
+  - **Expansion bornée**, contre une `RRULE` démesurée reçue d'un fichier
+    ou d'un serveur : période demandée limitée (une vue mois ou une page
+    du planning), nombre d'occurrences par série et par période limité ;
+    une série qui dépasse la borne est tronquée et signalée, jamais
+    calculée sans fin. Les valeurs exactes sont fixées par le banc du
+    stockage.
+  - **Récurrences stockées comme règle et exceptions** (décision du
+    mainteneur) dans SQLite ; les occurrences sont calculées à la
+    lecture. Le banc des lectures par période (milliers d'événements et
+    de séries) dira s'il faut un jour matérialiser.
+  - **Agendas** (décision du mainteneur) : chaque compte mail a un agenda
+    principal créé d'office et peut en avoir d'autres ; un agenda « Sur
+    cet ordinateur » existe hors compte (usage sans compte, abonnements).
+    Chaque agenda a un nom, une couleur et un état affiché ou masqué.
+  - **Architecture** :
+    - domaine : un module `calendar` (types de date civile, événement et
+      règle validés, découpage de série, exceptions, rappels dus) et les
+      ports `TimeZones`, `RecurrenceExpander`, `CalendarCodec` (lecture
+      et écriture iCalendar, pour l'import, les invitations et CalDAV),
+      `CalendarStore` (écritures) et `CalendarQuery` (lecture d'écran
+      par période, pagination par curseur pour le planning) ;
+    - un nouvel adaptateur `crates/adapters/calendar`, seul à dépendre de
+      `calcard-next` et de `jiff`, qui implémente `TimeZones`,
+      `RecurrenceExpander` et `CalendarCodec` ;
+    - `sqlite` : nouvelles tables (agendas, événements, exceptions,
+      rappels), `CalendarStore` et `CalendarQuery` ; `CalendarQuery` rend
+      les événements simples de la période et les séries qui la
+      recoupent, dont le cas d'usage fait calculer les occurrences par
+      `RecurrenceExpander` (un adaptateur n'en appelle jamais un autre) ;
+    - cas d'usage dans `application`, commandes dans `app/src-tauri`,
+      vues dans `app/src`.
+  - **Navigation** (décision du mainteneur) : bascule Courrier / Agenda /
+    Tâches dans la même fenêtre, par des boutons visibles.
+  - **Rappels** (décision du mainteneur) : seulement quand Norelly tourne,
+    par les notifications natives (ADR-015) ; les rappels manqués
+    pendant que l'application était fermée sont présentés au démarrage,
+    regroupés. Aucun processus résident ni tâche planifiée du système.
+- **Conséquences** :
+  - Nouvelles dépendances livrées : `calcard-next` (et `ahash`,
+    `hashify`, `encodify`, `thiserror`) et `jiff` avec sa base de
+    fuseaux (environ 200 Ko de données dans le binaire). `cargo deny` passe
+    sans exception (vérifié le 2026-11-30).
+  - `calcard-next` est le fork de `calcard` (Stalwart Labs), repris par un
+    seul mainteneur après l'archivage du dépôt d'origine (2026-11) :
+    risque de maintenance. Le code vient d'un serveur de production
+    (Stalwart). Parade : version figée, cibles de fuzzing propres à
+    Norelly (`fuzz/fuzz_targets/ical_parse.rs`,
+    `fuzz/fuzz_targets/rrule_expand.rs`), suite de contrat des ports ;
+    si le fork s'arrête, Norelly le reprend à son compte (licence
+    permissive, précédent de l'ADR-016) ou remplace l'adaptateur sans
+    toucher au domaine.
+  - Les entrées iCalendar (fichier, invitation, serveur) sont hostiles :
+    taille lue bornée avant l'analyse, nombre de composants et
+    d'occurrences bornés, texte toujours affiché échappé. Le nouvel
+    adaptateur est un fichier sensible (revue de sécurité).
+  - Le domaine reçoit les fuseaux par un port : les tests du domaine
+    utilisent le faux de `test-support`, avec des fuseaux à changement
+    d'heure écrits à la main.
+- **Alternatives écartées** :
+  - `calcard` (Stalwart Labs) : dépôt archivé ; dépend de `chrono-tz`,
+    déclaré non maintenu (RUSTSEC-2026-0555), que `cargo deny` refuse ;
+  - `rrule`, `rrule2`, `recurrence` : dépendent de `chrono-tz`, même
+    refus ;
+  - `icalendar` : analyse et écriture seulement, son expansion passe par
+    `rrule` ; il faudrait écrire l'expansion pour le projet ;
+  - `kernoid-pim` : très récent, sans utilisateurs connus, et exige
+    Rust 1.94 alors que le workspace annonce 1.90 ;
+  - dates par une crate dans le domaine : dérogation à
+    `check-domain-deps.sh` refusée par le mainteneur ;
+  - base des fuseaux du système : absente ou différente sous Windows,
+    résultats différents d'un poste à l'autre.

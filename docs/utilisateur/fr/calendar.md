@@ -167,6 +167,28 @@ la fenêtre **Rappels manqués**.
 Pour changer le rappel d'un nouveau rendez-vous, ou n'en mettre aucun :
 **Paramètres**, **Rappel d'un nouvel événement**.
 
+## Déplacer un rendez-vous ou changer sa durée à la souris
+
+Dans l'affichage **Jour** ou **Semaine** :
+
+- **Pour le déplacer**, cliquez sur le rendez-vous, gardez le bouton
+  enfoncé et faites-le glisser à une autre heure ou un autre jour. Un
+  aperçu montre les nouvelles heures. Relâchez : c'est enregistré, avec
+  la même durée.
+- **Pour changer l'heure de fin**, passez la souris sur le bas du
+  rendez-vous : un petit trait apparaît. Tirez ce bord vers le haut ou
+  vers le bas, puis relâchez.
+- Une journée entière se glisse de la même façon dans le bandeau du
+  haut, d'un jour à l'autre.
+
+Les heures se placent au quart d'heure près. Appuyez sur **Échap** avant
+de relâcher pour tout annuler. Pour un rendez-vous qui se répète, Norelly
+pose la même question que pour une modification ; **Annuler** le remet à
+sa place.
+
+Vous préférez ne pas glisser ? Ouvrez le rendez-vous, cliquez sur
+**Modifier** et changez le jour ou les heures dans le dialogue.
+
 ## Aller à une date précise
 
 Le **mini-calendrier**, à gauche, montre un mois. Ses flèches changent de

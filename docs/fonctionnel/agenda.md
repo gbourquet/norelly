@@ -319,6 +319,37 @@ toutes, comme dans Gmail ou Outlook.
 - Un événement disparu entre-temps : la fiche n'affiche qu'un message
   d'erreur.
 
+### Déplacer ou changer la durée à la souris
+
+- Dans les affichages **Jour** et **Semaine**, un événement se **glisse**
+  à la souris : il se déplace à une autre heure, ou à un autre jour de la
+  semaine, en gardant sa durée. Pendant le glisser, un aperçu montre la
+  nouvelle place et les nouvelles heures ; l'événement d'origine reste
+  pâli à sa place.
+- Le **bord bas** d'un événement se tire pour changer l'heure de fin ; un
+  petit trait apparaît sur ce bord au survol et le curseur change. Le
+  début ne bouge pas ; l'événement dure au moins un quart d'heure et ne
+  finit jamais avant de commencer.
+- Le placement se fait **au quart d'heure près**. Un événement peut être
+  poussé au-delà de minuit : il continue le lendemain.
+- Une journée entière (ou un long événement) se glisse dans le bandeau du
+  haut, **par jour**.
+- **Relâcher** enregistre ; **Échap**, avant de relâcher, annule et
+  l'événement reprend sa place. Un simple clic, sans bouger, ouvre la
+  fiche comme d'habitude.
+- Pour une date d'un **événement répété**, la même question que dans le
+  dialogue est posée (**Cet événement**, **Cet événement et les
+  suivants**, **Tous les événements**) ; **Annuler** remet l'événement en
+  place.
+- Une date reçue seule, en lecture seule, ne se déplace pas : un message
+  le dit.
+- Si l'enregistrement est refusé, l'événement reprend sa place et un
+  message l'explique au-dessus de la grille.
+- Le glisser n'est qu'un raccourci : les mêmes changements se font dans
+  le dialogue, par **Modifier** (jour, heure de début, heure de fin).
+- La vue **Mois** ne permet pas de glisser : un événement s'y déplace par
+  son dialogue.
+
 ### Rechercher un événement
 
 - Un champ **Rechercher un événement**, toujours visible à droite de la
@@ -381,9 +412,8 @@ toutes, comme dans Gmail ou Outlook.
 
 ## Hors périmètre (pour l'instant)
 
-- Rappels quand Norelly est fermé ; déplacer ou redimensionner un
-  événement à la souris ;
-  inviter des personnes (les correspondants d'un mail ne deviennent pas
+- Rappels quand Norelly est fermé ; inviter des personnes (les
+  correspondants d'un mail ne deviennent pas
   encore des participants de l'événement créé depuis ce mail) ; lire une
   date dans le texte d'un mail ; chercher un événement par ses
   participants.

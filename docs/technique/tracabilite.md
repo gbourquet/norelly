@@ -1083,6 +1083,36 @@ lancement, regroupés), ADR-015 (notifications natives).
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (rappel
   ajouté, fiche, rappel retiré, panneau des rappels).
 
+## Agenda : déplacer et redimensionner un événement à la souris
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Déplacer ou changer la
+durée à la souris »). Décision : ADR-018 (aucune règle nouvelle côté
+Rust : l'écriture passe par la modification d'un événement ou d'une
+occurrence, revalidée par le domaine).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Point de la grille sous le pointeur (colonne du jour, la plus proche hors de la grille ; minutes bornées à la journée ; jour du bandeau) ; déplacement au quart d'heure (`SNAP_MINUTES`), début calé, durée gardée, passage de minuit ; fin tirée au quart d'heure, au moins `MIN_DURATION_MINUTES` après le début ; bandeau décalé par jour ; décalage du début et de la fin appliqué à la saisie de l'événement (journée entière : par jour), dans le fuseau de chaque borne | `app/src/lib/calendar-drag.ts` |
+| Glisser à la souris ou au stylet seulement (au doigt, la grille défile), au-delà de `DRAG_THRESHOLD` (en deçà : clic, la fiche s'ouvre) ; événement lu au début du glisser, en lecture seule : glisser arrêté ; Échap annule et le clic du relâcher est avalé ; relâché à sa place : rien n'est écrit ; relâché ailleurs : `formOf`, décalage, `draftOf`, puis `updateCalendarEvent`, ou question de portée (`ScopeQuestion.ask("edit")`, annulée : rien) et `updateCalendarOccurrence` ; refus : la grille revient en place, l'erreur est affichée ; grille relue après l'enregistrement | `app/src/lib/event-drag.svelte.ts` (`EventDrag`), `app/src/lib/app.svelte.ts` (`eventDrag`) |
+| Poignée du bord bas visible au survol (curseur `ns-resize`), événement d'origine pâli, fantôme avec les nouvelles heures (annoncé dans une zone `status`), Échap capturé pendant le glisser ; vues jour et semaine seulement (pas la vue mois) | `CalendarView.svelte` |
+
+### Clés des messages
+
+`calendar_drag_error`, `calendar_drag_read_only`, `calendar_drag_preview`, `calendar_resize_hint`.
+
+### Vérifications et compléments
+
+- Interface : `calendar-drag.test.ts` (quart d'heure, changement de jour,
+  minuit, durée minimale, bandeau, point sous le pointeur, décalage de la
+  saisie), `event-drag.test.ts` (seuil du clic, aperçu, doigt, Échap,
+  relâché en place, déplacé, redimensionné, journée entière, série et
+  question annulée, lecture seule, refus, événement introuvable).
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (Échap
+  pendant le glisser, déplacé d'une heure, bord bas tiré d'une heure,
+  clic qui ouvre toujours la fiche).
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

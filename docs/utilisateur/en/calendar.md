@@ -161,6 +161,27 @@ reminders** window.
 To change the reminder of a new appointment, or have none: **Settings**,
 **Reminder for a new event**.
 
+## Moving an appointment or changing its length with the mouse
+
+In the **Day** or **Week** view:
+
+- **To move it**, click the appointment, keep the button pressed and
+  drag it to another time or another day. A preview shows the new
+  times. Release: it is saved, with the same length.
+- **To change the end time**, move the mouse over the bottom of the
+  appointment: a small line appears. Drag this edge up or down, then
+  release.
+- An all-day appointment is dragged the same way in the band at the top,
+  from one day to another.
+
+Times snap to the nearest quarter of an hour. Press **Esc** before
+releasing to cancel everything. For an appointment that repeats, Norelly
+asks the same question as for a change; **Cancel** puts it back in
+place.
+
+Rather not drag? Open the appointment, click **Edit** and change the day
+or the times in the dialog.
+
 ## Going to a given date
 
 The **mini calendar**, on the left, shows one month. Its arrows change

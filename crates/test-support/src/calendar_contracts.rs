@@ -22,6 +22,11 @@ use norelly_domain::calendar::event::{
 use norelly_domain::calendar::expansion::{
     Expansion, ExpansionError, ExpansionRange, Occurrence, OccurrenceLimit, OccurrenceSource,
 };
+use norelly_domain::address::EmailAddress;
+use norelly_domain::calendar::itip::{
+    Attendee, AttendeeRole, EventStatus, Method, Organizer, PartStat, ReceivedInvitation,
+    without_local_marks,
+};
 use norelly_domain::calendar::mail_link::{MailLink, without_mail_links};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
@@ -988,8 +993,9 @@ pub fn recurrence_expander_contract(expander: &impl RecurrenceExpander) {
 // iCalendar
 // ---------------------------------------------------------------------
 
-/// Fichiers écrits par le faux, avec les objets qu'ils portent.
-type Exported = Arc<Mutex<Vec<(Vec<u8>, Vec<CalendarObject>)>>>;
+/// Fichiers écrits par le faux, avec la méthode et les objets qu'ils
+/// portent.
+type Exported = Arc<Mutex<Vec<(Vec<u8>, Option<Method>, Vec<CalendarObject>)>>>;
 
 /// Faux traducteur iCalendar : rend `decoded` pour les octets `known`, et
 /// les objets d'un fichier qu'il a lui-même écrit (un numéro d'ordre) ;
@@ -1030,8 +1036,9 @@ impl CalendarCodec for FakeCalendarCodec {
         let exported = self.exported.lock().unwrap_or_else(PoisonError::into_inner);
         exported
             .iter()
-            .find(|(written, _)| written == bytes)
-            .map(|(_, objects)| DecodedCalendar {
+            .find(|(written, _, _)| written == bytes)
+            .map(|(_, method, objects)| DecodedCalendar {
+                method: *method,
                 objects: objects.clone(),
                 skipped: 0,
             })
@@ -1042,14 +1049,31 @@ impl CalendarCodec for FakeCalendarCodec {
         if event_count(objects) > MAX_ICALENDAR_EVENTS {
             return Err(CalendarCodecError::TooManyEvents);
         }
+        Ok(self.export(None, objects))
+    }
+
+    fn encode_itip(
+        &self,
+        method: Method,
+        object: &CalendarObject,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        Ok(self.export(Some(method), std::slice::from_ref(object)))
+    }
+}
+
+impl FakeCalendarCodec {
+    /// Numéro d'ordre d'un fichier écrit ; comme l'adaptateur, le faux
+    /// n'écrit pas les marques propres au poste (lien vers un mail,
+    /// invitation reçue).
+    fn export(&self, method: Option<Method>, objects: &[CalendarObject]) -> Vec<u8> {
         let mut exported = self.exported.lock().unwrap_or_else(PoisonError::into_inner);
         let bytes = format!("agenda factice n° {}", exported.len()).into_bytes();
-        // Comme l'adaptateur, le faux n'écrit pas les liens vers un mail.
         exported.push((
             bytes.clone(),
-            objects.iter().map(without_mail_links).collect(),
+            method,
+            objects.iter().map(without_local_marks).collect(),
         ));
-        Ok(bytes)
+        bytes
     }
 }
 
@@ -1147,6 +1171,7 @@ pub fn sample_calendar() -> DecodedCalendar {
     holiday.title = "Fête nationale".to_owned();
 
     DecodedCalendar {
+        method: None,
         objects: vec![
             object(Some(event(series)), vec![event(moved)]),
             object(Some(event(holiday)), vec![]),
@@ -1180,6 +1205,7 @@ pub fn calendar_codec_contract(
     assert_eq!(
         codec.decode(&written),
         Ok(DecodedCalendar {
+            method: None,
             objects: expected.objects.clone(),
             skipped: 0,
         })
@@ -1202,6 +1228,7 @@ pub fn calendar_codec_contract(
     assert_eq!(
         codec.decode(&written),
         Ok(DecodedCalendar {
+            method: None,
             objects: vec![without_mail_links(&linked)],
             skipped: 0,
         })
@@ -1220,6 +1247,85 @@ pub fn calendar_codec_contract(
         codec.encode(&too_many),
         Err(CalendarCodecError::TooManyEvents)
     );
+}
+
+/// Invitation d'exemple du contrat : `METHOD:REQUEST`, un organisateur,
+/// deux participants (rôles, réponses, attente de réponse) et un statut.
+pub const SAMPLE_INVITATION: &str = "BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Norelly//Tests//FR\r\n\
+METHOD:REQUEST\r\n\
+BEGIN:VEVENT\r\n\
+UID:revue@norelly.test\r\n\
+SEQUENCE:1\r\n\
+DTSTART;TZID=Europe/Paris:20250602T100000\r\n\
+DTEND;TZID=Europe/Paris:20250602T110000\r\n\
+SUMMARY:Revue de projet\r\n\
+STATUS:TENTATIVE\r\n\
+ORGANIZER;CN=Alice Martin:mailto:alice@example.com\r\n\
+ATTENDEE;CN=Alice Martin;ROLE=CHAIR;PARTSTAT=ACCEPTED:mailto:alice@example.com\r\n\
+ATTENDEE;ROLE=OPT-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@example.org\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+/// Objet de [`SAMPLE_INVITATION`].
+#[must_use]
+pub fn sample_invitation() -> DecodedCalendar {
+    let address = |raw: &str| EmailAddress::parse(raw).unwrap_or_else(|_| panic!("{raw}"));
+    let mut input = EventInput::new("revue@norelly.test", paris_at(date(2025, 6, 2), 10, 0));
+    input.sequence = 1;
+    input.end = Some(EventEnd::At(paris_at(date(2025, 6, 2), 11, 0)));
+    input.title = "Revue de projet".to_owned();
+    input.status = Some(EventStatus::Tentative);
+    let mut organizer = Organizer::new(address("alice@example.com"));
+    organizer.name = "Alice Martin".to_owned();
+    input.organizer = Some(organizer);
+    let mut chair = Attendee::new(address("alice@example.com"));
+    chair.name = "Alice Martin".to_owned();
+    chair.role = AttendeeRole::Chair;
+    chair.partstat = PartStat::Accepted;
+    let mut guest = Attendee::new(address("bob@example.org"));
+    guest.role = AttendeeRole::Optional;
+    guest.rsvp = true;
+    input.attendees = vec![chair, guest];
+    DecodedCalendar {
+        method: Some(Method::Request),
+        objects: vec![object(Some(event(input)), vec![])],
+        skipped: 0,
+    }
+}
+
+/// Contrat des messages iTIP : `sample` se lit en `expected` (méthode,
+/// organisateur, participants, statut) ; un message écrit avec une
+/// méthode se relit avec elle, sans les marques propres au poste.
+pub fn calendar_codec_itip_contract(
+    codec: &impl CalendarCodec,
+    sample: &[u8],
+    expected: &DecodedCalendar,
+) {
+    assert_eq!(codec.decode(sample).as_ref(), Ok(expected));
+    let Some(original) = expected.objects.first() else {
+        panic!("invitation sans objet");
+    };
+    let master = original.master().unwrap_or_else(|| panic!("série"));
+    let invited_as = master.input().attendees.last().map(|a| a.address.clone());
+    let marked = object(
+        Some(master.received(ReceivedInvitation { invited_as }, None)),
+        vec![],
+    );
+    for method in [Method::Reply, Method::Cancel, Method::Counter] {
+        let written = codec
+            .encode_itip(method, &marked)
+            .unwrap_or_else(|e| panic!("écriture refusée : {e}"));
+        assert_eq!(
+            codec.decode(&written),
+            Ok(DecodedCalendar {
+                method: Some(method),
+                objects: vec![without_local_marks(&marked)],
+                skipped: 0,
+            })
+        );
+    }
 }
 
 /// Les occurrences de `expansion` par début, pour comparer deux
@@ -1252,6 +1358,13 @@ mod tests {
         let decoded = sample_calendar();
         let codec = FakeCalendarCodec::new(SAMPLE_ICALENDAR.as_bytes().to_vec(), decoded.clone());
         calendar_codec_contract(&codec, SAMPLE_ICALENDAR.as_bytes(), &decoded);
+    }
+
+    #[test]
+    fn faux_traducteur_respecte_le_contrat_itip() {
+        let decoded = sample_invitation();
+        let codec = FakeCalendarCodec::new(SAMPLE_INVITATION.as_bytes().to_vec(), decoded.clone());
+        calendar_codec_itip_contract(&codec, SAMPLE_INVITATION.as_bytes(), &decoded);
     }
 
     #[test]

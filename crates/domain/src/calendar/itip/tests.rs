@@ -306,6 +306,21 @@ fn adresse_d_invitation_hors_participants_oubliee_ou_refusee() {
 }
 
 #[test]
+fn marques_propres_au_poste_retirees_avant_partage() {
+    let link = MailLink::new(AccountId::new(1).unwrap(), "<inv@example.com>").unwrap();
+    let plain = CalendarObject::single(event(meeting("u"))).unwrap();
+    let marked = CalendarObject::single(event(meeting("u")).received(
+        ReceivedInvitation {
+            invited_as: Some(address("bob@example.org")),
+        },
+        Some(link),
+    ))
+    .unwrap();
+    assert_ne!(marked, plain);
+    assert_eq!(without_local_marks(&marked), plain);
+}
+
+#[test]
 fn participants_bornes_et_noms_d_une_ligne() {
     let mut input = meeting("u");
     input.attendees = (0..=MAX_ATTENDEES)

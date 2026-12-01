@@ -19,6 +19,7 @@ use norelly_domain::calendar::event::{
     MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, OpaqueProperties, Transparency,
     clean_multi_line, clean_single_line,
 };
+use norelly_domain::calendar::itip::{MAX_ATTENDEES, Method};
 use norelly_domain::calendar::object::{CalendarObject, MAX_OVERRIDES};
 use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
 use norelly_domain::calendar::reminder::{
@@ -30,6 +31,7 @@ use crate::JiffTimeZones;
 use crate::convert::{
     alarm_component, event_entries, normalize_until, read_duration, read_rule, read_time,
 };
+use crate::itip::{method_entry, read_attendee, read_organizer, read_status};
 
 /// Identifiant du produit écrit dans `PRODID`.
 const PRODUCT_ID: &str = "-//Norelly//Norelly//FR";
@@ -160,6 +162,17 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError
         return Err(CalendarCodecError::TooManyEvents);
     }
 
+    // Méthode iTIP du premier VCALENDAR : un message iTIP n'en porte
+    // qu'un (RFC 6047 § 2.4).
+    let method = calendars.first().and_then(|calendar| {
+        calendar
+            .components
+            .first()?
+            .entries
+            .iter()
+            .find(|entry| entry.name == ICalendarProperty::Method)
+            .and_then(crate::itip::read_method)
+    });
     let mut grouped = Grouped::default();
     for calendar in &calendars {
         let resolver = calendar.build_tz_resolver();
@@ -172,7 +185,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError
             }
         }
     }
-    Ok(grouped.finish())
+    let mut decoded = grouped.finish();
+    decoded.method = method;
+    Ok(decoded)
 }
 
 /// VEVENT directement sous le VCALENDAR.
@@ -241,6 +256,7 @@ impl Grouped {
             }
         }
         DecodedCalendar {
+            method: None,
             objects,
             skipped: self.skipped,
         }
@@ -276,6 +292,9 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut exdates = Vec::new();
     let mut recurrence_id = None;
     let mut reminders = Vec::new();
+    let mut status = None;
+    let mut organizer = None;
+    let mut attendees = Vec::new();
     let mut extra = String::new();
     let mut seen = HashSet::new();
 
@@ -355,6 +374,21 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
             ICalendarProperty::RecurrenceId => {
                 recurrence_id = Some(read_time(first?, tz_id, resolver)?);
             }
+            // Statut, organisateur et participants hors du modèle (valeur
+            // inconnue, sans adresse électronique, au-delà de la borne)
+            // restent parmi les propriétés inconnues.
+            ICalendarProperty::Status if read_status(entry).is_some() => {
+                status = read_status(entry);
+            }
+            ICalendarProperty::Organizer if read_organizer(entry).is_some() => {
+                organizer = read_organizer(entry);
+            }
+            ICalendarProperty::Attendee if attendees.len() < MAX_ATTENDEES => {
+                match read_attendee(entry) {
+                    Some(attendee) => attendees.push(attendee),
+                    None => entry.write_to(&mut extra).ok()?,
+                }
+            }
             name if is_mail_link(name) => {}
             _ => entry.write_to(&mut extra).ok()?,
         }
@@ -402,6 +436,9 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     input.exdates = exdates;
     input.recurrence_id = recurrence_id;
     input.reminders = reminders;
+    input.status = status;
+    input.organizer = organizer;
+    input.attendees = attendees;
     input.extra = OpaqueProperties::new(extra).ok()?;
     Some(input)
 }
@@ -620,7 +657,22 @@ fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
     }
 }
 
+/// Message iTIP : un VCALENDAR de méthode `method` portant `object`.
+pub(crate) fn encode_itip(
+    method: Method,
+    object: &CalendarObject,
+) -> Result<Vec<u8>, CalendarCodecError> {
+    write(Some(method), std::slice::from_ref(object))
+}
+
 pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
+    write(None, objects)
+}
+
+fn write(
+    method: Option<Method>,
+    objects: &[CalendarObject],
+) -> Result<Vec<u8>, CalendarCodecError> {
     let events: usize = objects
         .iter()
         .map(|o| usize::from(o.master().is_some()) + o.overrides().len())
@@ -629,6 +681,9 @@ pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCode
         return Err(CalendarCodecError::TooManyEvents);
     }
     let mut calendar = new_calendar();
+    if let (Some(method), Some(root)) = (method, calendar.components.first_mut()) {
+        root.entries.push(method_entry(method));
+    }
     for object in objects {
         for event in object.master().into_iter().chain(object.overrides()) {
             push_event(&mut calendar, event.input(), true);

@@ -12,6 +12,7 @@ use norelly_domain::calendar::event::{Event, EventEnd, EventInput, EventTime, Tr
 use norelly_domain::calendar::expansion::{
     ExpansionRange, MAX_OCCURRENCES_PER_SERIES, OccurrenceLimit, OccurrenceSource,
 };
+use norelly_domain::calendar::itip::EventStatus;
 use norelly_domain::calendar::mail_link::{MailLink, without_mail_links};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
@@ -21,8 +22,8 @@ use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, 
 use norelly_domain::calendar::zone::TimeZoneError;
 use norelly_domain::ports::{CalendarCodec, RecurrenceExpander, TimeZones};
 use norelly_test_support::calendar_contracts::{
-    SAMPLE_ICALENDAR, calendar_codec_contract, recurrence_expander_contract, sample_calendar,
-    time_zones_contract,
+    SAMPLE_ICALENDAR, SAMPLE_INVITATION, calendar_codec_contract, calendar_codec_itip_contract,
+    recurrence_expander_contract, sample_calendar, sample_invitation, time_zones_contract,
 };
 
 fn date(y: i32, m: u8, d: u8) -> Date {
@@ -95,6 +96,15 @@ fn traducteur_calcard_respecte_le_contrat() {
         &ICalendarCodec,
         SAMPLE_ICALENDAR.as_bytes(),
         &sample_calendar(),
+    );
+}
+
+#[test]
+fn traducteur_calcard_respecte_le_contrat_itip() {
+    calendar_codec_itip_contract(
+        &ICalendarCodec,
+        SAMPLE_INVITATION.as_bytes(),
+        &sample_invitation(),
     );
 }
 
@@ -676,19 +686,30 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
     );
     assert_eq!(input.title, "Titre");
     assert_eq!(input.transparency, Transparency::Free);
+    // Statut, organisateur et participants lus dans le modèle (le premier
+    // statut et le premier organisateur seulement).
+    assert_eq!(input.status, Some(EventStatus::Confirmed));
+    assert_eq!(
+        input.organizer.as_ref().map(|o| o.address.to_string()),
+        Some("a@a.example".to_owned())
+    );
+    assert_eq!(
+        input
+            .attendees
+            .iter()
+            .map(|a| a.address.to_string())
+            .collect::<Vec<_>>(),
+        ["x@x.example", "y@y.example"]
+    );
     assert_eq!(
         input.extra.as_str(),
         "DTSTAMP:20250101T000000Z\r\n\
-STATUS:CONFIRMED\r\n\
 CLASS:PUBLIC\r\n\
-ORGANIZER:mailto:a@a.example\r\n\
 PRIORITY:1\r\n\
 CREATED:20250101T000000Z\r\n\
 LAST-MODIFIED:20250101T000000Z\r\n\
 GEO:1.5;2.5\r\n\
 COLOR:red\r\n\
-ATTENDEE:mailto:x@x.example\r\n\
-ATTENDEE:mailto:y@y.example\r\n\
 CATEGORIES:A\r\n\
 CATEGORIES:B\r\n\
 CONFERENCE;VALUE=URI:tel:+33100000000\r\n\

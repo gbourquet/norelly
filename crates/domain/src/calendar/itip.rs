@@ -536,6 +536,25 @@ fn received_object(
     .ok()
 }
 
+/// L'objet sans ses marques propres au poste (lien vers un mail,
+/// invitation reçue), tel qu'il se partage (export, message iTIP).
+#[must_use]
+pub fn without_local_marks(object: &CalendarObject) -> CalendarObject {
+    let strip = |event: &Event| {
+        let mut input = event.input().clone();
+        input.mail_link = None;
+        input.invitation = None;
+        input
+    };
+    let rebuild =
+        |event: &Event| Event::from_stored(strip(event)).unwrap_or_else(|_| event.clone());
+    CalendarObject::new(
+        object.master().map(rebuild),
+        object.overrides().iter().map(rebuild).collect(),
+    )
+    .unwrap_or_else(|_| object.clone())
+}
+
 /// Créneau d'une occurrence : début et fin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {

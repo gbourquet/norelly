@@ -278,6 +278,13 @@ pub(crate) fn event_entries(input: &EventInput, with_text: bool) -> Vec<ICalenda
                     .with_value(ICalendarTransparency::Transparent),
             );
         }
+        if let Some(status) = input.status {
+            entries.push(crate::itip::status_entry(status));
+        }
+        if let Some(organizer) = &input.organizer {
+            entries.push(crate::itip::organizer_entry(organizer));
+        }
+        entries.extend(input.attendees.iter().map(crate::itip::attendee_entry));
     }
     entries
 }

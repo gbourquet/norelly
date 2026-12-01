@@ -17,12 +17,14 @@
 mod codec;
 mod convert;
 mod expand;
+mod itip;
 mod zones;
 
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use norelly_domain::calendar::expansion::{
     Expansion, ExpansionError, ExpansionRange, OccurrenceLimit,
 };
+use norelly_domain::calendar::itip::Method;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::time::{DateTime, Instant, TimeZoneId};
 use norelly_domain::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
@@ -73,5 +75,13 @@ impl CalendarCodec for ICalendarCodec {
 
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
         codec::encode(objects)
+    }
+
+    fn encode_itip(
+        &self,
+        method: Method,
+        object: &CalendarObject,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        codec::encode_itip(method, object)
     }
 }

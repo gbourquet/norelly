@@ -11,18 +11,19 @@
 //!   mais n'y est plus affichée ([`hidden_from_agenda`]) ;
 //! - le message de réponse ([`reply_mail`]) part à l'organisateur, depuis
 //!   l'adresse où l'utilisateur est invité, et ne porte que lui parmi les
-//!   participants ([`reply_object`]) ; un commentaire facultatif
-//!   ([`ReplyComment`]) suit le texte lisible écrit par l'interface.
+//!   participants ([`reply_object`]), avec son commentaire facultatif
+//!   ([`ReplyComment`]) en `COMMENT`.
 
-use super::event::{Event, has_hidden_format};
+use super::event::{Event, MAX_EVENT_COMMENT_CHARS, has_hidden_format};
 use super::imip::{ItipMail, ItipMailError, itip_recipients};
 use super::itip::{Method, PartStat, main_event, same_address};
 use super::object::CalendarObject;
 use crate::address::EmailAddress;
 use crate::compose::draft::Recipient;
 
-/// Longueur maximale du commentaire d'une réponse, en caractères.
-pub const MAX_REPLY_COMMENT_CHARS: usize = 2_000;
+/// Longueur maximale du commentaire d'une réponse, en caractères : celle
+/// du commentaire d'un événement.
+pub const MAX_REPLY_COMMENT_CHARS: usize = MAX_EVENT_COMMENT_CHARS;
 
 /// Réponse à une invitation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -140,8 +141,12 @@ pub fn hidden_from_agenda(object: &CalendarObject) -> bool {
 }
 
 /// Objet d'une réponse : chaque événement où l'utilisateur figure, avec
-/// lui seul parmi les participants (RFC 5546 § 3.2.3).
-pub fn reply_object(answered: &CalendarObject) -> Result<CalendarObject, ReplyError> {
+/// lui seul parmi les participants et le commentaire `comment` (`COMMENT`,
+/// à la place de celui de l'organisateur ; RFC 5546 § 3.2.3).
+pub fn reply_object(
+    answered: &CalendarObject,
+    comment: &ReplyComment,
+) -> Result<CalendarObject, ReplyError> {
     let own = invited_as(answered).ok_or(ReplyError::NotInvited)?.clone();
     map_events(answered, |event| {
         let mut input = event.input().clone();
@@ -149,6 +154,7 @@ pub fn reply_object(answered: &CalendarObject) -> Result<CalendarObject, ReplyEr
         if input.attendees.is_empty() {
             return None;
         }
+        input.comment = comment.as_str().to_owned();
         Some(Event::from_stored(input).unwrap_or_else(|_| event.clone()))
     })
 }
@@ -156,7 +162,8 @@ pub fn reply_object(answered: &CalendarObject) -> Result<CalendarObject, ReplyEr
 /// Message de réponse (`REPLY`) à l'organisateur de `answered` (l'objet
 /// après [`answer`]), envoyé sous le nom `name` depuis l'adresse où
 /// l'utilisateur est invité ; sujet `subject` et texte lisible `text`
-/// écrits par l'interface, suivis du commentaire `comment` s'il y en a un.
+/// écrits par l'interface ; le commentaire `comment` part dans l'objet
+/// ([`reply_object`]).
 pub fn reply_mail(
     answered: &CalendarObject,
     name: &str,
@@ -165,12 +172,7 @@ pub fn reply_mail(
     comment: &ReplyComment,
 ) -> Result<ItipMail, ReplyError> {
     let own = invited_as(answered).ok_or(ReplyError::NotInvited)?;
-    let object = reply_object(answered)?;
-    let text = if comment.is_empty() {
-        text.to_owned()
-    } else {
-        format!("{}\n\n{}", text.trim_end(), comment.as_str())
-    };
+    let object = reply_object(answered, comment)?;
     let to = itip_recipients(Method::Reply, &object, own);
     Ok(ItipMail::new(
         Method::Reply,
@@ -178,7 +180,7 @@ pub fn reply_mail(
         Recipient::new(name, own.clone()),
         to,
         subject,
-        &text,
+        text,
     )?)
 }
 

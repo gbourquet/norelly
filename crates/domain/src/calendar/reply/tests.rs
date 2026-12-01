@@ -212,7 +212,7 @@ fn invitation_refusee_masquee_de_l_agenda() {
 #[test]
 fn objet_de_la_reponse_avec_l_utilisateur_seul() {
     let answered = answer(&series(), Response::Accept).unwrap();
-    let reply = reply_object(&answered).unwrap();
+    let reply = reply_object(&answered, &ReplyComment::default()).unwrap();
     let master = reply.master().unwrap();
     assert_eq!(master.input().attendees.len(), 1);
     assert_eq!(
@@ -239,7 +239,10 @@ fn objet_de_la_reponse_avec_l_utilisateur_seul() {
     assert_eq!(reply.overrides()[0].input().attendees.len(), 1);
 
     let own = CalendarObject::single(Event::new(meeting(), &ZoneTable).unwrap()).unwrap();
-    assert_eq!(reply_object(&own), Err(ReplyError::NotInvited));
+    assert_eq!(
+        reply_object(&own, &ReplyComment::default()),
+        Err(ReplyError::NotInvited)
+    );
 }
 
 #[test]
@@ -265,17 +268,24 @@ fn message_de_reponse_a_l_organisateur() {
         ["alice@example.com"]
     );
     assert_eq!(mail.subject(), "Refusé : Revue");
-    assert_eq!(
-        mail.text(),
-        "Bob Durand a refusé l'invitation.\n\nJe suis en congés."
-    );
+    // Le texte lisible est celui de l'interface ; le commentaire part en
+    // COMMENT de l'événement (RFC 5546 § 3.2.3).
+    assert_eq!(mail.text(), "Bob Durand a refusé l'invitation.");
     let event = mail.object().master().unwrap();
+    assert_eq!(event.input().comment, "Je suis en congés.");
     assert_eq!(event.input().attendees.len(), 1);
     assert_eq!(event.input().attendees[0].partstat, PartStat::Declined);
     // Objet partagé : ni marque du poste.
     assert_eq!(event.input().invitation, None);
 
-    // Sans commentaire : le texte seul.
+    // Sans commentaire : celui de l'organisateur n'est pas renvoyé.
+    let mut input = meeting();
+    input.comment = "Ordre du jour joint".to_owned();
+    let answered = answer(
+        &CalendarObject::single(received(input, Some("bob@example.org"))).unwrap(),
+        Response::Decline,
+    )
+    .unwrap();
     let mail = reply_mail(
         &answered,
         "Bob",
@@ -285,6 +295,7 @@ fn message_de_reponse_a_l_organisateur() {
     )
     .unwrap();
     assert_eq!(mail.text(), "Bob a refusé.");
+    assert_eq!(mail.object().master().unwrap().input().comment, "");
 }
 
 #[test]

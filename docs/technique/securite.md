@@ -361,6 +361,19 @@ en le complétant (`plan_import`).
   ne vit que dans SQLite : `X-NORELLY-MAIL` est écarté à la lecture
   (un fichier ne relie jamais un événement à un mail du poste) et jamais
   écrit. Invariants rejoués par le fuzzing (`ical_parse.rs`).
+- Récurrences de l'agenda (`RRULE` reçue d'un fichier ou d'un serveur) :
+  le calcul parcourt toutes les occurrences possibles de chaque période
+  de la règle, même hors de la période affichée. Le domaine refuse une
+  règle de plus de 5 000 occurrences possibles par période
+  (`MAX_RULE_CANDIDATES_PER_PERIOD`, `TooDense` : chaque seconde de
+  chaque jour de l'année en compte 31 millions) ; l'adaptateur avance le
+  début d'une série sans `COUNT` jusque peu avant la période affichée, à
+  toutes les fréquences (au 1er du mois ou de l'année pour une règle
+  mensuelle ou annuelle, ses jours tirés du début écrits dans la règle),
+  et une série comptée est bornée par `MAX_RECURRENCE_COUNT` : une
+  expansion ne parcourt que quelques périodes de la règle. Cible de
+  fuzzing `rrule_expand` : début de série et écart avec la période
+  choisis par le fuzzer, délai de libFuzzer de 10 s.
 - Suppression d'un dossier : refusée s'il a un sous-dossier, d'après la
   liste du compte puis un `LIST "<parent><délim>%"` relu juste avant
   `DELETE`, où tout nom illisible ou refusé compte

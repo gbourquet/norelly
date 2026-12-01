@@ -1343,6 +1343,18 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     garde ni propriété à valeur unique en double ni composant imbriqué
     hors `VALARM` (et RFC 9073) dans un VEVENT, et ne lit ni n'écrit le
     lien vers le mail d'origine, propre au poste.
+  - Coût d'une expansion borné sans budget de temps : `calcard-next`
+    parcourt toutes les occurrences possibles de chaque période de la
+    règle depuis le début de la série. Le domaine refuse une règle de
+    plus de 5 000 occurrences possibles par période
+    (`MAX_RULE_CANDIDATES_PER_PERIOD`, majorant tiré des parties
+    `BYxxx`) ; l'adaptateur avance le début d'une série sans `COUNT`
+    jusque peu avant la période, à toutes les fréquences ; une série
+    comptée est bornée par `MAX_RECURRENCE_COUNT`. Une expansion ne
+    parcourt ainsi que quelques périodes de la règle (mesuré en release :
+    2 ms pour une règle annuelle ou mensuelle au seuil datée de l'an 1,
+    50 ms pour une règle horaire à la seconde) ; elle reste calculée sur
+    place dans le cas d'usage, sans `spawn_blocking` ni budget de temps.
   - Le domaine reçoit les fuseaux par un port : les tests du domaine
     utilisent le faux de `test-support`, avec des fuseaux à changement
     d'heure écrits à la main.

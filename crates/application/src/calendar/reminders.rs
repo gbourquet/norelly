@@ -12,15 +12,20 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use norelly_domain::calendar::expansion::OccurrenceLimit;
+use norelly_domain::calendar::cost::{ExpansionBudget, expansion_cost};
+use norelly_domain::calendar::expansion::{Expansion, ExpansionRange, OccurrenceLimit};
 use norelly_domain::calendar::reminder::{
     DueReminder, PendingReminder, REMINDER_LOOKAHEAD_SECONDS, ReminderKey, SnoozeDelay,
     catch_up_from, due_reminders, next_reminder, next_wake, oldest_presented, presented,
     reminder_scan_range,
 };
 use norelly_domain::calendar::time::{Instant, TimeZoneId};
-use norelly_domain::ports::{CalendarQuery, RecurrenceExpander, ReminderStore, StoreError};
+use norelly_domain::ports::{
+    CalendarEntry, CalendarQuery, RecurrenceExpander, ReminderStore, StoreError,
+};
 use tokio::sync::Notify;
+
+use super::off_runtime;
 
 /// Attente maximale entre deux regards sur l'horloge : une mise en veille
 /// du poste ou une horloge changée est rattrapée au plus tard après ce
@@ -54,7 +59,41 @@ pub struct Reminders<Q, X, R> {
     pub store: R,
 }
 
-impl<Q: CalendarQuery, X: RecurrenceExpander, R: ReminderStore> Reminders<Q, X, R> {
+impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, R: ReminderStore>
+    Reminders<Q, X, R>
+{
+    /// Objets des agendas affichés qui recoupent `range`, avec leurs
+    /// occurrences : un passage, dans son budget, hors du runtime async.
+    /// Une série impossible à développer ou hors du budget est ignorée
+    /// (elle ne sonne pas ; les vues la signalent).
+    async fn expanded(
+        &self,
+        range: ExpansionRange,
+        zone: &TimeZoneId,
+    ) -> Result<Vec<(CalendarEntry, Expansion)>, StoreError> {
+        let objects = self.query.objects_in(range).await?;
+        let costs: Vec<u64> = objects
+            .iter()
+            .map(|entry| expansion_cost(&entry.object, range))
+            .collect();
+        let chosen = ExpansionBudget::default().select(&costs);
+        let zone = zone.clone();
+        off_runtime(&self.expander, move |expander| {
+            objects
+                .into_iter()
+                .zip(chosen)
+                .filter(|(_, chosen)| *chosen)
+                .filter_map(|(entry, _)| {
+                    let expansion = expander
+                        .expand(&entry.object, range, OccurrenceLimit::MAX, &zone)
+                        .ok()?;
+                    Some((entry, expansion))
+                })
+                .collect()
+        })
+        .await
+    }
+
     /// Rappels des agendas affichés dus dans `]after, until]`, un par
     /// occurrence ; dates seules et heures flottantes lues dans `zone`.
     async fn due_between(
@@ -70,21 +109,14 @@ impl<Q: CalendarQuery, X: RecurrenceExpander, R: ReminderStore> Reminders<Q, X, 
             return Ok(Vec::new());
         };
         let mut due = Vec::new();
-        for entry in self.query.objects_in(range).await? {
-            // Une série impossible à développer ne sonne pas (elle est
-            // signalée par les vues).
-            if let Ok(expansion) =
-                self.expander
-                    .expand(&entry.object, range, OccurrenceLimit::MAX, zone)
-            {
-                due.extend(due_reminders(
-                    entry.calendar,
-                    &entry.object,
-                    &expansion.occurrences,
-                    after,
-                    until,
-                ));
-            }
+        for (entry, expansion) in self.expanded(range, zone).await? {
+            due.extend(due_reminders(
+                entry.calendar,
+                &entry.object,
+                &expansion.occurrences,
+                after,
+                until,
+            ));
         }
         Ok(due)
     }
@@ -104,12 +136,8 @@ impl<Q: CalendarQuery, X: RecurrenceExpander, R: ReminderStore> Reminders<Q, X, 
             return Ok(None);
         };
         let mut next: Option<Instant> = None;
-        for entry in self.query.objects_in(range).await? {
-            if let Ok(expansion) =
-                self.expander
-                    .expand(&entry.object, range, OccurrenceLimit::MAX, zone)
-                && let Some(at) = next_reminder(&entry.object, &expansion.occurrences, now)
-            {
+        for (entry, expansion) in self.expanded(range, zone).await? {
+            if let Some(at) = next_reminder(&entry.object, &expansion.occurrences, now) {
                 next = Some(next.map_or(at, |n| n.min(at)));
             }
         }
@@ -283,7 +311,7 @@ pub async fn run_scheduler<Q, X, R>(
     mut emit: impl FnMut(Vec<ReminderView>) + Send,
 ) where
     Q: CalendarQuery,
-    X: RecurrenceExpander,
+    X: RecurrenceExpander + Clone + 'static,
     R: ReminderStore,
 {
     loop {

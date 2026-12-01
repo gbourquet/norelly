@@ -6,7 +6,9 @@ use norelly_domain::calendar::recurrence::{
 use norelly_domain::calendar::time::{Date, DateTime, Time};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::CalendarStore;
-use norelly_test_support::calendar_contracts::{FakeRecurrenceExpander, FakeTimeZones};
+use norelly_test_support::calendar_contracts::{
+    FakeRecurrenceExpander, FakeTimeZones, RecordingRecurrenceExpander,
+};
 use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris};
 
 use super::*;
@@ -347,5 +349,62 @@ async fn empty_query_finds_nothing() -> Result<(), StoreError> {
     )
     .await?;
     assert_eq!(page, EventSearchPage::default());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_series_of_unbounded_cost_is_failed_without_expansion() -> Result<(), StoreError> {
+    let store = InMemoryCalendarStore::default();
+    let agenda = calendar(&store).await;
+    let now = utc(day(2025, 6, 11), 10);
+    put(
+        &store,
+        agenda,
+        meeting("proche@", day(2025, 6, 20), "Atelier"),
+    )
+    .await;
+    // Chaque seconde de 61 en 61, filtrée à 23:59:59 : 3,6 s de calcul
+    // réel depuis l'an 1, un coût que le domaine ne borne pas.
+    let mut hostile = series(
+        "infinie@",
+        day(2025, 6, 1),
+        "Atelier infini",
+        Frequency::Secondly,
+        RecurrenceEnd::Forever,
+    );
+    let mut rule = RecurrenceRuleInput::new(Frequency::Secondly);
+    rule.interval = 61;
+    rule.by_hour = vec![23];
+    rule.by_minute = vec![59];
+    rule.by_second = vec![59];
+    hostile.rule = Some(RecurrenceRule::new(rule).unwrap_or_else(|e| panic!("{e}")));
+    put(&store, agenda, object(Some(event(hostile)), vec![])).await;
+
+    let expander = RecordingRecurrenceExpander::default();
+    let page = SearchEvents {
+        index: &store,
+        expander: &expander,
+    }
+    .execute(
+        &query("atelier"),
+        EventSearchStart::First(now),
+        EventSearchPageSize::new(50),
+        &zone(),
+    )
+    .await?;
+
+    let computed = expander.uids();
+    assert!(!computed.is_empty());
+    assert!(computed.iter().all(|uid| uid == "proche@"), "{computed:?}");
+    let here = std::thread::current().id();
+    assert!(expander.threads().iter().all(|t| *t != here));
+    let failed: Vec<&str> = page
+        .period
+        .failed
+        .iter()
+        .map(|&rank| page.period.objects[rank].object.uid())
+        .collect();
+    assert_eq!(failed, vec!["infinie@"]);
+    assert_eq!(results(&page).len(), 1);
     Ok(())
 }

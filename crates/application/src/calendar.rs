@@ -4,8 +4,11 @@
 //! simples dans [`events`] ; rappels et leur planificateur dans
 //! [`reminders`].
 //!
-//! Les règles (plage d'un objet, bornes du développement, pagination du
-//! planning, agendas principaux) sont dans `norelly_domain::calendar`.
+//! Les règles (plage d'un objet, bornes du développement, coût d'un calcul
+//! et budget d'un passage, pagination du planning, agendas principaux)
+//! sont dans `norelly_domain::calendar`. Le calcul des occurrences, borné
+//! par le budget du passage, se fait hors du runtime async
+//! ([`off_runtime`]).
 
 pub mod events;
 pub mod from_mail;
@@ -17,6 +20,7 @@ use norelly_domain::calendar::agenda::{
     Calendar, CalendarError, CalendarId, CalendarName, CalendarOwner, StoredCalendar,
     check_name_free, missing_primary_owners, primary_calendar,
 };
+use norelly_domain::calendar::cost::{ExpansionBudget, expansion_cost};
 use norelly_domain::calendar::expansion::{ExpansionRange, Occurrence, OccurrenceLimit};
 use norelly_domain::calendar::period::{PeriodError, local_days};
 use norelly_domain::calendar::planning::{
@@ -46,8 +50,9 @@ pub struct Period {
     /// Objets dont des occurrences ont été écartées par la borne
     /// (rangs dans [`Self::objects`]).
     pub truncated: Vec<usize>,
-    /// Objets impossibles à développer (fuseau inconnu, série refusée),
-    /// sans occurrence (rangs dans [`Self::objects`]).
+    /// Objets impossibles à développer (fuseau inconnu, série refusée,
+    /// calcul hors du budget du passage), sans occurrence (rangs dans
+    /// [`Self::objects`]).
     pub failed: Vec<usize>,
 }
 
@@ -59,23 +64,55 @@ pub struct ReadPeriod<'a, Q, X> {
     pub expander: &'a X,
 }
 
-impl<Q: CalendarQuery, X: RecurrenceExpander> ReadPeriod<'_, Q, X> {
-    /// Objets de la période, puis leurs occurrences. Une date seule et
-    /// une heure flottante sont lues dans `floating_zone` (le fuseau de
-    /// l'utilisateur).
+impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static> ReadPeriod<'_, Q, X> {
+    /// Objets de la période, puis leurs occurrences, dans le budget d'un
+    /// passage. Une date seule et une heure flottante sont lues dans
+    /// `floating_zone` (le fuseau de l'utilisateur).
     pub async fn execute(
         &self,
         range: ExpansionRange,
         floating_zone: &TimeZoneId,
     ) -> Result<Period, StoreError> {
+        self.execute_within(range, floating_zone, &mut ExpansionBudget::default())
+            .await
+    }
+
+    /// [`Self::execute`] dans ce qui reste de `budget` : les objets les
+    /// moins coûteux d'abord, les autres en échec sans calcul.
+    async fn execute_within(
+        &self,
+        range: ExpansionRange,
+        floating_zone: &TimeZoneId,
+        budget: &mut ExpansionBudget,
+    ) -> Result<Period, StoreError> {
         let objects = self.query.objects_in(range).await?;
+        let costs: Vec<u64> = objects
+            .iter()
+            .map(|entry| expansion_cost(&entry.object, range))
+            .collect();
+        let chosen = budget.select(&costs);
+        let zone = floating_zone.clone();
+        let (objects, expansions) = off_runtime(self.expander, move |expander| {
+            let expansions: Vec<_> = objects
+                .iter()
+                .zip(chosen)
+                .map(|(entry, chosen)| {
+                    chosen
+                        .then(|| {
+                            expander
+                                .expand(&entry.object, range, OccurrenceLimit::MAX, &zone)
+                                .ok()
+                        })
+                        .flatten()
+                })
+                .collect();
+            (objects, expansions)
+        })
+        .await?;
         let mut period = Period::default();
-        for (rank, entry) in objects.iter().enumerate() {
-            match self
-                .expander
-                .expand(&entry.object, range, OccurrenceLimit::MAX, floating_zone)
-            {
-                Ok(expansion) => {
+        for (rank, expansion) in expansions.into_iter().enumerate() {
+            match expansion {
+                Some(expansion) => {
                     if expansion.truncated {
                         period.truncated.push(rank);
                     }
@@ -88,7 +125,7 @@ impl<Q: CalendarQuery, X: RecurrenceExpander> ReadPeriod<'_, Q, X> {
                             }
                         }));
                 }
-                Err(_) => period.failed.push(rank),
+                None => period.failed.push(rank),
             }
         }
         period.occurrences.sort_by(|a, b| {
@@ -139,9 +176,12 @@ pub struct ReadPlanning<'a, Q, X, Z> {
     pub zones: &'a Z,
 }
 
-impl<Q: CalendarQuery, X: RecurrenceExpander, Z: TimeZones> ReadPlanning<'_, Q, X, Z> {
+impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, Z: TimeZones>
+    ReadPlanning<'_, Q, X, Z>
+{
     /// Page qui commence à `start`, d'au plus `limit` occurrences, jours
-    /// lus de minuit à minuit dans le fuseau `zone` de l'utilisateur.
+    /// lus de minuit à minuit dans le fuseau `zone` de l'utilisateur ; ses
+    /// fenêtres se partagent le budget d'un passage.
     pub async fn execute(
         &self,
         start: PlanningStart,
@@ -150,6 +190,7 @@ impl<Q: CalendarQuery, X: RecurrenceExpander, Z: TimeZones> ReadPlanning<'_, Q, 
     ) -> Result<PlanningPage, PlanningFailure> {
         let mut scan = PlanningScan::new(start, limit);
         let mut page = Period::default();
+        let mut budget = ExpansionBudget::default();
         let read = ReadPeriod {
             query: self.query,
             expander: self.expander,
@@ -163,7 +204,7 @@ impl<Q: CalendarQuery, X: RecurrenceExpander, Z: TimeZones> ReadPlanning<'_, Q, 
                 }
                 Err(error) => return Err(error.into()),
             };
-            let window = read.execute(range, zone).await?;
+            let window = read.execute_within(range, zone, &mut budget).await?;
             let keys: Vec<OccurrenceKey> = window
                 .occurrences
                 .iter()
@@ -207,6 +248,23 @@ impl<Q: CalendarQuery, X: RecurrenceExpander, Z: TimeZones> ReadPlanning<'_, Q, 
             next: scan.next_cursor(),
         })
     }
+}
+
+/// Calcul `work` des occurrences hors du runtime async
+/// (`spawn_blocking`) : synchrone, il dure jusqu'au budget d'un passage
+/// (environ 0,1 s). Une panique du calcul devient une erreur.
+pub(crate) async fn off_runtime<X, T>(
+    expander: &X,
+    work: impl FnOnce(&X) -> T + Send + 'static,
+) -> Result<T, StoreError>
+where
+    X: RecurrenceExpander + Clone + 'static,
+    T: Send + 'static,
+{
+    let expander = expander.clone();
+    tokio::task::spawn_blocking(move || work(&expander))
+        .await
+        .map_err(|error| StoreError(format!("calcul des occurrences interrompu : {error}")))
 }
 
 /// Noms des agendas principaux, choisis par l'interface dans la langue de

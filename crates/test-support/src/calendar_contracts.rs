@@ -602,6 +602,54 @@ impl RecurrenceExpander for FakeRecurrenceExpander {
     }
 }
 
+/// [`FakeRecurrenceExpander`] qui note chaque calcul demandé : l'`UID` de
+/// l'objet et le fil qui l'a fait (le budget et le calcul hors du runtime
+/// async des cas d'usage).
+#[derive(Debug, Clone, Default)]
+pub struct RecordingRecurrenceExpander {
+    calls: Arc<Mutex<Vec<(String, std::thread::ThreadId)>>>,
+}
+
+impl RecordingRecurrenceExpander {
+    /// `UID` des objets calculés, dans l'ordre des calculs.
+    #[must_use]
+    pub fn uids(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(uid, _)| uid.clone())
+            .collect()
+    }
+
+    /// Fils qui ont fait les calculs.
+    #[must_use]
+    pub fn threads(&self) -> Vec<std::thread::ThreadId> {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(_, thread)| *thread)
+            .collect()
+    }
+}
+
+impl RecurrenceExpander for RecordingRecurrenceExpander {
+    fn expand(
+        &self,
+        object: &CalendarObject,
+        range: ExpansionRange,
+        limit: OccurrenceLimit,
+        floating_zone: &TimeZoneId,
+    ) -> Result<Expansion, ExpansionError> {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((object.uid().to_owned(), std::thread::current().id()));
+        FakeRecurrenceExpander::default().expand(object, range, limit, floating_zone)
+    }
+}
+
 /// Événement validé par les faux fuseaux.
 fn event(input: EventInput) -> Event {
     Event::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("événement refusé : {e}"))

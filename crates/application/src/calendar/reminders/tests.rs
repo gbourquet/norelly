@@ -8,7 +8,9 @@ use norelly_domain::calendar::reminder::Reminder;
 use norelly_domain::calendar::time::{Date, SECONDS_PER_DAY};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::CalendarStore;
-use norelly_test_support::calendar_contracts::{FakeRecurrenceExpander, FakeTimeZones};
+use norelly_test_support::calendar_contracts::{
+    FakeRecurrenceExpander, FakeTimeZones, RecordingRecurrenceExpander,
+};
 use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris};
 use norelly_test_support::reminder_contracts::InMemoryReminderStore;
 
@@ -355,5 +357,58 @@ async fn planificateur_reveille_a_l_echeance() -> Result<(), StoreError> {
         (at(-7 * MINUTE), vec![view(cal, "b", 0, -7 * MINUTE)])
     );
     task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn une_serie_au_cout_non_borne_n_est_pas_calculee() -> Result<(), StoreError> {
+    let service = Reminders {
+        query: InMemoryCalendarStore::default(),
+        expander: RecordingRecurrenceExpander::default(),
+        store: InMemoryReminderStore::default(),
+    };
+    let cal = service
+        .query
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Visible").unwrap_or_else(|e| panic!("{e}")),
+                color: LabelColor::new(0x33, 0x66, 0xcc),
+                visible: true,
+                owner: CalendarOwner::ThisComputer,
+            },
+            false,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    // Chaque seconde de 61 en 61, filtrée à 23:59:59 : 3,6 s de calcul
+    // réel depuis l'an 1, un coût que le domaine ne borne pas.
+    let mut hostile = meeting("infinie", 1, 23, &[10]);
+    let mut rule = RecurrenceRuleInput::new(Frequency::Secondly);
+    rule.interval = 61;
+    rule.by_hour = vec![23];
+    rule.by_minute = vec![59];
+    rule.by_second = vec![59];
+    hostile.rule = Some(RecurrenceRule::new(rule).unwrap_or_else(|e| panic!("{e}")));
+    for input in [hostile, meeting("a", 2, 10, &[10])] {
+        let event = Event::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"));
+        let object = CalendarObject::single(event).unwrap_or_else(|e| panic!("{e}"));
+        service
+            .query
+            .create_object(cal, &object)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    assert_eq!(service.tick(at(-HOUR), &zone()).await?, vec![]);
+    let fresh = service.tick(at(-9 * MINUTE), &zone()).await?;
+    assert_eq!(fresh.len(), 1);
+    service.next_wake(at(-9 * MINUTE), &zone()).await?;
+    let computed = service.expander.uids();
+    assert!(!computed.is_empty());
+    assert!(computed.iter().all(|uid| uid == "a"), "{computed:?}");
+    // Hors du runtime async.
+    let here = std::thread::current().id();
+    assert!(service.expander.threads().iter().all(|t| *t != here));
     Ok(())
 }

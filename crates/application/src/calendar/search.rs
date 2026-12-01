@@ -2,8 +2,10 @@
 //!
 //! Les règles (requête, ordre des résultats, périodes parcourues,
 //! curseur) sont dans `norelly_domain::calendar::search` ; le calcul des
-//! occurrences passe par le port [`RecurrenceExpander`].
+//! occurrences passe par le port [`RecurrenceExpander`], dans le budget
+//! d'un passage (`norelly_domain::calendar::cost`), hors du runtime async.
 
+use norelly_domain::calendar::cost::{ExpansionBudget, expansion_cost};
 use norelly_domain::calendar::expansion::{ExpansionError, Occurrence, OccurrenceLimit};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::search::{
@@ -13,7 +15,7 @@ use norelly_domain::calendar::search::{
 use norelly_domain::calendar::time::{Instant, TimeZoneId};
 use norelly_domain::ports::{CalendarSearchIndex, RecurrenceExpander, StoreError};
 
-use super::{Period, PeriodOccurrence};
+use super::{Period, PeriodOccurrence, off_runtime};
 
 /// Une page de résultats : une occurrence par objet trouvé, dans l'ordre
 /// des résultats, et où reprendre.
@@ -35,7 +37,7 @@ pub struct SearchEvents<'a, I, X> {
     pub expander: &'a X,
 }
 
-impl<I: CalendarSearchIndex, X: RecurrenceExpander> SearchEvents<'_, I, X> {
+impl<I: CalendarSearchIndex, X: RecurrenceExpander + Clone + 'static> SearchEvents<'_, I, X> {
     /// Page qui commence à `start`, d'au plus `limit` résultats ; une date
     /// seule et une heure flottante sont lues dans `zone` (le fuseau de
     /// l'utilisateur).
@@ -54,16 +56,46 @@ impl<I: CalendarSearchIndex, X: RecurrenceExpander> SearchEvents<'_, I, X> {
             .index
             .search_events(query, now, MAX_EVENT_SEARCH_MATCHES)
             .await?;
+        // Un objet coûte toutes les périodes qu'il peut parcourir.
+        let costs: Vec<u64> = objects
+            .iter()
+            .map(|entry| {
+                let span = entry.object.span();
+                upcoming_windows(span, now)
+                    .into_iter()
+                    .chain(past_windows(span, now))
+                    .map(|window| expansion_cost(&entry.object, window))
+                    .fold(0, u64::saturating_add)
+            })
+            .collect();
+        let chosen = ExpansionBudget::default().select(&costs);
+        let zone = zone.clone();
+        let (objects, representatives) = off_runtime(self.expander, move |expander| {
+            let representatives: Vec<_> = objects
+                .iter()
+                .zip(chosen)
+                .map(|(entry, chosen)| {
+                    if chosen {
+                        representative(expander, &entry.object, now, &zone)
+                    } else {
+                        Err(ExpansionError::InvalidSeries)
+                    }
+                })
+                .collect();
+            (objects, representatives)
+        })
+        .await?;
         let mut found: Vec<PeriodOccurrence> = Vec::with_capacity(objects.len());
         let mut failed = Vec::new();
-        for (rank, entry) in objects.iter().enumerate() {
-            match representative(self.expander, &entry.object, now, zone) {
+        for (rank, representative) in representatives.into_iter().enumerate() {
+            match representative {
                 Ok(Some(occurrence)) => found.push(PeriodOccurrence {
                     object: rank,
                     occurrence,
                 }),
                 // Aucune occurrence dans les périodes parcourues.
                 Ok(None) => {}
+                // Série refusée, ou hors du budget du passage.
                 Err(_) => failed.push(rank),
             }
         }

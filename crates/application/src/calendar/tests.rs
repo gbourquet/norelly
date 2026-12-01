@@ -11,7 +11,9 @@ use norelly_domain::calendar::recurrence::{
 };
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::labels::LabelColor;
-use norelly_test_support::calendar_contracts::{FakeRecurrenceExpander, FakeTimeZones};
+use norelly_test_support::calendar_contracts::{
+    FakeRecurrenceExpander, FakeTimeZones, RecordingRecurrenceExpander,
+};
 use norelly_test_support::calendar_store_contracts::{
     InMemoryCalendarStore, paris, series, single_event,
 };
@@ -662,5 +664,179 @@ async fn deleting_a_calendar_counts_its_events_and_spares_a_primary() -> Result<
         manage.delete(family).await,
         Err(CalendarFailure::Store(CalendarStoreError::UnknownCalendar))
     );
+    Ok(())
+}
+
+/// Série `uid` d'une heure depuis `start`, de règle `rule`.
+fn ruled(uid: &str, start: EventTime, rule: RecurrenceRuleInput) -> CalendarObject {
+    let mut input = EventInput::new(uid, start);
+    input.end = Some(EventEnd::Duration(
+        EventDuration::new(0, 3600).unwrap_or_else(|e| panic!("{e}")),
+    ));
+    input.rule = Some(RecurrenceRule::new(rule).unwrap_or_else(|e| panic!("{e}")));
+    let event = Event::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"));
+    CalendarObject::new(Some(event), Vec::new()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Chaque seconde, de 61 en 61, filtrée à 23:59:59 : 3,6 s de calcul réel
+/// depuis l'an 1, un coût que le domaine ne borne pas.
+fn unbounded(uid: &str) -> CalendarObject {
+    let mut rule = RecurrenceRuleInput::new(Frequency::Secondly);
+    rule.interval = 61;
+    rule.by_hour = vec![23];
+    rule.by_minute = vec![59];
+    rule.by_second = vec![59];
+    ruled(uid, paris(day(2025, 6, 1), 0, 0), rule)
+}
+
+/// Un lundi tous les sept jours : un lundi manqué n'est jamais rattrapé,
+/// le calcul réel peut chercher cent mille périodes vides (environ un
+/// million de pas, le vingtième du budget). Le faux la refuse sans calcul
+/// : seuls comptent les calculs demandés.
+fn costly(uid: &str) -> CalendarObject {
+    let mut rule = RecurrenceRuleInput::new(Frequency::Daily);
+    rule.interval = 7;
+    rule.by_day = vec![norelly_domain::calendar::recurrence::WeekdayNum::every(
+        norelly_domain::calendar::time::Weekday::Monday,
+    )];
+    ruled(uid, paris(day(2025, 6, 2), 9, 0), rule)
+}
+
+#[tokio::test]
+async fn read_period_does_not_expand_an_unbounded_series() -> Result<(), StoreError> {
+    let store = InMemoryCalendarStore::default();
+    let home = calendar(&store, "Maison", true).await;
+    put(&store, home, unbounded("infinie@")).await;
+    put(
+        &store,
+        home,
+        single_event("rdv@", paris(day(2025, 6, 10), 9, 0)),
+    )
+    .await;
+    let expander = RecordingRecurrenceExpander::default();
+    let period = ReadPeriod {
+        query: &store,
+        expander: &expander,
+    }
+    .execute(
+        range(utc(day(2025, 6, 9), 0), utc(day(2025, 6, 16), 0)),
+        &paris_zone(),
+    )
+    .await?;
+
+    assert_eq!(expander.uids(), vec!["rdv@".to_owned()]);
+    let failed: Vec<&str> = period
+        .failed
+        .iter()
+        .map(|&rank| period.objects[rank].object.uid())
+        .collect();
+    assert_eq!(failed, vec!["infinie@"]);
+    assert_eq!(starts(&period).len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_period_stops_at_the_pass_budget() -> Result<(), StoreError> {
+    let store = InMemoryCalendarStore::default();
+    let home = calendar(&store, "Maison", true).await;
+    let total = 30;
+    for n in 0..total {
+        put(&store, home, costly(&format!("lundi-{n:02}@"))).await;
+    }
+    put(
+        &store,
+        home,
+        single_event("rdv@", paris(day(2025, 6, 10), 9, 0)),
+    )
+    .await;
+    let week = range(utc(day(2025, 6, 9), 0), utc(day(2025, 6, 16), 0));
+    let each = norelly_domain::calendar::cost::expansion_cost(&costly("x@"), week);
+    let fits = usize::try_from((norelly_domain::calendar::cost::MAX_EXPANSION_COST - 2000) / each)
+        .unwrap_or(0);
+    assert!(fits < total, "{each}");
+    let expander = RecordingRecurrenceExpander::default();
+    let period = ReadPeriod {
+        query: &store,
+        expander: &expander,
+    }
+    .execute(week, &paris_zone())
+    .await?;
+
+    // L'événement simple d'abord (le moins coûteux), puis les séries tant
+    // que le budget les couvre ; les autres en échec, sans calcul.
+    let computed = expander.uids();
+    assert!(computed.iter().any(|uid| uid == "rdv@"));
+    assert_eq!(computed.len(), fits + 1);
+    let failed: Vec<&str> = period
+        .failed
+        .iter()
+        .map(|&rank| period.objects[rank].object.uid())
+        .collect();
+    for entry in &period.objects {
+        let uid = entry.object.uid();
+        assert!(
+            computed.iter().any(|c| c == uid) || failed.contains(&uid),
+            "{uid} ni calculé ni en échec"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_period_expands_off_the_async_runtime() -> Result<(), StoreError> {
+    let store = InMemoryCalendarStore::default();
+    let home = calendar(&store, "Maison", true).await;
+    put(
+        &store,
+        home,
+        single_event("rdv@", paris(day(2025, 6, 10), 9, 0)),
+    )
+    .await;
+    let expander = RecordingRecurrenceExpander::default();
+    ReadPeriod {
+        query: &store,
+        expander: &expander,
+    }
+    .execute(
+        range(utc(day(2025, 6, 9), 0), utc(day(2025, 6, 16), 0)),
+        &paris_zone(),
+    )
+    .await?;
+
+    let here = std::thread::current().id();
+    assert!(!expander.threads().is_empty());
+    assert!(expander.threads().iter().all(|thread| *thread != here));
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_planning_shares_one_budget_across_its_windows() -> Result<(), PlanningFailure> {
+    let store = InMemoryCalendarStore::default();
+    let home = calendar(&store, "Maison", true).await;
+    for n in 0..4 {
+        put(&store, home, costly(&format!("lundi-{n}@"))).await;
+    }
+    let expander = RecordingRecurrenceExpander::default();
+    let page = ReadPlanning {
+        query: &store,
+        expander: &expander,
+        zones: &FakeTimeZones,
+    }
+    .execute(
+        PlanningStart::From(day(2025, 6, 2)),
+        PlanningPageSize::new(200),
+        &paris_zone(),
+    )
+    .await?;
+
+    // Quatre séries sur douze fenêtres dépassent le budget d'une page :
+    // les dernières fenêtres les signalent en échec, sans calcul.
+    let window = range(utc(day(2025, 6, 2), 0), utc(day(2025, 7, 3), 0));
+    let each = norelly_domain::calendar::cost::expansion_cost(&costly("x@"), window);
+    let fits = norelly_domain::calendar::cost::MAX_EXPANSION_COST / each;
+    assert!(fits < 4 * 12, "{each}");
+    let computed = u64::try_from(expander.uids().len()).unwrap_or(u64::MAX);
+    assert!(computed <= fits + 4, "{computed} calculs pour {fits}");
+    assert!(!page.period.failed.is_empty());
     Ok(())
 }

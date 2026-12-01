@@ -1143,6 +1143,10 @@ invitation reçue entre dans l'agenda dès réception, en attente.
 | Cas d'usage : invitation du message relue, réponse enregistrée dans l'agenda du compte (ajoutée à l'agenda principal si absente), `REPLY` construit avant l'écriture puis mis en file d'envoi du compte, ou réponse silencieuse (`RespondToInvitation`) ; carte avec la réponse enregistrée dans l'agenda (`ReadMessageInvitation`) ; invitation refusée écartée des périodes, du planning, de la recherche et des rappels | `crates/application/src/calendar/reply.rs`, `invitations.rs`, `calendar.rs` (`ReadPeriod`), `search.rs`, `reminders.rs` |
 | Commande `respond_to_invitation` (message revalidé, commentaire revalidé avant tout effet ; codes `invitation_action_unavailable`, `calendar_no_primary`, champ `invitation_comment`), envoi réveillé ; carte : `respondable` décidé en Rust, réponse de l'utilisateur parmi les participants | `app/src-tauri/src/calendar/invitation_reply.rs`, `invitations.rs`, `ipc.rs` |
 | Boutons Accepter, Peut-être, Refuser sur la carte (réponse choisie marquée, `aria-pressed`), commentaire facultatif, « Prévenir l'organisateur » ; sujet et texte de la réponse écrits dans la langue de l'utilisateur ; état « Refusée » | `app/src/components/InvitationResponse.svelte`, `MessageBody.svelte`, `InvitationCard.svelte`, `app/src/lib/invitation.ts` (`replyTexts`, `chosenResponse`, `calendarState`) |
+| Proposer un autre horaire (`COUNTER`) : participant d'une invitation reçue, organisée par un autre, non annulée, horaire différent ; objet du message à l'horaire proposé, l'utilisateur seul participant, `SEQUENCE` de l'invitation, commentaire facultatif (`COMMENT` du modèle) ; dernière proposition retenue sur la marque locale (`SentCounter`, remplacée par la suivante), agenda inchangé ; refus reçu (`DECLINECOUNTER`, effet de `effect_of`) retenu seulement s'il vient de l'organisateur connu (`from_known_organizer`), de `SEQUENCE` à jour, sur une proposition pas encore refusée ; proposition gardée par une mise à jour mineure (même `SEQUENCE`), oubliée par une nouvelle version ; horaire présenté comme une saisie (`counter_times`) | `crates/domain/src/calendar/proposal.rs` (`propose_new_time`, `counter_declined`, `counter_times`), `itip.rs` (`ReceivedInvitation::counter`, `effect_of`), `itip/updates.rs` (`replacing`) |
+| Envoi par la file du compte qui a reçu l'invitation (`ProposeNewTime` : message `COUNTER` par `ItipMail` et `SendItip`, puis proposition retenue dans l'agenda) ; refus appliqué à la synchronisation (`ApplyReceivedInvitations`, effet `Replace`) ; proposition gardée dans le JSON de l'événement (`CounterRecord`) | `crates/application/src/calendar/proposal.rs`, `invitations.rs`, `crates/adapters/sqlite/src/calendar/record.rs` |
+| Commande `propose_new_time` (message, horaire et textes revalidés ; refus en codes ; envoi réveillé) ; proposition sur la carte (`InvitationDto::sent_counter`) | `app/src-tauri/src/calendar/invitations.rs`, `events.rs` (`times_of`), `ipc.rs` (`CounterProposalDto`, `SentCounterDto`) |
+| Bouton « Proposer un autre horaire » sur la carte (invitation de l'agenda, autre organisateur, non annulée), dialogue prérempli avec l'horaire prévu (jour, heures ou journée entière, commentaire), horaire identique refusé avant l'envoi, texte lisible du message (horaire proposé, horaire prévu, commentaire) pour les agendas qui ignorent les propositions ; proposition envoyée ou refusée rappelée sur la carte | `app/src/lib/counter-proposal.svelte.ts`, `app/src/components/ProposeTimeDialog.svelte`, `MessageBody.svelte` |
 
 | Message iTIP sortant, toute méthode (`ItipMail` : qui envoie selon la méthode, `sender_role` ; destinataires dans l'événement, sans doublon ni l'expéditeur, au plus `MAX_RECIPIENTS` ; sujet d'une ligne, texte borné) ; objet partagé sans marques du poste ni rappels (`shared_object`) ; destinataires par défaut (`itip_recipients`) ; réunion organisée (`organize` : `ORGANIZER` = compte, `ATTENDEE` requis `RSVP=TRUE`, réponses gardées, autre organisateur refusé) ; participants ajoutés à inviter (`invited_attendees`) | `crates/domain/src/calendar/imip.rs`, `edit.rs` (`EventDraft::participants`) |
 | `DTSTAMP` de l'envoi écrit dans chaque VEVENT d'un message iTIP, à la place de celui reçu (`encode_itip(method, object, stamp)`) | `crates/adapters/calendar/src/codec.rs` |
@@ -1168,14 +1172,16 @@ invitation envoyée), `event_field_attendees`, `event_field_sender`,
 `err_event_not_organizer`, `err_invitation_action_unavailable`,
 `err_calendar_no_primary`, `notice_*` (question « Prévenir les
 participants ? »), `event_responses`, `event_response_*`,
-`event_attendee_response`, `field_invitation_comment`.
+`event_attendee_response`, `field_invitation_comment`,
+`counter_*` (proposition d'un autre horaire).
 
 ### Vérifications et compléments
 
 - Domaine : `crates/domain/src/calendar/itip/tests.rs`,
   `crates/domain/src/calendar/itip/updates/tests.rs` (versions, organisateur
   connu, mise à jour, occurrence, annulation, retrait, changements, carte),
-  `crates/domain/src/calendar/reply/tests.rs` (réponse).
+  `crates/domain/src/calendar/reply/tests.rs` (réponse),
+  `crates/domain/src/calendar/proposal/tests.rs` (proposition, refus reçu).
 - Réponse : `crates/application/src/calendar/reply/tests.rs` (envoi,
   réponse silencieuse, changement d'avis, ajout à l'agenda, refus),
   invitation refusée masquée (`read_period_hides_declined_invitations`,
@@ -1196,7 +1202,8 @@ participants ? »), `event_responses`, `event_response_*`,
   `a_pending_invitation_is_marked_in_the_period`,
   `app/src-tauri/src/calendar/invitation_actions/tests.rs` (ajout, retrait,
   annulation d'un autre expéditeur, carte d'une mise à jour).
-- Interface : `invitation.test.ts`, `CalendarPlanning.test.ts`.
+- Interface : `invitation.test.ts`, `counter-proposal.test.ts`,
+  `CalendarPlanning.test.ts`.
 - Scénario de bout en bout : `app/e2e/specs/invitations.e2e.mjs`.
 - Invitations envoyées : domaine `crates/domain/src/calendar/imip/tests.rs`,
   `edit.rs` (réunion) ; contrat `itip_composer_contract` (faux et

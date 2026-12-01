@@ -146,6 +146,16 @@ offers **Add to calendar**.
 Only emails from the meeting's organizer change your calendar; an email
 older than the version in your calendar does not replace it.
 
+### Proposing a new time
+
+The meeting doesn't suit you? Rather than declining, click **Propose a
+new time** under the invitation card. Choose another day or other hours,
+add a note for the organizer if you like, then click **Send proposal**.
+
+Only the organizer receives your proposal. Your calendar does not change
+until they move the meeting. The card reminds you of what you proposed
+and, if the organizer declines, it says so.
+
 ## Inviting people to a meeting
 
 In an appointment's window, type a name or an address in **Guests**:

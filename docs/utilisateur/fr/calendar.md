@@ -152,6 +152,17 @@ jour propose **Ajouter à l'agenda**.
 Seuls les mails de l'organisateur de la réunion changent votre agenda ;
 un mail plus ancien que la version de votre agenda ne la remplace pas.
 
+### Proposer un autre horaire
+
+La réunion tombe mal ? Plutôt que de refuser, cliquez sur **Proposer un
+autre horaire** sous la carte de l'invitation. Choisissez un autre jour
+ou d'autres heures, ajoutez si vous voulez un mot pour l'organisateur,
+puis cliquez sur **Envoyer la proposition**.
+
+Seul l'organisateur reçoit votre proposition. Votre agenda ne change pas
+tant qu'il n'a pas déplacé la réunion. La carte rappelle ce que vous avez
+proposé et, si l'organisateur refuse, elle l'indique.
+
 ## Inviter des personnes à une réunion
 
 Dans la fenêtre d'un rendez-vous, tapez un nom ou une adresse dans

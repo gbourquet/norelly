@@ -236,6 +236,36 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
   boutons.
 - Si l'invitation n'est pas encore dans l'agenda, y répondre l'y ajoute.
 
+### Proposer un autre horaire
+
+- Plutôt que de refuser une réunion qui tombe mal, l'utilisateur peut
+  proposer un autre horaire à l'organisateur, comme dans Gmail ou
+  Outlook : bouton **Proposer un autre horaire** sur la carte d'une
+  invitation de son agenda, quand quelqu'un d'autre l'organise et
+  qu'elle n'est pas annulée.
+- Une fenêtre rappelle l'horaire prévu et propose de choisir un autre
+  jour, d'autres heures, ou une journée entière, avec un **commentaire
+  facultatif** (« je suis pris le matin »). « Envoyer la proposition »
+  l'envoie ; « Annuler » ou Échap ferme sans rien envoyer.
+- Un horaire identique à celui prévu, ou une fin avant le début, est
+  refusé avec un message clair, sans rien envoyer.
+- La proposition part à l'organisateur seul, depuis le compte qui a reçu
+  l'invitation, par la file d'envoi (elle part dès que possible, même
+  après une coupure). Les autres participants ne la reçoivent pas.
+- Le message se lit dans n'importe quelle messagerie : son texte dit
+  l'horaire proposé, l'horaire prévu et le commentaire, pour un
+  organisateur dont l'agenda ne sait pas traiter les propositions (Google
+  Agenda, par exemple).
+- La proposition ne change pas l'agenda de l'utilisateur : la réunion y
+  reste à l'horaire de l'organisateur tant qu'il ne l'a pas déplacée.
+- La carte rappelle la dernière proposition envoyée : « Vous avez proposé
+  un autre horaire : … ». Une nouvelle proposition remplace la précédente.
+- Si l'organisateur **refuse la proposition**, la carte le dit :
+  « L'organisateur a refusé votre proposition (…) ». Ce refus n'est pris
+  en compte que s'il vient de l'organisateur de la réunion (même
+  vérification de l'expéditeur que pour l'invitation) et qu'il porte sur
+  la version de la réunion connue de l'agenda.
+
 ## Cas limites
 
 - Un message sans date lisible (fuseau inconnu, répétition refusée) montre
@@ -255,7 +285,6 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
 
 - Ranger ou marquer lues les réponses des participants une fois
   reportées dans la réunion.
-- Proposer un autre horaire.
 - Traiter une proposition sur une réunion qui se répète (elle est
   seulement affichée).
 - Inviter depuis une seule date d'un rendez-vous répété.

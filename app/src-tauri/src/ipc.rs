@@ -243,6 +243,11 @@ pub enum ErrorCodeDto {
     /// Réunion organisée par quelqu'un d'autre (ou par un autre compte) :
     /// ses participants ne se modifient pas ici.
     EventNotOrganizer,
+    /// L'action proposée sur la carte d'une invitation ne l'est plus
+    /// (l'agenda a changé depuis l'affichage de la carte).
+    InvitationActionUnavailable,
+    /// Le compte n'a pas d'agenda principal.
+    CalendarNoPrimary,
     /// Erreur interne (journalisée).
     Internal,
 }

@@ -714,6 +714,14 @@ export const api = {
    * `zone` ; `null` s'il n'en porte pas. */
   messageInvitation: (message: number, zone: string): Promise<Invitation | null> =>
     unwrap(commands.messageInvitation(message, zone)),
+  /** Ajoute à l'agenda principal du compte l'événement de l'invitation du
+   * message `message`, quand sa carte le propose ; l'agenda où il entre. */
+  addInvitationToCalendar: (message: number): Promise<number> =>
+    unwrap(commands.addInvitationToCalendar(message)),
+  /** Retire de l'agenda l'événement (ou l'occurrence) qu'annule
+   * l'invitation du message `message`, quand sa carte le propose. */
+  removeCancelledEvent: (message: number): Promise<void> =>
+    unwrap(commands.removeCancelledEvent(message)).then(() => undefined),
   /** Occurrence `occurrence` (clé `recurrence_id` d'une occurrence lue) de
    * l'événement `uid`, à sa date, heures dans le fuseau `zone`. */
   getCalendarOccurrence: (

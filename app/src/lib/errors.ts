@@ -352,6 +352,10 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_event_occurrence_move();
     case "event_not_organizer":
       return m.err_event_not_organizer();
+    case "invitation_action_unavailable":
+      return m.err_invitation_action_unavailable();
+    case "calendar_no_primary":
+      return m.err_calendar_no_primary();
     case "internal":
       return m.err_internal();
   }

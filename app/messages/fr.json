@@ -1083,6 +1083,8 @@
   "err_event_end_before_start": "La fin de l'événement est avant son début.",
   "err_event_series_read_only": "Cet événement vient d'une série reçue sans elle : il ne peut pas être modifié ni supprimé dans Norelly.",
   "err_event_occurrence_move": "Un seul événement d'une série ne peut pas changer d'agenda : choisissez « Cet événement et les suivants » ou « Tous les événements ».",
+  "err_invitation_action_unavailable": "Cette action n'est plus possible : l'agenda a changé depuis l'affichage du message.",
+  "err_calendar_no_primary": "Ce compte n'a pas d'agenda principal.",
   "cmd_calendar_new_event": "Nouvel événement",
   "cmd_calendar_new_event_keywords": "créer ajouter rendez-vous réunion événement agenda",
   "cmd_calendar_from_message": "Créer un événement",

@@ -1083,6 +1083,8 @@
   "err_event_end_before_start": "The event ends before it starts.",
   "err_event_series_read_only": "This event comes from a series received without it: it cannot be edited or deleted in Norelly.",
   "err_event_occurrence_move": "A single event of a series cannot move to another calendar: choose “This and following events” or “All events”.",
+  "err_invitation_action_unavailable": "This action is no longer available: the calendar has changed since the message was shown.",
+  "err_calendar_no_primary": "This account has no main calendar.",
   "cmd_calendar_new_event": "New event",
   "cmd_calendar_new_event_keywords": "create add appointment meeting event calendar",
   "cmd_calendar_from_message": "Create event",

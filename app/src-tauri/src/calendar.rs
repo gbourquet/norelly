@@ -4,7 +4,8 @@
 //! planning lu par pages (curseur revalidé par le domaine,
 //! `PlanningCursor::parse`) ; événements (créer, lire, modifier,
 //! supprimer) dans [`events`] ; rappels (planificateur, report,
-//! acquittement) dans [`reminders`].
+//! acquittement) dans [`reminders`] ; actions proposées sur la carte
+//! d'une invitation reçue dans [`invitation_actions`].
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -16,6 +17,7 @@
 pub mod events;
 pub mod from_mail;
 pub mod invitations;
+pub mod invitation_actions;
 pub mod occurrences;
 pub mod reminders;
 pub mod search;

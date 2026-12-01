@@ -652,3 +652,90 @@ describe("répondre à une invitation", () => {
     });
   });
 });
+
+// Proposer un autre horaire, à la souris : depuis la carte d'une
+// invitation, « Proposer un autre horaire » ouvre un dialogue prérempli ;
+// un autre jour et un commentaire, « Envoyer la proposition » : le message
+// COUNTER part à l'organisateur seul (vérifié dans Mailpit : sujet,
+// destinataire, partie text/calendar de méthode COUNTER, texte lisible avec
+// le commentaire), et la carte rappelle la proposition envoyée.
+describe("proposer un autre horaire", () => {
+  const COUNTERED = "Atelier planning contre-proposition";
+
+  before(async () => {
+    await appendMessages([
+      invitationMail(
+        "contre-proposition",
+        COUNTERED,
+        "Alice Martin <alice@norelly.test>",
+        "alice@norelly.test",
+      ),
+    ]);
+    await addTestAccount();
+  });
+
+  after(async () => {
+    await removeTestAccount();
+  });
+
+  it("envoie la proposition à l'organisateur et la rappelle sur la carte", async () => {
+    const card = await openInvitation(COUNTERED);
+    const propose = card.$("button=Proposer un autre horaire");
+    await propose.waitForDisplayed({ timeout: 30000 });
+    await propose.click();
+
+    const dialog = $('[role="dialog"][aria-label="Proposer un autre horaire"]');
+    await dialog.waitForDisplayed({ timeout: 10000 });
+    await expect(dialog).toHaveText(expect.stringContaining("Horaire prévu :"));
+    // Le même horaire est refusé sans rien envoyer.
+    await dialog.$("button=Envoyer la proposition").click();
+    await expect(dialog.$('[role="alert"]')).toHaveText(
+      "Choisissez un horaire différent de celui prévu.",
+    );
+
+    // Le lendemain de la date prévue, mêmes heures.
+    const startDate = dialog.$('input[aria-label="Date de début"]');
+    const planned = await startDate.getValue();
+    const next = new Date(`${planned}T12:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    const day = next.toISOString().slice(0, 10);
+    await browser.execute(
+      (selector, value) => {
+        for (const input of document.querySelectorAll(selector)) {
+          input.value = value;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      },
+      '[role="dialog"] input[type="date"]',
+      day,
+    );
+    await dialog.$("textarea").setValue("Je suis pris ce jour-là.");
+    await dialog.$("button=Envoyer la proposition").click();
+    await dialog.waitForDisplayed({ reverse: true, timeout: 20000 });
+
+    await expect(card).toHaveText(expect.stringContaining("Vous avez proposé un autre horaire"), {
+      wait: 20000,
+    });
+
+    const subject = `Nouvel horaire proposé : ${COUNTERED}`;
+    await browser.waitUntil(
+      async () => (await mailpitMessages()).some((m) => m.Subject === subject),
+      {
+        timeout: 60000,
+        interval: 500,
+        timeoutMsg: "proposition absente de Mailpit",
+      },
+    );
+    const sent = (await mailpitMessages()).find((m) => m.Subject === subject);
+    expect(sent.To.map((t) => t.Address)).toEqual(["alice@norelly.test"]);
+    expect(sent.From.Address).toBe(address);
+    const headers = await mailpitHeaders(sent.ID);
+    expect(headers["Content-Type"]?.[0]).toContain("multipart/mixed");
+    const message = await mailpitMessage(sent.ID);
+    expect(message.Text).toContain(`Je propose un autre horaire pour « ${COUNTERED} »`);
+    expect(message.Text).toContain("Je suis pris ce jour-là.");
+    const calendar = (message.Attachments ?? []).concat(message.Inline ?? []);
+    expect(calendar.some((part) => /calendar|ics/i.test(part.ContentType))).toBe(true);
+  });
+});

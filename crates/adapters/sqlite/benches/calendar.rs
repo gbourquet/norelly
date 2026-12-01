@@ -2,7 +2,10 @@
 //! agenda synthétique : [`EVENTS`] événements simples et [`SERIES`]
 //! séries ([`synthetic_agenda`]). Mesure la requête d'une semaine et d'un
 //! mois affiché (six semaines) : objets de la période relus et revalidés
-//! par le domaine. Le développement des séries est mesuré, avec la
+//! par le domaine ; puis la recherche plein texte (titre, lieu,
+//! description) : un mot présent partout (au plus
+//! [`MAX_EVENT_SEARCH_MATCHES`] objets rangés), une phrase rare, un
+//! préfixe des séries. Le développement des séries est mesuré, avec la
 //! requête, par le banc du cas d'usage (`cargo bench -p
 //! norelly-application`). Seuils vérifiés avant les mesures `criterion` ;
 //! `cargo bench -p norelly-sqlite -- --test` échoue s'ils sont dépassés.
@@ -13,9 +16,10 @@ use std::time::{Duration, Instant as Clock};
 use criterion::{Criterion, criterion_group, criterion_main};
 use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
 use norelly_domain::calendar::expansion::ExpansionRange;
+use norelly_domain::calendar::search::{EventQuery, MAX_EVENT_SEARCH_MATCHES};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::labels::LabelColor;
-use norelly_domain::ports::{CalendarQuery, CalendarStore};
+use norelly_domain::ports::{CalendarQuery, CalendarSearchIndex, CalendarStore};
 use norelly_sqlite::Database;
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_test_support::calendar_store_contracts::synthetic_agenda;
@@ -27,6 +31,8 @@ const EVENTS: usize = 20_000;
 const SERIES: usize = 500;
 /// Seuil de la requête d'une période, médiane.
 const READ_THRESHOLD: Duration = Duration::from_millis(50);
+/// Seuil d'une recherche, médiane.
+const SEARCH_THRESHOLD: Duration = Duration::from_millis(100);
 
 struct Fixture {
     rt: Runtime,
@@ -108,6 +114,17 @@ fn read(f: &Fixture, range: ExpansionRange) -> usize {
         .len()
 }
 
+/// Objets trouvés par la recherche `raw` au 11 juin 2025.
+fn search(f: &Fixture, raw: &str) -> usize {
+    let query = EventQuery::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+    f.rt.block_on(
+        f.store
+            .search_events(&query, midnight(2025, 6, 11), MAX_EVENT_SEARCH_MATCHES),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+    .len()
+}
+
 /// Médiane de `runs` exécutions.
 fn median(runs: usize, mut f: impl FnMut()) -> Duration {
     let mut times: Vec<Duration> = (0..runs)
@@ -134,11 +151,26 @@ fn bench(c: &mut Criterion) {
             "requête sur {name} : {time:?} > {READ_THRESHOLD:?}"
         );
     }
+    for raw in ["rendez", "\"rendez-vous 12345\"", "seri"] {
+        let objects = search(&f, raw);
+        let time = median(31, || {
+            search(&f, raw);
+        });
+        eprintln!("recherche « {raw} » : {objects} objets, médiane {time:?}");
+        assert!(objects > 0, "recherche « {raw} » : rien trouvé");
+        assert!(
+            time <= SEARCH_THRESHOLD,
+            "recherche « {raw} » : {time:?} > {SEARCH_THRESHOLD:?}"
+        );
+    }
     c.bench_function("agenda : requête d'une semaine", |b| {
         b.iter(|| read(&f, week()));
     });
     c.bench_function("agenda : requête d'un mois", |b| {
         b.iter(|| read(&f, month()));
+    });
+    c.bench_function("agenda : recherche d'un mot présent partout", |b| {
+        b.iter(|| search(&f, "rendez"));
     });
 }
 

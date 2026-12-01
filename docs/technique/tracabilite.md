@@ -1146,6 +1146,12 @@ invitation reçue entre dans l'agenda dès réception, en attente.
 | Envoi par la file du compte (`SendItip`) ; invitations préparées avant l'enregistrement d'une réunion et mises en file après (`MeetingInvitations`, `CreateEvent`/`UpdateEvent::execute_inviting`) | `crates/application/src/calendar/imip.rs`, `events.rs` |
 | Commandes `create_calendar_event` et `update_calendar_event` avec une réunion (`MeetingDto` : compte, invités revalidés, sujet et texte écrits par l'interface) ; organisateur, compte organisateur et participants de la fiche (`CalendarEventDto`) ; code `EventNotOrganizer` | `app/src-tauri/src/calendar/events.rs`, `ipc.rs` |
 | Champ « Participants » (suggestions du compte qui envoie), « Envoyer les invitations depuis » (compte de l'agenda par défaut, figé pour une réunion existante), invitation écrite dans la langue de l'interface, participants d'une invitation reçue en lecture seule | `app/src/lib/event-editor.svelte.ts`, `meeting.ts`, `EventDialog.svelte`, `app.svelte.ts` |
+| Réponse reçue par l'organisateur (`replied` : `REPLY`, utilisateur organisateur, expéditeur seul et non falsifié qui est le participant, participant déjà connu ; réponse à la série reportée sur ses occurrences modifiées, à une occurrence sur l'occurrence modifiée de même clé) | `crates/domain/src/calendar/itip/replies.rs` |
+| Réponses appliquées à la réunion de l'organisateur après chaque synchronisation (`ApplyReceivedInvitations`) | `crates/application/src/calendar/invitations.rs` |
+| Prévenir les participants (`notifiable` ; `update_notices` : `REQUEST` à tous, nouvelle série d'un découpage, `CANCEL` aux retirés ; `deletion_notices` : `CANCEL` de la réunion, d'une occurrence seule (`RECURRENCE-ID`) ou série écourtée ; `cancelled` : `STATUS:CANCELLED`, `SEQUENCE` + 1) | `crates/domain/src/calendar/notices.rs` |
+| Messages préparés avant l'enregistrement et mis en file après (`AttendeeNotices`, `execute_notifying` de `UpdateEvent`, `DeleteEvent`, `UpdateOccurrence`, `DeleteOccurrence`) | `crates/application/src/calendar/notices.rs`, `events.rs` |
+| Argument `notice` (`AttendeeNoticeDto` : sujets et textes écrits par l'interface) de `update_calendar_event`, `delete_calendar_event`, `update_calendar_occurrence`, `delete_calendar_occurrence` ; compte organisateur retrouvé d'après l'organisateur, demande ignorée sinon | `app/src-tauri/src/calendar/notices.rs`, `events.rs`, `occurrences.rs`, `ipc.rs` |
+| Question « Prévenir les participants ? » à l'enregistrement et à la suppression d'une réunion organisée (elle vaut confirmation de la suppression) ; mise à jour et annulation écrites dans la langue de l'interface ; décompte et réponse de chaque participant sur la fiche | `app/src/lib/attendee-notice.svelte.ts`, `meeting.ts` (`noticeOf`), `event-editor.svelte.ts`, `AttendeeNoticeDialog.svelte`, `EventDetailsDialog.svelte`, `App.svelte` |
 
 ### Clés des messages
 
@@ -1156,7 +1162,9 @@ lu d'une invitation en attente), `imip_*` (sujet et texte d'une
 invitation envoyée), `event_field_attendees`, `event_field_sender`,
 `event_invitations_note`, `event_no_sender`, `event_organized_by`,
 `err_event_not_organizer`, `err_invitation_action_unavailable`,
-`err_calendar_no_primary`.
+`err_calendar_no_primary`, `notice_*` (question « Prévenir les
+participants ? »), `event_responses`, `event_response_*`,
+`event_attendee_response`.
 
 ### Vérifications et compléments
 
@@ -1196,6 +1204,17 @@ invitation envoyée), `event_field_attendees`, `event_field_sender`,
 - Une mise à jour d'un événement retiré par l'utilisateur ne l'y remet
   pas d'office : la carte propose de l'ajouter. Une annulation marque
   l'événement annulé sans le supprimer : la carte propose de le retirer.
+- Réponses et participants prévenus : domaine
+  `crates/domain/src/calendar/itip/replies/tests.rs`,
+  `crates/domain/src/calendar/notices/tests.rs` ; cas d'usage
+  `invitations/reply_tests.rs`, `events/notice_tests.rs` ; commandes
+  `app/src-tauri/src/calendar/notices/tests.rs` ; interface
+  `attendee-notice.test.ts`, `meeting.test.ts`,
+  `event-editor-notice.test.ts`, `AttendeeNoticeDialog.test.ts`,
+  `EventDetailsDialog.test.ts` ; scénario « suivre les réponses,
+  prévenir les participants » de `invitations.e2e.mjs`.
+- Les réponses des participants restent dans la boîte de réception
+  (ni rangées ni marquées lues).
 - Une invitation dont l'expéditeur n'est pas l'organisateur entre quand
   même dans l'agenda, comme dans Gmail ; la carte l'avertit.
 

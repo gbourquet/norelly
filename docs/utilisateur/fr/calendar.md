@@ -182,6 +182,26 @@ depuis la proposition, la carte le signale et ne propose plus de
 l'accepter. Une proposition qui ne vient pas d'un participant de votre
 réunion est signalée par un avertissement, sans bouton.
 
+## Suivre les réponses et prévenir les participants
+
+Quand un participant accepte, répond peut-être ou refuse, Norelly le
+note dans la réunion dès que sa réponse arrive. Cliquez sur la réunion :
+sa fiche indique le nombre de réponses (« Réponses : 2 oui, 1 peut-être,
+1 non, 1 sans réponse ») et la réponse de chacun.
+
+Si vous modifiez ou supprimez une réunion que vous organisez, Norelly
+demande **Prévenir les participants ?** :
+
+- **Enregistrer et prévenir** (ou **Supprimer et prévenir**) envoie la
+  réunion modifiée à tous les participants, ou son annulation. Un
+  participant que vous avez retiré reçoit l'annulation.
+- **Enregistrer sans prévenir** (ou **Supprimer sans prévenir**) ne
+  change que votre agenda.
+- **Annuler** ne change rien.
+
+Pour une réunion répétée, supprimer une seule date n'annule que cette
+date chez les participants.
+
 ## Ouvrir, modifier ou supprimer un rendez-vous
 
 Cliquez sur un rendez-vous, dans n'importe quel affichage : sa fiche

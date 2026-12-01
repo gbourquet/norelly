@@ -175,6 +175,26 @@ the proposal, the card says so and no longer offers to accept it. A
 proposal that does not come from a participant of your meeting shows a
 warning, without buttons.
 
+## Following responses and notifying guests
+
+When a guest accepts, answers maybe or declines, Norelly records it in
+the meeting as soon as the response arrives. Click the meeting: its
+details show how many answered ("Responses: 2 yes, 1 maybe, 1 no, 1
+awaiting") and each guest's response.
+
+If you change or delete a meeting you organize, Norelly asks **Notify
+guests?**:
+
+- **Save and notify** (or **Delete and notify**) sends the updated
+  meeting to all guests, or its cancellation. A guest you removed
+  receives the cancellation.
+- **Save without notifying** (or **Delete without notifying**) only
+  changes your calendar.
+- **Cancel** changes nothing.
+
+For a repeating meeting, deleting a single date only cancels that date
+for the guests.
+
 ## Opening, changing or deleting an appointment
 
 Click an appointment, in any view: its details open, with the day, the

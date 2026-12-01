@@ -100,8 +100,8 @@ organisateur sans l'être. Norelly le signale clairement.
   joint.
 - L'invitation est écrite dans la langue de l'interface. Ses rappels
   restent personnels : ils ne sont pas envoyés.
-- En modifiant la réunion, un participant ajouté reçoit à son tour
-  l'invitation ; les autres ne reçoivent rien de plus pour l'instant.
+- En modifiant la réunion sans prévenir les participants, un participant
+  ajouté reçoit à son tour l'invitation ; les autres ne reçoivent rien.
 - Sans compte mail, on ne peut pas inviter : la fenêtre le dit.
 - Une réunion reçue d'un autre organisateur montre ses participants en
   lecture seule, avec la mention de son organisateur.
@@ -178,6 +178,37 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
   réunion organisée par quelqu'un d'autre, ou absente de l'agenda, est
   seulement affichée.
 
+### Suivre les réponses, prévenir les participants
+
+- Quand un participant répond à une réunion que l'utilisateur organise
+  (il accepte, répond peut-être, refuse), sa réponse est reportée dans la
+  réunion dès que le message arrive, sans geste de l'utilisateur.
+- La fiche de la réunion montre le décompte des réponses (« Réponses :
+  2 oui, 1 peut-être, 1 non, 1 sans réponse ») et la réponse de chaque
+  participant (« Bob : a accepté »).
+- Seul un participant déjà invité peut répondre, et seulement pour
+  lui-même : une réponse envoyée par quelqu'un d'autre, ou dont
+  l'expéditeur est falsifié d'après le serveur du compte, est ignorée.
+  Une réponse n'ajoute jamais de participant.
+- Une réponse à toute une réunion répétée vaut pour toutes ses dates ;
+  une réponse à une seule date ne vaut que pour cette date si elle a été
+  modifiée à part.
+- En enregistrant une modification d'une réunion qu'il organise, ou en
+  la supprimant, l'utilisateur voit la question **« Prévenir les
+  participants ? »** avec trois boutons : **Annuler** (rien ne change),
+  **Enregistrer sans prévenir** (ou **Supprimer sans prévenir**) et
+  **Enregistrer et prévenir** (ou **Supprimer et prévenir**). Pour une
+  suppression, cette question tient lieu de confirmation.
+- Prévenir envoie, depuis le compte qui organise la réunion :
+  - après une modification, la réunion à jour à tous ses participants
+    (leur agenda la met à jour) ; un participant retiré reçoit
+    l'annulation ;
+  - après la suppression, l'annulation de la réunion ; pour une seule
+    date d'une réunion répétée, l'annulation de cette date seulement ;
+    pour une date et les suivantes, la réunion écourtée.
+- Ces messages sont écrits dans la langue de l'interface (« Mise à
+  jour : … », « Annulé : … ») et partent comme les invitations.
+
 ## Cas limites
 
 - Un message sans date lisible (fuseau inconnu, répétition refusée) montre
@@ -195,11 +226,11 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
 
 ## Hors périmètre (pour l'instant)
 
+- Ranger ou marquer lues les réponses des participants une fois
+  reportées dans la réunion.
 - Répondre (accepter, peut-être, refuser) ; une invitation refusée
   disparaît alors de l'agenda.
 - Proposer un autre horaire.
 - Traiter une proposition sur une réunion qui se répète (elle est
   seulement affichée).
-- Suivre les réponses des participants ; envoyer une modification ou
-  une annulation aux participants déjà invités, ou à celui qu'on retire.
 - Inviter depuis une seule date d'un rendez-vous répété.

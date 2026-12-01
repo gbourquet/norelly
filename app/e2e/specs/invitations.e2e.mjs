@@ -16,6 +16,11 @@
 // montré ; à l'enregistrement, Mailpit reçoit l'invitation (texte
 // lisible, partie `text/calendar; method=REQUEST`, fichier `invite.ics`).
 //
+// Suivre les réponses : la réponse (`METHOD:REPLY`) d'un participant,
+// déposée dans la boîte de réception, apparaît sur la fiche de la réunion
+// (« a accepté ») ; la supprimer pose « Prévenir les participants ? » et
+// l'annulation (`method=CANCEL`) part par Mailpit.
+//
 // Les invitations tombent après-demain à 9 h UTC : le planning, qui part
 // d'aujourd'hui, les montre quel que soit le jour du passage.
 import { $, browser, expect } from "@wdio/globals";
@@ -461,5 +466,108 @@ describe("proposition d'un autre horaire reçue", () => {
     ]);
     const message = await mailpitMessage(sent.ID);
     expect(message.Text).toContain(PROPOSED);
+  });
+});
+
+const FOLLOWED = "Réunion suivie invitations";
+
+/** Premier message de Mailpit dont le sujet commence par `prefix`. */
+async function mailpitWaitFor(prefix) {
+  let found;
+  for (let i = 0; i < 60 && found === undefined; i += 1) {
+    found = (await mailpitMessages()).find((m) => m.Subject.startsWith(prefix));
+    if (found === undefined) await browser.pause(1000);
+  }
+  expect(found).toBeDefined();
+  return found;
+}
+
+/** Réponse (`METHOD:REPLY`) de Bob, qui accepte la réunion `uid`. */
+function replyMail(uid) {
+  return `From: Bob <bob@norelly.test>
+To: ${address}
+Subject: Accepté : ${FOLLOWED}
+Date: Mon, 2 Nov 2026 09:00:00 +0000
+Message-ID: <reponse-bob@norelly.test>
+MIME-Version: 1.0
+Content-Type: text/calendar; charset=utf-8; method=REPLY
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Norelly//e2e//FR
+METHOD:REPLY
+BEGIN:VEVENT
+UID:${uid}
+DTSTAMP:${icalUtc(0, 9)}
+DTSTART:${icalUtc(2, 9)}
+DTEND:${icalUtc(2, 10)}
+SUMMARY:${FOLLOWED}
+ORGANIZER:mailto:${address}
+ATTENDEE;PARTSTAT=ACCEPTED:mailto:bob@norelly.test
+END:VEVENT
+END:VCALENDAR
+`;
+}
+
+describe("suivre les réponses, prévenir les participants", () => {
+  before(async () => {
+    await addTestAccount();
+  });
+
+  after(async () => {
+    if (await toolbar().isExisting()) {
+      await $("nav").$("button=Courrier").click();
+      await toolbar().waitForExist({ reverse: true, timeout: 10000 });
+    }
+    await removeTestAccount();
+  });
+
+  it("la réponse d'un participant apparaît sur la fiche ; la suppression l'annule", async () => {
+    // Une réunion organisée avec Bob : l'invitation part.
+    await $("nav").$("button=Agenda").click();
+    await toolbar().waitForDisplayed({ timeout: 20000 });
+    await $("nav").$("button*=Nouvel événement").click();
+    const creation = $('//div[@role="dialog"][.//h2[normalize-space()="Nouvel événement"]]');
+    await creation.waitForDisplayed();
+    await creation.$('input[placeholder="Ajouter un titre"]').setValue(FOLLOWED);
+    await creation.$('input[aria-label="Participants"]').setValue("bob@norelly.test");
+    await browser.keys("Enter");
+    await creation.$("button=Enregistrer").click();
+    await creation.waitForDisplayed({ reverse: true });
+    const invitation = await mailpitWaitFor(`Invitation : ${FOLLOWED}`);
+    const uid = /UID:(\S+)/.exec(await mailpitRaw(invitation.ID))?.[1];
+    expect(uid).toBeDefined();
+
+    // Bob accepte : sa réponse, reçue à la synchronisation, met à jour la
+    // réunion.
+    await appendMessages([replyMail(uid)]);
+    await $(`//button[@aria-label="Planning" or normalize-space()="Planning"]`).click();
+    const event = $(`//button[contains(@aria-label, "${FOLLOWED}")]`);
+    await event.waitForDisplayed({ timeout: 30000 });
+    let details;
+    for (let i = 0; i < 30; i += 1) {
+      await event.click();
+      details = $(`//div[@role="dialog"][.//h2[normalize-space()="${FOLLOWED}"]]`);
+      await details.waitForDisplayed();
+      if ((await details.getText()).includes("bob@norelly.test : a accepté")) break;
+      await details.$('button[aria-label="Fermer"]').click();
+      await browser.pause(2000);
+    }
+    await expect(details).toHaveText(expect.stringContaining("Réponses : 1 oui"));
+    await expect(details).toHaveText(expect.stringContaining("bob@norelly.test : a accepté"));
+
+    // Supprimer : « Prévenir les participants ? », puis l'annulation part.
+    await details.$("button=Supprimer").click();
+    const question = $(
+      '//div[@role="dialog"][.//h2[normalize-space()="Prévenir les participants ?"]]',
+    );
+    await question.waitForDisplayed();
+    await question.$("button=Supprimer et prévenir").click();
+    await question.waitForDisplayed({ reverse: true });
+    const cancel = await mailpitWaitFor(`Annulé : ${FOLLOWED}`);
+    expect(cancel.To.map((t) => t.Address)).toEqual(["bob@norelly.test"]);
+    const raw = await mailpitRaw(cancel.ID);
+    expect(raw).toContain("method=CANCEL");
+    expect(raw).toContain("STATUS:CANCELLED");
   });
 });

@@ -128,7 +128,8 @@ async fn a_week_is_read_in_the_user_time_zone() {
     let mut all_day = EventInput::new("conge", EventTime::Date(date(2026, 12, 3)));
     all_day.title = "Congé".into();
     all_day.location = "Maison".into();
-    let all_day = Event::from_stored(all_day).unwrap_or_else(|e| panic!("{e}"));
+    let all_day =
+        Event::new(all_day, &norelly_calendar::JiffTimeZones).unwrap_or_else(|e| panic!("{e}"));
     store(
         &t,
         calendar,

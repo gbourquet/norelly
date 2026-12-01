@@ -58,7 +58,8 @@ pub(super) const WORST_EVENT_BYTES: usize = 1024
 
 /// Taille maximale relue de la colonne `data` (environ 3 Mo) : le double
 /// de [`WORST_EVENT_BYTES`], marge pour les champs à venir. Au-delà, la
-/// ligne est écartée sans être analysée.
+/// ligne est écartée sans être lue : les requêtes ne renvoient pas la
+/// colonne (voir `max_event_data_bytes`) ; `decode` la refuse aussi.
 pub(super) const MAX_EVENT_DATA_BYTES: usize = 2 * WORST_EVENT_BYTES;
 
 /// Défaut d'un événement en base, sans rien de son contenu.

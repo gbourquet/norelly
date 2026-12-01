@@ -430,23 +430,31 @@ fn read_calendar(r: &Row<'_>) -> rusqlite::Result<Option<CalendarSummary>> {
 }
 
 /// Ligne d'événement (après l'identifiant de son objet) : agenda, `UID`,
-/// position, JSON, propriétés inconnues.
+/// position, JSON (ou son défaut), propriétés inconnues.
+#[derive(Debug)]
 struct EventRow {
     calendar: i64,
     uid: String,
     position: i64,
-    data: String,
+    data: Result<String, record::Defect>,
     extra: String,
 }
 
 impl EventRow {
     fn read(r: &Row<'_>) -> rusqlite::Result<(i64, Option<Self>)> {
         let object: i64 = r.get(0)?;
+        // Ligne trop grosse : la colonne `data` vaut NULL (requête), rien
+        // n'est copié ni analysé.
+        let data = if tolerant(r.get::<_, bool>(6))? == Some(true) {
+            Some(Err(record::Defect::TooLarge))
+        } else {
+            tolerant(r.get::<_, String>(4))?.map(Ok)
+        };
         let fields = (
             tolerant(r.get(1))?,
             tolerant(r.get(2))?,
             tolerant(r.get(3))?,
-            tolerant(r.get(4))?,
+            data,
             tolerant(r.get(5))?,
         );
         let row = match fields {
@@ -494,7 +502,10 @@ fn build(group: Vec<Option<EventRow>>) -> Result<CalendarEntry, String> {
     let mut master = None;
     let mut overrides = Vec::with_capacity(rows.len());
     for row in rows {
-        let event = record::decode(&row.uid, &row.data, row.extra).map_err(|e| e.to_string())?;
+        let event = row
+            .data
+            .and_then(|data| record::decode(&row.uid, &data, row.extra))
+            .map_err(|e| e.to_string())?;
         if row.position == 0 {
             master = Some(event);
         } else {
@@ -506,7 +517,39 @@ fn build(group: Vec<Option<EventRow>>) -> Result<CalendarEntry, String> {
     Ok(CalendarEntry { calendar, object })
 }
 
-/// Lignes d'événements d'une requête (colonnes de [`EventRow`]).
+/// Lignes de l'objet `?2` de l'agenda `?1`, JSON borné à `?3` octets.
+const OBJECT: &str = "SELECT o.id, o.calendar_id, o.uid, e.position, \
+         CASE WHEN octet_length(e.data) <= ?3 THEN e.data END, e.extra, \
+         octet_length(e.data) > ?3 \
+     FROM calendar_objects o \
+     JOIN calendar_events e ON e.object_id = o.id \
+     WHERE o.calendar_id = ?1 AND o.uid = ?2 \
+     ORDER BY e.position";
+
+/// Lignes de l'objet `uid` de l'agenda `calendar`.
+fn object_rows(
+    c: &Connection,
+    calendar: CalendarId,
+    uid: &str,
+) -> Result<Vec<(i64, Option<EventRow>)>, StoreError> {
+    event_rows(
+        c,
+        OBJECT,
+        params![calendar.get(), uid, max_event_data_bytes()],
+    )
+}
+
+/// Borne de [`record::MAX_EVENT_DATA_BYTES`], liée aux requêtes qui
+/// lisent `calendar_events.data` : au-delà, la colonne n'est pas lue
+/// (`octet_length` compte les octets sans charger le contenu) et la
+/// ligne est marquée trop grosse (dernière colonne).
+fn max_event_data_bytes() -> i64 {
+    i64::try_from(record::MAX_EVENT_DATA_BYTES).unwrap_or(i64::MAX)
+}
+
+/// Lignes d'événements d'une requête (colonnes de [`EventRow`] : objet,
+/// agenda, `UID`, position, JSON borné, propriétés inconnues, JSON trop
+/// gros).
 fn event_rows(
     c: &Connection,
     sql: &'static str,
@@ -557,13 +600,15 @@ impl CalendarQuery for SqliteCalendarStore {
                          WHERE long_span = 1 AND span_start < ?2 \
                            AND (span_end IS NULL OR span_end > ?1) \
                      ) \
-                     SELECT o.id, o.calendar_id, o.uid, e.position, e.data, e.extra \
+                     SELECT o.id, o.calendar_id, o.uid, e.position, \
+                         CASE WHEN octet_length(e.data) <= ?4 THEN e.data END, e.extra, \
+                         octet_length(e.data) > ?4 \
                      FROM found \
                      JOIN calendar_objects o ON o.id = found.id \
                      JOIN calendars c ON c.id = o.calendar_id AND c.visible = 1 \
                      JOIN calendar_events e ON e.object_id = o.id \
                      ORDER BY o.id, e.position",
-                    params![start, end, LONG_SPAN_SECONDS],
+                    params![start, end, LONG_SPAN_SECONDS, max_event_data_bytes()],
                 )
             })
             .await?;
@@ -578,17 +623,7 @@ impl CalendarQuery for SqliteCalendarStore {
         let uid = uid.to_owned();
         let rows = self
             .db
-            .read(move |c| {
-                event_rows(
-                    c,
-                    "SELECT o.id, o.calendar_id, o.uid, e.position, e.data, e.extra \
-                     FROM calendar_objects o \
-                     JOIN calendar_events e ON e.object_id = o.id \
-                     WHERE o.calendar_id = ?1 AND o.uid = ?2 \
-                     ORDER BY e.position",
-                    params![calendar.get(), uid],
-                )
-            })
+            .read(move |c| object_rows(c, calendar, &uid))
             .await?;
         Ok(assemble(rows).pop().map(|entry| entry.object))
     }

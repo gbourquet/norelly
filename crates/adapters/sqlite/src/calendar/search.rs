@@ -17,7 +17,7 @@ use norelly_domain::ports::{CalendarEntry, CalendarSearchIndex, StoreError};
 use norelly_domain::search::tokens;
 use rusqlite::{Connection, params};
 
-use super::{EventRow, SqliteCalendarStore, assemble, event_rows};
+use super::{EventRow, SqliteCalendarStore, assemble, event_rows, max_event_data_bytes};
 use crate::search::SEARCH_BUDGET;
 use crate::store_error;
 
@@ -34,7 +34,8 @@ fn fts_term(term: &SearchTerm) -> String {
 }
 
 /// Objets trouvés, rangés : plages non finies à `?2` d'abord, par début
-/// (ramené à `?2`), puis les autres par fin décroissante ; au plus `?3`.
+/// (ramené à `?2`), puis les autres par fin décroissante ; au plus `?3` ;
+/// JSON borné à `?4` octets.
 const SEARCH: &str = "WITH matched (id) AS ( \
          SELECT DISTINCT t.object_id FROM calendar_search \
          JOIN calendar_texts t ON t.id = calendar_search.rowid \
@@ -50,7 +51,9 @@ const SEARCH: &str = "WITH matched (id) AS ( \
          JOIN calendar_objects o ON o.id = matched.id \
          JOIN calendars c ON c.id = o.calendar_id AND c.visible = 1 \
      ) \
-     SELECT o.id, o.calendar_id, o.uid, e.position, e.data, e.extra \
+     SELECT o.id, o.calendar_id, o.uid, e.position, \
+         CASE WHEN octet_length(e.data) <= ?4 THEN e.data END, e.extra, \
+         octet_length(e.data) > ?4 \
      FROM chosen \
      JOIN calendar_objects o ON o.id = chosen.id \
      JOIN calendar_events e ON e.object_id = o.id \
@@ -68,7 +71,11 @@ fn search_rows(
     let deadline = std::time::Instant::now() + SEARCH_BUDGET;
     c.progress_handler(8, Some(move || std::time::Instant::now() >= deadline))
         .map_err(store_error)?;
-    let rows = event_rows(c, SEARCH, params![expression, now, limit]);
+    let rows = event_rows(
+        c,
+        SEARCH,
+        params![expression, now, limit, max_event_data_bytes()],
+    );
     c.progress_handler(0, None::<fn() -> bool>)
         .map_err(store_error)?;
     rows

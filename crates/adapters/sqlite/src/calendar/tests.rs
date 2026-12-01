@@ -201,6 +201,39 @@ async fn an_oversized_event_row_is_skipped() -> Result<(), CalendarStoreError> {
     Ok(())
 }
 
+/// Une ligne trop grosse n'est pas lue : sa colonne `data` ne quitte pas
+/// SQLite. Preuve : un contenu qui n'est même pas du texte UTF-8 donne
+/// le défaut « trop gros », pas celui d'un type de colonne inattendu,
+/// que donnerait sa lecture.
+#[tokio::test]
+async fn an_oversized_event_row_is_not_loaded() -> Result<(), CalendarStoreError> {
+    let db = database().await?;
+    let store = SqliteCalendarStore::new(db.clone());
+    let local = store
+        .create_calendar(&calendar("Local", CalendarOwner::ThisComputer), true)
+        .await?;
+    let big = single_event("gros@", paris(day(2025, 6, 11), 10, 0));
+    store.create_object(local.id, &big).await?;
+    let bytes =
+        i64::try_from(record::MAX_EVENT_DATA_BYTES + 1).map_err(|e| StoreError(e.to_string()))?;
+    db.run(move |c| {
+        c.execute(
+            "UPDATE calendar_events SET data = zeroblob(?1) || x'ff'",
+            params![bytes - 1],
+        )
+        .map(drop)
+        .map_err(crate::store_error)
+    })
+    .await?;
+    let rows = db.read(move |c| object_rows(c, local.id, "gros@")).await?;
+    let [(_, Some(row))] = rows.as_slice() else {
+        panic!("ligne non relue : {rows:?}");
+    };
+    assert_eq!(row.data, Err(record::Defect::TooLarge));
+    assert_eq!(store.object(local.id, "gros@").await?, None);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_corrupted_calendar_is_skipped() -> Result<(), CalendarStoreError> {
     let db = database().await?;

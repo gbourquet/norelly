@@ -11,6 +11,7 @@ use std::fmt;
 
 use norelly_domain::calendar::event::{
     Event, EventDuration, EventEnd, EventError, EventInput, EventTime, OpaqueProperties,
+    Transparency,
 };
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleError, RecurrenceRuleInput, WeekdayNum,
@@ -259,6 +260,13 @@ struct EventRecord {
     location: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    conference: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    url: String,
+    /// Libre (`TRANSP:TRANSPARENT`) ; absent : occupé.
+    #[serde(default, skip_serializing_if = "is_false")]
+    free: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rule: Option<RuleRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -272,6 +280,11 @@ struct EventRecord {
 #[allow(clippy::trivially_copy_pass_by_ref)] // signature imposée par serde
 const fn is_zero(value: &u32) -> bool {
     *value == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // signature imposée par serde
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// JSON de l'événement `event` (colonne `data`).
@@ -289,6 +302,9 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
         title: input.title.clone(),
         location: input.location.clone(),
         description: input.description.clone(),
+        conference: input.conference.clone(),
+        url: input.url.clone(),
+        free: input.transparency == Transparency::Free,
         rule: input.rule.as_ref().map(RuleRecord::of),
         rdates: times(&input.rdates),
         exdates: times(&input.exdates),
@@ -313,6 +329,13 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defe
     input.title = record.title;
     input.location = record.location;
     input.description = record.description;
+    input.conference = record.conference;
+    input.url = record.url;
+    input.transparency = if record.free {
+        Transparency::Free
+    } else {
+        Transparency::Busy
+    };
     input.rule = record.rule.map(RuleRecord::into_rule).transpose()?;
     input.rdates = read_times(record.rdates)?;
     input.exdates = read_times(record.exdates)?;

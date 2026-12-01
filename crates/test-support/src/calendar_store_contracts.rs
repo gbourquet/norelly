@@ -10,7 +10,7 @@ use norelly_domain::calendar::agenda::{
     Calendar, CalendarId, CalendarName, CalendarOwner, StoredCalendar,
 };
 use norelly_domain::calendar::event::{
-    Event, EventDuration, EventEnd, EventInput, EventTime, OpaqueProperties,
+    Event, EventDuration, EventEnd, EventInput, EventTime, OpaqueProperties, Transparency,
 };
 use norelly_domain::calendar::expansion::ExpansionRange;
 use norelly_domain::calendar::object::CalendarObject;
@@ -304,7 +304,8 @@ pub fn series(
 }
 
 /// Série mensuelle à l'heure de Paris qui porte toutes les parties d'une
-/// règle mensuelle, des `RDATE`, `EXDATE`, une occurrence modifiée en UTC
+/// règle mensuelle, un lien de visioconférence, une adresse, « libre »,
+/// des `RDATE`, `EXDATE`, une occurrence modifiée en UTC
 /// et des propriétés inconnues.
 #[must_use]
 pub fn rich_series() -> CalendarObject {
@@ -314,6 +315,9 @@ pub fn rich_series() -> CalendarObject {
     master.title = "Réunion « budget »".to_owned();
     master.location = "Salle 2".to_owned();
     master.description = "Ligne 1\nLigne 2\t!".to_owned();
+    master.conference = "https://visio.example/salle-2".to_owned();
+    master.url = "https://agenda.example/riche".to_owned();
+    master.transparency = Transparency::Free;
     master.rule = Some(rule(Frequency::Monthly, |r| {
         r.interval = 2;
         r.by_day = vec![

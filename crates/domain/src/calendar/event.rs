@@ -5,8 +5,10 @@
 //! heure flottante (la même heure murale partout) ou à une heure UTC ou
 //! d'un fuseau IANA. Il garde son `UID`, sa `SEQUENCE`, sa règle de
 //! récurrence, ses `RDATE` et `EXDATE`, son `RECURRENCE-ID` s'il remplace
-//! une occurrence d'une série, et les propriétés qu'il ne connaît pas, en
-//! données opaques réécrites telles quelles.
+//! une occurrence d'une série, son lien de visioconférence (`CONFERENCE`,
+//! RFC 7986), son adresse (`URL`), sa disponibilité (`TRANSP`), et les
+//! propriétés qu'il ne connaît pas, en données opaques réécrites telles
+//! quelles.
 
 use super::recurrence::{RecurrenceEnd, RecurrenceRule};
 use super::time::{Date, DateTime, Instant, TimeZoneId};
@@ -21,6 +23,8 @@ pub const MAX_EVENT_TITLE_CHARS: usize = 1000;
 pub const MAX_EVENT_LOCATION_CHARS: usize = 1000;
 /// Longueur maximale d'une description, en caractères.
 pub const MAX_EVENT_DESCRIPTION_CHARS: usize = 100_000;
+/// Longueur maximale d'un lien (visioconférence, adresse), en caractères.
+pub const MAX_EVENT_LINK_CHARS: usize = 2048;
 /// Dates ajoutées (`RDATE`) ou retirées (`EXDATE`) au plus, chacune.
 pub const MAX_EVENT_EXCEPTIONS: usize = 1000;
 /// Durée maximale d'un événement, en jours (une dizaine d'années).
@@ -156,6 +160,16 @@ impl OpaqueProperties {
     }
 }
 
+/// Disponibilité pendant l'événement (`TRANSP`, RFC 5545 § 3.8.2.7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Transparency {
+    /// Occupé (`OPAQUE`, valeur par défaut).
+    #[default]
+    Busy,
+    /// Libre (`TRANSPARENT`) : n'occupe pas le créneau.
+    Free,
+}
+
 /// Champ texte d'un événement, pour situer une erreur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventField {
@@ -163,6 +177,10 @@ pub enum EventField {
     Title,
     Location,
     Description,
+    /// Lien de visioconférence (`CONFERENCE`).
+    Conference,
+    /// Adresse de l'événement (`URL`).
+    Url,
 }
 
 /// Événement refusé.
@@ -220,6 +238,13 @@ pub struct EventInput {
     pub title: String,
     pub location: String,
     pub description: String,
+    /// Lien de visioconférence (`CONFERENCE`, RFC 7986), tel que reçu ;
+    /// vide s'il n'y en a pas. Son ouverture repasse par
+    /// [`crate::reading::ExternalLink`].
+    pub conference: String,
+    /// Adresse de l'événement (`URL`), telle que reçue ; vide sinon.
+    pub url: String,
+    pub transparency: Transparency,
     pub rule: Option<RecurrenceRule>,
     pub rdates: Vec<EventTime>,
     pub exdates: Vec<EventTime>,
@@ -241,6 +266,9 @@ impl EventInput {
             title: String::new(),
             location: String::new(),
             description: String::new(),
+            conference: String::new(),
+            url: String::new(),
+            transparency: Transparency::Busy,
             rule: None,
             rdates: Vec::new(),
             exdates: Vec::new(),
@@ -258,7 +286,8 @@ impl Event {
     /// Événement validé :
     /// - `UID` non vide, sans caractère de contrôle ; titre et lieu sans
     ///   caractère de contrôle, description sans autre que saut de ligne
-    ///   et tabulation ; longueurs bornées ;
+    ///   et tabulation ; liens (visioconférence, adresse) sans caractère
+    ///   de contrôle ; longueurs bornées ;
     /// - fin de la même forme que le début (journée entière, flottante,
     ///   UTC ou fuseau), pas avant lui ; une journée entière finit au plus
     ///   tôt le lendemain, sa durée est en jours ;
@@ -285,10 +314,7 @@ impl Event {
     }
 
     fn validate<Z: TimeZones>(input: EventInput, zones: Option<&Z>) -> Result<Self, EventError> {
-        check_text(EventField::Uid, &input.uid, MAX_EVENT_UID_CHARS, false)?;
-        if input.uid.trim().is_empty() {
-            return Err(EventError::NoUid);
-        }
+        check_uid(&input.uid)?;
         check_text(
             EventField::Title,
             &input.title,
@@ -307,6 +333,13 @@ impl Event {
             MAX_EVENT_DESCRIPTION_CHARS,
             true,
         )?;
+        check_text(
+            EventField::Conference,
+            &input.conference,
+            MAX_EVENT_LINK_CHARS,
+            false,
+        )?;
+        check_text(EventField::Url, &input.url, MAX_EVENT_LINK_CHARS, false)?;
 
         let kind = input.start.kind();
         check_known_zone(&input.start, zones)?;
@@ -385,6 +418,16 @@ impl Event {
     pub fn is_recurring(&self) -> bool {
         self.0.rule.is_some() || !self.0.rdates.is_empty()
     }
+}
+
+/// `UID` reçu pour désigner un événement (interface, commande) : celui
+/// qu'accepte [`Event::new`].
+pub fn check_uid(uid: &str) -> Result<(), EventError> {
+    check_text(EventField::Uid, uid, MAX_EVENT_UID_CHARS, false)?;
+    if uid.trim().is_empty() {
+        return Err(EventError::NoUid);
+    }
+    Ok(())
 }
 
 /// Texte borné à `max_chars` caractères, sans caractère de contrôle (sauf
@@ -799,6 +842,53 @@ pub(crate) mod tests {
             Err(EventError::OpaqueTooLarge)
         );
         assert!(OpaqueProperties::new("X-FOO:bar\r\n".to_owned()).is_ok());
+    }
+
+    #[test]
+    fn uid_designe() {
+        assert_eq!(check_uid("abc@norelly"), Ok(()));
+        assert_eq!(check_uid(" "), Err(EventError::NoUid));
+        assert_eq!(
+            check_uid("a\u{0}"),
+            Err(EventError::InvalidCharacter(EventField::Uid))
+        );
+        assert_eq!(
+            check_uid(&"a".repeat(MAX_EVENT_UID_CHARS + 1)),
+            Err(EventError::TooLong(EventField::Uid))
+        );
+    }
+
+    #[test]
+    fn liens_controles() {
+        let mut visio = meeting();
+        visio.conference = "https://visio.example/abc".to_owned();
+        visio.url = "https://agenda.example/evenement/1".to_owned();
+        visio.transparency = Transparency::Free;
+        let event = check(visio).unwrap();
+        assert_eq!(event.input().conference, "https://visio.example/abc");
+        assert_eq!(event.input().transparency, Transparency::Free);
+        assert_eq!(meeting().transparency, Transparency::Busy);
+        let mut long = meeting();
+        long.conference = "a".repeat(MAX_EVENT_LINK_CHARS + 1);
+        assert_eq!(
+            check(long),
+            Err(EventError::TooLong(EventField::Conference))
+        );
+        let mut long = meeting();
+        long.url = "a".repeat(MAX_EVENT_LINK_CHARS + 1);
+        assert_eq!(check(long), Err(EventError::TooLong(EventField::Url)));
+        let mut control = meeting();
+        control.conference = "https://a.example/\nb".to_owned();
+        assert_eq!(
+            check(control),
+            Err(EventError::InvalidCharacter(EventField::Conference))
+        );
+        let mut control = meeting();
+        control.url = "https://a.example/\u{7}".to_owned();
+        assert_eq!(
+            check(control),
+            Err(EventError::InvalidCharacter(EventField::Url))
+        );
     }
 
     #[test]

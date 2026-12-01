@@ -1,4 +1,6 @@
 target/
-corpus/
+corpus/*
+# Corpus de départ suivi : règles coûteuses de la revue (ADR-018).
+!corpus/rrule_expand/
 artifacts/
 coverage/

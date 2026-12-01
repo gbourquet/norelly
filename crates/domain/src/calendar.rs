@@ -9,6 +9,7 @@
 //! - [`object`] : un événement, ou une série et ses occurrences modifiées ;
 //! - [`edit`] : saisie d'un événement simple (création, modification) ;
 //! - [`mail_link`] : événement créé depuis un mail, lien vers ce mail ;
+//! - [`reply`] : réponse de l'utilisateur à une invitation reçue ;
 //! - [`itip`] : invitations par mail (organisateur, participants,
 //!   réponses, méthode iTIP, vérification de l'organisateur, conflits) ;
 //! - [`counter`] : proposition d'un autre horaire reçue par
@@ -43,6 +44,7 @@ pub mod planning;
 pub mod recurrence;
 pub mod reminder;
 pub mod repeat;
+pub mod reply;
 pub mod search;
 pub mod series;
 pub mod time;

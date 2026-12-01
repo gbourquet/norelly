@@ -427,6 +427,24 @@ export const commands = {
 	 *  `zone` de l'utilisateur.
 	 */
 	readCalendarPlanning: (from: CivilDateDto, after: string | null, zone: string, limit: number) => typedError<CalendarPlanningDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_planning", { from, after, zone, limit })),
+	/**
+	 *  Crée un événement dans l'agenda `calendar` d'après le brouillon ;
+	 *  renvoie son agenda et son `UID`, tiré au hasard.
+	 */
+	createCalendarEvent: (calendar: number, draft: EventDraftDto) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar_event", { calendar, draft })),
+	/**
+	 *  Événement `uid` de l'agenda `calendar`, heures UTC et flottantes
+	 *  rendues dans le fuseau IANA `zone` de l'utilisateur. Une série est lue
+	 *  par son événement principal, en lecture seule.
+	 */
+	getCalendarEvent: (calendar: number, uid: string, zone: string) => typedError<CalendarEventDto, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_event", { calendar, uid, zone })),
+	/**
+	 *  Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,
+	 *  et le range dans l'agenda `target` (le même ou un autre).
+	 */
+	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft })),
+	/**  Supprime l'événement `uid` de l'agenda `calendar`. */
+	deleteCalendarEvent: (calendar: number, uid: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -639,6 +657,34 @@ export type CalendarDto = {
 	/**  Agenda principal de son propriétaire, créé d'office. */
 	primary: boolean,
 	owner: CalendarOwnerDto,
+};
+
+/**
+ *  Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
+ *  échappés ; liens ouverts par `open_external`, qui les revalide.
+ */
+export type CalendarEventDto = {
+	calendar: number,
+	uid: string,
+	title: string,
+	times: EventTimesDto,
+	location: string,
+	description: string,
+	conference: string,
+	/**  Adresse de l'événement (`URL`), vide sinon. */
+	url: string,
+	transparency: TransparencyDto,
+	/**
+	 *  Événement simple : se modifie et se supprime. Sinon (série),
+	 *  lecture seule.
+	 */
+	editable: boolean,
+};
+
+/**  Événement désigné par son agenda et son `UID`. */
+export type CalendarEventRefDto = {
+	calendar: number,
+	uid: string,
 };
 
 /**
@@ -866,6 +912,13 @@ export type CivilDateDto = {
 	year: number,
 	month: number,
 	day: number,
+};
+
+/**  Heure murale saisie (sans fuseau), revalidée par le domaine. */
+export type CivilDateTimeDto = {
+	date: CivilDateDto,
+	hour: number,
+	minute: number,
 };
 
 /**  Événement de la rédaction relayé à l'interface. */
@@ -1819,8 +1872,29 @@ export type ErrorCodeDto =
 "calendar_exists" | 
 /**  Un agenda principal ne se supprime pas. */
 "calendar_primary" | 
+/**  La fin d'un événement est avant son début. */
+"event_end_before_start" | 
+/**
+ *  Événement d'une série : lecture seule (modifier une série viendra
+ *  plus tard).
+ */
+"event_series_read_only" | 
 /**  Erreur interne (journalisée). */
 "internal";
+
+/**
+ *  Événement saisi dans le dialogue (ou la création rapide), revalidé par
+ *  le domaine.
+ */
+export type EventDraftDto = {
+	title: string,
+	times: EventTimesInputDto,
+	location: string,
+	description: string,
+	/**  Lien de visioconférence (`http` ou `https`), vide sinon. */
+	conference: string,
+	transparency: TransparencyDto,
+};
 
 /**
  *  Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
@@ -1836,6 +1910,19 @@ export type EventTimeDto =
 { kind: "utc"; utc: string } | 
 /**  Heure murale d'un fuseau IANA. */
 { kind: "zoned"; local: string; zone: string };
+
+/**
+ *  Début et fin d'un événement tels que le dialogue les présente : jours
+ *  compris (`AAAA-MM-JJ`) d'une journée entière, ou heures murales
+ *  (`AAAA-MM-JJTHH:MM:SS`) chacune dans son fuseau IANA.
+ */
+export type EventTimesDto = { kind: "all_day"; first: string; last: string } | { kind: "timed"; start: string; start_zone: string; end: string; end_zone: string };
+
+/**
+ *  Début et fin saisis d'un événement : jours compris d'une journée
+ *  entière, ou heures murales chacune dans son fuseau IANA.
+ */
+export type EventTimesInputDto = { kind: "all_day"; first: CivilDateDto; last: CivilDateDto } | { kind: "timed"; start: CivilDateTimeDto; start_zone: string; end: CivilDateTimeDto; end_zone: string };
 
 /**  Liste dépliée en destinataires (noms et adresses lus par le domaine). */
 export type ExpandedListDto = {
@@ -1961,7 +2048,19 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Période de l'agenda demandée (dates, durée). */
 "period" | 
 /**  Fuseau horaire de l'utilisateur. */
-"time_zone";
+"time_zone" | 
+/**  Événement de l'agenda (UID). */
+"event" | 
+/**  Titre d'un événement. */
+"event_title" | 
+/**  Début et fin d'un événement. */
+"event_times" | 
+/**  Lieu d'un événement. */
+"event_location" | 
+/**  Description d'un événement. */
+"event_description" | 
+/**  Lien de visioconférence d'un événement. */
+"event_link";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -2519,6 +2618,13 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
 { kind: "sync_progress"; account: number; done: number; total: number } | 
 /**  Connexion perdue : catégorie et détail technique brut éventuel. */
 { kind: "offline"; account: number; failure: FailureKindDto; detail: string | null };
+
+/**  Disponibilité pendant un événement. */
+export type TransparencyDto = 
+/**  Occupé. */
+"busy" | 
+/**  Libre : n'occupe pas le créneau. */
+"free";
 
 /**  Recherche de mises à jour. */
 export type UpdateCheckDto = "not_asked" | "enabled" | "disabled";

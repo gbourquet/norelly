@@ -2701,6 +2701,8 @@ pub struct CalendarPlanningDto {
     pub occurrences: Vec<CalendarOccurrenceDto>,
     pub failed: Vec<CalendarObjectRefDto>,
     pub next: Option<String>,
+}
+
 /// Heure murale saisie (sans fuseau), revalidée par le domaine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
 pub struct CivilDateTimeDto {

@@ -55,7 +55,7 @@ function fakeApi(pages: Page[]) {
   } satisfies CalendarApi;
 }
 
-async function show(pages: Page[]) {
+async function show(pages: Page[], onOpen: (o: CalendarOccurrence) => void = () => undefined) {
   const api = fakeApi(pages);
   const calendar = new CalendarState(api, {
     clock,
@@ -65,7 +65,7 @@ async function show(pages: Page[]) {
   });
   calendar.calendars = [work];
   await calendar.setView("agenda");
-  render(CalendarPlanning, { calendar });
+  render(CalendarPlanning, { calendar, onOpen });
   return { api, calendar };
 }
 
@@ -222,5 +222,30 @@ describe("planning", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("un clic sur un événement ouvre sa fiche, occurrence comprise", async () => {
+    const onOpen = vi.fn();
+    const weekly = occurrence("Point", "2026-12-03T09:00:00", "2026-12-03T10:00:00", {
+      recurrence_id: { kind: "floating", local: "2026-12-03T09:00:00" },
+      location: "Salle B",
+    });
+    const leave = occurrence("Congé", "2026-12-08T00:00:00", "2026-12-09T00:00:00", {
+      all_day: true,
+    });
+    const { calendar } = await show([page([weekly, leave])], onOpen);
+    await fireEvent.click(
+      within(eventsOf("jeudi 3 décembre")).getByRole("button", {
+        name: "Ouvrir l'événement : Point, jeudi 3 décembre, 9:00 – 10:00, Salle B",
+      }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(weekly);
+    await fireEvent.click(
+      screen.getByRole("button", {
+        name: "Ouvrir l'événement : Congé, mardi 8 décembre, Journée entière",
+      }),
+    );
+    expect(onOpen).toHaveBeenLastCalledWith(leave);
+    expect(calendar.view).toBe("agenda");
   });
 });

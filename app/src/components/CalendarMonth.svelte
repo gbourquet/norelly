@@ -2,8 +2,9 @@
   // Agenda, vue mois : six semaines, les journées entières et les longs
   // événements en barres, les autres dans leur jour, « +N autres » quand
   // un jour ne peut pas tout montrer. Un clic sur un numéro de jour ou
-  // sur « +N autres » ouvre ce jour dans la vue jour. Tout le texte d'un
-  // événement est affiché échappé.
+  // sur « +N autres » ouvre ce jour dans la vue jour ; un clic sur un
+  // événement l'ouvre (`onOpen`). Tout le texte d'un événement est affiché
+  // échappé.
   import { m } from "../lib/paraglide/messages.js";
   import type { CalendarState } from "../lib/calendar.svelte";
   import type { CalendarOccurrence } from "../lib/ipc/api";
@@ -13,9 +14,11 @@
 
   interface Props {
     calendar: CalendarState;
+    /** Clic sur un événement. */
+    onOpen?: (occurrence: CalendarOccurrence) => void;
   }
 
-  let { calendar }: Props = $props();
+  let { calendar, onOpen }: Props = $props();
 
   const locale = $derived(calendar.locale);
   const weeks = $derived(calendar.gridWeeks);
@@ -32,7 +35,17 @@
     rowHeight > 0 ? Math.max(Math.floor((weekHeight - headHeight) / rowHeight), 1) : 3,
   );
 
-  const events = $derived(calendar.occurrences.map((o, i) => ({ ...o, key: String(i) })));
+  /** L'occurrence d'origine est gardée telle quelle : c'est elle qu'on
+   * ouvre. */
+  const events = $derived(
+    calendar.occurrences.map((occurrence, i) => ({
+      key: String(i),
+      start: occurrence.start,
+      end: occurrence.end,
+      all_day: occurrence.all_day,
+      occurrence,
+    })),
+  );
   const layouts = $derived(weeks.map((days) => monthWeekLayout(events, days, rows)));
 
   function colorOf(o: CalendarOccurrence): { background: string; text: string } | null {
@@ -42,11 +55,14 @@
   const longDay = (day: string): string =>
     formatDay(day, locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
-  function label(o: CalendarOccurrence): string {
+  /** Titre, jours ou heures, lieu ; `withDay` ajoute le jour d'un
+   * événement qui tient dans une journée. */
+  function label(o: CalendarOccurrence, withDay = false): string {
     const first = o.start.slice(0, 10);
     let last = o.end.slice(0, 10);
     if (o.end.endsWith("T00:00:00") && last > first) last = addDays(last, -1);
     const parts = [titleOf(o)];
+    if (withDay && last === first) parts.push(longDay(first));
     if (last !== first) {
       parts.push(
         m.calendar_event_day_range({
@@ -102,7 +118,7 @@
         {/each}
         <ul class="events">
           {#each layout?.items.filter((i) => i.visible) ?? [] as item (item.key)}
-            {@const o = item.event}
+            {@const o = item.event.occurrence}
             {@const color = colorOf(o)}
             <li
               class="item"
@@ -113,14 +129,21 @@
               style:grid-row={item.row + 1}
               style:--event-bg={color?.background ?? "var(--color-accent)"}
               style:--event-text={color?.text ?? "var(--color-text-on-accent)"}
-              title={label(o)}
               aria-label={label(o)}
             >
-              {#if !item.bar}
-                <span class="dot" aria-hidden="true"></span>
-                <span class="time">{formatTime(o.start, locale)}</span>
-              {/if}
-              <span class="event-title">{titleOf(o)}</span>
+              <button
+                class="event-button"
+                type="button"
+                title={label(o)}
+                aria-label={m.event_open({ event: label(o, true) })}
+                onclick={() => onOpen?.(o)}
+              >
+                {#if !item.bar}
+                  <span class="dot" aria-hidden="true"></span>
+                  <span class="time">{formatTime(o.start, locale)}</span>
+                {/if}
+                <span class="event-title">{titleOf(o)}</span>
+              </button>
             </li>
           {/each}
           {#each layout?.more ?? [] as count, d (d)}
@@ -248,18 +271,39 @@
 
   .item {
     display: flex;
-    align-items: center;
-    gap: var(--space-1);
     min-width: 0;
     margin: 1px 2px;
-    padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
     white-space: nowrap;
     overflow: hidden;
   }
 
-  .item.bar {
+  .item:hover {
+    background: var(--color-hover);
+  }
+
+  .event-button {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+    margin: 0;
+    padding: 0 var(--space-1);
+    border: none;
+    border-radius: inherit;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+  }
+
+  .item.bar,
+  .item.bar:hover {
     background: var(--event-bg);
     color: var(--event-text);
     font-weight: var(--font-weight-medium);

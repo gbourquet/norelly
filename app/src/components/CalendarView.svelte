@@ -6,8 +6,8 @@
   // événements côte à côte quand ils se chevauchent, ligne de l'heure
   // actuelle. Tout le texte d'un événement est affiché échappé. Un clic
   // sur un créneau libre propose d'y créer un événement (`onSlot`, ou
-  // `onAllDaySlot` dans le bandeau) ; un clic sur un événement l'ouvre
-  // (`onOpen`) ; glissé à la souris, il se déplace, tiré par son bord bas,
+  // `onAllDaySlot` dans le bandeau) ; un clic sur un événement, dans
+  // toutes les vues, l'ouvre (`onOpen`) ; glissé à la souris, il se déplace, tiré par son bord bas,
   // sa fin change, au quart d'heure (`drag`, raccourci du dialogue ; Échap
   // annule). Le champ de recherche de la barre affiche les événements
   // trouvés à la place de la vue ; un clic sur un résultat ouvre son jour.
@@ -473,9 +473,9 @@
   {#if search.active}
     <CalendarSearchResults {calendar} {search} onPick={pick} onClose={closeSearch} />
   {:else if calendar.view === "month"}
-    <CalendarMonth {calendar} />
+    <CalendarMonth {calendar} onOpen={open} />
   {:else if calendar.view === "agenda"}
-    <CalendarPlanning {calendar} />
+    <CalendarPlanning {calendar} onOpen={open} />
   {:else}
     <div class="scroll" class:dragging={drag?.dragging === true} bind:this={scroller}>
       <p class="visually-hidden" role="status">

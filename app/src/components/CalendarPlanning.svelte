@@ -1,8 +1,8 @@
 <script lang="ts">
   // Agenda, planning : les prochains événements jour par jour, à partir
   // du jour affiché. La suite se lit au défilement, ou par le bouton
-  // « Afficher la suite ». Tout le texte d'un événement est affiché
-  // échappé.
+  // « Afficher la suite ». Un clic sur un événement l'ouvre (`onOpen`).
+  // Tout le texte d'un événement est affiché échappé.
   import { m } from "../lib/paraglide/messages.js";
   import type { CalendarState } from "../lib/calendar.svelte";
   import type { CalendarOccurrence } from "../lib/ipc/api";
@@ -12,9 +12,11 @@
 
   interface Props {
     calendar: CalendarState;
+    /** Clic sur un événement. */
+    onOpen?: (occurrence: CalendarOccurrence) => void;
   }
 
-  let { calendar }: Props = $props();
+  let { calendar, onOpen }: Props = $props();
 
   const locale = $derived(calendar.locale);
   const groups = $derived(planningDays(calendar.planning, calendar.planningFrom));
@@ -44,6 +46,13 @@
     });
   }
 
+  /** Libellé du bouton d'un événement : titre, jour, quand, lieu. */
+  function label(o: CalendarOccurrence, heading: string): string {
+    const parts = [titleOf(o), heading, when(o)];
+    if (o.location.trim() !== "") parts.push(o.location);
+    return m.event_open({ event: parts.join(", ") });
+  }
+
   let sentinel: HTMLDivElement | undefined = $state();
 
   // La suite est lue quand le bas de la liste devient visible.
@@ -71,12 +80,19 @@
           <ul class="events" aria-label={m.calendar_events_of({ day: heading })}>
             {#each group.items as o, i (`${o.calendar}:${o.uid}:${o.start}:${i}`)}
               <li class="event">
-                <span class="when">{when(o)}</span>
-                <span class="dot" style:background={colorOf(o)} aria-hidden="true"></span>
-                <span class="what">
-                  <span class="event-title">{titleOf(o)}</span>
-                  {#if o.location.trim() !== ""}<span class="place">{o.location}</span>{/if}
-                </span>
+                <button
+                  class="event-button"
+                  type="button"
+                  aria-label={label(o, heading)}
+                  onclick={() => onOpen?.(o)}
+                >
+                  <span class="when">{when(o)}</span>
+                  <span class="dot" style:background={colorOf(o)} aria-hidden="true"></span>
+                  <span class="what">
+                    <span class="event-title">{titleOf(o)}</span>
+                    {#if o.location.trim() !== ""}<span class="place">{o.location}</span>{/if}
+                  </span>
+                </button>
               </li>
             {/each}
           </ul>
@@ -149,15 +165,29 @@
   .events {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: var(--space-1);
   }
 
-  .event {
+  .event-button {
     display: grid;
     grid-template-columns: calc(var(--space-8) * 4) auto minmax(0, 1fr);
     align-items: baseline;
     gap: var(--space-3);
+    width: 100%;
+    margin: 0;
+    padding: var(--space-1) var(--space-2);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
     font-size: var(--font-size-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .event-button:hover {
+    background: var(--color-hover);
   }
 
   .when {

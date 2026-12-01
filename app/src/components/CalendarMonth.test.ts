@@ -48,7 +48,11 @@ function fakeApi() {
   } satisfies CalendarApi;
 }
 
-function show(occurrences: CalendarOccurrence[] = [], locale = "fr") {
+function show(
+  occurrences: CalendarOccurrence[] = [],
+  locale = "fr",
+  onOpen: (o: CalendarOccurrence) => void = () => undefined,
+) {
   const api = fakeApi();
   const calendar = new CalendarState(api, {
     clock,
@@ -58,7 +62,7 @@ function show(occurrences: CalendarOccurrence[] = [], locale = "fr") {
   });
   calendar.calendars = [work];
   calendar.occurrences = occurrences;
-  const view = render(CalendarMonth, { calendar });
+  const view = render(CalendarMonth, { calendar, onOpen });
   return { api, calendar, ...view };
 }
 
@@ -181,5 +185,44 @@ describe("vue mois", () => {
   it("n'affiche pas « +N autres » quand tout tient", () => {
     show([occurrence("Seul", "2026-12-03T08:00:00", "2026-12-03T09:00:00")]);
     expect(screen.queryByRole("button", { name: /autre\(s\) événement\(s\)/ })).toBeNull();
+  });
+
+  it("un clic sur un événement ouvre sa fiche, occurrence comprise", async () => {
+    const onOpen = vi.fn();
+    const weekly = occurrence("Point", "2026-12-03T09:00:00", "2026-12-03T10:00:00", {
+      recurrence_id: { kind: "floating", local: "2026-12-03T09:00:00" },
+      location: "Salle B",
+    });
+    const { calendar } = show([weekly], "fr", onOpen);
+    const button = within(event("Point, 9:00 – 10:00, Salle B")).getByRole("button", {
+      name: "Ouvrir l'événement : Point, jeudi 3 décembre 2026, 9:00 – 10:00, Salle B",
+    });
+    await fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledWith(weekly);
+    // La vue ne change pas : c'est la fiche qui s'ouvre.
+    expect(calendar.view).toBe("month");
+  });
+
+  it("une barre s'ouvre aussi, avec ses jours dans le libellé", async () => {
+    const onOpen = vi.fn();
+    const leave = occurrence("Congé", "2026-12-08T00:00:00", "2026-12-09T00:00:00", {
+      all_day: true,
+    });
+    const trip = occurrence("Congrès", "2026-12-15T00:00:00", "2026-12-18T00:00:00", {
+      all_day: true,
+    });
+    show([leave, trip], "fr", onOpen);
+    await fireEvent.click(
+      screen.getByRole("button", {
+        name: "Ouvrir l'événement : Congé, mardi 8 décembre 2026, Journée entière",
+      }),
+    );
+    expect(onOpen).toHaveBeenLastCalledWith(leave);
+    await fireEvent.click(
+      screen.getByRole("button", {
+        name: "Ouvrir l'événement : Congrès, du 15 décembre au 17 décembre",
+      }),
+    );
+    expect(onOpen).toHaveBeenLastCalledWith(trip);
   });
 });

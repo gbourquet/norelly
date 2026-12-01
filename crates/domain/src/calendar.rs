@@ -11,6 +11,8 @@
 //! - [`mail_link`] : événement créé depuis un mail, lien vers ce mail ;
 //! - [`itip`] : invitations par mail (organisateur, participants,
 //!   réponses, méthode iTIP, vérification de l'organisateur, conflits) ;
+//! - [`counter`] : proposition d'un autre horaire reçue par
+//!   l'organisateur, acceptée ou refusée ;
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
@@ -28,6 +30,7 @@
 pub mod agenda;
 pub mod codec;
 pub mod cost;
+pub mod counter;
 pub mod edit;
 pub mod event;
 pub mod expansion;

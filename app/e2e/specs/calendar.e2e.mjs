@@ -27,6 +27,10 @@
 // - événement répété « Chaque jour » : la fiche dit la répétition ; une
 //   occurrence modifiée seule (« Cet événement »), une autre supprimée
 //   avec les suivantes, puis toute la série (« Tous les événements ») ;
+// - un événement glissé à la souris : Échap avant de relâcher le laisse en
+//   place ; relâché une heure plus bas, il est déplacé, durée gardée ; son
+//   bord bas tiré d'une heure allonge sa fin ; un clic ouvre toujours sa
+//   fiche ;
 // - raccourcis en accélérateurs : « 2 » revient à la semaine, Ctrl+1 au
 //   courrier ;
 // - « Courrier » revient aux dossiers ;
@@ -450,6 +454,76 @@ describe("agenda", () => {
     await expect(panel).toHaveText(expect.stringContaining("Aucun rappel en attente."));
     await panel.$("button=Fermer").click();
     await panel.waitForDisplayed({ reverse: true });
+  });
+
+  it("glisse un événement une heure plus tard, tire son bord bas, Échap annule", async () => {
+    const event = () => $('button[aria-label^="Ouvrir l\'événement : Rendez-vous glissé"]');
+    /** Début et fin affichés par l'événement, en minutes depuis minuit. */
+    const range = async () => {
+      const label = (await event().getAttribute("aria-label")) ?? "";
+      const [, h1, m1, h2, m2] = /(\d{1,2}):(\d{2}) – (\d{1,2}):(\d{2})/.exec(label) ?? [];
+      return [Number(h1) * 60 + Number(m1), Number(h2) * 60 + Number(m2)];
+    };
+    const mouse = () =>
+      browser.action("pointer", { id: "souris", parameters: { pointerType: "mouse" } });
+
+    // Un jour qui n'est pas aujourd'hui : la grille s'ouvre le matin.
+    await button("Jour").click();
+    await waitFor(async () => (await dayColumns()).length === 1, "un seul jour affiché");
+    await button("Aujourd'hui").click();
+    await button("Jour suivant").click();
+    await $('button[aria-label^="Créer un événement le "]').click();
+    const quick = $('[role="dialog"]');
+    await quick.waitForDisplayed();
+    await quick.$('input[placeholder="Ajouter un titre"]').setValue("Rendez-vous glissé");
+    await browser.keys("Enter");
+    await event().waitForDisplayed({ timeout: 10000 });
+    const [start, end] = await range();
+    const hour = (await (await dayColumns())[0].getSize("height")) / 24;
+
+    // Glissé de deux heures, puis Échap avant de relâcher : rien ne change.
+    await mouse()
+      .move({ origin: event() })
+      .down({ button: 0 })
+      .move({ origin: event(), y: Math.round(hour), duration: 100 })
+      .move({ origin: event(), y: Math.round(hour * 2), duration: 200 })
+      .perform(true);
+    await $(".drag-ghost").waitForDisplayed({ timeout: 10000 });
+    await browser.keys("Escape");
+    await expect($(".drag-ghost")).not.toBeExisting();
+    await mouse().up({ button: 0 }).perform();
+    expect(await range()).toEqual([start, end]);
+
+    // Glissé d'une heure et relâché : déplacé, durée gardée.
+    await mouse()
+      .move({ origin: event() })
+      .down({ button: 0 })
+      .move({ origin: event(), y: Math.round(hour / 2), duration: 100 })
+      .move({ origin: event(), y: Math.round(hour), duration: 200 })
+      .up({ button: 0 })
+      .perform();
+    await waitFor(async () => (await range())[0] === start + 60, "événement déplacé");
+    expect(await range()).toEqual([start + 60, end + 60]);
+
+    // Bord bas tiré d'une heure : la fin change, le début reste.
+    const handle = event().parentElement().$(".resize-handle");
+    await event().moveTo();
+    await mouse()
+      .move({ origin: handle })
+      .down({ button: 0 })
+      .move({ origin: handle, y: Math.round(hour / 2), duration: 100 })
+      .move({ origin: handle, y: Math.round(hour), duration: 200 })
+      .up({ button: 0 })
+      .perform();
+    await waitFor(async () => (await range())[1] === end + 120, "événement allongé");
+    expect(await range()).toEqual([start + 60, end + 120]);
+
+    // Un simple clic ouvre toujours la fiche.
+    await event().click();
+    await $('[role="dialog"]').$("button*=Supprimer").click();
+    await $('[role="dialog"]').$("button=Oui, supprimer").click();
+    await event().waitForExist({ reverse: true, timeout: 10000 });
+    await button("Semaine").click();
   });
 
   it("raccourcis en accélérateurs, puis retour au courrier", async () => {

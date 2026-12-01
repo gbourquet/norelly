@@ -152,7 +152,8 @@ async fn an_event_keeps_the_link_to_its_mail() {
     let created = create_calendar_event(
         t.state(),
         calendar,
-        draft(Some(link(&t, "<m1@example.com>"))), None,
+        draft(Some(link(&t, "<m1@example.com>"))),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));

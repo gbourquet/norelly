@@ -21,8 +21,8 @@ use norelly_domain::calendar::series::EditScope;
 use norelly_domain::calendar::time::{Date, DateTime, Time, TimeZoneId, Weekday};
 use tauri::State;
 
-use super::notices::{notices, organizing_event};
 use super::events::{calendar_id, draft_of, event_dto, failure, new_uid, uid_of, user_zone};
+use super::notices::{notices, organizing_event};
 use crate::ipc::{
     AttendeeNoticeDto, CalendarEventDto, CalendarEventRefDto, CivilDateDto, EditScopeDto,
     EventDraftDto, EventTimeDto, FieldDto, IpcError, OccurrenceScopeDto, RepeatDto, RepeatEndDto,

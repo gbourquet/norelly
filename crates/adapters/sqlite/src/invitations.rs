@@ -7,9 +7,9 @@
 //! son contenu.
 
 use norelly_domain::account::AccountId;
+use norelly_domain::calendar::counter::CounterDecision;
 use norelly_domain::calendar::itip::{Method, RawInvitation};
 use norelly_domain::mailbox::{Correspondent, MailboxId, Uid};
-use norelly_domain::calendar::counter::CounterDecision;
 use norelly_domain::ports::{
     CounterDecisionStore, InvitationStore, MessageId, MessageInvitation, StoreError,
 };
@@ -234,7 +234,10 @@ impl CounterDecisionStore for SqliteMailStore {
         Ok(raw.and_then(|raw| {
             let decision = CounterDecision::parse(&raw);
             if decision.is_none() {
-                tracing::warn!(message = message.get(), "suite de proposition illisible écartée");
+                tracing::warn!(
+                    message = message.get(),
+                    "suite de proposition illisible écartée"
+                );
             }
             decision
         }))

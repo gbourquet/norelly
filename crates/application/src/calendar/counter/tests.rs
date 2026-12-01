@@ -369,14 +369,25 @@ async fn carte_de_la_proposition_avec_l_horaire_actuel() {
     use norelly_domain::calendar::time::{DateTime, Instant, Time, TimeZoneId};
 
     let world = World::new().await;
-    let utc = |h: u8| Instant::from_utc(DateTime::new(day(), Time::new(h, 0, 0).unwrap_or_else(|e| panic!("{e}"))));
+    let utc = |h: u8| {
+        Instant::from_utc(DateTime::new(
+            day(),
+            Time::new(h, 0, 0).unwrap_or_else(|e| panic!("{e}")),
+        ))
+    };
     let zone = TimeZoneId::new("Europe/Paris").unwrap_or_else(|e| panic!("{e}"));
     let card = read_card(&world, world.message(1).await, &zone).await;
     let view = card.counter.unwrap_or_else(|| panic!("proposition"));
     assert_eq!(view.counter.proposer.address, address("bob@example.org"));
     assert_eq!(view.counter.state, CounterState::Pending);
-    assert_eq!(view.current.map(|s| (s.start, s.end)), Some((utc(8), utc(9))));
-    assert_eq!(card.slot.map(|s| (s.start, s.end)), Some((utc(12), utc(13))));
+    assert_eq!(
+        view.current.map(|s| (s.start, s.end)),
+        Some((utc(8), utc(9)))
+    );
+    assert_eq!(
+        card.slot.map(|s| (s.start, s.end)),
+        Some((utc(12), utc(13)))
+    );
 
     // Après refus : l'état suit.
     let first = world.message(1).await;
@@ -392,5 +403,10 @@ async fn carte_de_la_proposition_avec_l_horaire_actuel() {
     );
 
     // D'un inconnu : pas de proposition.
-    assert_eq!(read_card(&world, world.message(2).await, &zone).await.counter, None);
+    assert_eq!(
+        read_card(&world, world.message(2).await, &zone)
+            .await
+            .counter,
+        None
+    );
 }

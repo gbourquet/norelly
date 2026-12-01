@@ -1585,8 +1585,8 @@ where
     );
 
     // Message inconnu ; supprimée avec son message.
-    let unknown = MessageId::new(first.get() + second.get() + 1000)
-        .unwrap_or_else(|| panic!("identifiant"));
+    let unknown =
+        MessageId::new(first.get() + second.get() + 1000).unwrap_or_else(|| panic!("identifiant"));
     assert!(
         !store
             .record_counter_decision(unknown, CounterDecision::Declined)

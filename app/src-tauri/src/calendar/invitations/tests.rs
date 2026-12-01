@@ -399,7 +399,10 @@ async fn a_proposal_is_revalidated() {
     garbled.comment = "a\u{202E}b".into();
     assert_eq!(
         code(propose_new_time(t.state(), first(&t), garbled).await),
-        (ErrorCodeDto::InvalidInput, Some(FieldDto::InvitationComment))
+        (
+            ErrorCodeDto::InvalidInput,
+            Some(FieldDto::InvitationComment)
+        )
     );
     assert!(
         t.state()

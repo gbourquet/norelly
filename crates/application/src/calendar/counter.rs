@@ -20,8 +20,8 @@ use norelly_domain::calendar::counter::{
     ensure_pending, review_counter,
 };
 use norelly_domain::calendar::imip::ItipMail;
-use norelly_domain::calendar::notices::update_request;
 use norelly_domain::calendar::itip::{Method, main_event};
+use norelly_domain::calendar::notices::update_request;
 use norelly_domain::compose::draft::Recipient;
 use norelly_domain::ports::{
     AccountRepository, CalendarCodec, CalendarEntry, CalendarQuery, CalendarStore,
@@ -212,10 +212,7 @@ where
             text,
         )
         .map_err(ItipSendFailure::from)?;
-        let queued = self
-            .sender
-            .execute(loaded.item.account, &mail, now)
-            .await?;
+        let queued = self.sender.execute(loaded.item.account, &mail, now).await?;
         self.invitations
             .record_counter_decision(message, CounterDecision::Declined)
             .await?;

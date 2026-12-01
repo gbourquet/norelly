@@ -113,7 +113,12 @@ impl ItipMail {
             .ok_or(ItipMailError::NoOrganizer)?;
         let is_organizer = |a: &EmailAddress| same_address(a, &organizer.address);
         let is_attendee = |a: &EmailAddress| {
-            events(&object).any(|e| e.input().attendees.iter().any(|p| same_address(&p.address, a)))
+            events(&object).any(|e| {
+                e.input()
+                    .attendees
+                    .iter()
+                    .any(|p| same_address(&p.address, a))
+            })
         };
         let (sender_ok, sender_error, recipient_ok): (bool, _, &dyn Fn(&EmailAddress) -> bool) =
             match sender_role(method) {
@@ -215,7 +220,9 @@ fn distinct(list: Vec<Recipient>, except: &EmailAddress) -> Vec<Recipient> {
     let mut out: Vec<Recipient> = Vec::with_capacity(list.len());
     for recipient in list {
         if !same_address(recipient.address(), except)
-            && !out.iter().any(|r| same_address(r.address(), recipient.address()))
+            && !out
+                .iter()
+                .any(|r| same_address(r.address(), recipient.address()))
         {
             out.push(recipient);
         }
@@ -261,7 +268,10 @@ pub fn itip_recipients(
 /// `before` modifié, ou nouveau) : ceux de `after` absents de `before`,
 /// hors l'organisateur.
 #[must_use]
-pub fn invited_attendees(before: Option<&CalendarObject>, after: &CalendarObject) -> Vec<Recipient> {
+pub fn invited_attendees(
+    before: Option<&CalendarObject>,
+    after: &CalendarObject,
+) -> Vec<Recipient> {
     let Some(organizer) = main_event(after).and_then(|e| e.input().organizer.as_ref()) else {
         return Vec::new();
     };

@@ -15,9 +15,9 @@ use norelly_domain::calendar::codec::{
 };
 use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::event::{
-    Event, EventEnd, EventInput, MAX_EVENT_COMMENT_CHARS, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LINK_CHARS,
-    MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, OpaqueProperties, Transparency,
-    clean_multi_line, clean_single_line,
+    Event, EventEnd, EventInput, MAX_EVENT_COMMENT_CHARS, MAX_EVENT_DESCRIPTION_CHARS,
+    MAX_EVENT_LINK_CHARS, MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, OpaqueProperties,
+    Transparency, clean_multi_line, clean_single_line,
 };
 use norelly_domain::calendar::itip::{MAX_ATTENDEES, Method};
 use norelly_domain::calendar::object::{CalendarObject, MAX_OVERRIDES};

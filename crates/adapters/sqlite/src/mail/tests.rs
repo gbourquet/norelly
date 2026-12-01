@@ -3,7 +3,8 @@ use norelly_test_support::actions_contracts::pending_op_store_contract;
 use norelly_test_support::contracts::sample_account;
 use norelly_test_support::labels_contracts::label_store_contract;
 use norelly_test_support::mail_contracts::{
-    counter_decision_contract, gmail_body_reuse_contract, invitation_store_contract, mail_store_contract, sample_message,
+    counter_decision_contract, gmail_body_reuse_contract, invitation_store_contract,
+    mail_store_contract, sample_message,
 };
 use norelly_test_support::reading_contracts::{
     conversation_query_contract, find_message_contract, forged_copy_contract,

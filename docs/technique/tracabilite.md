@@ -865,8 +865,8 @@ Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement »,
 | Règle | Où |
 |---|---|
 | Lien de visio (`CONFERENCE`, RFC 7986), adresse (`URL`) et disponibilité (`TRANSP`) d'un événement : bornés (`MAX_EVENT_LINK_CHARS`), sans caractère de contrôle ; `UID` désignant un événement revalidé (`check_uid`) | `crates/domain/src/calendar/event.rs` |
-| Brouillon (`EventDraft`, `DraftTimes`) : titre et lieu sans blancs autour, description aux fins de ligne `\n`, lien de visio `http` ou `https` seulement (`ExternalLink`), journée entière du premier au dernier jour compris (`DTEND` exclu), fuseau `UTC` écrit en UTC ; création avec l'`UID` reçu et `SEQUENCE` 0 ; modification : même `UID`, `SEQUENCE` + 1, `URL` et propriétés inconnues gardées ; série ou occurrence modifiée en lecture seule (`SeriesReadOnly`) ; heures présentées au dialogue (`draft_times` : UTC et flottant dans le fuseau de l'utilisateur, durée ramenée à une fin) | `crates/domain/src/calendar/edit.rs` |
-| Cas d'usage : créer, lire (`editable`), modifier dans le même agenda ou vers un autre (créé d'abord, puis retiré), supprimer ; une série est refusée sans effet | `crates/application/src/calendar/events.rs` |
+| Brouillon (`EventDraft`, `DraftTimes`) : titre et lieu sans blancs autour, description aux fins de ligne `\n`, lien de visio `http` ou `https` seulement (`ExternalLink`), journée entière du premier au dernier jour compris (`DTEND` exclu), fuseau `UTC` écrit en UTC ; création avec l'`UID` reçu et `SEQUENCE` 0 ; modification : même `UID`, `SEQUENCE` + 1, `URL` et propriétés inconnues gardées ; occurrence modifiée reçue sans sa série en lecture seule (`SeriesReadOnly`) ; heures présentées au dialogue (`draft_times` : UTC et flottant dans le fuseau de l'utilisateur, durée ramenée à une fin) | `crates/domain/src/calendar/edit.rs` |
+| Cas d'usage : créer, lire (`editable`), modifier dans le même agenda ou vers un autre (créé d'abord, puis retiré), supprimer ; une série se modifie et se supprime en entier, une occurrence reçue sans sa série est refusée sans effet | `crates/application/src/calendar/events.rs` |
 | `UID` d'un nouvel événement : 128 bits aléatoires du système (`getrandom`), tirés par la commande (le domaine ne tire pas d'aléa) | `app/src-tauri/src/calendar/events.rs` (`new_uid`) |
 | Commandes : agenda, `UID`, dates (`Date::new`), heures (`Time::new`), fuseaux (`TimeZoneId::new`, fuseau de l'utilisateur connu) revalidés, puis le domaine ; refus en codes (`event_end_before_start`, `event_series_read_only`, `invalid_input` sur `event_*`, `time_zone`, `calendar` ; `not_found` sur `event` ou `calendar`) | `app/src-tauri/src/calendar/events.rs` (`create_calendar_event`, `get_calendar_event`, `update_calendar_event`, `delete_calendar_event`) |
 | Lecture et écriture iCalendar de `CONFERENCE;VALUE=URI`, `URL`, `TRANSP` (le premier lien de visio ; les autres restent opaques ; `TRANSP` écrit pour « libre » seulement) ; stockage dans le JSON de l'événement, sans migration | `crates/adapters/calendar/src/codec.rs`, `convert.rs`, `crates/adapters/sqlite/src/calendar/record.rs` |
@@ -884,7 +884,7 @@ Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement »,
 ### Vérifications et compléments
 
 - Domaine : `edit.rs` (création, journée entière, UTC et fuseaux
-  différents, refus, `SEQUENCE`, série en lecture seule, heures du
+  différents, refus, `SEQUENCE`, occurrence seule en lecture seule, heures du
   dialogue, aller-retour), `event.rs` (`liens_controles`, `uid_designe`).
 - Contrats : série riche avec lien de visio, adresse et « libre »
   (`calendar_store_contracts.rs`, faux et SQLite) ; aller-retour
@@ -893,7 +893,7 @@ Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement »,
 - Cas d'usage : `crates/application/src/calendar/events/tests.rs`.
 - Commandes contre SQLite réel (`app/src-tauri/src/calendar/events/tests.rs`) :
   créer, lire, déplacer vers un autre agenda, lire dans la période,
-  supprimer ; entrées refusées ; série en lecture seule.
+  supprimer ; entrées refusées ; occurrence seule en lecture seule.
 - Interface : `event-editor.test.ts`, `app-calendar.test.ts`,
   `visible-actions.test.ts`, `errors.test.ts`.
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (dialogue,
@@ -991,6 +991,47 @@ un mail »). Décision : ADR-018.
   → « Créer un événement », « Ouvrir le mail d'origine », clic droit).
 - Les correspondants du mail ne deviennent pas des participants : le
   modèle d'événement n'en a pas encore (epic des invitations).
+
+## Agenda : événements répétés dans l'interface
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Répéter un événement »,
+« Ouvrir, modifier, supprimer un événement »). Décision : ADR-018 (le
+domaine garde les règles d'édition des séries, l'expansion reste dans
+l'adaptateur).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Choix simple (`SimpleRepeat` : jour, semaine avec jours triés, mois, année ; intervalle ; fin jamais, le jour compris, après N fois) et sa règle (`SimpleRepeat::rule` : seul jour du début omis, `UNTIL` en date pour une journée entière, fin du jour flottante, ou 23:59:59 du fuseau du début en UTC ; refus `Repeat` : jours hors hebdomadaire, fin avant le début, bornes de `RecurrenceRule::new`) ; présentation d'une règle (`repeat_view` : simple, ou personnalisée si `BYxxx` autres que les jours d'une hebdomadaire, rang, fréquence sous le jour, `WKST` utile, `RDATE`) | `crates/domain/src/calendar/repeat.rs` |
+| Répétition du brouillon (`Repeat` : `Never`, `Simple`, `Keep`) : `Keep` ou choix identique garde la règle (fin réécrite si le début change de forme, `retimed_rule`), un autre choix la remplace, `Never` retire règle et dates | `crates/domain/src/calendar/edit.rs` (`apply`) |
+| Portées (`EditScope`) : « cet événement » (occurrence modifiée `RECURRENCE-ID` copiée de la série ou existante, `SEQUENCE` + 1 ; suppression : `EXDATE`, occurrence modifiée retirée) ; « celui-ci et les suivants » (ancienne série : `UNTIL` la veille d'une journée entière, une seconde avant sinon, en UTC pour un fuseau ; dates et occurrences modifiées à partir de la date retirées ; nouvelle série d'`UID` reçu, `COUNT` restant compté par le port d'expansion par fenêtres bornées, exceptions reprises si l'heure ne change pas ; depuis la première date : « tous ») ; « tous » (série décalée d'autant de jours que l'occurrence, exceptions gardées si le début ne change pas) ; clé revalidée (occurrence modifiée de l'objet, ou engendrée par la série : `NotAnOccurrence`) ; une occurrence seule ne change pas d'agenda (`OccurrenceMove`) | `crates/domain/src/calendar/series.rs` |
+| Cas d'usage : lire une occurrence (`ReadOccurrence`), la modifier (`UpdateOccurrence` : nouvelle série créée avant la coupe de l'ancienne), la supprimer (`DeleteOccurrence`) | `crates/application/src/calendar/events.rs` |
+| Commandes : clé d'occurrence relue strictement (`AAAA-MM-JJ`, `AAAA-MM-JJTHH:MM:SS`, fuseau), `UID` de la nouvelle série tiré par `getrandom` ; refus en codes (`event_occurrence_move`, `invalid_input` sur `event_repeat` ou `event`, `not_found` sur `event`) ; répétition dans `EventDraftDto` (`RepeatInputDto`) et `CalendarEventDto` (`RepeatDto`, `occurrence`) | `app/src-tauri/src/calendar/occurrences.rs` (`get_calendar_occurrence`, `update_calendar_occurrence`, `delete_calendar_occurrence`), `app/src-tauri/src/calendar/events.rs` |
+| Champ « Répéter » (choix simples libellés selon le jour du début, personnalisée, règle reçue résumée et gardée), résumé de la fiche, occurrence ouverte à sa date | `app/src/lib/repeat.ts`, `app/src/lib/event-editor.svelte.ts`, `EventDialog.svelte`, `EventDetailsDialog.svelte`, `App.svelte` (`onOpen`) |
+| Question de portée réutilisable (`ScopeQuestion.ask`, « cet événement » retiré si la répétition ou l'agenda changent) avant d'enregistrer ou de supprimer une occurrence | `app/src/lib/recurring-scope.svelte.ts`, `RecurringScopeDialog.svelte` |
+
+### Clés des messages
+
+`repeat_*`, `scope_*`, `event_field_repeat`, `field_event_repeat`, `err_event_occurrence_move`, `err_event_series_read_only`, `event_series_read_only`.
+
+### Vérifications et compléments
+
+- Domaine : `repeat.rs` (présentation simple ou personnalisée, règle
+  construite et relue, refus), `edit.rs` (répétition à la création et à
+  la modification, fin réécrite en journée entière), `series/tests.rs`
+  (chaque portée, première date, occurrence modifiée existante, `COUNT`
+  au-delà d'une fenêtre bornée, journée entière, flottant, clé inconnue,
+  occurrence seule).
+- Cas d'usage : `crates/application/src/calendar/events/tests.rs`
+  (occurrence lue, portées, déplacement, découpage refusé sans effet).
+- Commandes contre SQLite réel (`app/src-tauri/src/calendar/events/tests.rs`) :
+  série créée et relue, occurrence lue, modifiée, découpée, supprimée,
+  clés refusées ; `occurrences.rs` (lecture stricte des clés).
+- Interface : `repeat.test.ts`, `recurring-scope.test.ts`,
+  `event-editor.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (série
+  quotidienne, « cet événement », « les suivants », « tous »).
 
 ## Notifications des nouveaux messages
 

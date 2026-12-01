@@ -14,8 +14,9 @@ l'agenda se lit sans connaître aucun raccourci.
 L'agenda reste **sur l'ordinateur**. On y range ses rendez-vous dans
 plusieurs agendas (travail, famille, sport…), chacun de sa couleur, qu'on
 crée, renomme, colore, masque ou supprime à la souris depuis la liste des
-agendas. On y crée, lit, modifie et supprime ses événements ; la
-modification des événements répétés viendra ensuite.
+agendas. On y crée, lit, modifie et supprime ses événements, y compris
+ceux qui se répètent : une seule date, celle-ci et les suivantes, ou
+toutes, comme dans Gmail ou Outlook.
 
 ## Comportement attendu
 
@@ -216,7 +217,7 @@ modification des événements répétés viendra ensuite.
   (celui de l'ordinateur par défaut), et au besoin un autre fuseau pour la
   fin (un vol, par exemple) ; le **lieu** ; le **lien de visio** ; la
   **description** ; la **disponibilité**, **occupé** (par défaut) ou
-  **libre**.
+  **libre** ; la **répétition**.
 - Changer le début déplace la fin d'autant : la durée est gardée.
 - Une journée entière va du premier au dernier jour choisis, compris.
 - Un titre vide est accepté (« (Sans titre) » s'affiche).
@@ -225,6 +226,24 @@ modification des événements répétés viendra ensuite.
   inconnu, lien de visio qui n'est pas une adresse web, texte trop long),
   un message l'explique dans le dialogue, sans rien perdre de la saisie.
 - Le lien de visio doit être une adresse web (`https://…` ou `http://…`).
+
+### Répéter un événement
+
+- La liste **Répéter** propose : **Ne se répète pas** (par défaut),
+  **Chaque jour**, **Chaque semaine le** jour du début, **Chaque mois le**
+  jour du début, **Chaque année le** jour du début, et **Personnalisée…**.
+- **Personnalisée** règle l'intervalle (tous les N jours, semaines, mois
+  ou années), les jours de la semaine pour une répétition hebdomadaire,
+  et la fin : **jamais**, **le** jour choisi (compris) ou **après** N
+  fois.
+- Une répétition reçue d'une autre application que ces choix ne savent
+  pas dire (« le deuxième mardi du mois », par exemple) s'affiche
+  correctement et le dialogue la résume en lecture seule : elle est
+  gardée telle quelle à l'enregistrement, sauf si l'on en choisit une
+  autre dans la liste.
+- Une répétition refusée (fin avant le début, intervalle ou nombre de
+  fois hors limites) est expliquée dans le dialogue, sans rien perdre de
+  la saisie.
 
 ### Ouvrir, modifier, supprimer un événement
 
@@ -242,9 +261,29 @@ modification des événements répétés viendra ensuite.
   d'agenda y déplace l'événement.
 - **Supprimer** demande confirmation (« Supprimer cet événement ? ») avant
   de supprimer ; **Annuler** laisse l'événement en place.
-- Un **événement répété** s'ouvre en lecture seule : la fiche explique
-  qu'il ne peut pas encore être modifié ni supprimé, sans proposer
-  **Modifier** ni **Supprimer**.
+- Un **événement répété** s'ouvre à la date cliquée ; sa fiche dit sa
+  répétition en clair (« Chaque semaine le mardi, 10 fois »).
+- Pour une date d'un événement répété, **Enregistrer** et **Supprimer**
+  demandent d'abord : **Cet événement**, **Cet événement et les
+  suivants** ou **Tous les événements** ; **Annuler** ne change rien et
+  laisse le dialogue ouvert.
+  - **Cet événement** : seule cette date change (ou disparaît), les
+    autres restent comme elles étaient.
+  - **Cet événement et les suivants** : la répétition s'arrête juste
+    avant cette date et une nouvelle répétition commence à cette date,
+    avec les changements ; une répétition limitée à N fois garde le même
+    nombre total de fois. Depuis la première date, cela revient à « Tous
+    les événements ».
+  - **Tous les événements** : toute la répétition change ; un changement
+    de jour ou d'heure s'applique à toutes les dates. Les dates modifiées
+    une à une gardent leurs changements tant que le début de la
+    répétition ne bouge pas.
+  - Si l'on a changé la répétition ou l'agenda, « Cet événement » n'est
+    pas proposé, et la fenêtre dit pourquoi : ce changement concerne
+    toute la série.
+- Une date d'une répétition reçue seule, sans le reste de la série (une
+  invitation à une seule date, par exemple), s'ouvre en lecture seule :
+  la fiche l'explique, sans proposer **Modifier** ni **Supprimer**.
 - Un événement disparu entre-temps : la fiche n'affiche qu'un message
   d'erreur.
 
@@ -305,8 +344,7 @@ modification des événements répétés viendra ensuite.
 
 ## Hors périmètre (pour l'instant)
 
-- Modifier ou supprimer un événement répété ; répéter un événement ;
-  rappels ; déplacer ou redimensionner un événement à la souris ;
+- Rappels ; déplacer ou redimensionner un événement à la souris ;
   inviter des personnes (les correspondants d'un mail ne deviennent pas
   encore des participants de l'événement créé depuis ce mail) ; lire une
   date dans le texte d'un mail ; chercher un événement par ses

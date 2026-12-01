@@ -82,7 +82,10 @@ In this dialog, you choose:
 - the **location**, the **video call link** (the address of the online
   meeting, which starts with `https://`) and a **description**;
 - **Busy** or **Free**: a "free" appointment does not make you
-  unavailable.
+  unavailable;
+- **Repeat**: **Every day**, **Every week** (on the same day), **Every
+  month**, **Every year**, or **Custom…** to choose yourself (every 2
+  weeks, on Tuesday and Thursday, until a date or a number of times).
 
 Click **Save**: the appointment appears in the calendar. If something is
 wrong (the end is before the start, for example), a message explains it
@@ -116,8 +119,22 @@ calendar, the location and the description.
   calendar.
 - **Delete** asks for confirmation before deleting the appointment.
 
-An appointment **that repeats** (every week, for example) can be viewed,
-but cannot be changed or deleted in Norelly yet.
+### An appointment that repeats
+
+Its details say how it repeats ("Every week on Tuesday, 10 times", for
+example). When you change or delete it, Norelly asks what it applies to:
+
+- **This event**: only this date;
+- **This and following events**: this date and all the later ones;
+- **All events**: every date.
+
+**Cancel** changes nothing. If you changed the repetition or the
+calendar, only the last two choices are offered, because the change
+applies to the whole series.
+
+A repetition created in another application, which the choices of the
+list cannot express, is kept as is: the dialog sums it up without
+changing it.
 
 ## Going to a given date
 

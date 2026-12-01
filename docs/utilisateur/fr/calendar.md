@@ -85,7 +85,11 @@ Dans ce dialogue, vous choisissez :
 - le **lieu**, le **lien de visio** (l'adresse de la réunion en ligne,
   qui commence par `https://`) et une **description** ;
 - **Occupé** ou **Libre** : un rendez-vous « libre » ne vous rend pas
-  indisponible.
+  indisponible ;
+- **Répéter** : **Chaque jour**, **Chaque semaine** (le même jour),
+  **Chaque mois**, **Chaque année**, ou **Personnalisée…** pour choisir
+  vous-même (toutes les 2 semaines, le mardi et le jeudi, jusqu'à une
+  date ou un certain nombre de fois).
 
 Cliquez sur **Enregistrer** : le rendez-vous apparaît dans l'agenda. Si
 quelque chose ne va pas (la fin est avant le début, par exemple), un
@@ -119,8 +123,24 @@ l'agenda, le lieu et la description.
 - **Supprimer** demande une confirmation avant de supprimer le
   rendez-vous.
 
-Un rendez-vous **qui se répète** (chaque semaine, par exemple) se
-consulte, mais ne peut pas encore être modifié ni supprimé dans Norelly.
+### Un rendez-vous qui se répète
+
+Sa fiche dit comment il se répète (« Chaque semaine le mardi, 10 fois »,
+par exemple). Quand vous le modifiez ou le supprimez, Norelly vous
+demande ce qui est concerné :
+
+- **Cet événement** : seulement cette date ;
+- **Cet événement et les suivants** : cette date et toutes celles
+  d'après ;
+- **Tous les événements** : toutes les dates.
+
+**Annuler** ne change rien. Si vous avez changé la répétition ou
+l'agenda, seuls les deux derniers choix sont proposés, car le changement
+concerne toute la série.
+
+Une répétition créée dans une autre application, que les choix de la
+liste ne savent pas dire, est gardée telle quelle : le dialogue la
+résume sans la modifier.
 
 ## Aller à une date précise
 

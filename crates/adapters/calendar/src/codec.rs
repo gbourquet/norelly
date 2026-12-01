@@ -6,16 +6,16 @@ use std::fmt::Write as _;
 use calcard_next::icalendar::timezone::TzResolver;
 use calcard_next::icalendar::{
     ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarProperty,
-    ICalendarValue,
+    ICalendarTransparency, ICalendarValue,
 };
 use calcard_next::{Entry, Parser};
 use norelly_domain::calendar::codec::{
     CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
 };
 use norelly_domain::calendar::event::{
-    Event, EventEnd, EventInput, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LOCATION_CHARS,
-    MAX_EVENT_TITLE_CHARS, MAX_EVENT_UID_CHARS, OpaqueProperties, clean_multi_line,
-    clean_single_line,
+    Event, EventEnd, EventInput, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LINK_CHARS,
+    MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, MAX_EVENT_UID_CHARS, OpaqueProperties,
+    Transparency, clean_multi_line, clean_single_line,
 };
 use norelly_domain::calendar::object::{CalendarObject, MAX_OVERRIDES};
 use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
@@ -167,6 +167,9 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut title = String::new();
     let mut location = String::new();
     let mut description = String::new();
+    let mut conference = String::new();
+    let mut url = String::new();
+    let mut transparency = Transparency::Busy;
     let mut rule = None;
     let mut rdates = Vec::new();
     let mut exdates = Vec::new();
@@ -204,6 +207,22 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
             }
             ICalendarProperty::Description if description.is_empty() => {
                 description = clean_multi_line(&text_of(entry), MAX_EVENT_DESCRIPTION_CHARS);
+            }
+            // Le premier lien de visioconférence (RFC 7986) ; les autres
+            // (téléphone…) restent en propriétés inconnues.
+            ICalendarProperty::Conference if conference.is_empty() => {
+                conference = clean_single_line(&text_of(entry), MAX_EVENT_LINK_CHARS);
+            }
+            ICalendarProperty::Url if url.is_empty() => {
+                url = clean_single_line(&text_of(entry), MAX_EVENT_LINK_CHARS);
+            }
+            ICalendarProperty::Transp => {
+                transparency = match first {
+                    Some(ICalendarValue::Transparency(ICalendarTransparency::Transparent)) => {
+                        Transparency::Free
+                    }
+                    _ => Transparency::Busy,
+                };
             }
             ICalendarProperty::Rrule if rule.is_none() => match first? {
                 ICalendarValue::RecurrenceRule(value) => rule = Some(read_rule(value)?),
@@ -243,6 +262,9 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     input.title = title;
     input.location = location;
     input.description = description;
+    input.conference = conference;
+    input.url = url;
+    input.transparency = transparency;
     input.rule = rule;
     input.rdates = rdates;
     input.exdates = exdates;

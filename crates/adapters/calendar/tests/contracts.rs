@@ -7,7 +7,7 @@ use std::time::Instant as Clock;
 
 use norelly_calendar::{CalcardExpander, ICalendarCodec, JiffTimeZones};
 use norelly_domain::calendar::codec::CalendarCodecError;
-use norelly_domain::calendar::event::{Event, EventEnd, EventInput, EventTime};
+use norelly_domain::calendar::event::{Event, EventEnd, EventInput, EventTime, Transparency};
 use norelly_domain::calendar::expansion::{
     ExpansionRange, MAX_OCCURRENCES_PER_SERIES, OccurrenceLimit, OccurrenceSource,
 };
@@ -429,4 +429,53 @@ fn ecriture_relue_avec_ses_fuseaux() {
     assert_eq!(decoded.objects.len(), 1);
     assert_eq!(decoded.objects[0].uid(), "forge@norelly.test");
     assert!(!String::from_utf8(written).unwrap().contains("intrus"));
+}
+
+#[test]
+fn visio_adresse_et_disponibilite_lues_et_ecrites() {
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//test//FR\r\n\
+BEGIN:VEVENT\r\nUID:visio@norelly.test\r\nDTSTART;TZID=Europe/Paris:20250602T100000\r\n\
+DTEND;TZID=Europe/Paris:20250602T110000\r\nSUMMARY:Point\r\n\
+CONFERENCE;VALUE=URI;FEATURE=VIDEO;LABEL=Salle:https://visio.example/abc\r\n\
+CONFERENCE;VALUE=URI;FEATURE=PHONE:tel:+33100000000\r\n\
+URL:https://agenda.example/1\r\nTRANSP:TRANSPARENT\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n";
+    let decoded = ICalendarCodec.decode(ics.as_bytes()).unwrap();
+    assert_eq!(decoded.skipped, 0);
+    let input = decoded.objects[0].master().unwrap().input();
+    assert_eq!(input.conference, "https://visio.example/abc");
+    assert_eq!(input.url, "https://agenda.example/1");
+    assert_eq!(input.transparency, Transparency::Free);
+    // Le second lien de visioconférence reste en propriété inconnue.
+    assert!(
+        input.extra.as_str().contains("tel:+33100000000"),
+        "{:?}",
+        input.extra
+    );
+    assert!(
+        !input.extra.as_str().contains("visio.example"),
+        "{:?}",
+        input.extra
+    );
+
+    let written = ICalendarCodec.encode(&decoded.objects).unwrap();
+    let text = String::from_utf8(written.clone()).unwrap();
+    assert!(
+        text.contains("CONFERENCE;VALUE=URI:https://visio.example/abc\r\n"),
+        "{text}"
+    );
+    assert!(text.contains("URL:https://agenda.example/1\r\n"), "{text}");
+    assert!(text.contains("TRANSP:TRANSPARENT\r\n"), "{text}");
+    assert_eq!(
+        ICalendarCodec.decode(&written).unwrap().objects,
+        decoded.objects
+    );
+
+    // Occupé : valeur par défaut, non écrite ; lue si présente.
+    let busy = ics.replace("TRANSP:TRANSPARENT", "TRANSP:OPAQUE");
+    let decoded = ICalendarCodec.decode(busy.as_bytes()).unwrap();
+    let input = decoded.objects[0].master().unwrap().input();
+    assert_eq!(input.transparency, Transparency::Busy);
+    let text = String::from_utf8(ICalendarCodec.encode(&decoded.objects).unwrap()).unwrap();
+    assert!(!text.contains("TRANSP"), "{text}");
 }

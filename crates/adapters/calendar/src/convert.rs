@@ -9,9 +9,9 @@ use calcard_next::icalendar::timezone::TzResolver;
 use calcard_next::icalendar::{
     ICalendarDay, ICalendarDuration, ICalendarEntry, ICalendarFrequency, ICalendarMonth,
     ICalendarParameter, ICalendarPeriod, ICalendarProperty, ICalendarRecurrenceRule,
-    ICalendarValue, ICalendarValueType, ICalendarWeekday,
+    ICalendarTransparency, ICalendarValue, ICalendarValueType, ICalendarWeekday, Uri,
 };
-use norelly_domain::calendar::event::{EventDuration, EventInput, EventTime};
+use norelly_domain::calendar::event::{EventDuration, EventInput, EventTime, Transparency};
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
@@ -203,6 +203,26 @@ pub(crate) fn event_entries(input: &EventInput, with_text: bool) -> Vec<ICalenda
             if !text.is_empty() {
                 entries.push(ICalendarEntry::new(name).with_value(text.clone()));
             }
+        }
+        if !input.conference.is_empty() {
+            entries.push(
+                ICalendarEntry::new(ICalendarProperty::Conference)
+                    .with_param(ICalendarParameter::value(ICalendarValueType::Uri))
+                    .with_value(Uri::Location(input.conference.clone())),
+            );
+        }
+        if !input.url.is_empty() {
+            entries.push(
+                ICalendarEntry::new(ICalendarProperty::Url)
+                    .with_value(Uri::Location(input.url.clone())),
+            );
+        }
+        // Occupé est la valeur par défaut (RFC 5545 § 3.8.2.7).
+        if input.transparency == Transparency::Free {
+            entries.push(
+                ICalendarEntry::new(ICalendarProperty::Transp)
+                    .with_value(ICalendarTransparency::Transparent),
+            );
         }
     }
     entries

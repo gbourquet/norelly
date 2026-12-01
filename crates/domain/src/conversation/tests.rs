@@ -566,3 +566,42 @@ fn a_message_without_message_id_is_its_own_copy() {
     );
     assert_eq!(shown_copies(&[]), []);
 }
+
+/// Exemplaire `id`, remis à `received`, à la corbeille ou aux
+/// indésirables si `discarded`.
+fn located(id: i64, received: i64, discarded: bool) -> LocatedCopy {
+    LocatedCopy {
+        id: MessageId::new(id).unwrap_or_else(|| panic!("id")),
+        received,
+        discarded,
+    }
+}
+
+#[test]
+fn the_original_is_the_first_delivered_copy_wherever_it_is() {
+    // Le forgé (7), remis après l'original (2), ne l'emporte ni par son
+    // identifiant ni parce que l'original est à la corbeille.
+    let copies = [
+        located(7, 300, false),
+        located(2, 100, true),
+        located(5, 200, false),
+    ];
+    assert_eq!(original_copy(&copies), Some(1));
+    // Original déplacé : nouvel identifiant, date de remise conservée.
+    let moved = [located(4, 400, false), located(9, 100, false)];
+    assert_eq!(original_copy(&moved), Some(1));
+    assert_eq!(original_copy(&[]), None);
+}
+
+#[test]
+fn copies_of_one_delivery_prefer_those_outside_trash_and_junk() {
+    let copies = [
+        located(3, 100, true),
+        located(8, 100, false),
+        located(6, 100, false),
+    ];
+    assert_eq!(original_copy(&copies), Some(2));
+    // Toutes à la corbeille : plus petit identifiant.
+    let trashed = [located(5, 100, true), located(4, 100, true)];
+    assert_eq!(original_copy(&trashed), Some(1));
+}

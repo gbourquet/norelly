@@ -815,5 +815,38 @@ pub fn shown_copies(copies: &[MessageCopy<'_>]) -> Vec<ShownCopy> {
     shown
 }
 
+/// Exemplaire d'un message désigné par son `Message-ID`, pour retrouver
+/// l'original ([`original_copy`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocatedCopy {
+    /// Identifiant local de l'exemplaire.
+    pub id: MessageId,
+    /// Date de remise par le serveur (INTERNALDATE), conservée quand le
+    /// message change de dossier.
+    pub received: i64,
+    /// L'exemplaire est à la corbeille ou dans les indésirables.
+    pub discarded: bool,
+}
+
+/// Position de l'original parmi les exemplaires d'un même `Message-ID`
+/// (lien durable vers un mail, par exemple d'un événement vers son mail
+/// d'origine) ; `None` s'il n'y en a aucun.
+///
+/// Même règle que [`shown_copies`] : le premier remis par le serveur
+/// l'emporte, où qu'il soit rangé. L'en-tête `Date` et le dossier d'un
+/// exemplaire forgé (même `Message-ID`, remis plus tard) ne lui donnent
+/// donc pas la place de l'original, même si l'original est à la
+/// corbeille. Entre exemplaires d'une même remise, celui qui n'est ni à
+/// la corbeille ni dans les indésirables d'abord, puis le plus petit
+/// identifiant.
+#[must_use]
+pub fn original_copy(copies: &[LocatedCopy]) -> Option<usize> {
+    copies
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, c)| (c.received, c.discarded, c.id))
+        .map(|(index, _)| index)
+}
+
 #[cfg(test)]
 mod tests;

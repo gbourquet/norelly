@@ -334,6 +334,10 @@ pub enum FieldDto {
     EventLink,
     /// Répétition d'un événement.
     EventRepeat,
+    /// Rappels d'un événement.
+    EventReminders,
+    /// Rappel dû désigné (occurrence, durée du report).
+    Reminder,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -1494,6 +1498,11 @@ pub struct SettingsDto {
     #[serde(deserialize_with = "Option::deserialize")]
     #[specta(type = Option<u32>)]
     pub mark_seen_delay_secs: Option<u32>,
+    /// Rappel proposé pour un nouvel événement, en minutes avant son
+    /// début (`null` : aucun). Obligatoire à l'enregistrement.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<u32>)]
+    pub default_reminder_minutes: Option<u32>,
 }
 
 /// Où chercher.
@@ -1781,9 +1790,21 @@ mod error_tests {
             "notification_privacy": false,
             "attachment_threshold": 2_097_152,
             "mark_seen_delay_secs": null,
+            "default_reminder_minutes": null,
         });
         let never: Result<SettingsDto, _> = serde_json::from_value(value.clone());
-        assert_eq!(never.ok().map(|s| s.mark_seen_delay_secs), Some(None));
+        assert_eq!(
+            never
+                .ok()
+                .map(|s| (s.mark_seen_delay_secs, s.default_reminder_minutes)),
+            Some((None, None))
+        );
+        // Rappel par défaut omis : refusé, il ne vaut pas « aucun ».
+        let mut without_reminder = value.clone();
+        if let Some(map) = without_reminder.as_object_mut() {
+            map.remove("default_reminder_minutes");
+        }
+        assert!(serde_json::from_value::<SettingsDto>(without_reminder).is_err());
         if let Some(map) = value.as_object_mut() {
             map.remove("mark_seen_delay_secs");
         }
@@ -2774,6 +2795,8 @@ pub struct EventDraftDto {
     /// Mail d'où l'événement est créé (pris à la création seulement).
     pub mail: Option<MailLinkDto>,
     pub repeat: RepeatInputDto,
+    /// Rappels affichés ; remplacent ceux de l'événement modifié.
+    pub reminders: Vec<ReminderDto>,
 }
 
 /// Lien d'un événement vers son mail d'origine : le compte et le
@@ -2813,6 +2836,8 @@ pub struct CalendarEventDto {
     /// Mail d'où l'événement a été créé (lien « Ouvrir le mail
     /// d'origine »).
     pub mail: Option<MailLinkDto>,
+    /// Rappels affichés de l'événement.
+    pub reminders: Vec<ReminderDto>,
     /// Se modifie et se supprime (événement, série). Sinon (occurrence
     /// modifiée reçue sans sa série), lecture seule.
     pub editable: bool,
@@ -2932,4 +2957,47 @@ pub enum EditScopeDto {
 pub struct OccurrenceScopeDto {
     pub occurrence: EventTimeDto,
     pub scope: EditScopeDto,
+}
+
+/// Rappel d'un événement, revalidé par le domaine (au plus quatre
+/// semaines avant ou après).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReminderDto {
+    /// Décalage en secondes du début, ou de la fin si `from_end` :
+    /// négatif avant, positif après.
+    Relative { seconds: i32, from_end: bool },
+    /// Instant fixé, heure UTC `AAAA-MM-JJTHH:MM:SS`.
+    Absolute { utc: String },
+}
+
+/// Un rappel dû, à présenter : l'occurrence (agenda, `UID`, début) et
+/// le titre de son événement (texte brut, affiché échappé).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ReminderAlertDto {
+    pub calendar: u32,
+    pub uid: String,
+    /// Début de l'occurrence, heure UTC `AAAA-MM-JJTHH:MM:SS` : la clé du
+    /// rappel, rendue telle quelle pour le reporter ou l'ignorer.
+    pub occurrence: String,
+    /// Début de l'occurrence, heure murale du fuseau de l'utilisateur
+    /// (`AAAA-MM-JJTHH:MM:SS`).
+    pub start: String,
+    pub all_day: bool,
+    pub title: String,
+}
+
+/// Rappels présentés, les plus récents d'abord, et ceux comptés sans
+/// être listés (au-delà de la borne du domaine).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ReminderListDto {
+    pub reminders: Vec<ReminderAlertDto>,
+    pub omitted: u32,
+}
+
+/// Rappels arrivés à échéance pendant que Norelly tourne (nouveaux, ou
+/// fin d'un report) : l'interface les notifie et met sa liste à jour.
+#[derive(Debug, Clone, Serialize, Type, tauri_specta::Event)]
+pub struct ReminderEventDto {
+    pub reminders: Vec<ReminderAlertDto>,
 }

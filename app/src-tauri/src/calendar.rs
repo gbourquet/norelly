@@ -3,7 +3,8 @@
 //! couleur, afficher ou masquer, supprimer), occurrences d'une période,
 //! planning lu par pages (curseur revalidé par le domaine,
 //! `PlanningCursor::parse`) ; événements (créer, lire, modifier,
-//! supprimer) dans [`events`].
+//! supprimer) dans [`events`] ; rappels (planificateur, report,
+//! acquittement) dans [`reminders`].
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -15,6 +16,7 @@
 pub mod events;
 pub mod from_mail;
 pub mod occurrences;
+pub mod reminders;
 pub mod search;
 
 use norelly_application::calendar::{
@@ -382,7 +384,10 @@ pub async fn set_calendar_visible(
     }
     .set_visible(id, visible)
     .await
-    .map_err(change_error)
+    .map_err(change_error)?;
+    // Un agenda masqué ne sonne plus.
+    state.reminders.changed();
+    Ok(())
 }
 
 /// Nombre d'événements de l'agenda, que sa suppression ferait
@@ -412,6 +417,7 @@ pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32,
     .delete(id)
     .await
     .map_err(change_error)?;
+    state.reminders.changed();
     count(n)
 }
 

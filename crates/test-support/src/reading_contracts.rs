@@ -516,7 +516,8 @@ pub async fn reading_preferences_contract<P: ReadingPreferences>(
 /// Contrat de [`SettingsStore`] (stockage vide au départ).
 pub async fn settings_store_contract<S: SettingsStore>(store: &S) -> Result<(), StoreError> {
     use norelly_domain::settings::{
-        Language, MAX_ATTACHMENT_THRESHOLD, MAX_MARK_SEEN_DELAY_SECS, Settings, UpdateCheck,
+        Language, MAX_ATTACHMENT_THRESHOLD, MAX_DEFAULT_REMINDER_MINUTES, MAX_MARK_SEEN_DELAY_SECS,
+        Settings, UpdateCheck,
     };
     assert_eq!(
         store.settings().await?,
@@ -530,11 +531,13 @@ pub async fn settings_store_contract<S: SettingsStore>(store: &S) -> Result<(), 
         notification_privacy: true,
         attachment_threshold: 8 * 1024 * 1024,
         mark_seen_delay_secs: Some(12),
+        default_reminder_minutes: Some(60),
     };
     store.save_settings(&chosen).await?;
     assert_eq!(store.settings().await?, chosen);
     let never = Settings {
         mark_seen_delay_secs: None,
+        default_reminder_minutes: None,
         ..chosen
     };
     store.save_settings(&never).await?;
@@ -556,6 +559,15 @@ pub async fn settings_store_contract<S: SettingsStore>(store: &S) -> Result<(), 
     assert!(
         store.save_settings(&invalid).await.is_err(),
         "délai hors bornes refusé"
+    );
+    assert_eq!(store.settings().await?, chosen, "rien enregistré");
+    let invalid = Settings {
+        default_reminder_minutes: Some(MAX_DEFAULT_REMINDER_MINUTES + 1),
+        ..chosen
+    };
+    assert!(
+        store.save_settings(&invalid).await.is_err(),
+        "rappel hors bornes refusé"
     );
     assert_eq!(store.settings().await?, chosen, "rien enregistré");
     Ok(())

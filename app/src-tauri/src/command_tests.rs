@@ -534,6 +534,7 @@ async fn settings_round_trip_and_are_revalidated() {
     );
     assert!(first.notifications && !first.notification_privacy);
     assert_eq!(first.mark_seen_delay_secs, Some(5));
+    assert_eq!(first.default_reminder_minutes, Some(10));
     let chosen = SettingsDto {
         language: LanguageDto::En,
         update_check: UpdateCheckDto::Enabled,
@@ -541,6 +542,7 @@ async fn settings_round_trip_and_are_revalidated() {
         notification_privacy: true,
         attachment_threshold: 4 * 1024 * 1024,
         mark_seen_delay_secs: Some(20),
+        default_reminder_minutes: Some(1440),
     };
     save_settings(t.state(), chosen)
         .await
@@ -576,6 +578,29 @@ async fn settings_round_trip_and_are_revalidated() {
     );
     let invalid = SettingsDto {
         mark_seen_delay_secs: Some(61),
+        ..chosen
+    };
+    assert_eq!(
+        code(save_settings(t.state(), invalid).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Settings))
+    );
+    let no_reminder = SettingsDto {
+        default_reminder_minutes: None,
+        ..chosen
+    };
+    save_settings(t.state(), no_reminder)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        get_settings(t.state())
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .default_reminder_minutes,
+        None,
+        "aucun rappel par défaut"
+    );
+    let invalid = SettingsDto {
+        default_reminder_minutes: Some(28 * 24 * 60 + 1),
         ..chosen
     };
     assert_eq!(

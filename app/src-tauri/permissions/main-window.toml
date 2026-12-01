@@ -111,6 +111,11 @@ permissions = [
   "allow-get-calendar-occurrence",
   "allow-update-calendar-occurrence",
   "allow-delete-calendar-occurrence",
+  "allow-start-reminders",
+  "allow-list-reminders",
+  "allow-snooze-reminder",
+  "allow-dismiss-reminder",
+  "allow-dismiss-all-reminders",
   "allow-update-status",
   "allow-install-update",
 ]

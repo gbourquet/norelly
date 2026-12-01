@@ -8,8 +8,11 @@
 //! - rapatriement : seuil au-delà duquel les pièces jointes ne sont pas
 //!   téléchargées pendant la synchronisation ;
 //! - lecture : délai au bout duquel une conversation non lue restée
-//!   ouverte est marquée comme lue, ou jamais de marquage automatique.
+//!   ouverte est marquée comme lue, ou jamais de marquage automatique ;
+//! - agenda : rappel proposé pour un nouvel événement (minutes avant son
+//!   début), ou aucun.
 
+use crate::calendar::reminder::MAX_REMINDER_OFFSET_SECONDS;
 use crate::fetch_policy::{DEFAULT_ATTACHMENT_THRESHOLD, FetchPolicy};
 use crate::notify::NewMail;
 
@@ -25,6 +28,37 @@ pub const MAX_MARK_SEEN_DELAY_SECS: u32 = 60;
 /// Code stocké du réglage « jamais » du marquage comme lu ; un délai est
 /// stocké en secondes décimales.
 pub const MARK_SEEN_NEVER_CODE: &str = "never";
+
+/// Rappel par défaut d'un nouvel événement, en minutes avant son début.
+pub const DEFAULT_REMINDER_MINUTES: u32 = 10;
+/// Rappel par défaut le plus éloigné, en minutes (la borne d'un rappel).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub const MAX_DEFAULT_REMINDER_MINUTES: u32 = (MAX_REMINDER_OFFSET_SECONDS / 60) as u32;
+/// Code stocké du réglage « aucun rappel » ; un rappel est stocké en
+/// minutes décimales.
+pub const NO_REMINDER_CODE: &str = "none";
+
+/// Code stocké du rappel par défaut (`None` : aucun).
+#[must_use]
+pub fn default_reminder_code(minutes: Option<u32>) -> String {
+    match minutes {
+        None => NO_REMINDER_CODE.to_owned(),
+        Some(minutes) => minutes.to_string(),
+    }
+}
+
+/// Rappel par défaut relu de son code stocké ; `None` si le code est
+/// illisible.
+#[must_use]
+pub fn parse_default_reminder(code: &str) -> Option<Option<u32>> {
+    if code == NO_REMINDER_CODE {
+        return Some(None);
+    }
+    if code.is_empty() || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    code.parse().ok().map(Some)
+}
 
 /// Code stocké d'un délai du marquage comme lu (`None` : jamais).
 #[must_use]
@@ -128,6 +162,9 @@ pub struct Settings {
     /// marquée comme lue (secondes ; 0 : à l'ouverture ; `None` : jamais,
     /// seul le marquage demandé par l'utilisateur s'applique).
     pub mark_seen_delay_secs: Option<u32>,
+    /// Rappel proposé pour un nouvel événement, en minutes avant son
+    /// début ; `None` : aucun.
+    pub default_reminder_minutes: Option<u32>,
 }
 
 impl Default for Settings {
@@ -139,6 +176,7 @@ impl Default for Settings {
             notification_privacy: false,
             attachment_threshold: DEFAULT_ATTACHMENT_THRESHOLD,
             mark_seen_delay_secs: Some(DEFAULT_MARK_SEEN_DELAY_SECS),
+            default_reminder_minutes: Some(DEFAULT_REMINDER_MINUTES),
         }
     }
 }
@@ -150,6 +188,8 @@ pub enum SettingsError {
     AttachmentThreshold,
     #[error("délai du marquage comme lu hors bornes")]
     MarkSeenDelay,
+    #[error("rappel par défaut hors bornes")]
+    DefaultReminder,
 }
 
 impl Language {
@@ -197,7 +237,9 @@ impl Settings {
     /// [`SettingsError::AttachmentThreshold`] hors de
     /// [`MIN_ATTACHMENT_THRESHOLD`]..=[`MAX_ATTACHMENT_THRESHOLD`] ;
     /// [`SettingsError::MarkSeenDelay`] pour un délai au-delà de
-    /// [`MAX_MARK_SEEN_DELAY_SECS`] (« jamais » est permis).
+    /// [`MAX_MARK_SEEN_DELAY_SECS`] (« jamais » est permis) ;
+    /// [`SettingsError::DefaultReminder`] pour un rappel par défaut
+    /// au-delà de [`MAX_DEFAULT_REMINDER_MINUTES`] (« aucun » est permis).
     pub fn validate(&self) -> Result<(), SettingsError> {
         if !self.threshold_ok() {
             return Err(SettingsError::AttachmentThreshold);
@@ -205,7 +247,17 @@ impl Settings {
         if !self.mark_seen_delay_ok() {
             return Err(SettingsError::MarkSeenDelay);
         }
+        if !self.default_reminder_ok() {
+            return Err(SettingsError::DefaultReminder);
+        }
         Ok(())
+    }
+
+    const fn default_reminder_ok(&self) -> bool {
+        match self.default_reminder_minutes {
+            None => true,
+            Some(minutes) => minutes <= MAX_DEFAULT_REMINDER_MINUTES,
+        }
     }
 
     fn threshold_ok(&self) -> bool {
@@ -234,6 +286,11 @@ impl Settings {
                 self.mark_seen_delay_secs
             } else {
                 defaults.mark_seen_delay_secs
+            },
+            default_reminder_minutes: if self.default_reminder_ok() {
+                self.default_reminder_minutes
+            } else {
+                defaults.default_reminder_minutes
             },
             ..self
         }
@@ -384,6 +441,48 @@ mod tests {
         assert_eq!(s.validate(), Ok(()));
         s.mark_seen_delay_secs = Some(MAX_MARK_SEEN_DELAY_SECS + 1);
         assert_eq!(s.validate(), Err(SettingsError::MarkSeenDelay));
+    }
+
+    #[test]
+    fn default_reminder_is_ten_minutes_and_bounded() {
+        let s = Settings::default();
+        assert_eq!(s.default_reminder_minutes, Some(10));
+        let none = Settings {
+            default_reminder_minutes: None,
+            ..s
+        };
+        assert_eq!(none.validate(), Ok(()));
+        let week = Settings {
+            default_reminder_minutes: Some(7 * 24 * 60),
+            ..s
+        };
+        assert_eq!(week.validate(), Ok(()));
+        let max = Settings {
+            default_reminder_minutes: Some(MAX_DEFAULT_REMINDER_MINUTES),
+            ..s
+        };
+        assert_eq!(max.validate(), Ok(()));
+        let too_far = Settings {
+            default_reminder_minutes: Some(MAX_DEFAULT_REMINDER_MINUTES + 1),
+            ..s
+        };
+        assert_eq!(too_far.validate(), Err(SettingsError::DefaultReminder));
+        assert_eq!(too_far.sanitized().default_reminder_minutes, Some(10));
+        assert_eq!(none.sanitized().default_reminder_minutes, None);
+    }
+
+    #[test]
+    fn default_reminder_codes_round_trip() {
+        for minutes in [None, Some(0), Some(10), Some(1440)] {
+            assert_eq!(
+                parse_default_reminder(&default_reminder_code(minutes)),
+                Some(minutes)
+            );
+        }
+        assert_eq!(default_reminder_code(None), "none");
+        assert_eq!(parse_default_reminder(""), None);
+        assert_eq!(parse_default_reminder("-5"), None);
+        assert_eq!(parse_default_reminder("dix"), None);
     }
 
     #[test]

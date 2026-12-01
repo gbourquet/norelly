@@ -13,8 +13,8 @@ use crate::calendar::occurrences::{
 use crate::calendar::{ensure_primary_calendars, list_calendars};
 use crate::ipc::{
     CalendarOwnerDto, CivilDateDto, EditScopeDto, ErrorCodeDto, EventTimeDto, FieldDto,
-    OccurrenceScopeDto, PrimaryCalendarNamesDto, RepeatDto, RepeatEndDto, RepeatFrequencyDto,
-    RepeatInputDto, SimpleRepeatDto, WeekdayDto,
+    OccurrenceScopeDto, PrimaryCalendarNamesDto, ReminderDto, RepeatDto, RepeatEndDto,
+    RepeatFrequencyDto, RepeatInputDto, SimpleRepeatDto, WeekdayDto,
 };
 use crate::test_app::{TestApp, test_app};
 
@@ -84,6 +84,10 @@ fn draft(title: &str) -> EventDraftDto {
         transparency: TransparencyDto::Free,
         mail: None,
         repeat: RepeatInputDto::Keep,
+        reminders: vec![ReminderDto::Relative {
+            seconds: -600,
+            from_end: false,
+        }],
     }
 }
 
@@ -128,6 +132,10 @@ async fn an_event_is_created_read_updated_and_deleted() {
             url: String::new(),
             transparency: TransparencyDto::Free,
             mail: None,
+            reminders: vec![ReminderDto::Relative {
+                seconds: -600,
+                from_end: false,
+            }],
             editable: true,
             occurrence: None,
             repeat: RepeatDto::Never,
@@ -587,5 +595,51 @@ async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
     assert_eq!(
         code(delete_calendar_occurrence(t.state(), here, created.uid.clone(), unreadable).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Event))
+    );
+}
+
+#[tokio::test]
+async fn reminders_are_saved_replaced_and_read_back() {
+    let t = test_app().await;
+    let (here, _) = calendars(&t).await;
+    let mut with = draft("Rappels");
+    with.reminders = vec![
+        ReminderDto::Relative {
+            seconds: -86_400,
+            from_end: false,
+        },
+        ReminderDto::Relative {
+            seconds: 300,
+            from_end: true,
+        },
+        ReminderDto::Absolute {
+            utc: "2026-12-01T08:00:00".into(),
+        },
+    ];
+    let created = create(&t, here, with.clone()).await;
+    let read = get(&t, here, &created.uid)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(read.reminders, with.reminders);
+    let mut none = draft("Rappels");
+    none.reminders = vec![];
+    update_calendar_event(t.state(), here, created.uid.clone(), here, none)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        get(&t, here, &created.uid)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .reminders,
+        vec![]
+    );
+    let mut far = draft("Loin");
+    far.reminders = vec![ReminderDto::Relative {
+        seconds: -40 * 86_400,
+        from_end: false,
+    }];
+    assert_eq!(
+        code(create_calendar_event(t.state(), here, far).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::EventReminders))
     );
 }

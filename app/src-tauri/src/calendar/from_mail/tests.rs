@@ -141,6 +141,7 @@ fn draft(mail: Option<MailLinkDto>) -> EventDraftDto {
         transparency: TransparencyDto::Busy,
         mail,
         repeat: RepeatInputDto::Never,
+        reminders: Vec::new(),
     }
 }
 

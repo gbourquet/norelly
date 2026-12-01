@@ -248,7 +248,9 @@ impl ReminderControl {
         }
     }
 
-    fn zone(&self) -> TimeZoneId {
+    /// Fuseau de l'utilisateur en cours.
+    #[must_use]
+    pub fn zone(&self) -> TimeZoneId {
         self.zone
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

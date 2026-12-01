@@ -146,13 +146,19 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::occurrences::get_calendar_occurrence,
             calendar::occurrences::update_calendar_occurrence,
             calendar::occurrences::delete_calendar_occurrence,
+            calendar::reminders::start_reminders,
+            calendar::reminders::list_reminders,
+            calendar::reminders::snooze_reminder,
+            calendar::reminders::dismiss_reminder,
+            calendar::reminders::dismiss_all_reminders,
             updates::update_status,
             updates::install_update,
         ])
         .events(tauri_specta::collect_events![
             ipc::SyncEventDto,
             ipc::ComposeEventDto,
-            ipc::UpdateEventDto
+            ipc::UpdateEventDto,
+            ipc::ReminderEventDto
         ])
         // Borne du domaine reprise telle quelle par l'interface (cases
         // cochées du carnet) : Rust reste seul juge.

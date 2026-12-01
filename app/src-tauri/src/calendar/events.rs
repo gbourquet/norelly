@@ -28,6 +28,8 @@ use tauri::State;
 use super::event_time_dto;
 use super::occurrences::{repeat_dto, repeat_of};
 use crate::calendar::from_mail::{link_dto, link_of};
+use crate::calendar::reminders::{reminder_dto, reminder_of};
+
 use crate::ipc::{
     CalendarEventDto, CalendarEventRefDto, CivilDateDto, CivilDateTimeDto, ErrorCodeDto,
     EventDraftDto, EventTimesDto, EventTimesInputDto, FieldDto, IpcError, RepeatDto,
@@ -70,9 +72,21 @@ fn wall_of(dto: CivilDateTimeDto) -> Result<DateTime, IpcError> {
     Ok(DateTime::new(date_of(dto.date)?, time))
 }
 
-/// Brouillon du domaine d'après la saisie : dates, heures et fuseaux
-/// revalidés ici, le reste par le domaine.
+/// Rappels au plus reçus avec un brouillon, avant leur revalidation (le
+/// domaine en garde moins).
+const MAX_DRAFT_REMINDERS: usize = 100;
+
+/// Brouillon du domaine d'après la saisie : dates, heures, fuseaux et
+/// rappels revalidés ici, le reste par le domaine.
 pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
+    if dto.reminders.len() > MAX_DRAFT_REMINDERS {
+        return Err(IpcError::invalid(FieldDto::EventReminders));
+    }
+    let reminders = dto
+        .reminders
+        .iter()
+        .map(reminder_of)
+        .collect::<Result<Vec<_>, _>>()?;
     let times = match dto.times {
         EventTimesInputDto::AllDay { first, last } => DraftTimes::AllDay {
             first: date_of(first)?,
@@ -102,7 +116,7 @@ pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
         },
         mail_link: dto.mail.as_ref().map(link_of).transpose()?,
         repeat: repeat_of(dto.repeat)?,
-        reminders: Vec::new(),
+        reminders,
     })
 }
 
@@ -112,6 +126,7 @@ fn event_error(e: EventError) -> IpcError {
         EventError::EndBeforeStart => IpcError::new(ErrorCodeDto::EventEndBeforeStart),
         EventError::UnknownTimeZone => IpcError::invalid(FieldDto::TimeZone),
         EventError::NoUid => IpcError::invalid(FieldDto::Event),
+        EventError::TooManyReminders => IpcError::invalid(FieldDto::EventReminders),
         EventError::TooLong(field) | EventError::InvalidCharacter(field) => {
             IpcError::invalid(match field {
                 EventField::Uid => FieldDto::Event,
@@ -187,6 +202,7 @@ pub async fn create_calendar_event(
     .execute(id, &uid, draft)
     .await
     .map_err(failure)?;
+    state.reminders.changed();
     Ok(CalendarEventRefDto { calendar, uid })
 }
 
@@ -236,6 +252,7 @@ pub(super) fn event_dto(
             .or_else(|| object.master().and_then(|m| m.input().mail_link.as_ref()))
             .map(link_dto)
             .transpose()?,
+        reminders: input.reminders.iter().map(reminder_dto).collect(),
         editable,
         occurrence: occurrence.map(event_time_dto),
         repeat: object.master().map_or(RepeatDto::Never, |master| {
@@ -302,6 +319,7 @@ pub async fn update_calendar_event(
     .execute(id, checked, target_id, draft)
     .await
     .map_err(failure)?;
+    state.reminders.changed();
     Ok(CalendarEventRefDto {
         calendar: target,
         uid,
@@ -323,7 +341,9 @@ pub async fn delete_calendar_event(
     }
     .execute(id, uid)
     .await
-    .map_err(failure)
+    .map_err(failure)?;
+    state.reminders.changed();
+    Ok(())
 }
 
 #[cfg(test)]

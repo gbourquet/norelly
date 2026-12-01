@@ -30,6 +30,7 @@ use norelly_sqlite::{Database, SqliteAccountRepository, SqliteCertificateExcepti
 use norelly_tls::TlsClientFactory;
 
 use crate::calendar::CalendarServices;
+use crate::calendar::reminders::ReminderServices;
 use crate::carddav::CardDavServices;
 use crate::contact_import::PendingImport;
 use crate::mail::MailServices;
@@ -283,6 +284,7 @@ pub struct AppState {
     pub carddav: CardDavServices,
     /// Agenda (ADR-018).
     pub calendar: CalendarServices,
+    pub reminders: ReminderServices,
     pub local_data: FsAccountDataStore,
     pub test: AppTestConnection,
     pub discover: AppDiscoverSettings,
@@ -428,6 +430,10 @@ impl AppState {
             calendar: CalendarServices::new(norelly_sqlite::calendar::SqliteCalendarStore::new(
                 db.clone(),
             )),
+            reminders: ReminderServices::new(
+                norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
+                norelly_sqlite::reminders::SqliteReminderStore::new(db.clone()),
+            ),
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),
             imports: ContactImports::default(),

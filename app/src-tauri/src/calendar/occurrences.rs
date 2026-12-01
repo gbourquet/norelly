@@ -274,6 +274,7 @@ pub async fn update_calendar_occurrence(
     )
     .await
     .map_err(failure)?;
+    state.reminders.changed();
     Ok(match change.split {
         Some(split) => CalendarEventRefDto {
             calendar: target,
@@ -313,7 +314,9 @@ pub async fn delete_calendar_occurrence(
     }
     .execute(id, uid, &key, scope_of(choice.scope))
     .await
-    .map_err(failure)
+    .map_err(failure)?;
+    state.reminders.changed();
+    Ok(())
 }
 
 #[cfg(test)]

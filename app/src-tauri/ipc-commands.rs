@@ -109,6 +109,11 @@ const APP_COMMANDS: &[&str] = &[
     "get_calendar_occurrence",
     "update_calendar_occurrence",
     "delete_calendar_occurrence",
+    "start_reminders",
+    "list_reminders",
+    "snooze_reminder",
+    "dismiss_reminder",
+    "dismiss_all_reminders",
     "update_status",
     "install_update",
 ];

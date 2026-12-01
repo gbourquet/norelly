@@ -486,6 +486,33 @@ export const commands = {
 	 *  `calendar`, seule, avec les suivantes, ou toute la série.
 	 */
 	deleteCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_occurrence", { calendar, uid, choice })),
+	/**
+	 *  Démarre les rappels dans le fuseau IANA `zone` de l'utilisateur (une
+	 *  fois ; un nouvel appel change seulement le fuseau) et rend les
+	 *  rappels à présenter, manqués compris. Les rappels qui arrivent
+	 *  ensuite à échéance sont émis ([`ReminderEventDto`]).
+	 */
+	startReminders: (zone: string) => typedError<ReminderListDto, IpcError_Serialize>(__TAURI_INVOKE("start_reminders", { zone })),
+	/**
+	 *  Rappels à présenter (actifs, récents, plafonnés), heures dans le
+	 *  fuseau IANA `zone`.
+	 */
+	listReminders: (zone: string) => typedError<ReminderListDto, IpcError_Serialize>(__TAURI_INVOKE("list_reminders", { zone })),
+	/**
+	 *  Reporte de `minutes` minutes le rappel de l'occurrence désignée ;
+	 *  rappel inconnu (déjà ignoré) : `not_found`.
+	 */
+	snoozeReminder: (calendar: number, uid: string, occurrence: string, minutes: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("snooze_reminder", { calendar, uid, occurrence, minutes })),
+	/**
+	 *  Ignore (acquitte) le rappel de l'occurrence désignée ; sans effet s'il
+	 *  l'est déjà.
+	 */
+	dismissReminder: (calendar: number, uid: string, occurrence: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("dismiss_reminder", { calendar, uid, occurrence })),
+	/**
+	 *  Ignore tous les rappels présentés (pas ceux reportés) ; renvoie leur
+	 *  nombre.
+	 */
+	dismissAllReminders: () => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("dismiss_all_reminders")),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -498,6 +525,7 @@ export const commands = {
 /** Events */
 export const events = {
 	composeEventDto: makeEvent<ComposeEventDto, ComposeEventDto>("compose-event-dto"),
+	reminderEventDto: makeEvent<ReminderEventDto, ReminderEventDto>("reminder-event-dto"),
 	syncEventDto: makeEvent<SyncEventDto_Serialize, SyncEventDto_Deserialize>("sync-event-dto"),
 	updateEventDto: makeEvent<UpdateEventDto, UpdateEventDto>("update-event-dto"),
 };
@@ -726,6 +754,8 @@ export type CalendarEventDto_Deserialize = {
 	 *  d'origine »).
 	 */
 	mail?: MailLinkDto | null,
+	/**  Rappels affichés de l'événement. */
+	reminders: ReminderDto[],
 	/**
 	 *  Se modifie et se supprime (événement, série). Sinon (occurrence
 	 *  modifiée reçue sans sa série), lecture seule.
@@ -759,6 +789,8 @@ export type CalendarEventDto_Serialize = {
 	 *  d'origine »).
 	 */
 	mail: MailLinkDto | null,
+	/**  Rappels affichés de l'événement. */
+	reminders: ReminderDto[],
 	/**
 	 *  Se modifie et se supprime (événement, série). Sinon (occurrence
 	 *  modifiée reçue sans sa série), lecture seule.
@@ -2002,6 +2034,8 @@ export type EventDraftDto_Deserialize = {
 	/**  Mail d'où l'événement est créé (pris à la création seulement). */
 	mail?: MailLinkDto | null,
 	repeat: RepeatInputDto,
+	/**  Rappels affichés ; remplacent ceux de l'événement modifié. */
+	reminders: ReminderDto[],
 };
 
 /**
@@ -2019,6 +2053,8 @@ export type EventDraftDto_Serialize = {
 	/**  Mail d'où l'événement est créé (pris à la création seulement). */
 	mail: MailLinkDto | null,
 	repeat: RepeatInputDto,
+	/**  Rappels affichés ; remplacent ceux de l'événement modifié. */
+	reminders: ReminderDto[],
 };
 
 /**  Préremplissage du dialogue d'un événement créé depuis un mail. */
@@ -2211,7 +2247,11 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Lien de visioconférence d'un événement. */
 "event_link" | 
 /**  Répétition d'un événement. */
-"event_repeat";
+"event_repeat" | 
+/**  Rappels d'un événement. */
+"event_reminders" | 
+/**  Rappel dû désigné (occurrence, durée du report). */
+"reminder";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -2561,6 +2601,57 @@ export type RecipientSuggestionDto_Serialize = {
 	contact: number | null,
 };
 
+/**
+ *  Un rappel dû, à présenter : l'occurrence (agenda, `UID`, début) et
+ *  le titre de son événement (texte brut, affiché échappé).
+ */
+export type ReminderAlertDto = {
+	calendar: number,
+	uid: string,
+	/**
+	 *  Début de l'occurrence, heure UTC `AAAA-MM-JJTHH:MM:SS` : la clé du
+	 *  rappel, rendue telle quelle pour le reporter ou l'ignorer.
+	 */
+	occurrence: string,
+	/**
+	 *  Début de l'occurrence, heure murale du fuseau de l'utilisateur
+	 *  (`AAAA-MM-JJTHH:MM:SS`).
+	 */
+	start: string,
+	all_day: boolean,
+	title: string,
+};
+
+/**
+ *  Rappel d'un événement, revalidé par le domaine (au plus quatre
+ *  semaines avant ou après).
+ */
+export type ReminderDto = 
+/**
+ *  Décalage en secondes du début, ou de la fin si `from_end` :
+ *  négatif avant, positif après.
+ */
+{ kind: "relative"; seconds: number; from_end: boolean } | 
+/**  Instant fixé, heure UTC `AAAA-MM-JJTHH:MM:SS`. */
+{ kind: "absolute"; utc: string };
+
+/**
+ *  Rappels arrivés à échéance pendant que Norelly tourne (nouveaux, ou
+ *  fin d'un report) : l'interface les notifie et met sa liste à jour.
+ */
+export type ReminderEventDto = {
+	reminders: ReminderAlertDto[],
+};
+
+/**
+ *  Rappels présentés, les plus récents d'abord, et ceux comptés sans
+ *  être listés (au-delà de la borne du domaine).
+ */
+export type ReminderListDto = {
+	reminders: ReminderAlertDto[],
+	omitted: number,
+};
+
 /**  Brouillon du dossier « Brouillons » écrit par un autre client. */
 export type RemoteDraftDto = {
 	message: number,
@@ -2768,6 +2859,11 @@ export type SettingsDto_Deserialize = {
 	 *  « jamais ».
 	 */
 	mark_seen_delay_secs: number | null,
+	/**
+	 *  Rappel proposé pour un nouvel événement, en minutes avant son
+	 *  début (`null` : aucun). Obligatoire à l'enregistrement.
+	 */
+	default_reminder_minutes: number | null,
 };
 
 /**  Paramètres de l'application. */
@@ -2785,6 +2881,11 @@ export type SettingsDto_Serialize = {
 	 *  « jamais ».
 	 */
 	mark_seen_delay_secs: number | null,
+	/**
+	 *  Rappel proposé pour un nouvel événement, en minutes avant son
+	 *  début (`null` : aucun). Obligatoire à l'enregistrement.
+	 */
+	default_reminder_minutes: number | null,
 };
 
 /**

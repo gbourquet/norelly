@@ -52,9 +52,14 @@ describe("liste des agendas", () => {
   ];
 
   function show(api = fakeApi()) {
-    const registry = new CommandRegistry<null>();
+    const registry = new CommandRegistry<unknown>();
     const created = vi.fn();
-    registry.register({ id: "calendar.new", title: "Nouvel agenda", run: created });
+    registry.register({
+      id: "calendar.new",
+      title: "Nouvel agenda",
+      group: "Agenda",
+      run: created,
+    });
     const onEdit = vi.fn();
     const onDelete = vi.fn();
     // `context` est aussi une option de `render` : propriétés sous `props`.

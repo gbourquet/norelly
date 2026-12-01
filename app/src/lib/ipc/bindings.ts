@@ -472,6 +472,17 @@ export const commands = {
 	 */
 	messageInvitation: (message: number, zone: string) => typedError<InvitationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("message_invitation", { message, zone })),
 	/**
+	 *  Ajoute à l'agenda principal du compte l'événement de l'invitation du
+	 *  message `message`, quand sa carte le propose ; renvoie l'agenda où il
+	 *  entre.
+	 */
+	addInvitationToCalendar: (message: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("add_invitation_to_calendar", { message })),
+	/**
+	 *  Retire de l'agenda l'événement (ou les occurrences) qu'annule
+	 *  l'invitation du message `message`, quand sa carte le propose.
+	 */
+	removeCancelledEvent: (message: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("remove_cancelled_event", { message })),
+	/**
 	 *  Occurrence `occurrence` de l'événement `uid` de l'agenda `calendar`,
 	 *  pour sa fiche et le dialogue : à sa date, heures rendues dans le fuseau
 	 *  IANA `zone` de l'utilisateur ; répétition de la série.
@@ -2064,6 +2075,13 @@ export type ErrorCodeDto =
  *  ses participants ne se modifient pas ici.
  */
 "event_not_organizer" | 
+/**
+ *  L'action proposée sur la carte d'une invitation ne l'est plus
+ *  (l'agenda a changé depuis l'affichage de la carte).
+ */
+"invitation_action_unavailable" | 
+/**  Le compte n'a pas d'agenda principal. */
+"calendar_no_primary" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -2393,6 +2411,36 @@ export type ImportRejectionDto = {
 	reason: ImportRejectReasonDto,
 };
 
+/**
+ *  Ce qui a changé depuis la version précédente d'une invitation, avec
+ *  la valeur précédente (texte brut, affiché échappé).
+ */
+export type InvitationChangeDto = InvitationChangeDto_Serialize | InvitationChangeDto_Deserialize;
+
+/**
+ *  Ce qui a changé depuis la version précédente d'une invitation, avec
+ *  la valeur précédente (texte brut, affiché échappé).
+ */
+export type InvitationChangeDto_Deserialize = { kind: "title"; previous: string } | 
+/**
+ *  Horaire précédent, heures murales dans le fuseau de l'utilisateur
+ *  (`None` : illisible) ; fin absente pour une occurrence comparée à
+ *  sa série.
+ */
+{ kind: "time"; previous_start?: string | null; previous_end?: string | null; all_day: boolean } | { kind: "repeat" } | { kind: "location"; previous: string } | { kind: "description" } | { kind: "conference"; previous: string };
+
+/**
+ *  Ce qui a changé depuis la version précédente d'une invitation, avec
+ *  la valeur précédente (texte brut, affiché échappé).
+ */
+export type InvitationChangeDto_Serialize = { kind: "title"; previous: string } | 
+/**
+ *  Horaire précédent, heures murales dans le fuseau de l'utilisateur
+ *  (`None` : illisible) ; fin absente pour une occurrence comparée à
+ *  sa série.
+ */
+{ kind: "time"; previous_start: string | null; previous_end: string | null; all_day: boolean } | { kind: "repeat" } | { kind: "location"; previous: string } | { kind: "description" } | { kind: "conference"; previous: string };
+
 /**  Événement de l'agenda en conflit avec une invitation. */
 export type InvitationConflictDto = {
 	calendar: number,
@@ -2443,6 +2491,11 @@ export type InvitationDto_Deserialize = {
 	/**  Il y est en attente de réponse. */
 	pending: boolean,
 	conflicts: InvitationConflictDto[],
+	/**
+	 *  L'invitation au regard de l'agenda : version, changements, action
+	 *  proposée (décidés en Rust).
+	 */
+	review: InvitationReviewDto_Deserialize,
 };
 
 /**
@@ -2478,7 +2531,60 @@ export type InvitationDto_Serialize = {
 	/**  Il y est en attente de réponse. */
 	pending: boolean,
 	conflicts: InvitationConflictDto[],
+	/**
+	 *  L'invitation au regard de l'agenda : version, changements, action
+	 *  proposée (décidés en Rust).
+	 */
+	review: InvitationReviewDto_Serialize,
 };
+
+/**  Action proposée sur la carte d'une invitation. */
+export type InvitationProposalDto = "nothing" | 
+/**  « Ajouter à l'agenda » (`add_invitation_to_calendar`). */
+"add_to_calendar" | 
+/**  « Retirer de l'agenda » (`remove_cancelled_event`). */
+"remove_from_calendar";
+
+/**  Lecture d'une invitation au regard de l'agenda. */
+export type InvitationReviewDto = InvitationReviewDto_Serialize | InvitationReviewDto_Deserialize;
+
+/**  Lecture d'une invitation au regard de l'agenda. */
+export type InvitationReviewDto_Deserialize = {
+	standing: InvitationStandingDto,
+	proposal: InvitationProposalDto,
+	/**
+	 *  Mise à jour d'une invitation dont une version précédente est
+	 *  connue.
+	 */
+	is_update: boolean,
+	changes: InvitationChangeDto_Deserialize[],
+};
+
+/**  Lecture d'une invitation au regard de l'agenda. */
+export type InvitationReviewDto_Serialize = {
+	standing: InvitationStandingDto,
+	proposal: InvitationProposalDto,
+	/**
+	 *  Mise à jour d'une invitation dont une version précédente est
+	 *  connue.
+	 */
+	is_update: boolean,
+	changes: InvitationChangeDto_Serialize[],
+};
+
+/**  L'invitation comparée à l'agenda. */
+export type InvitationStandingDto = 
+/**  L'événement n'est pas dans l'agenda. */
+"absent" | 
+/**  L'agenda montre cette version. */
+"current" | 
+/**
+ *  Plus récente que l'agenda, pas appliquée (ne vient pas de
+ *  l'organisateur connu de l'événement).
+ */
+"not_applied" | 
+/**  L'agenda montre une version plus récente. */
+"outdated";
 
 /**
  *  Erreur renvoyée à l'interface : un code, le champ concerné, et un détail

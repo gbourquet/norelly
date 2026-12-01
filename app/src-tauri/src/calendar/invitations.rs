@@ -15,10 +15,12 @@ use norelly_application::calendar::invitations::{
     ApplyReceivedInvitations, InvitationCard, ReadMessageInvitation,
 };
 use norelly_domain::account::Account;
+use norelly_domain::calendar::event::{EventEnd, EventTime};
+use norelly_domain::calendar::itip::updates::{EventChange, InvitationReview, Proposal, Standing};
 use norelly_domain::calendar::itip::{
     Attendee, AttendeeRole, EventStatus, Method, Organizer, OrganizerCheck, PartStat, same_address,
 };
-use norelly_domain::calendar::time::{Instant, TimeZoneId};
+use norelly_domain::calendar::time::{Instant, SECONDS_PER_DAY, TimeZoneId};
 use norelly_domain::ports::{AccountRepository, MessageId, TimeZones};
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_sqlite::mail::SqliteMailStore;
@@ -26,8 +28,10 @@ use tauri::State;
 
 use super::events::user_zone;
 use crate::ipc::{
-    AttendeeRoleDto, CalendarEventRefDto, EventStatusDto, FieldDto, InvitationConflictDto,
-    InvitationDto, IpcError, ItipMethodDto, OrganizerCheckDto, PartStatDto, ParticipantDto, id32,
+    AttendeeRoleDto, CalendarEventRefDto, EventStatusDto, FieldDto, InvitationChangeDto,
+    InvitationConflictDto, InvitationDto, InvitationProposalDto, InvitationReviewDto,
+    InvitationStandingDto, IpcError, ItipMethodDto, OrganizerCheckDto, PartStatDto, ParticipantDto,
+    id32,
 };
 use crate::state::AppState;
 
@@ -246,7 +250,71 @@ pub(crate) fn invitation_dto(
                 )
             })
             .collect::<Result<_, _>>()?,
+        review: review_dto(&card.review, zone, zones),
     })
+}
+
+/// Lecture de l'invitation pour l'interface, heures murales dans le
+/// fuseau `zone`.
+fn review_dto(
+    review: &InvitationReview,
+    zone: &TimeZoneId,
+    zones: &impl TimeZones,
+) -> InvitationReviewDto {
+    let local = |instant: Option<Instant>| {
+        instant
+            .and_then(|instant| zones.to_local(zone, instant).ok())
+            .map(|time| time.local.to_string())
+    };
+    let change = |change: &EventChange| match change {
+        EventChange::Title { previous } => InvitationChangeDto::Title {
+            previous: previous.clone(),
+        },
+        EventChange::Time {
+            previous_start,
+            previous_end,
+        } => {
+            let start = previous_start.instant(zone, zones).ok();
+            let end = match previous_end {
+                Some(EventEnd::At(end)) => end.instant(zone, zones).ok(),
+                Some(EventEnd::Duration(duration)) => start.and_then(|s| {
+                    s.checked_add(
+                        i64::from(duration.days()) * SECONDS_PER_DAY
+                            + i64::from(duration.seconds()),
+                    )
+                }),
+                None => None,
+            };
+            InvitationChangeDto::Time {
+                previous_start: local(start),
+                previous_end: local(end),
+                all_day: matches!(previous_start, EventTime::Date(_)),
+            }
+        }
+        EventChange::Repeat => InvitationChangeDto::Repeat,
+        EventChange::Location { previous } => InvitationChangeDto::Location {
+            previous: previous.clone(),
+        },
+        EventChange::Description => InvitationChangeDto::Description,
+        EventChange::Conference { previous } => InvitationChangeDto::Conference {
+            previous: previous.clone(),
+        },
+    };
+    InvitationReviewDto {
+        standing: match review.standing {
+            Standing::Absent => InvitationStandingDto::Absent,
+            Standing::Current => InvitationStandingDto::Current,
+            Standing::NotApplied => InvitationStandingDto::NotApplied,
+            Standing::Outdated => InvitationStandingDto::Outdated,
+        },
+        proposal: match review.proposal {
+            Proposal::Nothing => InvitationProposalDto::Nothing,
+            Proposal::AddToCalendar => InvitationProposalDto::AddToCalendar,
+            Proposal::RemoveFromCalendar => InvitationProposalDto::RemoveFromCalendar,
+        },
+        is_update: review.is_update,
+        changes: review.changes.iter().map(change).collect(),
+    }
 }
 
 #[cfg(test)]

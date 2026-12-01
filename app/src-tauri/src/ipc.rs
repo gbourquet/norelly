@@ -2837,6 +2837,72 @@ pub struct InvitationDto {
     /// Il y est en attente de réponse.
     pub pending: bool,
     pub conflicts: Vec<InvitationConflictDto>,
+    /// L'invitation au regard de l'agenda : version, changements, action
+    /// proposée (décidés en Rust).
+    pub review: InvitationReviewDto,
+}
+
+/// L'invitation comparée à l'agenda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitationStandingDto {
+    /// L'événement n'est pas dans l'agenda.
+    Absent,
+    /// L'agenda montre cette version.
+    Current,
+    /// Plus récente que l'agenda, pas appliquée (ne vient pas de
+    /// l'organisateur connu de l'événement).
+    NotApplied,
+    /// L'agenda montre une version plus récente.
+    Outdated,
+}
+
+/// Action proposée sur la carte d'une invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitationProposalDto {
+    Nothing,
+    /// « Ajouter à l'agenda » (`add_invitation_to_calendar`).
+    AddToCalendar,
+    /// « Retirer de l'agenda » (`remove_cancelled_event`).
+    RemoveFromCalendar,
+}
+
+/// Ce qui a changé depuis la version précédente d'une invitation, avec
+/// la valeur précédente (texte brut, affiché échappé).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InvitationChangeDto {
+    Title {
+        previous: String,
+    },
+    /// Horaire précédent, heures murales dans le fuseau de l'utilisateur
+    /// (`None` : illisible) ; fin absente pour une occurrence comparée à
+    /// sa série.
+    Time {
+        previous_start: Option<String>,
+        previous_end: Option<String>,
+        all_day: bool,
+    },
+    Repeat,
+    Location {
+        previous: String,
+    },
+    Description,
+    Conference {
+        previous: String,
+    },
+}
+
+/// Lecture d'une invitation au regard de l'agenda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InvitationReviewDto {
+    pub standing: InvitationStandingDto,
+    pub proposal: InvitationProposalDto,
+    /// Mise à jour d'une invitation dont une version précédente est
+    /// connue.
+    pub is_update: bool,
+    pub changes: Vec<InvitationChangeDto>,
 }
 
 /// Occurrences d'une période des agendas affichés, par début, puis fin.

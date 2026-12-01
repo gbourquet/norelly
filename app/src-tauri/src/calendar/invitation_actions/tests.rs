@@ -4,8 +4,12 @@ use norelly_domain::ports::{InvitationStore, MessageLocator};
 
 use super::*;
 use crate::calendar::events::get_calendar_event;
+use crate::calendar::invitations::message_invitation;
 use crate::calendar::{ensure_primary_calendars, list_calendars};
-use crate::ipc::{CalendarOwnerDto, PrimaryCalendarNamesDto};
+use crate::ipc::{
+    CalendarOwnerDto, InvitationChangeDto, InvitationProposalDto, InvitationStandingDto,
+    PrimaryCalendarNamesDto,
+};
 use crate::test_app::{TestApp, test_app};
 
 const UID: &str = "reunion@example.com";
@@ -69,8 +73,8 @@ async fn carrying(t: &TestApp, n: u32, method: Method, text: &str) -> u32 {
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_else(|| panic!("m{n}"));
-    let raw = RawInvitation::new(method, UID, text.as_bytes().to_vec())
-        .unwrap_or_else(|e| panic!("{e}"));
+    let raw =
+        RawInvitation::new(method, UID, text.as_bytes().to_vec()).unwrap_or_else(|e| panic!("{e}"));
     assert!(
         store
             .record_invitation(
@@ -117,6 +121,48 @@ async fn invitation_added_then_cancelled_and_removed() {
     assert_eq!(
         code(get_calendar_event(t.state(), calendar, UID.into(), "Europe/Paris".into()).await),
         (ErrorCodeDto::NotFound, Some(FieldDto::Event))
+    );
+}
+
+async fn review_of(t: &TestApp, message: u32) -> crate::ipc::InvitationReviewDto {
+    message_invitation(t.state(), message, "Europe/Paris".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("carte"))
+        .review
+}
+
+#[tokio::test]
+async fn the_card_shows_the_proposal_and_what_changed() {
+    let t = test_app().await;
+    account_calendar(&t).await;
+    let message = carrying(&t, 1, Method::Request, &invitation("REQUEST", 0)).await;
+    let review = review_of(&t, message).await;
+    assert_eq!(review.standing, InvitationStandingDto::Absent);
+    assert_eq!(review.proposal, InvitationProposalDto::AddToCalendar);
+    add_invitation_to_calendar(t.state(), message)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let review = review_of(&t, message).await;
+    assert_eq!(review.standing, InvitationStandingDto::Current);
+    assert_eq!(review.proposal, InvitationProposalDto::Nothing);
+
+    // Une mise à jour pas encore appliquée : l'horaire d'avant, dans le
+    // fuseau de l'utilisateur.
+    let moved = invitation("REQUEST", 1)
+        .replace("T100000", "T140000")
+        .replace("T110000", "T150000");
+    let update = carrying(&t, 1, Method::Request, &moved).await;
+    let review = review_of(&t, update).await;
+    assert_eq!(review.standing, InvitationStandingDto::NotApplied);
+    assert!(review.is_update);
+    assert_eq!(
+        review.changes,
+        [InvitationChangeDto::Time {
+            previous_start: Some("2026-12-10T10:00:00".into()),
+            previous_end: Some("2026-12-10T11:00:00".into()),
+            all_day: false,
+        }]
     );
 }
 

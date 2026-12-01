@@ -733,6 +733,45 @@ Décision : ADR-014 (à valider).
   trouvé depuis le nom du serveur, fiche reçue, contact envoyé,
   anniversaire d'une fiche du serveur gardé, déconnexion.
 
+## Agenda : vues semaine et jour, navigation, mini-calendrier
+
+Fiche : [agenda.md](../fonctionnel/agenda.md). Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Période affichée : jours entiers de minuit à minuit dans le fuseau de l'utilisateur, au moins un jour, au plus `MAX_EXPANSION_DAYS` ; minuit dans un trou suit RFC 5545 (§ 3.3.5) ; fuseau inconnu ou date hors bornes refusés (`PeriodError`) | `crates/domain/src/calendar/period.rs` (`local_days`) |
+| Occurrences de la période des agendas affichés, bornées par série et signalées (`truncated`), objets impossibles à développer à part (`failed`) | `crates/application/src/calendar.rs` (`ReadPeriod`) |
+| Agendas principaux créés d'office (cet ordinateur, chaque compte), nommés par l'interface dans sa langue, au démarrage et après l'ajout d'un compte ; sans effet s'ils existent | `crates/application/src/calendar.rs` (`EnsurePrimaryCalendars`), `app/src/lib/app.svelte.ts` (`ensurePrimaryCalendars`), `App.svelte` |
+| Commandes : dates (`Date::new`), fuseau IANA (`TimeZoneId::new`, puis `local_days`) et noms (`CalendarName::new`) revalidés ; heures rendues en heures murales du fuseau demandé (`JiffTimeZones::to_local`) ; refus en `invalid_input` sur `period`, `time_zone` ou `calendar_name` | `app/src-tauri/src/calendar.rs` (`list_calendars`, `ensure_primary_calendars`, `read_calendar_period`) |
+| Fuseau de l'utilisateur : celui du système, lu par la webview (`Intl.DateTimeFormat().resolvedOptions().timeZone`) et revalidé en Rust | `app/src/lib/calendar-format.ts` (`systemTimeZone`) |
+| Vues extensibles (`CALENDAR_VIEWS` : jours affichés, pas de navigation) ; semaine au premier jour de la langue (`firstDayOfWeek`) ; une réponse dépassée est ignorée | `app/src/lib/calendar.svelte.ts`, `app/src/lib/calendar-dates.ts` |
+| Chevauchements : un groupe d'événements qui se recoupent se partage la largeur, première colonne libre, extension sur les colonnes libres, durée minimale `MIN_EVENT_MINUTES` ; découpage aux minuits ; bandeau pour la journée entière et les événements d'au moins 24 h, barres sur des lignes distinctes | `app/src/lib/calendar-layout.ts` |
+| Heures au format de la langue (12 ou 24 h, `Intl`), titre de la période | `app/src/lib/calendar-format.ts` |
+| Bascule Courrier / Agenda, barre de l'agenda | `app/src/lib/visible-actions.ts` (`viewSwitchActions`, `calendarToolbar`), `Sidebar.svelte`, `CalendarView.svelte`, `MiniCalendar.svelte`, `CalendarList.svelte` |
+
+### Clés des messages
+
+`sidebar_mail`, `sidebar_calendar`, `sidebar_switch`, `calendar_*`, `cmd_mail*`, `cmd_calendar*`, `group_calendar`, `field_calendar`, `field_calendar_name`, `field_period`, `field_time_zone`, `key_left`, `key_right`.
+
+### Commandes
+
+`mail.open`, `calendar.open`, `calendar.today`, `calendar.previous`, `calendar.next`, `calendar.day`, `calendar.week`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/period.rs` (semaine, jour, période
+  vide, trop longue, fuseau inconnu, hors bornes).
+- Commandes contre SQLite réel (`app/src-tauri/src/calendar/tests.rs`) :
+  agendas principaux créés une fois, noms revalidés, semaine lue à Paris
+  puis à New York, journée entière, occurrence d'une série avec son
+  `RECURRENCE-ID`, entrées refusées.
+- Interface : `calendar-dates.test.ts`, `calendar-layout.test.ts`,
+  `calendar.test.ts`, `app-calendar.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` ; captures
+  `calendar-week` et `calendar-day`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

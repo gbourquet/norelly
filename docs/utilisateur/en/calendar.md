@@ -1,0 +1,58 @@
+# Viewing your calendar
+
+[← Back to contents](README.md)
+
+The **calendar** shows your appointments in the same window as your
+messages. It stays on your computer. For now, Norelly shows appointments:
+creating them will come in a future version.
+
+## Opening the calendar
+
+At the top of the left-hand panel, there are two buttons side by side:
+**Mail** and **Calendar**. Click **Calendar**: the current week appears,
+across the whole width of the window. Click **Mail** to go back to your
+messages.
+
+![The calendar: the current week, the mini calendar on the left](captures/calendar-week.png)
+
+- Today is highlighted at the top of its column, and a **red line** marks
+  the current time.
+- Appointments that last **all day** (a birthday, a holiday) are in the
+  **All day** band, above the hours.
+- When two appointments happen at the same time, they are shown **side by
+  side**.
+- Rest the mouse on an appointment to read its full title, times and
+  place.
+
+## Changing week or day
+
+At the top of the calendar:
+
+- the **arrows** go to the previous or next week (or day);
+- **Today** goes back to the period that contains today;
+- **Day** shows a single day, **Week** the seven days.
+
+![One day of the calendar](captures/calendar-day.png)
+
+## Going to a given date
+
+The **mini calendar**, on the left, shows one month. Its arrows change
+the month; click a day to show it. The days shown on the right are
+highlighted in it.
+
+## Your calendars
+
+Below the mini calendar, the **Calendars** list shows your calendars and
+their colour: each appointment takes the colour of its calendar.
+
+- **On this computer** always exists, even without an email address.
+- Each of your addresses also has its own calendar, created when you add
+  it.
+
+## Good to know
+
+- Times are those of your computer: if you travel and change the
+  computer's time zone, appointments are shown at local time.
+- In English, the week starts on Sunday and times use the 12-hour clock.
+- If an appointment cannot be shown, a banner says so above the calendar.
+- Shortcuts: see the [cheat sheet](shortcuts.md#calendar).

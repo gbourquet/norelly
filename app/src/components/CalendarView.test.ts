@@ -762,4 +762,23 @@ describe("états et autres vues", () => {
     expect(within(planning).getByText("Dentiste")).toBeTruthy();
     expect(document.querySelector(".day-column")).toBeNull();
   });
+
+  it("en vue mois, un clic sur un événement ouvre sa fiche", async () => {
+    const o = occurrence("Point", "2026-12-03T09:00:00", "2026-12-03T10:00:00");
+    const { onOpen } = show({ view: "month", occurrences: [o] });
+    await fireEvent.click(screen.getByRole("button", { name: /^Ouvrir l'événement : Point/ }));
+    expect(onOpen).toHaveBeenCalledWith(o);
+  });
+
+  it("dans le planning, un clic sur un événement ouvre sa fiche", async () => {
+    const { calendar, onOpen } = show({ view: "agenda" });
+    const o = occurrence("Dentiste", "2026-12-15T09:00:00", "2026-12-15T09:30:00");
+    calendar.planning = [o];
+    calendar.planningEnded = true;
+    const planning = await screen.findByRole("list", { name: "Prochains événements" });
+    await fireEvent.click(
+      within(planning).getByRole("button", { name: /^Ouvrir l.événement : Dentiste/ }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(o);
+  });
 });

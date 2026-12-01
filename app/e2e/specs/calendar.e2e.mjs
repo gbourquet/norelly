@@ -11,6 +11,10 @@
 //   et le réaffiche, son menu « ⋯ » le renomme puis le supprime après
 //   une confirmation qui dit combien d'événements disparaissent ; un
 //   agenda principal n'a pas « Supprimer » ;
+// - « Mois » affiche six semaines, « Mois suivant » avance d'un mois, le
+//   numéro d'un jour ouvre la vue jour ;
+// - « Planning » liste les prochains événements (aucun ici) ; « 3 » et
+//   « 4 » ouvrent le mois et le planning ; la vue choisie est retenue ;
 // - raccourcis en accélérateurs : « 2 » revient à la semaine, Ctrl+1 au
 //   courrier ;
 // - « Courrier » revient aux dossiers.
@@ -27,6 +31,7 @@ const toolbar = () => $('[role="toolbar"][aria-label="Navigation dans l\'agenda"
 const title = () => toolbar().$("h1");
 const dayColumns = () => $$('ul[aria-label^="Événements du "]');
 const todayHeader = () => $('main [aria-current="date"]');
+const monthDays = () => $$('main button[aria-label^="Ouvrir le "]');
 
 async function waitFor(check, message, timeout = 20000) {
   await browser.waitUntil(check, { timeout, interval: 300, timeoutMsg: message });
@@ -150,6 +155,45 @@ describe("agenda", () => {
     await dialog.$("button=Supprimer l'agenda").click();
     await dialog.waitForDisplayed({ reverse: true });
     await waitFor(async () => !(await renamed.isExisting()), "agenda supprimé");
+  });
+
+  it("vue mois : six semaines, un jour s'ouvre d'un clic", async () => {
+    await button("Mois").click();
+    await waitFor(async () => (await monthDays()).length === 42, "six semaines affichées");
+    await expect($('//button[@aria-pressed="true"][normalize-space()="Mois"]')).toBeDisplayed();
+    const month = await title().getText();
+    await toolbar().$('button[aria-label="Mois suivant"]').click();
+    await waitFor(async () => (await title().getText()) !== month, "mois suivant");
+    await button("Aujourd'hui").click();
+    await waitFor(async () => (await title().getText()) === month, "retour au mois en cours");
+    // Le numéro d'aujourd'hui ouvre ce jour dans la vue jour.
+    await $('main button[aria-current="date"]').click();
+    await waitFor(async () => (await dayColumns()).length === 1, "jour ouvert depuis le mois");
+    await expect($('//button[@aria-pressed="true"][normalize-space()="Jour"]')).toBeDisplayed();
+  });
+
+  it("planning : prochains événements, puis raccourcis 3 et 4", async () => {
+    await button("Planning").click();
+    await waitFor(
+      async () => (await title().getText()).startsWith("À partir du "),
+      "planning affiché",
+    );
+    await expect($("p=Aucun événement à venir.")).toBeDisplayed();
+    await browser.keys("3");
+    await waitFor(async () => (await monthDays()).length === 42, "mois par le raccourci 3");
+    await browser.keys("4");
+    await waitFor(
+      async () => (await title().getText()).startsWith("À partir du "),
+      "planning par le raccourci 4",
+    );
+    // La vue choisie est retenue en revenant à l'agenda.
+    await $("nav").$("button=Courrier").click();
+    await waitFor(async () => !(await toolbar().isExisting()), "courrier affiché");
+    await $("nav").$("button=Agenda").click();
+    await waitFor(
+      async () => (await title().getText()).startsWith("À partir du "),
+      "planning retenu",
+    );
   });
 
   it("raccourcis en accélérateurs, puis retour au courrier", async () => {

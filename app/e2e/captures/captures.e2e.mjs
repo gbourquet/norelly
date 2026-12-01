@@ -990,7 +990,7 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     await capture("sender-domain-name");
   });
 
-  it("agenda : semaine, puis un jour (à la souris)", async () => {
+  it("agenda : semaine, un jour, le mois, le planning (à la souris)", async () => {
     await $("nav")
       .$(`button=${msg("sidebar_calendar")}`)
       .click();
@@ -1005,6 +1005,17 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
       { timeout: 10000, timeoutMsg: "vue jour non affichée" },
     );
     await capture("calendar-day");
+    await button(msg("calendar_view_month")).click();
+    await browser.waitUntil(
+      async () =>
+        (await $$(`main button[aria-label^="${msg("calendar_open_day", { day: "" })}"]`))
+          .length === 42,
+      { timeout: 10000, timeoutMsg: "vue mois non affichée" },
+    );
+    await capture("calendar-month");
+    await button(msg("calendar_view_agenda")).click();
+    await $(`p=${msg("calendar_planning_empty")}`).waitForDisplayed({ timeout: 10000 });
+    await capture("calendar-agenda");
     await button(msg("calendar_view_week")).click();
     // Création d'un agenda : nom, propriétaire, couleur.
     await button(msg("calendar_new")).click();

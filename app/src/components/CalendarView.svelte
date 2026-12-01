@@ -7,7 +7,9 @@
   // actuelle. Tout le texte d'un événement est affiché échappé. Un clic
   // sur un créneau libre propose d'y créer un événement (`onSlot`, ou
   // `onAllDaySlot` dans le bandeau) ; un clic sur un événement l'ouvre
-  // (`onOpen`). Le champ de recherche de la barre affiche les événements
+  // (`onOpen`) ; glissé à la souris, il se déplace, tiré par son bord bas,
+  // sa fin change, au quart d'heure (`drag`, raccourci du dialogue ; Échap
+  // annule). Le champ de recherche de la barre affiche les événements
   // trouvés à la place de la vue ; un clic sur un résultat ouvre son jour.
   import { onMount, untrack } from "svelte";
   import XIcon from "@lucide/svelte/icons/x";
@@ -32,6 +34,8 @@
     type Segment,
   } from "../lib/calendar-layout";
   import { addDays, startOfMonth } from "../lib/calendar-dates";
+  import { bandDayAt, gridPointAt, type GridPoint } from "../lib/calendar-drag";
+  import type { EventDrag, EventDragMode } from "../lib/event-drag.svelte";
   import { formatDay, formatHour, formatTime, periodTitle } from "../lib/calendar-format";
 
   interface Props {
@@ -48,6 +52,8 @@
     onOpen?: (occurrence: CalendarOccurrence) => void;
     /** Rappels en attente, affichés sur le bouton « Rappels ». */
     reminderCount?: number;
+    /** Déplacer et redimensionner un événement à la souris. */
+    drag?: EventDrag;
   }
 
   let {
@@ -59,6 +65,7 @@
     onAllDaySlot,
     onOpen,
     reminderCount = 0,
+    drag,
   }: Props = $props();
 
   let searchInput: HTMLInputElement | null = $state(null);
@@ -237,6 +244,107 @@
   }
 
   let scroller: HTMLDivElement | undefined = $state();
+  /** Colonnes des jours et bandeau, pour lire le point sous le pointeur. */
+  const dayColumnEls: HTMLElement[] = $state([]);
+  let bandEl: HTMLElement | undefined = $state();
+  /** Bouton enfoncé sur un événement, jusqu'au relâcher. */
+  let pressing = false;
+
+  /** Point de la grille sous le pointeur : jour et heure dans les
+   * colonnes, jour seul dans le bandeau. */
+  function gridPoint(e: PointerEvent, mode: EventDragMode): GridPoint | null {
+    if (mode === "band") {
+      if (bandEl === undefined) return null;
+      const day = bandDayAt(e.clientX, bandEl.getBoundingClientRect(), days);
+      return day === null ? null : { day, minutes: 0 };
+    }
+    return gridPointAt(
+      e.clientX,
+      e.clientY,
+      days.flatMap((day, i) => {
+        const rect = dayColumnEls[i]?.getBoundingClientRect();
+        return rect === undefined
+          ? []
+          : [{ day, left: rect.left, right: rect.right, top: rect.top, height: rect.height }];
+      }),
+    );
+  }
+
+  /** Bouton principal enfoncé sur un événement, ou sur son bord bas. */
+  function grab(o: CalendarOccurrence, mode: EventDragMode, e: PointerEvent): void {
+    if (drag === undefined || e.button !== 0) return;
+    const point = gridPoint(e, mode);
+    if (point === null) return;
+    if (mode === "resize") e.preventDefault();
+    pressing = true;
+    drag.press(o, mode, e, point);
+  }
+
+  function onPointerMove(e: PointerEvent): void {
+    if (!pressing || drag === undefined) return;
+    drag.move(e.clientX, e.clientY, gridPoint(e, drag.mode));
+  }
+
+  function onPointerUp(): void {
+    if (!pressing || drag === undefined) return;
+    pressing = false;
+    void drag.release();
+  }
+
+  function onPointerCancel(): void {
+    if (!pressing || drag === undefined) return;
+    pressing = false;
+    drag.cancel();
+    void drag.release();
+  }
+
+  /** Échap pendant le glisser : l'événement revient en place. */
+  function onKeyDown(e: KeyboardEvent): void {
+    if (e.key !== "Escape" || drag?.dragging !== true) return;
+    e.preventDefault();
+    e.stopPropagation();
+    drag.cancel();
+  }
+
+  /** Clic sur un événement : l'ouvre, sauf juste après un glisser. */
+  function open(o: CalendarOccurrence): void {
+    if (drag?.suppressClick() === true) return;
+    onOpen?.(o);
+  }
+
+  const dragged = (o: CalendarOccurrence): boolean =>
+    drag?.occurrence === o && drag.preview !== null;
+
+  /** Fantôme de l'événement glissé : morceaux par jour dans la grille, ou
+   * barre du bandeau. */
+  const ghost = $derived.by(() => {
+    const preview = drag?.preview ?? null;
+    if (drag === undefined || preview === null) return null;
+    if (drag.mode === "band") {
+      return { band: bandSpan({ ...preview, all_day: true }, days), timed: [] };
+    }
+    return { band: null, timed: timedSegments(preview, days) };
+  });
+
+  /** Nouvel horaire proposé, en toutes lettres. */
+  const ghostLabel = $derived.by(() => {
+    const preview = drag?.preview ?? null;
+    if (preview === null) return "";
+    if (drag?.mode === "band") {
+      const first = preview.start.slice(0, 10);
+      let last = preview.end.slice(0, 10);
+      if (preview.end.endsWith("T00:00:00") && last > first) last = addDays(last, -1);
+      const day = (d: string): string =>
+        formatDay(d, locale, { weekday: "short", day: "numeric", month: "long" });
+      return first === last
+        ? day(first)
+        : m.calendar_event_day_range({ start: day(first), end: day(last) });
+    }
+    return m.calendar_event_range({
+      start: formatTime(preview.start, locale),
+      end: formatTime(preview.end, locale),
+    });
+  });
 
   onMount(() => {
     // Heure actuelle tenue à jour (ligne, changement de jour).
@@ -255,6 +363,13 @@
     });
   });
 </script>
+
+<svelte:window
+  onpointermove={onPointerMove}
+  onpointerup={onPointerUp}
+  onpointercancel={onPointerCancel}
+  onkeydowncapture={onKeyDown}
+/>
 
 <div class="calendar" style:--days={days.length}>
   <div class="toolbar" role="toolbar" aria-label={m.calendar_toolbar()}>
@@ -343,6 +458,12 @@
   {#if calendar.truncated}
     <p class="notice" role="status">{m.calendar_truncated()}</p>
   {/if}
+  {#if drag?.error != null}
+    <p class="notice error" role="alert">{m.calendar_drag_error({ error: drag.error })}</p>
+  {/if}
+  {#if drag?.readOnly === true}
+    <p class="notice" role="status">{m.calendar_drag_read_only()}</p>
+  {/if}
 
   {#if search.active}
     <CalendarSearchResults {calendar} {search} onPick={pick} onClose={closeSearch} />
@@ -351,7 +472,10 @@
   {:else if calendar.view === "agenda"}
     <CalendarPlanning {calendar} />
   {:else}
-    <div class="scroll" bind:this={scroller}>
+    <div class="scroll" class:dragging={drag?.dragging === true} bind:this={scroller}>
+      <p class="visually-hidden" role="status">
+        {ghostLabel === "" ? "" : m.calendar_drag_preview({ when: ghostLabel })}
+      </p>
       <div class="sticky">
         <div class="row head">
           <div class="gutter"></div>
@@ -372,6 +496,7 @@
           <div class="gutter band-label">{m.calendar_all_day()}</div>
           <ul
             class="band"
+            bind:this={bandEl}
             aria-label={m.calendar_all_day_band()}
             style:--band-rows={Math.max(bandHeight, 1)}
           >
@@ -405,6 +530,7 @@
               {@const color = colorOf(bar.occurrence)}
               <li
                 class="bar"
+                class:moving={dragged(bar.occurrence)}
                 class:starts-before={bar.startsBefore}
                 class:ends-after={bar.endsAfter}
                 style:grid-column="{bar.first + 1} / {bar.last + 2}"
@@ -417,12 +543,23 @@
                   type="button"
                   title={bandLabel(bar.occurrence)}
                   aria-label={m.event_open({ event: bandLabel(bar.occurrence) })}
-                  onclick={() => onOpen?.(bar.occurrence)}
+                  onpointerdown={(e) => grab(bar.occurrence, "band", e)}
+                  onclick={() => open(bar.occurrence)}
                 >
                   <span class="event-title">{titleOf(bar.occurrence)}</span>
                 </button>
               </li>
             {/each}
+            {#if ghost?.band != null && drag?.occurrence != null}
+              <li
+                class="bar drag-ghost"
+                aria-hidden="true"
+                style:grid-column="{ghost.band.first + 1} / {ghost.band.last + 2}"
+                style:grid-row={1}
+              >
+                {titleOf(drag.occurrence)} · {ghostLabel}
+              </li>
+            {/if}
           </ul>
         </div>
       </div>
@@ -433,10 +570,11 @@
             <span class="hour-label">{hour === 0 ? "" : formatHour(hour, locale)}</span>
           {/each}
         </div>
-        {#each columns as column (column.day)}
+        {#each columns as column, c (column.day)}
           {@const today = column.day === calendar.today}
           <ul
             class="day-column"
+            bind:this={dayColumnEls[c]}
             class:today
             aria-label={m.calendar_events_of({
               day: formatDay(column.day, locale, {
@@ -483,6 +621,7 @@
               {@const height = Math.max(event.segment.end - event.segment.start, MIN_EVENT_MINUTES)}
               <li
                 class="event"
+                class:moving={dragged(o)}
                 class:short={height < 45}
                 class:starts-before={event.segment.startsBefore}
                 class:ends-after={event.segment.endsAfter}
@@ -499,7 +638,8 @@
                   type="button"
                   title={timedLabel(o)}
                   aria-label={m.event_open({ event: timedLabel(o) })}
-                  onclick={() => onOpen?.(o)}
+                  onpointerdown={(e) => grab(o, "move", e)}
+                  onclick={() => open(o)}
                 >
                   <span class="event-title">{titleOf(o)}</span>
                   <span class="event-time"
@@ -510,6 +650,26 @@
                   >
                   {#if o.location.trim() !== ""}<span class="event-place">{o.location}</span>{/if}
                 </button>
+                {#if drag !== undefined && !event.segment.endsAfter}
+                  <span
+                    class="resize-handle"
+                    aria-hidden="true"
+                    title={m.calendar_resize_hint()}
+                    onpointerdown={(e) => grab(o, "resize", e)}
+                  ></span>
+                {/if}
+              </li>
+            {/each}
+            {#each ghost?.timed.filter((g) => g.day === column.day) ?? [] as segment (segment.day)}
+              <li
+                class="drag-ghost"
+                class:starts-before={segment.startsBefore}
+                class:ends-after={segment.endsAfter}
+                aria-hidden="true"
+                style:top={pct(segment.start)}
+                style:height={pct(Math.max(segment.end - segment.start, MIN_EVENT_MINUTES))}
+              >
+                {ghostLabel}
               </li>
             {/each}
             {#if today}
@@ -893,6 +1053,81 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .event,
+  .bar {
+    user-select: none;
+  }
+
+  .event.moving,
+  .bar.moving {
+    opacity: 0.4;
+  }
+
+  .resize-handle {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--space-2);
+    cursor: ns-resize;
+  }
+
+  /* Poignée visible au survol : un trait au milieu du bord bas. */
+  .resize-handle::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 2px;
+    width: var(--space-4);
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    opacity: 0;
+    transform: translateX(-50%);
+  }
+
+  .event:hover .resize-handle::after {
+    opacity: 0.8;
+  }
+
+  .scroll.dragging,
+  .scroll.dragging * {
+    cursor: grabbing;
+    user-select: none;
+  }
+
+  .drag-ghost {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    z-index: 2;
+    padding: 2px var(--space-1);
+    border: var(--border-width) dashed var(--color-accent);
+    border-radius: var(--radius-sm);
+    background: var(--color-selected);
+    color: var(--color-accent);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-bold);
+    pointer-events: none;
+  }
+
+  .bar.drag-ghost {
+    position: relative;
+    left: auto;
+    right: auto;
+    margin: 0 2px;
+    padding: 1px var(--space-2);
+    font-size: var(--font-size-sm);
+  }
+
+  .drag-ghost.starts-before {
+    border-top-style: none;
+  }
+
+  .drag-ghost.ends-after {
+    border-bottom-style: none;
   }
 
   .now {

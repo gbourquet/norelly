@@ -33,6 +33,7 @@ import { CalendarSearchState } from "./calendar-search.svelte";
 import { CalendarManager } from "./calendar-manage.svelte";
 import { EventEditorState } from "./event-editor.svelte";
 import { RemindersState } from "./reminders.svelte";
+import { EventDrag } from "./event-drag.svelte";
 import { systemTimeZone } from "./calendar-format";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
@@ -602,6 +603,15 @@ export const eventEditor = new EventEditorState(api, {
   defaultReminder: () => settings.current?.default_reminder_minutes ?? null,
   onSaved: () => calendar.load(),
   openMail: (link) => openLinkedMail(link),
+});
+
+/** Déplacer et redimensionner un événement à la souris dans les vues jour
+ * et semaine ; même question de portée que le dialogue, grille relue
+ * après l'enregistrement. */
+export const eventDrag = new EventDrag(api, {
+  zone: systemTimeZone,
+  scope: eventEditor.scope,
+  onSaved: () => calendar.load(),
 });
 
 /** Rouvre le mail d'origine d'un événement : courrier affiché sur le

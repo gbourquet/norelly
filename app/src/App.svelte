@@ -73,6 +73,7 @@
     calendarSearch,
     eventEditor,
     reminders,
+    eventDrag,
     carddav,
     compose,
     contactDeletion,
@@ -476,6 +477,7 @@
     onAllDaySlot={(day) => eventEditor.quickCreateAllDay(day)}
     onOpen={(o) => void eventEditor.show(o.calendar, o.uid, o.recurrence_id)}
     reminderCount={reminders.alerts.length}
+    drag={eventDrag}
   />
 {/snippet}
 

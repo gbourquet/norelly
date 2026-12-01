@@ -28,6 +28,9 @@ use crate::address::EmailAddress;
 use crate::mailbox::Correspondent;
 use crate::sender_auth::SenderAuth;
 
+pub mod updates;
+pub use updates::Reception;
+
 /// Participants (`ATTENDEE`) au plus dans le modèle d'un événement ; les
 /// suivants restent dans ses propriétés inconnues.
 pub const MAX_ATTENDEES: usize = 500;
@@ -491,44 +494,83 @@ pub enum InvitationEffect {
     /// Ajouter l'événement, en attente de réponse, à l'agenda principal
     /// du compte.
     Add(Box<CalendarObject>),
+    /// Remplacer l'objet de l'agenda par sa version mise à jour ou
+    /// annulée.
+    Replace(Box<CalendarObject>),
     /// Rien à faire (déjà dans l'agenda, ou méthode pas encore traitée).
     Nothing,
 }
 
-/// Effet de l'invitation `message`, reçue par le compte d'adresses `own`
-/// dans le mail `link`, sur un agenda où l'objet de même `UID` est
-/// `existing` :
+/// Effet de l'invitation `message` sur un agenda où l'objet de même
+/// `UID` est `existing`, reçue dans les conditions `reception` :
 /// - `REQUEST` d'un événement absent de l'agenda : ajouté, marqué reçu
 ///   ([`ReceivedInvitation`], sous l'adresse de l'utilisateur parmi les
-///   participants) et lié au mail, donc en attente de réponse ;
-/// - sinon : rien (mise à jour, annulation et réponses sont traitées
-///   ailleurs).
+///   participants) et lié au mail, donc en attente de réponse ; sauf si
+///   une version plus ancienne a déjà été reçue (l'utilisateur l'a
+///   retiré de l'agenda : la carte du message propose de l'ajouter) ;
+/// - `REQUEST` plus récent que l'agenda, de l'organisateur connu :
+///   l'événement est mis à jour ([`updates::updated`]) ;
+/// - `CANCEL` pas plus ancien que l'agenda, de l'organisateur connu :
+///   l'événement (ou l'occurrence) est marqué annulé
+///   ([`updates::cancelled`]) ; le retirer est proposé sur la carte ;
+/// - sinon : rien (version plus ancienne ou déjà appliquée, organisateur
+///   inconnu ou douteux, autre méthode).
 #[must_use]
 pub fn effect_of(
     message: &ItipMessage,
     existing: Option<&CalendarObject>,
-    own: &[EmailAddress],
-    link: Option<&MailLink>,
+    reception: &Reception<'_>,
 ) -> InvitationEffect {
-    if message.method() != Method::Request || existing.is_some() {
-        return InvitationEffect::Nothing;
-    }
-    match received_object(message.object(), own, link) {
-        Some(object) => InvitationEffect::Add(Box::new(object)),
-        None => InvitationEffect::Nothing,
+    use updates::{Freshness, cancelled, freshness, from_known_organizer, updated};
+    let Reception {
+        own,
+        link,
+        organizer,
+        history,
+    } = *reception;
+    match (message.method(), existing) {
+        (Method::Request, None) => {
+            if updates::older_version_known(message, history) {
+                return InvitationEffect::Nothing;
+            }
+            match received_object(message.object(), own, link) {
+                Some(object) => InvitationEffect::Add(Box::new(object)),
+                None => InvitationEffect::Nothing,
+            }
+        }
+        (Method::Request, Some(existing))
+            if from_known_organizer(message, existing, organizer)
+                && freshness(message.object(), existing) == Freshness::Newer =>
+        {
+            replacement(updated(existing, message, own, link), existing)
+        }
+        (Method::Cancel, Some(existing))
+            if from_known_organizer(message, existing, organizer)
+                && freshness(message.object(), existing) != Freshness::Older =>
+        {
+            replacement(cancelled(existing, message, own, link), existing)
+        }
+        _ => InvitationEffect::Nothing,
     }
 }
 
-/// L'objet reçu, chaque événement marqué reçu et lié au mail `link`.
-fn received_object(
+/// Remplacer `existing` par `object`, s'il en diffère.
+fn replacement(object: Option<CalendarObject>, existing: &CalendarObject) -> InvitationEffect {
+    match object {
+        Some(object) if object != *existing => InvitationEffect::Replace(Box::new(object)),
+        _ => InvitationEffect::Nothing,
+    }
+}
+
+/// L'objet reçu, chaque événement marqué reçu par le compte d'adresses
+/// `own` et lié au mail `link`.
+#[must_use]
+pub fn received_object(
     object: &CalendarObject,
     own: &[EmailAddress],
     link: Option<&MailLink>,
 ) -> Option<CalendarObject> {
-    let mark = |event: &Event| {
-        let invited_as = own_attendee(&event.input().attendees, own).map(|a| a.address.clone());
-        event.received(ReceivedInvitation { invited_as }, link.cloned())
-    };
+    let mark = |event: &Event| updates::mark(event, own, link);
     CalendarObject::new(
         object.master().map(mark),
         object.overrides().iter().map(mark).collect(),

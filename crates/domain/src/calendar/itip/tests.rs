@@ -45,6 +45,15 @@ fn from(raw: &str) -> Vec<Correspondent> {
     vec![Correspondent::new("Alice", raw)]
 }
 
+fn reception<'a>(own: &'a [EmailAddress], link: Option<&'a MailLink>) -> Reception<'a> {
+    Reception {
+        own,
+        link,
+        organizer: OrganizerCheck::Unverified,
+        history: &[],
+    }
+}
+
 fn instant(local: DateTime) -> Instant {
     Instant::from_utc(local)
 }
@@ -208,7 +217,8 @@ fn invitation_brute_bornee() {
 fn requete_nouvelle_ajoutee_en_attente_et_liee_au_mail() {
     let link = MailLink::new(AccountId::new(1).unwrap(), "<inv@example.com>").unwrap();
     let own = [address("bob@example.org")];
-    let InvitationEffect::Add(object) = effect_of(&request(meeting("u")), None, &own, Some(&link))
+    let InvitationEffect::Add(object) =
+        effect_of(&request(meeting("u")), None, &reception(&own, Some(&link)))
     else {
         panic!("invitation non ajoutée");
     };
@@ -231,8 +241,7 @@ fn invite_par_une_liste_reste_en_attente() {
     let InvitationEffect::Add(object) = effect_of(
         &request(meeting("u")),
         None,
-        &[address("carol@example.org")],
-        None,
+        &reception(&[address("carol@example.org")], None),
     ) else {
         panic!("invitation non ajoutée");
     };
@@ -249,7 +258,11 @@ fn requete_deja_connue_ou_autre_methode_sans_effet() {
     let existing = CalendarObject::single(event(meeting("u"))).unwrap();
     let own = [address("bob@example.org")];
     assert_eq!(
-        effect_of(&request(meeting("u")), Some(&existing), &own, None),
+        effect_of(
+            &request(meeting("u")),
+            Some(&existing),
+            &reception(&own, None)
+        ),
         InvitationEffect::Nothing
     );
     let cancel = ItipMessage::new(DecodedCalendar {
@@ -259,7 +272,7 @@ fn requete_deja_connue_ou_autre_methode_sans_effet() {
     })
     .unwrap();
     assert_eq!(
-        effect_of(&cancel, None, &own, None),
+        effect_of(&cancel, None, &reception(&own, None)),
         InvitationEffect::Nothing
     );
 }

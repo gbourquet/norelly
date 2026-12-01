@@ -1,17 +1,26 @@
 //! Cas d'usage des événements de l'agenda (ADR-018) : créer, lire,
-//! modifier, supprimer un événement simple.
+//! modifier, supprimer un événement, une occurrence d'une série, elle et
+//! les suivantes, ou toute la série.
 //!
-//! Les règles (brouillon validé, `SEQUENCE`, série en lecture seule) sont
-//! dans `norelly_domain::calendar::edit` ; l'`UID` d'un nouvel événement
-//! est tiré par l'appelant (le domaine ne tire pas d'aléa).
+//! Les règles (brouillon validé, `SEQUENCE`, répétition, découpage d'une
+//! série, exceptions) sont dans `norelly_domain::calendar::edit` et
+//! `norelly_domain::calendar::series` ; l'`UID` d'un nouvel événement ou
+//! d'une nouvelle série est tiré par l'appelant (le domaine ne tire pas
+//! d'aléa).
 
 use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::edit::{
     EventDraft, EventEditError, editable_event, edited_event, new_event,
 };
+use norelly_domain::calendar::event::{Event, EventTime};
 use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::series::{
+    EditScope, OccurrenceChoice, SeriesChange, check_target, delete_occurrence, edit_occurrence,
+    shown_occurrence,
+};
+use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::ports::{
-    CalendarQuery, CalendarStore, CalendarStoreError, StoreError, TimeZones,
+    CalendarQuery, CalendarStore, CalendarStoreError, RecurrenceExpander, StoreError, TimeZones,
 };
 
 /// Échec d'un cas d'usage d'événement, sans effet.
@@ -33,7 +42,8 @@ impl From<StoreError> for EventFailure {
     }
 }
 
-/// Un événement lu, et s'il se modifie (événement simple) ou non (série).
+/// Un événement lu, et s'il se modifie (événement ou série) ou non
+/// (occurrence modifiée reçue sans sa série).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventView {
     pub object: CalendarObject,
@@ -84,7 +94,7 @@ impl<Q: CalendarQuery> ReadEvent<'_, Q> {
     }
 }
 
-/// Cas d'usage : modifie un événement simple, éventuellement en le
+/// Cas d'usage : modifie un événement (une série en entier), éventuellement en le
 /// déplaçant dans un autre agenda.
 #[derive(Debug)]
 pub struct UpdateEvent<'a, S, Z> {
@@ -120,15 +130,15 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
     }
 }
 
-/// Cas d'usage : supprime un événement simple.
+/// Cas d'usage : supprime un événement (une série en entier).
 #[derive(Debug)]
 pub struct DeleteEvent<'a, S> {
     pub store: &'a S,
 }
 
 impl<S: CalendarStore + CalendarQuery> DeleteEvent<'_, S> {
-    /// Supprime l'événement `uid` de l'agenda `calendar` ; une série reste
-    /// en place (`SeriesReadOnly`).
+    /// Supprime l'événement `uid` de l'agenda `calendar`, série entière comprise ;
+    /// une occurrence modifiée reçue sans sa série reste (`SeriesReadOnly`).
     pub async fn execute(&self, calendar: CalendarId, uid: &str) -> Result<(), EventFailure> {
         let current = self
             .store
@@ -141,6 +151,163 @@ impl<S: CalendarStore + CalendarQuery> DeleteEvent<'_, S> {
         } else {
             Err(EventFailure::NotFound)
         }
+    }
+}
+
+/// Une occurrence lue, avec l'objet qui la porte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OccurrenceView {
+    pub object: CalendarObject,
+    /// L'occurrence telle que la fiche la présente.
+    pub event: Event,
+    pub editable: bool,
+}
+
+/// Cas d'usage : lit une occurrence d'une série, désignée par sa clé
+/// (`RECURRENCE-ID`), revalidée par le domaine.
+#[derive(Debug)]
+pub struct ReadOccurrence<'a, Q, Z, X> {
+    pub query: &'a Q,
+    pub zones: &'a Z,
+    pub expander: &'a X,
+}
+
+impl<Q: CalendarQuery, Z: TimeZones, X: RecurrenceExpander> ReadOccurrence<'_, Q, Z, X> {
+    pub async fn execute(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        key: &EventTime,
+    ) -> Result<OccurrenceView, EventFailure> {
+        let object = self
+            .query
+            .object(calendar, uid)
+            .await?
+            .ok_or(EventFailure::NotFound)?;
+        let event = shown_occurrence(&object, key, self.zones, self.expander)?;
+        let editable = editable_event(&object).is_ok();
+        Ok(OccurrenceView {
+            object,
+            event,
+            editable,
+        })
+    }
+}
+
+/// Modification d'une occurrence demandée par l'interface.
+#[derive(Debug, Clone)]
+pub struct OccurrenceUpdate<'a> {
+    /// Clé de l'occurrence (`RECURRENCE-ID`).
+    pub key: &'a EventTime,
+    pub scope: EditScope,
+    /// Agenda où ranger l'événement (le même ou un autre).
+    pub target: CalendarId,
+    pub draft: EventDraft,
+    /// `UID` d'une nouvelle série (« celui-ci et les suivants »), tiré par
+    /// l'appelant.
+    pub split_uid: &'a str,
+    /// Fuseau dans lequel le dialogue présente les heures.
+    pub user_zone: &'a TimeZoneId,
+}
+
+/// Cas d'usage : modifie une occurrence d'une série, elle et les
+/// suivantes, ou toute la série.
+#[derive(Debug)]
+pub struct UpdateOccurrence<'a, S, Z, X> {
+    pub store: &'a S,
+    pub zones: &'a Z,
+    pub expander: &'a X,
+}
+
+impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
+    UpdateOccurrence<'_, S, Z, X>
+{
+    /// Enregistre la modification ; rend l'objet modifié et la nouvelle
+    /// série éventuelle. La nouvelle série est créée (dans `target`)
+    /// avant que l'ancienne soit coupée : un échec de la création laisse
+    /// tout en l'état. Toute la série vers un autre agenda : créée, puis
+    /// retirée de l'ancien.
+    pub async fn execute(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        request: OccurrenceUpdate<'_>,
+    ) -> Result<SeriesChange, EventFailure> {
+        let current = self
+            .store
+            .object(calendar, uid)
+            .await?
+            .ok_or(EventFailure::NotFound)?;
+        check_target(request.scope, request.target == calendar)?;
+        let change = edit_occurrence(
+            &current,
+            OccurrenceChoice {
+                key: request.key,
+                scope: request.scope,
+            },
+            request.draft,
+            request.split_uid,
+            request.user_zone,
+            self.zones,
+            self.expander,
+        )?;
+        match &change.split {
+            Some(split) => {
+                self.store.create_object(request.target, split).await?;
+                self.store.replace_object(calendar, &change.object).await?;
+            }
+            None if request.target == calendar => {
+                self.store.replace_object(calendar, &change.object).await?;
+            }
+            None => {
+                self.store
+                    .create_object(request.target, &change.object)
+                    .await?;
+                self.store.delete_object(calendar, uid).await?;
+            }
+        }
+        Ok(change)
+    }
+}
+
+/// Cas d'usage : supprime une occurrence d'une série, elle et les
+/// suivantes, ou toute la série.
+#[derive(Debug)]
+pub struct DeleteOccurrence<'a, S, Z, X> {
+    pub store: &'a S,
+    pub zones: &'a Z,
+    pub expander: &'a X,
+}
+
+impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
+    DeleteOccurrence<'_, S, Z, X>
+{
+    pub async fn execute(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        key: &EventTime,
+        scope: EditScope,
+    ) -> Result<(), EventFailure> {
+        let current = self
+            .store
+            .object(calendar, uid)
+            .await?
+            .ok_or(EventFailure::NotFound)?;
+        match delete_occurrence(
+            &current,
+            OccurrenceChoice { key, scope },
+            self.zones,
+            self.expander,
+        )? {
+            Some(rest) => self.store.replace_object(calendar, &rest).await?,
+            None => {
+                if !self.store.delete_object(calendar, uid).await? {
+                    return Err(EventFailure::NotFound);
+                }
+            }
+        }
+        Ok(())
     }
 }
 

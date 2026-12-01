@@ -8,6 +8,8 @@
 //!   ([`effect_of`] : une invitation nouvelle y entre « en attente », une
 //!   mise à jour ou une annulation de l'organisateur connu y est
 //!   appliquée) ;
+//!   une réponse d'un participant (`REPLY`) met à jour son état dans la
+//!   réunion de l'organisateur ([`replied`]) ;
 //! - à l'ouverture du message, [`ReadMessageInvitation`] prépare sa carte
 //!   (événement, vérification de l'organisateur, réponse de l'utilisateur,
 //!   état dans l'agenda, changements, action proposée, conflits) ;
@@ -15,10 +17,9 @@
 //!   ajoute l'événement absent, [`RemoveCancelledEvent`] retire
 //!   l'événement annulé.
 //!
-//! Les règles sont dans `norelly_domain::calendar::itip` (et
-//! `itip::updates` pour les mises à jour et annulations). Le traitement
-//! d'une autre méthode à la synchronisation (réponse) s'ajoute dans
-//! [`effect_of`] et son application ici.
+//! Les règles sont dans `norelly_domain::calendar::itip` (`itip::updates`
+//! pour les mises à jour et annulations, `itip::replies` pour les
+//! réponses).
 
 use std::fmt;
 use std::sync::Arc;
@@ -30,12 +31,13 @@ use norelly_domain::calendar::agenda::{CalendarId, CalendarOwner};
 use norelly_domain::calendar::counter::ReceivedCounter;
 use norelly_domain::calendar::event::Event;
 use norelly_domain::calendar::expansion::{ExpansionRange, OccurrenceLimit, OccurrenceSource};
+use norelly_domain::calendar::itip::replies::replied;
 use norelly_domain::calendar::itip::updates::{
     InvitationReview, Proposal, Removal, removal, review,
 };
 use norelly_domain::calendar::itip::{
-    Attendee, InvitationEffect, ItipMessage, OrganizerCheck, RawInvitation, Reception, Slot,
-    check_organizer, conflicts, effect_of, main_event, own_attendee, received_object,
+    Attendee, InvitationEffect, ItipMessage, Method, OrganizerCheck, RawInvitation, Reception,
+    Slot, check_organizer, conflicts, effect_of, main_event, own_attendee, received_object,
 };
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::{CalendarObject, SPAN_MARGIN_DAYS};
@@ -210,6 +212,27 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
                         .calendars
                         .account_object(account, message.uid())
                         .await?;
+                    if message.method() == Method::Reply {
+                        if let Some(entry) = existing
+                            && let Some(updated) =
+                                replied(&entry.object, &message, own, &item.from, item.sender_auth)
+                        {
+                            match self
+                                .calendars
+                                .replace_object(entry.calendar, &updated)
+                                .await
+                            {
+                                Ok(()) => added += 1,
+                                // Retiré de l'agenda entre-temps.
+                                Err(CalendarStoreError::UnknownObject) => {}
+                                Err(e) => return Err(e.into()),
+                            }
+                        }
+                        self.invitations
+                            .mark_invitation_applied(item.message)
+                            .await?;
+                        continue;
+                    }
                     let link = item
                         .message_id
                         .as_deref()
@@ -730,3 +753,6 @@ fn event_of(object: &CalendarObject, source: OccurrenceSource) -> Option<&Event>
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod reply_tests;

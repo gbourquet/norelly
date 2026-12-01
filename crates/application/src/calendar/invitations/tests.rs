@@ -14,6 +14,13 @@ use norelly_test_support::contracts::{InMemoryAccountRepository, sample_account}
 use norelly_test_support::mail_contracts::{InMemoryMailStore, mailbox, sample_message, state};
 
 use super::*;
+use crate::calendar::imip::SendItip;
+use crate::calendar::proposal::{CounterDraft, ProposalFailure, ProposeNewTime, SentProposal};
+use norelly_domain::calendar::edit::DraftTimes;
+use norelly_domain::calendar::proposal::ProposalError;
+use norelly_domain::ports::OutboxStore;
+use norelly_test_support::compose_contracts::InMemoryComposeStore;
+use norelly_test_support::imip_contracts::FakeItipComposer;
 
 const UID: &str = "revue@norelly.test";
 
@@ -631,4 +638,275 @@ async fn fichier_ics_sans_methode_n_est_pas_une_invitation() {
         .await,
         None
     );
+}
+
+// ---------------------------------------------------------------------
+// Refus d'une proposition d'horaire (DECLINECOUNTER) reçu
+// ---------------------------------------------------------------------
+
+impl World {
+    /// L'invitation de l'agenda, après une proposition d'horaire envoyée.
+    async fn propose(&self) {
+        let entry = self.stored_entry().await;
+        let proposal = norelly_domain::calendar::proposal::propose_new_time(
+            &entry.object,
+            &norelly_domain::calendar::edit::DraftTimes::Timed {
+                start: DateTime::new(
+                    Date::new(2025, 6, 5).unwrap_or_else(|e| panic!("{e}")),
+                    Time::new(14, 0, 0).unwrap_or_else(|e| panic!("{e}")),
+                ),
+                start_zone: paris_zone(),
+                end: DateTime::new(
+                    Date::new(2025, 6, 5).unwrap_or_else(|e| panic!("{e}")),
+                    Time::new(15, 0, 0).unwrap_or_else(|e| panic!("{e}")),
+                ),
+                end_zone: paris_zone(),
+            },
+            "",
+            &FakeTimeZones,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        self.calendars
+            .replace_object(entry.calendar, &proposal.marked)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    async fn stored_entry(&self) -> CalendarEntry {
+        self.calendars
+            .account_object(self.account, UID)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("invitation absente de l'agenda"))
+    }
+
+    /// Le message `n` porte le refus de la proposition.
+    async fn decline_counter(&self, n: u32) {
+        let object = sample_invitation().objects.remove(0);
+        let bytes = self
+            .codec
+            .encode_itip(Method::DeclineCounter, &object, utc(9, 0))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let raw = RawInvitation::new(Method::DeclineCounter, UID, bytes)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            self.mail
+                .record_invitation(self.inbox, uid(n), &raw)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+    }
+
+    async fn counter_declined(&self) -> Option<bool> {
+        self.stored_entry()
+            .await
+            .object
+            .master()
+            .and_then(|e| e.input().invitation.as_ref())
+            .and_then(|i| i.counter.as_ref())
+            .map(|c| c.declined)
+    }
+}
+
+#[tokio::test]
+async fn refus_de_la_proposition_par_l_organisateur_garde_sur_l_invitation() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    world.invite(1).await;
+    world.apply().await;
+    world.propose().await;
+    assert_eq!(world.counter_declined().await, Some(false));
+
+    world.decline_counter(3).await;
+    assert_eq!(world.apply().await, 1, "invitation de l'agenda modifiée");
+    assert_eq!(world.counter_declined().await, Some(true));
+}
+
+#[tokio::test]
+async fn refus_venu_d_un_autre_que_l_organisateur_ignore() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    world.invite(1).await;
+    world.apply().await;
+    world.propose().await;
+
+    // Message 2 : envoyé par mallory@example.net.
+    world.decline_counter(2).await;
+    world.apply().await;
+    assert_eq!(world.counter_declined().await, Some(false));
+}
+
+// ---------------------------------------------------------------------
+// Proposer un autre horaire (COUNTER)
+// ---------------------------------------------------------------------
+
+const NOW: i64 = 1_796_117_400;
+
+fn june(day: u8, start: u8, end: u8) -> DraftTimes {
+    let at = |hour| {
+        DateTime::new(
+            Date::new(2025, 6, day).unwrap_or_else(|e| panic!("{e}")),
+            Time::new(hour, 0, 0).unwrap_or_else(|e| panic!("{e}")),
+        )
+    };
+    DraftTimes::Timed {
+        start: at(start),
+        start_zone: paris_zone(),
+        end: at(end),
+        end_zone: paris_zone(),
+    }
+}
+
+/// Partie iCalendar du message écrit par le faux constructeur : le texte
+/// du faux traducteur, entre l'en-tête de la partie et sa fin.
+fn calendar_of(raw: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(raw);
+    let start = text
+        .find("8bit\r\n\r\nagenda factice")
+        .map(|i| i + "8bit\r\n\r\n".len())
+        .unwrap_or_else(|| panic!("partie iCalendar absente : {text}"));
+    let end = start
+        + text[start..]
+            .find("\r\n")
+            .unwrap_or_else(|| panic!("fin de partie"));
+    text[start..end].as_bytes().to_vec()
+}
+
+impl World {
+    async fn propose_counter(
+        &self,
+        outbox: &InMemoryComposeStore,
+        message: MessageId,
+        times: &DraftTimes,
+    ) -> Result<SentProposal, ProposalFailure> {
+        ProposeNewTime {
+            invitations: &self.mail,
+            accounts: &self.accounts,
+            calendars: &self.calendars,
+            zones: &FakeTimeZones,
+            sender: SendItip {
+                codec: &*self.codec,
+                composer: &FakeItipComposer,
+                outbox,
+            },
+        }
+        .execute(
+            message,
+            &CounterDraft {
+                times: times.clone(),
+                comment: "Jeudi m'irait mieux.",
+                subject: "Nouvel horaire proposé : Revue de projet",
+                text: "Bob propose jeudi 5 juin, 14:00.",
+            },
+            NOW,
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn proposer_un_autre_horaire_envoie_un_counter_a_l_organisateur() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    world.invite(1).await;
+    let message = world.message_id(1).await;
+    world.apply().await;
+    let outbox = InMemoryComposeStore::default();
+
+    let sent = world
+        .propose_counter(&outbox, message, &june(5, 14, 15))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(sent.account, world.account);
+
+    let items = outbox
+        .outbox(world.account)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item.id, sent.outbox);
+    assert_eq!(item.subject, "Nouvel horaire proposé : Revue de projet");
+    assert_eq!(item.message.from, "bob@example.org");
+    assert_eq!(item.message.recipients, ["alice@example.com"]);
+
+    let written = world
+        .codec
+        .decode(&calendar_of(&item.message.raw))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(written.method, Some(Method::Counter));
+    let counter = written.objects[0]
+        .master()
+        .unwrap_or_else(|| panic!("série"))
+        .input();
+    assert_eq!(
+        counter.start,
+        paris(
+            Date::new(2025, 6, 5).unwrap_or_else(|e| panic!("{e}")),
+            14,
+            0
+        )
+    );
+    assert_eq!(counter.comment, "Jeudi m'irait mieux.");
+    assert_eq!(counter.attendees.len(), 1);
+    assert_eq!(counter.attendees[0].address, address("bob@example.org"));
+
+    // La proposition reste visible sur l'invitation.
+    assert_eq!(world.counter_declined().await, Some(false));
+}
+
+#[tokio::test]
+async fn proposition_sans_invitation_dans_l_agenda_refusee() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    world.invite(1).await;
+    let message = world.message_id(1).await;
+    let outbox = InMemoryComposeStore::default();
+    assert_eq!(
+        world
+            .propose_counter(&outbox, message, &june(5, 14, 15))
+            .await
+            .err(),
+        Some(ProposalFailure::NotInCalendar)
+    );
+    let unknown = MessageId::new(999).unwrap_or_else(|| panic!("id"));
+    assert_eq!(
+        world
+            .propose_counter(&outbox, unknown, &june(5, 14, 15))
+            .await
+            .err(),
+        Some(ProposalFailure::NotFound)
+    );
+    assert!(
+        outbox
+            .outbox(world.account)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn proposition_refusee_par_le_domaine_sans_envoi() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    world.invite(1).await;
+    let message = world.message_id(1).await;
+    world.apply().await;
+    let outbox = InMemoryComposeStore::default();
+    assert_eq!(
+        world
+            .propose_counter(&outbox, message, &june(2, 10, 11))
+            .await
+            .err(),
+        Some(ProposalFailure::Proposal(ProposalError::SameTime))
+    );
+    assert!(
+        outbox
+            .outbox(world.account)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty()
+    );
+    assert_eq!(world.counter_declined().await, None);
 }

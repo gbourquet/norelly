@@ -16,6 +16,7 @@ pub mod from_mail;
 pub mod imip;
 pub mod invitations;
 pub mod notices;
+pub mod proposal;
 pub mod reminders;
 pub mod reply;
 pub mod search;

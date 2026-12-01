@@ -7,7 +7,7 @@
 //!   invitation pas encore appliquée sur l'agenda du compte
 //!   ([`effect_of`] : une invitation nouvelle y entre « en attente », une
 //!   mise à jour ou une annulation de l'organisateur connu y est
-//!   appliquée) ;
+//!   appliquée, son refus d'un autre horaire proposé y est retenu) ;
 //!   une réponse d'un participant (`REPLY`) met à jour son état dans la
 //!   réunion de l'organisateur ([`replied`]) ;
 //! - à l'ouverture du message, [`ReadMessageInvitation`] prépare sa carte
@@ -468,7 +468,9 @@ where
         let Some(Ok(loaded)) = loaded else {
             return Ok(None);
         };
-        let current = self.first_slot(&loaded.meeting.object, floating_zone).await?;
+        let current = self
+            .first_slot(&loaded.meeting.object, floating_zone)
+            .await?;
         Ok(Some(CounterView {
             counter: loaded.counter,
             current,

@@ -40,13 +40,13 @@ pub enum ItipSendFailure {
 
 /// Cas d'usage : envoyer un message iTIP, par la file d'envoi d'un compte.
 #[derive(Debug)]
-pub struct SendItip<'a, C, M, O> {
+pub struct SendItip<'a, C: ?Sized, M, O> {
     pub codec: &'a C,
     pub composer: &'a M,
     pub outbox: &'a O,
 }
 
-impl<C: CalendarCodec, M: ItipComposer, O: OutboxStore> SendItip<'_, C, M, O> {
+impl<C: CalendarCodec + ?Sized, M: ItipComposer, O: OutboxStore> SendItip<'_, C, M, O> {
     /// Message construit, sans effet : iCalendar de la méthode du
     /// message, horodaté `now` (secondes Unix), puis MIME.
     pub fn build(&self, mail: &ItipMail, now: i64) -> Result<ComposedMessage, ItipSendFailure> {

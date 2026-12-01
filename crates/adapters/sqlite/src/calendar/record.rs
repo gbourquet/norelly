@@ -18,7 +18,8 @@ use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleError, RecurrenceRuleInput, WeekdayNum,
 };
-use norelly_domain::calendar::time::{Date, DateTime, TimeZoneId, Weekday};
+use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
+use norelly_domain::calendar::time::{Date, DateTime, Instant, TimeZoneId, Weekday};
 use norelly_domain::ports::StoreError;
 use serde::{Deserialize, Serialize};
 
@@ -282,6 +283,53 @@ struct EventRecord {
     /// Mail d'origine : compte et `Message-ID`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mail: Option<(i64, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reminders: Vec<ReminderRecord>,
+}
+
+/// Déclencheur d'un rappel affiché : décalage en secondes du début ou de
+/// la fin, ou instant fixé (secondes Unix).
+#[derive(Debug, Serialize, Deserialize)]
+enum ReminderRecord {
+    #[serde(rename = "start")]
+    Start(i64),
+    #[serde(rename = "end")]
+    End(i64),
+    #[serde(rename = "at")]
+    At(i64),
+}
+
+impl ReminderRecord {
+    const fn of(reminder: &Reminder) -> Self {
+        match reminder.trigger() {
+            ReminderTrigger::Relative {
+                anchor: ReminderAnchor::Start,
+                offset_seconds,
+            } => Self::Start(offset_seconds),
+            ReminderTrigger::Relative {
+                anchor: ReminderAnchor::End,
+                offset_seconds,
+            } => Self::End(offset_seconds),
+            ReminderTrigger::Absolute(at) => Self::At(at.unix_seconds()),
+        }
+    }
+
+    fn into_reminder(self) -> Result<Reminder, Defect> {
+        let trigger = match self {
+            Self::Start(offset_seconds) => ReminderTrigger::Relative {
+                anchor: ReminderAnchor::Start,
+                offset_seconds,
+            },
+            Self::End(offset_seconds) => ReminderTrigger::Relative {
+                anchor: ReminderAnchor::End,
+                offset_seconds,
+            },
+            Self::At(seconds) => ReminderTrigger::Absolute(
+                Instant::from_unix_seconds(seconds).map_err(|_| Defect::Time)?,
+            ),
+        };
+        Reminder::new(trigger).map_err(|_| Defect::Time)
+    }
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // signature imposée par serde
@@ -320,6 +368,7 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
             .mail_link
             .as_ref()
             .map(|link| (link.account().get(), link.message_id().to_owned())),
+        reminders: input.reminders.iter().map(ReminderRecord::of).collect(),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("événement d'agenda : {e}")))
 }
@@ -361,6 +410,11 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defe
             MailLink::new(account, &message_id).map_err(|_| Defect::MailLink)
         })
         .transpose()?;
+    input.reminders = record
+        .reminders
+        .into_iter()
+        .map(ReminderRecord::into_reminder)
+        .collect::<Result<_, _>>()?;
     input.extra = OpaqueProperties::new(extra).map_err(Defect::Event)?;
     Event::from_stored(input).map_err(Defect::Event)
 }

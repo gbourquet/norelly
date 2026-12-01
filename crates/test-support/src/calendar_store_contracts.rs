@@ -18,6 +18,7 @@ use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
+use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
@@ -360,6 +361,20 @@ pub fn rich_series() -> CalendarObject {
     master.exdates = vec![
         paris(date(2025, 8, 1), 10, 0),
         paris(date(2025, 10, 31), 10, 0),
+    ];
+    master.reminders = vec![
+        Reminder::before_start(15).unwrap_or_else(|e| panic!("rappel : {e}")),
+        Reminder::new(ReminderTrigger::Relative {
+            anchor: ReminderAnchor::End,
+            offset_seconds: 90,
+        })
+        .unwrap_or_else(|e| panic!("rappel : {e}")),
+        Reminder::new(ReminderTrigger::Absolute(Instant::from_utc(wall(
+            date(2025, 6, 1),
+            7,
+            30,
+        ))))
+        .unwrap_or_else(|e| panic!("rappel : {e}")),
     ];
     master.extra = OpaqueProperties::new(
         "X-NORELLY-TEST:valeur\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n".to_owned(),

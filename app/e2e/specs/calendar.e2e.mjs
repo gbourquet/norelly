@@ -18,6 +18,10 @@
 // - « Nouvel événement » : dialogue complet, fiche (texte échappé, lien
 //   de visio), modification, suppression confirmée ; clic sur un créneau :
 //   création rapide, titre seul, Entrée ;
+// - le champ « Rechercher dans l'agenda » de la barre trouve un événement
+//   (casse, accents, début de mot), dit quand rien n'est trouvé, se
+//   referme par Échap ; « / » y place le curseur ; un clic sur un
+//   résultat ouvre son jour ;
 // - raccourcis en accélérateurs : « 2 » revient à la semaine, Ctrl+1 au
 //   courrier ;
 // - « Courrier » revient aux dossiers.
@@ -251,6 +255,48 @@ describe("agenda", () => {
     await quick.$('input[placeholder="Ajouter un titre"]').setValue("Café");
     await browser.keys("Enter");
     const event = $('button[aria-label^="Ouvrir l\'événement : Café"]');
+    await event.waitForDisplayed({ timeout: 10000 });
+    await event.click();
+    await $('[role="dialog"]').$("button*=Supprimer").click();
+    await $('[role="dialog"]').$("button=Oui, supprimer").click();
+    await event.waitForExist({ reverse: true, timeout: 10000 });
+  });
+
+  it("cherche un événement dans la barre et ouvre son jour d'un clic", async () => {
+    await button("Semaine").click();
+    await waitFor(async () => (await dayColumns()).length === 7, "semaine affichée");
+    await $('button[aria-label^="Créer un événement le "]').click();
+    const quick = $('[role="dialog"]');
+    await quick.waitForDisplayed();
+    await quick.$('input[placeholder="Ajouter un titre"]').setValue("Dentiste Dupont");
+    await browser.keys("Enter");
+    const event = $('button[aria-label^="Ouvrir l\'événement : Dentiste Dupont"]');
+    await event.waitForDisplayed({ timeout: 10000 });
+
+    // Champ visible dans la barre : accents et casse indifférents,
+    // début de mot suffisant.
+    const field = toolbar().$('input[aria-label="Rechercher dans l\'agenda"]');
+    await field.click();
+    await field.setValue("DENT");
+    const results = $('section[aria-label="Événements trouvés"]');
+    const found = results.$('button[aria-label^="Dentiste Dupont, "]');
+    await found.waitForDisplayed({ timeout: 10000 });
+    await expect(results).toHaveText(expect.stringContaining("Sur cet ordinateur"));
+    await field.setValue("introuvable");
+    await expect($("p=Aucun événement trouvé.")).toBeDisplayed();
+    // « Échap » referme la recherche, la semaine revient.
+    await browser.keys("Escape");
+    await waitFor(async () => (await dayColumns()).length === 7, "recherche refermée");
+
+    // « / » place le curseur dans le champ ; un clic ouvre le jour.
+    await toolbar().$('button[aria-label="Semaine suivante"]').click();
+    await browser.keys("/");
+    await browser.keys(["d", "e", "n", "t"]);
+    await found.waitForDisplayed({ timeout: 10000 });
+    await found.click();
+    await waitFor(async () => (await dayColumns()).length === 1, "jour de l'événement ouvert");
+    await expect($('//button[@aria-pressed="true"][normalize-space()="Jour"]')).toBeDisplayed();
+    await expect(results).not.toBeExisting();
     await event.waitForDisplayed({ timeout: 10000 });
     await event.click();
     await $('[role="dialog"]').$("button*=Supprimer").click();

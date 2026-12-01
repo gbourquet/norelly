@@ -1055,6 +1055,13 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
       timeoutMsg: "planning non affiché",
     });
     await capture("calendar-agenda");
+    // Recherche d'un événement : le champ de la barre, les résultats.
+    await $(`input[aria-label="${msg("calendar_search")}"]`).setValue(event.title.split(" ")[0]);
+    await $(`section[aria-label="${msg("calendar_search_results")}"] button`).waitForDisplayed({
+      timeout: 10000,
+    });
+    await capture("calendar-search");
+    await button(msg("calendar_search_close")).click();
     await button(msg("calendar_view_week")).click();
     // Création d'un agenda : nom, propriétaire, couleur.
     await button(msg("calendar_new")).click();

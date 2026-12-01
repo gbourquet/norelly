@@ -16,10 +16,15 @@
 //! Le nombre d'occurrences possibles par période est borné par le domaine
 //! ([`norelly_domain::calendar::recurrence::MAX_RULE_CANDIDATES_PER_PERIOD`]),
 //! une règle comptée aussi
-//! ([`norelly_domain::calendar::recurrence::MAX_RECURRENCE_COUNT`]).
+//! ([`norelly_domain::calendar::recurrence::MAX_RECURRENCE_COUNT`]). Une
+//! série comptée part toujours de son début, et `calcard-next` cherche
+//! une occurrence suivante jusqu'à cent mille périodes vides : le domaine
+//! estime ce travail et les cas d'usage n'appellent ce calcul que dans le
+//! budget d'un passage ([`norelly_domain::calendar::cost`]).
 
 use calcard_next::icalendar::dates::TimeOrDelta;
 use jiff::Zoned;
+use norelly_domain::calendar::cost::MAX_REBASE_LEAD_SECONDS;
 use norelly_domain::calendar::event::{EventDuration, EventEnd, EventInput, EventTime};
 use norelly_domain::calendar::expansion::{
     Expansion, ExpansionError, ExpansionRange, Occurrence, OccurrenceLimit, OccurrenceSource,
@@ -41,6 +46,10 @@ const REBASE_MARGIN: i64 = 2 * SECONDS_PER_DAY;
 /// Marge de plus pour une règle mensuelle ou annuelle : une semaine
 /// numérotée (`BYWEEKNO`) déborde de quelques jours sur l'année voisine.
 const CALENDAR_REBASE_MARGIN: i64 = 7 * SECONDS_PER_DAY;
+
+// Le coût estimé par le domaine suppose un début avancé jusqu'à au plus
+// cette avance (plus une période de la règle) avant la période demandée.
+const _: () = assert!(REBASE_MARGIN + CALENDAR_REBASE_MARGIN <= MAX_REBASE_LEAD_SECONDS);
 
 pub(crate) fn expand(
     object: &CalendarObject,

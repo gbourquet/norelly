@@ -135,6 +135,20 @@ Si la carte commence par un **avertissement**, méfiez-vous : le mail n'a
 pas été envoyé par l'organisateur de la réunion, ou son expéditeur est
 falsifié. Vérifiez auprès de l'organisateur avant de donner suite.
 
+## Inviter des personnes à une réunion
+
+Dans la fenêtre d'un rendez-vous, tapez un nom ou une adresse dans
+**Participants** : Norelly propose vos contacts. Choisissez une
+suggestion, ou appuyez sur Entrée.
+
+Dès le premier participant, **Envoyer les invitations depuis** indique
+le compte qui envoie les invitations (celui de l'agenda, que vous pouvez
+changer). Cliquez sur **Enregistrer** : chaque participant reçoit une
+invitation par mail, qu'il peut accepter depuis Gmail, Outlook ou son
+agenda. Une copie se trouve dans vos messages envoyés.
+
+Plus tard, si vous ajoutez un participant, lui seul reçoit l'invitation.
+
 ## Ouvrir, modifier ou supprimer un rendez-vous
 
 Cliquez sur un rendez-vous, dans n'importe quel affichage : sa fiche

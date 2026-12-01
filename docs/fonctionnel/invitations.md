@@ -1,4 +1,4 @@
-# Agenda : invitations reçues par mail
+# Agenda : invitations par mail
 
 [← Fonctionnalités](README.md)
 
@@ -80,6 +80,32 @@ organisateur sans l'être. Norelly le signale clairement.
   seconde fois (plusieurs messages de la même invitation, ou le même
   message dans plusieurs dossiers).
 
+### Organiser une réunion
+
+- Dans la fenêtre d'un rendez-vous, le champ **Participants** permet
+  d'inviter des personnes : on tape un nom ou une adresse, Norelly
+  propose les contacts du carnet et les adresses déjà utilisées ; une
+  adresse invalide est refusée.
+- Dès le premier participant, la fenêtre montre **Envoyer les invitations
+  depuis** : le compte mail qui organise la réunion et envoie les
+  invitations. Par défaut, c'est le compte de l'agenda choisi ; pour un
+  agenda « Sur cet ordinateur », le premier compte. Une réunion déjà
+  organisée garde son compte.
+- À l'enregistrement, chaque participant reçoit une invitation par mail,
+  envoyée comme un mail ordinaire (nouvel essai si le réseau manque,
+  copie dans les messages envoyés). Gmail, Outlook et l'agenda d'Apple la
+  présentent comme une invitation, avec des boutons pour répondre ; les
+  autres messageries montrent un texte lisible (titre, date et heure avec
+  le fuseau, lieu, lien de visio, description) et le fichier d'agenda
+  joint.
+- L'invitation est écrite dans la langue de l'interface. Ses rappels
+  restent personnels : ils ne sont pas envoyés.
+- En modifiant la réunion, un participant ajouté reçoit à son tour
+  l'invitation ; les autres ne reçoivent rien de plus pour l'instant.
+- Sans compte mail, on ne peut pas inviter : la fenêtre le dit.
+- Une réunion reçue d'un autre organisateur montre ses participants en
+  lecture seule, avec la mention de son organisateur.
+
 ## Cas limites
 
 - Un message sans date lisible (fuseau inconnu, répétition refusée) montre
@@ -97,4 +123,6 @@ organisateur sans l'être. Norelly le signale clairement.
   disparaît alors de l'agenda.
 - Appliquer une mise à jour ou une annulation reçue.
 - Proposer un autre horaire, ou traiter une proposition reçue.
-- Inviter d'autres personnes à une réunion, et suivre leurs réponses.
+- Suivre les réponses des participants ; envoyer une modification ou
+  une annulation aux participants déjà invités, ou à celui qu'on retire.
+- Inviter depuis une seule date d'un rendez-vous répété.

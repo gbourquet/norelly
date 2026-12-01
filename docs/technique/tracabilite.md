@@ -1114,7 +1114,7 @@ occurrence, revalidée par le domaine).
   pendant le glisser, déplacé d'une heure, bord bas tiré d'une heure,
   clic qui ouvre toujours la fiche).
 
-## Agenda : invitations reçues par mail
+## Agenda : invitations par mail
 
 Fiche : [invitations.md](../fonctionnel/invitations.md). Décisions :
 ADR-018 (modèle calqué sur iCalendar, traducteur `calcard-next`,
@@ -1135,10 +1135,20 @@ invitation reçue entre dans l'agenda dès réception, en attente.
 | Commande `message_invitation` (message et fuseau revalidés), invitations appliquées après chaque changement de dossier synchronisé, événement `calendar_changed` ; traducteur et lecteur d'invitations choisis dans `state.rs` ; occurrences « en attente » (`CalendarOccurrenceDto::pending`) | `app/src-tauri/src/calendar/invitations.rs`, `mail.rs`, `state.rs`, `calendar.rs` (`period_dto`), `ipc.rs` (`InvitationDto`) |
 | Carte en tête du message (titre, quand, lieu, organisateur, participants, conflits, avertissement, état) prête à recevoir des boutons (`actions`) et un état propre à la méthode (`children`) ; invitations en attente hachurées et nommées dans la semaine, le jour, le mois et le planning ; vue relue sur `calendar_changed` | `app/src/lib/invitation.ts`, `app/src/components/InvitationCard.svelte`, `MessageBody.svelte`, `CalendarView.svelte`, `CalendarMonth.svelte`, `CalendarPlanning.svelte`, `App.svelte` |
 
+| Message iTIP sortant, toute méthode (`ItipMail` : qui envoie selon la méthode, `sender_role` ; destinataires dans l'événement, sans doublon ni l'expéditeur, au plus `MAX_RECIPIENTS` ; sujet d'une ligne, texte borné) ; objet partagé sans marques du poste ni rappels (`shared_object`) ; destinataires par défaut (`itip_recipients`) ; réunion organisée (`organize` : `ORGANIZER` = compte, `ATTENDEE` requis `RSVP=TRUE`, réponses gardées, autre organisateur refusé) ; participants ajoutés à inviter (`invited_attendees`) | `crates/domain/src/calendar/imip.rs`, `edit.rs` (`EventDraft::participants`) |
+| `DTSTAMP` de l'envoi écrit dans chaque VEVENT d'un message iTIP, à la place de celui reçu (`encode_itip(method, object, stamp)`) | `crates/adapters/calendar/src/codec.rs` |
+| Message iMIP : `multipart/mixed` [`multipart/alternative` [texte, `text/calendar; method=…`], `invite.ics`], `Message-ID` aléatoire, enveloppe = destinataires, copie pour Envoyés identique (port `ItipComposer`) | `crates/adapters/render/src/compose.rs` (`build_itip`) |
+| Envoi par la file du compte (`SendItip`) ; invitations préparées avant l'enregistrement d'une réunion et mises en file après (`MeetingInvitations`, `CreateEvent`/`UpdateEvent::execute_inviting`) | `crates/application/src/calendar/imip.rs`, `events.rs` |
+| Commandes `create_calendar_event` et `update_calendar_event` avec une réunion (`MeetingDto` : compte, invités revalidés, sujet et texte écrits par l'interface) ; organisateur, compte organisateur et participants de la fiche (`CalendarEventDto`) ; code `EventNotOrganizer` | `app/src-tauri/src/calendar/events.rs`, `ipc.rs` |
+| Champ « Participants » (suggestions du compte qui envoie), « Envoyer les invitations depuis » (compte de l'agenda par défaut, figé pour une réunion existante), invitation écrite dans la langue de l'interface, participants d'une invitation reçue en lecture seule | `app/src/lib/event-editor.svelte.ts`, `meeting.ts`, `EventDialog.svelte`, `app.svelte.ts` |
+
 ### Clés des messages
 
 `invitation_*` (carte), `calendar_pending_invitation` (nom lu d'une
-invitation en attente).
+invitation en attente), `imip_*` (sujet et texte d'une invitation
+envoyée), `event_field_attendees`, `event_field_sender`,
+`event_invitations_note`, `event_no_sender`, `event_organized_by`,
+`err_event_not_organizer`.
 
 ### Vérifications et compléments
 
@@ -1157,6 +1167,18 @@ invitation en attente).
   `a_pending_invitation_is_marked_in_the_period`.
 - Interface : `invitation.test.ts`, `CalendarPlanning.test.ts`.
 - Scénario de bout en bout : `app/e2e/specs/invitations.e2e.mjs`.
+- Invitations envoyées : domaine `crates/domain/src/calendar/imip/tests.rs`,
+  `edit.rs` (réunion) ; contrat `itip_composer_contract` (faux et
+  `lettre`, `crates/adapters/render/tests/imip.rs`, relu par
+  l'extracteur des invitations reçues) ; interopérabilité sur des
+  invitations Google et Outlook `crates/adapters/calendar/tests/imip_interop.rs` ;
+  cas d'usage `crates/application/src/calendar/imip/tests.rs`,
+  `events/meeting_tests.rs` ; Mailpit
+  `crates/application/tests/integration_imip.rs` ; commandes
+  `app/src-tauri/src/calendar/events/meeting_tests.rs` ; interface
+  `meeting.test.ts`, `event-editor-meeting.test.ts`,
+  `EventDialogMeeting.test.ts` ; scénario « organiser une réunion » de
+  `invitations.e2e.mjs`.
 - Une invitation dont l'expéditeur n'est pas l'organisateur entre quand
   même dans l'agenda, comme dans Gmail ; la carte l'avertit.
 

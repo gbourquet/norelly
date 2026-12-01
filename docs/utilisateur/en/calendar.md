@@ -130,6 +130,19 @@ If the card starts with a **warning**, be careful: the email was not sent
 by the organizer of the meeting, or its sender is forged. Check with the
 organizer before going any further.
 
+## Inviting people to a meeting
+
+In an appointment's window, type a name or an address in **Guests**:
+Norelly suggests your contacts. Pick a suggestion, or press Enter.
+
+As soon as there is a guest, **Send invitations from** shows the account
+that sends the invitations (the calendar's account, which you can
+change). Click **Save**: each guest receives an email invitation, which
+they can accept from Gmail, Outlook or their calendar. A copy is in your
+sent messages.
+
+Later, if you add a guest, only that guest receives the invitation.
+
 ## Opening, changing or deleting an appointment
 
 Click an appointment, in any view: its details open, with the day, the

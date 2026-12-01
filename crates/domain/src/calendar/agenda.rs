@@ -17,6 +17,9 @@ pub enum CalendarError {
     TooLong,
     #[error("nom d'agenda avec un caractère interdit")]
     InvalidCharacter,
+    /// Le propriétaire a déjà un agenda de ce nom ([`check_name_free`]).
+    #[error("nom d'agenda déjà pris")]
+    NameTaken,
 }
 
 /// Nom d'un agenda : sans blanc de début ni de fin, non vide, sans
@@ -97,6 +100,32 @@ impl StoredCalendar {
     pub const fn can_be_deleted(&self) -> bool {
         !self.primary
     }
+}
+
+/// Le nom `name` est libre chez `owner` : aucun de ses agendas de
+/// `existing`, sauf `except` (l'agenda renommé), ne porte ce nom, à la
+/// casse près. Deux propriétaires peuvent avoir un agenda du même nom (les
+/// agendas principaux des comptes s'appellent tous pareil) : la liste les
+/// range sous leur propriétaire.
+///
+/// # Errors
+/// [`CalendarError::NameTaken`] si le nom est déjà pris.
+pub fn check_name_free(
+    name: &CalendarName,
+    owner: CalendarOwner,
+    existing: &[StoredCalendar],
+    except: Option<CalendarId>,
+) -> Result<(), CalendarError> {
+    let key = name.as_str().to_lowercase();
+    let taken = existing.iter().any(|stored| {
+        Some(stored.id) != except
+            && stored.calendar.owner == owner
+            && stored.calendar.name.as_str().to_lowercase() == key
+    });
+    if taken {
+        return Err(CalendarError::NameTaken);
+    }
+    Ok(())
 }
 
 /// Couleurs des agendas principaux : cet ordinateur prend la première,
@@ -249,6 +278,41 @@ mod tests {
     fn agenda_principal_non_supprimable() {
         assert!(!stored(1, CalendarOwner::ThisComputer, true).can_be_deleted());
         assert!(stored(2, CalendarOwner::ThisComputer, false).can_be_deleted());
+    }
+
+    #[test]
+    fn nom_libre_chez_le_proprietaire_a_la_casse_pres() {
+        let one = CalendarOwner::Account(AccountId::new(1).unwrap());
+        let named = |id, owner, raw: &str| {
+            let mut s = stored(id, owner, false);
+            s.calendar.name = CalendarName::new(raw).unwrap();
+            s
+        };
+        let existing = [
+            named(1, CalendarOwner::ThisComputer, "Famille"),
+            named(2, one, "Travail"),
+        ];
+        let name = |raw: &str| CalendarName::new(raw).unwrap();
+        // Même nom chez le même propriétaire, casse comprise : refusé.
+        assert_eq!(
+            check_name_free(&name("FAMILLE"), CalendarOwner::ThisComputer, &existing, None),
+            Err(CalendarError::NameTaken)
+        );
+        // Chez un autre propriétaire : accepté.
+        assert_eq!(check_name_free(&name("Famille"), one, &existing, None), Ok(()));
+        assert_eq!(
+            check_name_free(&name("Travail"), CalendarOwner::ThisComputer, &existing, None),
+            Ok(())
+        );
+        // Renommer un agenda en lui-même (autre casse) : accepté.
+        assert_eq!(
+            check_name_free(&name("travail"), one, &existing, CalendarId::new(2)),
+            Ok(())
+        );
+        assert_eq!(
+            check_name_free(&name("Travail"), one, &existing, CalendarId::new(1)),
+            Err(CalendarError::NameTaken)
+        );
     }
 
     #[test]

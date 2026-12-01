@@ -4,12 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { EventDrag, type EventDragApi } from "./event-drag.svelte";
 import { ScopeQuestion } from "./recurring-scope.svelte";
-import type {
-  CalendarEventDto,
-  CalendarOccurrence,
-  EventDraftDto,
-  EventTimeDto,
-} from "./ipc/api";
+import type { CalendarEventDto, CalendarOccurrence, EventDraftDto, EventTimeDto } from "./ipc/api";
 import { IpcFailure, errorText } from "./errors";
 
 const meeting: CalendarEventDto = {
@@ -240,12 +235,7 @@ describe("événement répété", () => {
     drag.move(100, 140, at("2026-12-02", "10:30"));
     const done = drag.release();
     await flush();
-    expect(api.getCalendarOccurrence).toHaveBeenCalledWith(
-      2,
-      "abc@norelly",
-      key,
-      "Europe/Paris",
-    );
+    expect(api.getCalendarOccurrence).toHaveBeenCalledWith(2, "abc@norelly", key, "Europe/Paris");
     expect(scope.open).toBe(true);
     expect(scope.action).toBe("edit");
     expect(scope.choices).toEqual(["this", "following", "all"]);

@@ -45,9 +45,10 @@ describe("déplacer un événement", () => {
 
   it("suit le pointeur au quart d'heure près, durée gardée", () => {
     // Saisi à 9:20, lâché à 11:12 : +1:52, soit un début à 10:52, arrondi à 10:45.
-    expect(movedSpan(meeting, point("2026-12-02", "09:20"), point("2026-12-02", "11:12"))).toEqual(
-      { start: "2026-12-02T10:45:00", end: "2026-12-02T12:15:00" },
-    );
+    expect(movedSpan(meeting, point("2026-12-02", "09:20"), point("2026-12-02", "11:12"))).toEqual({
+      start: "2026-12-02T10:45:00",
+      end: "2026-12-02T12:15:00",
+    });
   });
 
   it("un début hors du pas se cale sur le quart d'heure", () => {
@@ -59,18 +60,21 @@ describe("déplacer un événement", () => {
   });
 
   it("change de jour dans la vue semaine, à la même heure", () => {
-    expect(movedSpan(meeting, point("2026-12-02", "09:30"), point("2026-12-04", "09:30"))).toEqual(
-      { start: "2026-12-04T09:00:00", end: "2026-12-04T10:30:00" },
-    );
-    expect(movedSpan(meeting, point("2026-12-02", "09:30"), point("2026-11-30", "14:30"))).toEqual(
-      { start: "2026-11-30T14:00:00", end: "2026-11-30T15:30:00" },
-    );
+    expect(movedSpan(meeting, point("2026-12-02", "09:30"), point("2026-12-04", "09:30"))).toEqual({
+      start: "2026-12-04T09:00:00",
+      end: "2026-12-04T10:30:00",
+    });
+    expect(movedSpan(meeting, point("2026-12-02", "09:30"), point("2026-11-30", "14:30"))).toEqual({
+      start: "2026-11-30T14:00:00",
+      end: "2026-11-30T15:30:00",
+    });
   });
 
   it("un événement poussé en fin de journée passe minuit", () => {
-    expect(movedSpan(meeting, point("2026-12-02", "09:00"), point("2026-12-02", "23:00"))).toEqual(
-      { start: "2026-12-02T23:00:00", end: "2026-12-03T00:30:00" },
-    );
+    expect(movedSpan(meeting, point("2026-12-02", "09:00"), point("2026-12-02", "23:00"))).toEqual({
+      start: "2026-12-02T23:00:00",
+      end: "2026-12-03T00:30:00",
+    });
   });
 
   it("un événement qui passe minuit, saisi par sa suite, garde sa durée", () => {

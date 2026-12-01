@@ -5,7 +5,9 @@ use norelly_test_support::labels_contracts::label_store_contract;
 use norelly_test_support::mail_contracts::{
     gmail_body_reuse_contract, mail_store_contract, sample_message,
 };
-use norelly_test_support::reading_contracts::{conversation_query_contract, forged_copy_contract};
+use norelly_test_support::reading_contracts::{
+    conversation_query_contract, find_message_contract, forged_copy_contract,
+};
 
 use super::*;
 use crate::SqliteAccountRepository;
@@ -94,6 +96,14 @@ async fn conversations_pass_contract() -> Result<(), StoreError> {
         .map_err(|e| StoreError(e.to_string()))?;
     let (a, b) = two_accounts(&db).await?;
     conversation_query_contract(&SqliteMailStore::new(db), a, b).await
+}
+
+#[tokio::test]
+async fn find_message_passes_contract() -> Result<(), StoreError> {
+    let db = Database::open_in_memory(norelly_test_support::contact_import_contracts::FakeNfc)
+        .map_err(|e| StoreError(e.to_string()))?;
+    let (a, b) = two_accounts(&db).await?;
+    find_message_contract(&SqliteMailStore::new(db), a, b).await
 }
 
 #[tokio::test]

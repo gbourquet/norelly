@@ -2074,6 +2074,45 @@ impl MessageLocator for InMemoryMailStore {
         }
         Ok(None)
     }
+
+    async fn find_message(
+        &self,
+        account: AccountId,
+        message_id: &str,
+    ) -> Result<Option<SearchHit>, StoreError> {
+        let s = lock(&self.state);
+        let convs = s.conversations();
+        let mut found: Vec<Located<'_>> = s
+            .located()
+            .into_iter()
+            .filter(|l| {
+                l.account == account
+                    && l.message.stored.meta.headers.message_id.as_deref() == Some(message_id)
+            })
+            .collect();
+        found.sort_by_key(|l| {
+            (
+                matches!(l.role, MailboxRole::Trash | MailboxRole::Junk),
+                std::cmp::Reverse((l.message.stored.meta.sort_date(), l.message.id)),
+            )
+        });
+        Ok(found.first().map(|l| {
+            let meta = &l.message.stored.meta;
+            SearchHit {
+                id: l.message.id,
+                account: l.account,
+                mailbox: l.mailbox,
+                conversation: convs.get(&l.message.id).copied(),
+                uid: meta.uid,
+                date: meta.sort_date(),
+                from: meta.headers.from.first().cloned(),
+                subject: meta.headers.subject.clone(),
+                snippet: String::new(),
+                flags: meta.flags.clone(),
+                has_attachments: meta.has_attachments(),
+            }
+        }))
+    }
 }
 
 // ---------------------------------------------------------------------------

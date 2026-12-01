@@ -21,8 +21,8 @@ use norelly_domain::ports::{
     SearchIndex, SearchPage, SearchRequest, SearchScope, StoreError,
 };
 use norelly_domain::search::{Atom, Field, Filter, tokens};
-use rusqlite::Connection;
 use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::mail::{SqliteMailStore, corrupted, flags_from, mailbox_id, uid_of};
 use crate::store_error;
@@ -125,6 +125,49 @@ fn hit(row: HitRow) -> Result<SearchHit, StoreError> {
         flags: flags_from(bits, &keywords),
         has_attachments: attachments,
     })
+}
+
+/// Message `message_id` du compte `account` ([`MessageLocator::find_message`]) :
+/// un exemplaire visible (ni masqué ni marqué supprimé), hors corbeille et
+/// indésirables d'abord, le plus récent d'abord.
+///
+/// [`MessageLocator::find_message`]: norelly_domain::ports::MessageLocator::find_message
+pub(crate) fn find_message(
+    c: &Connection,
+    account: AccountId,
+    message_id: &str,
+) -> Result<Option<SearchHit>, StoreError> {
+    let row: Option<HitRow> = c
+        .query_row(
+            "SELECT m.id, b.account_id, m.mailbox_id, m.conversation_id, m.uid, \
+             m.sort_date, m.from_name, m.from_address, m.subject, m.flags, m.keywords, \
+             m.has_attachments, NULL \
+             FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id \
+             WHERE b.account_id = ?1 AND m.message_id = ?2 \
+             AND m.hidden = 0 AND (m.flags & 8) = 0 \
+             ORDER BY b.role IN ('trash', 'junk'), m.sort_date DESC, m.id DESC LIMIT 1",
+            params![account.get(), message_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
+                    r.get(12)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(store_error)?;
+    row.map(hit).transpose()
 }
 
 /// Passage affichable : nettoyé comme un sujet (contrôles et caractères

@@ -19,8 +19,8 @@ use norelly_domain::mailbox::{
 use norelly_domain::ports::{
     ConversationCursor, ConversationId, ConversationListItem, ConversationMessage,
     ConversationPage, ConversationQuery, MAX_CONVERSATION_COPIES, MAX_CONVERSATION_MESSAGES,
-    MAX_LISTED_SENDERS, MAX_PAGE_SIZE, MessageId, MessageLocation, MessageLocator, StoreError,
-    StoredBody, same_sender,
+    MAX_LISTED_SENDERS, MAX_PAGE_SIZE, MessageId, MessageLocation, MessageLocator, SearchHit,
+    StoreError, StoredBody, same_sender,
 };
 use norelly_domain::sender_auth::SenderAuth;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -580,5 +580,16 @@ fn locate(c: &Connection, message: MessageId) -> Result<Option<MessageLocation>,
 impl MessageLocator for SqliteMailStore {
     async fn locate(&self, message: MessageId) -> Result<Option<MessageLocation>, StoreError> {
         self.db().read(move |c| locate(c, message)).await
+    }
+
+    async fn find_message(
+        &self,
+        account: AccountId,
+        message_id: &str,
+    ) -> Result<Option<SearchHit>, StoreError> {
+        let message_id = message_id.to_owned();
+        self.db()
+            .read(move |c| crate::search::find_message(c, account, &message_id))
+            .await
     }
 }

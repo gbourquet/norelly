@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { CalendarDto, CalendarOccurrence, CalendarPeriod, CivilDateDto } from "./ipc/api";
 import { IpcFailure } from "./errors";
 import { CALENDAR_VIEWS, CalendarState, type CalendarApi } from "./calendar.svelte";
-import { formatHour, formatTime, periodTitle } from "./calendar-format";
+import {
+  formatDay,
+  formatDayHeading,
+  formatHour,
+  formatTime,
+  periodTitle,
+} from "./calendar-format";
 
 const calendar = (id: number, color = "#3366cc"): CalendarDto => ({
   id,
@@ -259,7 +265,8 @@ describe("textes de l'agenda selon la langue", () => {
   });
 
   it("titre de la période : un jour, ou la semaine", () => {
-    expect(periodTitle(["2026-12-01"], "fr")).toBe("mardi 1 décembre 2026");
+    expect(periodTitle(["2026-12-01"], "fr")).toBe("mardi 1er décembre 2026");
+    expect(periodTitle(["2026-12-01"], "en")).toBe("Tuesday, December 1, 2026");
     const week = periodTitle(
       [
         "2026-11-30",
@@ -275,5 +282,31 @@ describe("textes de l'agenda selon la langue", () => {
     expect(week).toContain("30");
     expect(week).toContain("6");
     expect(week).toContain("2026");
+  });
+
+  it("semaine qui commence le premier du mois : « 1er » en français", () => {
+    const days = ["2027-03-01", "2027-03-02", "2027-03-03", "2027-03-04", "2027-03-05"];
+    expect(periodTitle(days, "fr")).toMatch(/^1er\s?–\s?5 mars 2027$/);
+    expect(periodTitle(days, "en")).toMatch(/^Mar 1\s?–\s?5, 2027$/);
+  });
+
+  it("le premier du mois s'écrit « 1er » en français quand le mois est en lettres", () => {
+    expect(formatDay("2026-12-01", "fr", { day: "numeric", month: "long" })).toBe("1er décembre");
+    expect(formatDay("2026-12-01", "fr", { day: "numeric", month: "short" })).toBe("1er déc.");
+    expect(formatDay("2026-12-02", "fr", { day: "numeric", month: "long" })).toBe("2 décembre");
+    expect(formatDay("2026-12-11", "fr", { day: "numeric", month: "long" })).toBe("11 décembre");
+    expect(formatDay("2026-12-01", "en", { day: "numeric", month: "long" })).toBe("December 1");
+    // Chiffre seul (pastille, case d'un mois) ou date en chiffres : inchangé.
+    expect(formatDay("2026-12-01", "fr", { day: "numeric" })).toBe("1");
+    expect(formatDay("2026-12-01", "fr", { day: "numeric", month: "numeric" })).toBe("01/12");
+  });
+
+  it("jour du planning : jour de la semaine, date, année seulement hors année courante", () => {
+    expect(formatDayHeading("2026-12-01", "2026-12-01", "fr")).toBe("mardi 1er décembre");
+    expect(formatDayHeading("2026-12-01", "2026-12-01", "en")).toBe("Tuesday, December 1");
+    expect(formatDayHeading("2026-12-15", "2026-12-01", "fr")).toBe("mardi 15 décembre");
+    expect(formatDayHeading("2027-01-01", "2026-12-01", "fr")).toBe("vendredi 1er janvier 2027");
+    expect(formatDayHeading("2027-01-01", "2026-12-01", "en")).toBe("Friday, January 1, 2027");
+    expect(formatDayHeading("2025-12-31", "2026-12-01", "fr")).toBe("mercredi 31 décembre 2025");
   });
 });

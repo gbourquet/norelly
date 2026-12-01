@@ -8,7 +8,7 @@
   import type { CalendarOccurrence } from "../lib/ipc/api";
   import { planningDays } from "../lib/calendar-planning";
   import { addDays } from "../lib/calendar-dates";
-  import { formatDay, formatTime } from "../lib/calendar-format";
+  import { formatDay, formatDayHeading, formatTime } from "../lib/calendar-format";
 
   interface Props {
     calendar: CalendarState;
@@ -62,25 +62,13 @@
     <ol class="days" aria-label={m.calendar_planning()}>
       {#each groups as group (group.day)}
         {@const today = group.day === calendar.today}
+        {@const heading = formatDayHeading(group.day, calendar.today, locale)}
         <li class="day">
-          <h2 class="day-title" class:today>
-            <span class="number" aria-current={today ? "date" : undefined}
-              >{formatDay(group.day, locale, { day: "numeric" })}</span
-            >
-            <span class="date"
-              >{formatDay(group.day, locale, {
-                weekday: "long",
-                month: "long",
-                year: "numeric",
-              })}</span
+          <h2 class="day-title">
+            <span class="date" class:today aria-current={today ? "date" : undefined}>{heading}</span
             >
           </h2>
-          <ul
-            class="events"
-            aria-label={m.calendar_events_of({
-              day: formatDay(group.day, locale, { weekday: "long", day: "numeric", month: "long" }),
-            })}
-          >
+          <ul class="events" aria-label={m.calendar_events_of({ day: heading })}>
             {#each group.items as o, i (`${o.calendar}:${o.uid}:${o.start}:${i}`)}
               <li class="event">
                 <span class="when">{when(o)}</span>
@@ -129,42 +117,32 @@
 
   .day {
     display: grid;
-    grid-template-columns: calc(var(--space-8) * 4) minmax(0, 1fr);
+    grid-template-columns: calc(var(--space-8) * 5) minmax(0, 1fr);
     gap: var(--space-4);
     padding: var(--space-3) 0;
     border-bottom: var(--border-width) solid var(--color-border);
   }
 
   .day-title {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
     margin: 0;
     font-size: var(--font-size-sm);
-    font-weight: var(--font-weight-normal);
-  }
-
-  .number {
-    min-width: calc(var(--space-6) + var(--space-1));
-    padding: 0 var(--space-1);
-    border-radius: var(--radius-lg);
-    font-size: var(--font-size-lg);
     font-weight: var(--font-weight-medium);
-    text-align: center;
   }
 
+  /* « mardi 1er décembre » commence par une majuscule, le mois non. */
   .date {
-    color: var(--color-text-muted);
-    text-transform: capitalize;
+    display: inline-block;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-lg);
   }
 
-  .day-title.today .number {
+  .date::first-letter {
+    text-transform: uppercase;
+  }
+
+  .date.today {
     background: var(--color-accent);
     color: var(--color-text-on-accent);
-  }
-
-  .day-title.today .date {
-    color: var(--color-accent);
     font-weight: var(--font-weight-bold);
   }
 

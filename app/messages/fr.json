@@ -1005,6 +1005,7 @@
   "calendar_open_day": "Ouvrir le {day}",
   "calendar_more": "+{count} autre(s)",
   "calendar_more_label": "{count} autre(s) événement(s) le {day} : ouvrir la journée",
+  "calendar_first_of_month": "1er",
   "calendar_planning_from": "À partir du {day}",
   "calendar_planning": "Prochains événements",
   "calendar_planning_empty": "Aucun événement à venir.",

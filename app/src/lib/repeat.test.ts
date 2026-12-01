@@ -35,7 +35,7 @@ describe("choix de la liste", () => {
     expect(presetLabel("daily", TUESDAY, "fr")).toBe("Chaque jour");
     expect(presetLabel("weekly", TUESDAY, "fr")).toBe("Chaque semaine le mardi");
     expect(presetLabel("monthly", TUESDAY, "fr")).toBe("Chaque mois le 1");
-    expect(presetLabel("yearly", TUESDAY, "fr")).toBe("Chaque année le 1 décembre");
+    expect(presetLabel("yearly", TUESDAY, "fr")).toBe("Chaque année le 1er décembre");
     expect(weekdayName("sunday", "fr", "short")).toBe("dim.");
   });
 });

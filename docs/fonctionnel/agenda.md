@@ -91,7 +91,10 @@ toutes, comme dans Gmail ou Outlook.
 - **Jour** affiche la journée de la période affichée ; dans la semaine en
   cours, c'est aujourd'hui.
 - Le titre donne la période en toutes lettres : la journée (« mardi
-  1 décembre 2026 ») ou les bornes de la semaine.
+  1er décembre 2026 ») ou les bornes de la semaine.
+- Les dates en toutes lettres suivent l'usage de la langue : en français,
+  le premier du mois s'écrit « 1er » (« 1er décembre ») ; en anglais,
+  « December 1 ».
 - Les heures s'écrivent dans le format de la langue : sur 24 heures en
   français, sur 12 heures en anglais.
 
@@ -112,15 +115,17 @@ toutes, comme dans Gmail ou Outlook.
 ### Planning
 
 - **Planning** liste les prochains événements **jour par jour**, à partir
-  d'aujourd'hui : pour chaque jour, sa date, puis ses événements dans
-  l'ordre, avec leurs heures (ou « Journée entière », ou les jours
+  d'aujourd'hui : pour chaque jour, sa date (« mardi 1er décembre »,
+  aujourd'hui mis en évidence ; l'année n'est écrite que pour un jour
+  d'une autre année que l'année en cours, « vendredi 1er janvier 2027 »),
+  puis ses événements dans l'ordre, avec leurs heures (ou « Journée entière », ou les jours
   couverts), la couleur de leur agenda, leur titre et leur lieu. Seuls
   les jours qui ont des événements sont listés.
 - Un événement déjà commencé (un congé en cours) figure au premier jour
   de la liste.
 - La suite se charge d'elle-même en faisant défiler la liste, ou par le
   bouton **Afficher la suite** en bas.
-- Le titre dit d'où part la liste (« À partir du 1 décembre 2026 ») ; les
+- Le titre dit d'où part la liste (« À partir du 1er décembre 2026 ») ; les
   flèches la font partir une semaine plus tôt ou plus tard, un clic dans
   le mini-calendrier la fait partir du jour choisi, **Aujourd'hui** la
   ramène à aujourd'hui.

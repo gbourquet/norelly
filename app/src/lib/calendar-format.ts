@@ -3,6 +3,8 @@
 // système. Les heures murales reçues de Rust sont déjà dans le fuseau de
 // l'utilisateur : elles sont écrites telles quelles (lues en UTC).
 
+import { m } from "./paraglide/messages.js";
+import { isLocale } from "./paraglide/runtime.js";
 import { parseIsoDate } from "./calendar-dates";
 
 /** Horloge du système. */
@@ -49,15 +51,46 @@ export function formatHour(hour: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, options).format(new Date(Date.UTC(2000, 0, 1, hour, 0)));
 }
 
+/** Le mois est écrit en lettres (« décembre », « déc. »). */
+function monthInWords(options: Intl.DateTimeFormatOptions): boolean {
+  return options.month === "long" || options.month === "short" || options.month === "narrow";
+}
+
+/** Assemble les morceaux d'une date : le premier du mois suit l'usage de
+ * la langue quand le mois est en lettres (« 1er décembre » en français),
+ * le chiffre seul d'une pastille ou d'une case reste « 1 ». */
+function joinParts(
+  parts: Intl.DateTimeFormatPart[],
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const ordinal = monthInWords(options);
+  return parts
+    .map((part) =>
+      ordinal && part.type === "day" && Number(part.value) === 1
+        ? m.calendar_first_of_month({}, isLocale(locale) ? { locale } : {})
+        : part.value,
+    )
+    .join("");
+}
+
 /** Date `AAAA-MM-JJ` écrite dans la langue (`options` d'`Intl`). */
 export function formatDay(
   day: string,
   locale: string,
   options: Intl.DateTimeFormatOptions,
 ): string {
-  return new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(
-    wall(`${day}T00:00:00`),
-  );
+  const format = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+  return joinParts(format.formatToParts(wall(`${day}T00:00:00`)), locale, options);
+}
+
+/** Libellé d'un jour du planning : jour de la semaine et date
+ * (« mardi 1er décembre », « Tuesday, December 1 ») ; l'année n'est
+ * écrite que pour un jour d'une autre année que celle d'aujourd'hui. */
+export function formatDayHeading(day: string, today: string, locale: string): string {
+  const options: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
+  if (day.slice(0, 4) !== today.slice(0, 4)) options.year = "numeric";
+  return formatDay(day, locale, options);
 }
 
 /** Titre de la période affichée : le jour en toutes lettres, ou les
@@ -74,11 +107,8 @@ export function periodTitle(days: string[], locale: string): string {
       year: "numeric",
     });
   }
-  const format = new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  return format.formatRange(wall(`${first}T00:00:00`), wall(`${last}T00:00:00`));
+  const options: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
+  const format = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+  const parts = format.formatRangeToParts(wall(`${first}T00:00:00`), wall(`${last}T00:00:00`));
+  return joinParts(parts, locale, options);
 }

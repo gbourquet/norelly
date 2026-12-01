@@ -44,6 +44,7 @@ import CalendarRangeIcon from "@lucide/svelte/icons/calendar-range";
 import CalendarPlusIcon from "@lucide/svelte/icons/calendar-plus";
 import CalendarDaysIcon from "@lucide/svelte/icons/calendar-days";
 import ListIcon from "@lucide/svelte/icons/list";
+import SearchIcon from "@lucide/svelte/icons/search";
 import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
 import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 import { m } from "./paraglide/messages.js";
@@ -404,11 +405,13 @@ const CALENDAR_STEPS: Record<CalendarViewName, { previous: () => string; next: (
 };
 
 /** Barre de l'agenda : revenir à aujourd'hui, période précédente et
- * suivante (libellées selon la vue), puis le choix de la vue (jour,
- * semaine, mois, planning). */
+ * suivante (libellées selon la vue), le choix de la vue (jour, semaine,
+ * mois, planning), puis le champ de recherche des événements (« / »
+ * cherche dans la vue affichée). */
 export function calendarToolbar(view: CalendarViewName): {
   navigation: VisibleAction[];
   views: VisibleAction[];
+  search: VisibleAction;
 } {
   const step = CALENDAR_STEPS[view];
   return {
@@ -423,6 +426,7 @@ export function calendarToolbar(view: CalendarViewName): {
       { command: "calendar.month", icon: CalendarDaysIcon, label: m.calendar_view_month },
       { command: "calendar.agenda", icon: ListIcon, label: m.calendar_view_agenda },
     ],
+    search: { command: "search.open", icon: SearchIcon, label: m.calendar_search },
   };
 }
 

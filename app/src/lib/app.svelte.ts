@@ -29,6 +29,7 @@ import {
 } from "./contact-lists.svelte";
 import { SearchState } from "./search.svelte";
 import { CalendarState } from "./calendar.svelte";
+import { CalendarSearchState } from "./calendar-search.svelte";
 import { CalendarManager } from "./calendar-manage.svelte";
 import { EventEditorState } from "./event-editor.svelte";
 import { systemTimeZone } from "./calendar-format";
@@ -575,6 +576,9 @@ export const search = new SearchState(api);
  * de l'interface. */
 export const calendar = new CalendarState(api, { locale: () => activeLocale() });
 
+/** Recherche dans l'agenda (champ de la barre de l'agenda, « / »). */
+export const calendarSearch = new CalendarSearchState(api);
+
 /** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
 export const calendarManager = new CalendarManager(api, calendar);
 /** Événement de l'agenda : création rapide, fiche, dialogue ; la grille
@@ -773,7 +777,13 @@ export function registerAppCommands(): () => void {
       group: m.group_reading(),
       shortcut: "/",
       keywords: words(m.cmd_search_keywords()),
+      // Dans la vue affichée : les événements dans l'agenda, les
+      // messages ailleurs.
       run: () => {
+        if (app.view === "calendar") {
+          calendarSearch.open();
+          return;
+        }
         app.showMail();
         search.open();
       },

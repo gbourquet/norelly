@@ -39,11 +39,12 @@ for a moment.
 | Previous conversation | `K` |
 | Open conversation | `Enter` |
 | Back to list | `Esc` |
-| Search messages | `/` |
+| Search | `/` |
 | Unified inbox | palette |
 | Prefer plain text (or HTML) | palette |
 | Print | `Ctrl+P` |
 
+`/` searches your messages, or the calendar when it is shown.
 In the search, `J` and `K` move from one result to the next and `Esc`
 closes the search.
 
@@ -132,7 +133,8 @@ section (or to the list whose menu is open with a right-click).
 `Alt+←` and `Alt+→` go back or forward one week in the **Week** and
 **Schedule** views, one day in the **Day** view, one month in the
 **Month** view. `1`, `2`, `3` and `4` also open the calendar if it is not
-shown; `Ctrl+1` goes back to your mail.
+shown; `Ctrl+1` goes back to your mail. In the calendar, `/` puts the
+cursor in the **Search the calendar** box; `Esc` closes the search.
 
 ## Accounts
 

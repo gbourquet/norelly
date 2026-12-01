@@ -30,8 +30,17 @@ vi.mock("./ipc/api", () => ({
   },
 }));
 
-const { app, calendar, calendarManager, eventEditor, mail, registerAppCommands, registry } =
-  await import("./app.svelte");
+const {
+  app,
+  calendar,
+  calendarManager,
+  calendarSearch,
+  eventEditor,
+  mail,
+  registerAppCommands,
+  registry,
+  search,
+} = await import("./app.svelte");
 
 const conversation: ConversationDto = {
   id: 1,
@@ -171,6 +180,23 @@ describe("vue Agenda", () => {
     expect(eventEditor.form.calendar).toBe(7);
     eventEditor.close();
     calendar.calendars = [];
+  });
+
+  it("« / » cherche dans l'agenda quand il est affiché, dans le courrier sinon", async () => {
+    const command = registry.get("search.open");
+    expect(command?.shortcut).toBe("/");
+    expect(command?.title).toBe("Rechercher");
+    await run("calendar.open");
+    const focus = calendarSearch.focusRequest;
+    expect(await run("search.open")).toBe(true);
+    expect(app.view).toBe("calendar");
+    expect(calendarSearch.focusRequest).toBe(focus + 1);
+    expect(search.active).toBe(false);
+    app.showMail();
+    expect(await run("search.open")).toBe(true);
+    expect(search.active).toBe(true);
+    expect(calendarSearch.focusRequest).toBe(focus + 1);
+    search.close();
   });
 
   it("« Ouvrir le courrier » revient au courrier", async () => {

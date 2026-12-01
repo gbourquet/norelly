@@ -382,6 +382,12 @@ describe("agenda", () => {
     ]);
   });
 
+  it("barre de l'agenda : un champ visible pour chercher un événement", () => {
+    const { search } = calendarToolbar("month");
+    expect(search.command).toBe("search.open");
+    expect(search.label?.()).toBe("Rechercher dans l'agenda");
+  });
+
   it("liste des agendas : un bouton visible pour créer un agenda", () => {
     const actions = calendarListActions();
     expect(ids(actions)).toEqual(["calendar.new"]);

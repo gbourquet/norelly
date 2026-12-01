@@ -40,11 +40,12 @@ laissez la souris dessus un instant.
 | Conversation précédente | `K` |
 | Ouvrir la conversation | `Entrée` |
 | Retour à la liste | `Échap` |
-| Rechercher dans les messages | `/` |
+| Rechercher | `/` |
 | Boîte de réception unifiée | palette |
 | Préférer le texte brut (ou le HTML) | palette |
 | Imprimer | `Ctrl+P` |
 
+`/` cherche dans les messages, ou dans l'agenda quand il est affiché.
 `Enter` est la touche **Entrée** (↵). Dans la recherche, `J` et `K`
 passent d'un résultat à l'autre et `Échap` ferme la recherche.
 
@@ -133,7 +134,9 @@ la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
 `Alt+←` et `Alt+→` reculent ou avancent d'une semaine dans les vues
 **Semaine** et **Planning**, d'un jour dans la vue **Jour**, d'un mois
 dans la vue **Mois**. `1`, `2`, `3` et `4` ouvrent aussi l'agenda s'il
-n'est pas affiché ; `Ctrl+1` revient au courrier.
+n'est pas affiché ; `Ctrl+1` revient au courrier. Dans l'agenda, `/` place
+le curseur dans le champ **Rechercher dans l'agenda** ; `Échap` ferme la
+recherche.
 
 ## Comptes
 

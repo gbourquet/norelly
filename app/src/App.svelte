@@ -68,6 +68,7 @@
     app,
     calendar,
     calendarManager,
+    calendarSearch,
     eventEditor,
     carddav,
     compose,
@@ -457,6 +458,7 @@
 {#snippet calendarMain()}
   <CalendarView
     {calendar}
+    search={calendarSearch}
     {registry}
     context={app.context()}
     onSlot={(day, minutes) => eventEditor.quickCreate(day, minutes)}

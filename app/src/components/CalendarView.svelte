@@ -7,10 +7,14 @@
   // actuelle. Tout le texte d'un événement est affiché échappé. Un clic
   // sur un créneau libre propose d'y créer un événement (`onSlot`, ou
   // `onAllDaySlot` dans le bandeau) ; un clic sur un événement l'ouvre
-  // (`onOpen`).
+  // (`onOpen`). Le champ de recherche de la barre affiche les événements
+  // trouvés à la place de la vue ; un clic sur un résultat ouvre son jour.
   import { onMount, untrack } from "svelte";
+  import XIcon from "@lucide/svelte/icons/x";
   import CalendarMonth from "./CalendarMonth.svelte";
   import CalendarPlanning from "./CalendarPlanning.svelte";
+  import CalendarSearchResults from "./CalendarSearchResults.svelte";
+  import { CalendarSearchState } from "../lib/calendar-search.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import type { CommandRegistry } from "../lib/commands/registry";
   import { RegistryWatch } from "../lib/commands/watch.svelte";
@@ -32,6 +36,8 @@
 
   interface Props {
     calendar: CalendarState;
+    /** Recherche des événements (champ de la barre). */
+    search: CalendarSearchState;
     registry: CommandRegistry<C>;
     context: C;
     /** Clic sur un créneau libre : le jour et les minutes depuis minuit. */
@@ -42,7 +48,39 @@
     onOpen?: (occurrence: CalendarOccurrence) => void;
   }
 
-  let { calendar, registry, context, onSlot, onAllDaySlot, onOpen }: Props = $props();
+  let { calendar, search, registry, context, onSlot, onAllDaySlot, onOpen }: Props = $props();
+
+  let searchInput: HTMLInputElement | null = $state(null);
+
+  // Focus demandé (« / », palette).
+  $effect(() => {
+    if (search.focusRequest > 0) searchInput?.focus();
+  });
+
+  function onSearchKey(e: KeyboardEvent): void {
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void search.submit();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      search.close();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      document.querySelector<HTMLButtonElement>(".calendar .result")?.focus();
+    }
+  }
+
+  /** Résultat choisi : la recherche se referme sur le jour de l'événement. */
+  function pick(result: CalendarOccurrence): void {
+    search.close();
+    void calendar.openDay(CalendarSearchState.dayOf(result));
+  }
+
+  function closeSearch(): void {
+    search.close();
+    searchInput?.focus();
+  }
 
   const MINUTES_PER_DAY = 1440;
   /** Heure affichée en haut de la grille à l'ouverture (hors aujourd'hui). */
@@ -57,6 +95,7 @@
   }
 
   const bar = $derived(calendarToolbar(calendar.view));
+  const searchAction = $derived(describe(bar.search.command, bar.search.label?.()));
   const locale = $derived(calendar.locale);
   const days = $derived(calendar.days);
   const title = $derived.by(() => {
@@ -242,6 +281,32 @@
         </button>
       {/each}
     </div>
+    <div class="search-box" role="search">
+      <bar.search.icon size={16} aria-hidden="true" />
+      <input
+        bind:this={searchInput}
+        type="search"
+        aria-label={searchAction?.label}
+        title={searchAction?.tooltip}
+        placeholder={m.calendar_search_placeholder()}
+        value={search.query}
+        oninput={(e) => search.setQuery(e.currentTarget.value)}
+        onkeydown={onSearchKey}
+        autocomplete="off"
+        spellcheck="false"
+      />
+      {#if search.query !== ""}
+        <button
+          class="btn-icon"
+          type="button"
+          aria-label={m.calendar_search_close()}
+          title={m.calendar_search_close()}
+          onclick={closeSearch}
+        >
+          <XIcon size={16} aria-hidden="true" />
+        </button>
+      {/if}
+    </div>
   </div>
 
   {#if calendar.error !== null}
@@ -254,7 +319,9 @@
     <p class="notice" role="status">{m.calendar_truncated()}</p>
   {/if}
 
-  {#if calendar.view === "month"}
+  {#if search.active}
+    <CalendarSearchResults {calendar} {search} onPick={pick} onClose={closeSearch} />
+  {:else if calendar.view === "month"}
     <CalendarMonth {calendar} />
   {:else if calendar.view === "agenda"}
     <CalendarPlanning {calendar} />
@@ -496,6 +563,38 @@
   .view.pressed {
     background: var(--color-selected);
     font-weight: var(--font-weight-bold);
+  }
+
+  .search-box {
+    display: flex;
+    flex: 0 1 calc(var(--space-8) * 7);
+    align-items: center;
+    gap: var(--space-1);
+    min-width: calc(var(--space-8) * 4);
+    padding: 0 var(--space-1) 0 var(--space-2);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    color: var(--color-text-muted);
+  }
+
+  .search-box:focus-within {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 1px;
+  }
+
+  .search-box input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: var(--space-1) 0;
+    border: none;
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+  }
+
+  .search-box input:focus-visible {
+    outline: none;
   }
 
   .notice {

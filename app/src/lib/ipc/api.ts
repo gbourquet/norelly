@@ -625,8 +625,7 @@ export const api = {
     zone: string,
     after: string | null,
     limit: number,
-  ): Promise<CalendarPlanning> =>
-    unwrap(commands.searchCalendarEvents(query, zone, after, limit)),
+  ): Promise<CalendarPlanning> => unwrap(commands.searchCalendarEvents(query, zone, after, limit)),
   /** Crée un événement dans l'agenda `calendar` (brouillon revalidé par
    * Rust) ; renvoie son agenda et son UID. */
   createCalendarEvent: (calendar: number, draft: EventDraftDto): Promise<CalendarEventRefDto> =>

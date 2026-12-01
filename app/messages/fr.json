@@ -1344,5 +1344,21 @@
   "invitation_responded_sent": "Réponse envoyée à l'organisateur.",
   "invitation_responded_silent": "Réponse enregistrée, sans prévenir l'organisateur.",
   "invitation_declined_state": "Refusée : elle n'apparaît plus dans votre agenda.",
-  "field_invitation_comment": "commentaire pour l'organisateur"
+  "field_invitation_comment": "commentaire pour l'organisateur",
+  "invitation_propose_time": "Proposer un autre horaire",
+  "invitation_propose_time_hint": "Proposer un autre jour ou d'autres heures à l'organisateur",
+  "invitation_counter_sent": "Vous avez proposé un autre horaire : {when}.",
+  "invitation_counter_declined": "L'organisateur a refusé votre proposition ({when}).",
+  "counter_dialog_title": "Proposer un autre horaire",
+  "counter_current": "Horaire prévu : {when}",
+  "counter_proposed": "Votre proposition : {when}",
+  "counter_field_comment": "Commentaire (facultatif)",
+  "counter_comment_placeholder": "Par exemple : je suis pris le matin.",
+  "counter_send": "Envoyer la proposition",
+  "counter_sending": "Envoi…",
+  "counter_same_time": "Choisissez un horaire différent de celui prévu.",
+  "counter_invalid_date": "Date ou heure illisible.",
+  "counter_mail_subject": "Nouvel horaire proposé : {title}",
+  "counter_mail_proposed": "Je propose un autre horaire pour « {title} » :\n{when}",
+  "counter_mail_current": "Horaire prévu : {when}"
 }

@@ -55,6 +55,7 @@ const card: Invitation = {
   conflicts: [],
   review: { standing: "current", proposal: "nothing", is_update: false, changes: [] },
   counter: null,
+  sent_counter: null,
 };
 
 describe("carte d'une invitation", () => {

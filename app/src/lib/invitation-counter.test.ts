@@ -40,6 +40,7 @@ const card: Invitation = {
   respondable: false,
   review: { standing: "current", proposal: "nothing", is_update: false, changes: [] },
   counter: proposal,
+  sent_counter: null,
 };
 
 describe("proposition d'horaire", () => {

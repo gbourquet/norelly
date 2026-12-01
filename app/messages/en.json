@@ -1344,5 +1344,21 @@
   "invitation_responded_sent": "Answer sent to the organizer.",
   "invitation_responded_silent": "Answer recorded without letting the organizer know.",
   "invitation_declined_state": "Declined: it no longer appears in your calendar.",
-  "field_invitation_comment": "note to the organizer"
+  "field_invitation_comment": "note to the organizer",
+  "invitation_propose_time": "Propose a new time",
+  "invitation_propose_time_hint": "Suggest another day or other hours to the organizer",
+  "invitation_counter_sent": "You proposed a new time: {when}.",
+  "invitation_counter_declined": "The organizer declined your proposal ({when}).",
+  "counter_dialog_title": "Propose a new time",
+  "counter_current": "Planned time: {when}",
+  "counter_proposed": "Your proposal: {when}",
+  "counter_field_comment": "Comment (optional)",
+  "counter_comment_placeholder": "For example: I'm busy in the morning.",
+  "counter_send": "Send proposal",
+  "counter_sending": "Sending…",
+  "counter_same_time": "Choose a time different from the planned one.",
+  "counter_invalid_date": "Unreadable date or time.",
+  "counter_mail_subject": "New time proposed: {title}",
+  "counter_mail_proposed": "I propose a new time for “{title}”:\n{when}",
+  "counter_mail_current": "Planned time: {when}"
 }

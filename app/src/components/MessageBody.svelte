@@ -19,6 +19,13 @@
     InvitationReply,
     InvitationResponse as InvitationResponseKind,
   } from "../lib/invitation";
+  import ProposeTimeDialog from "./ProposeTimeDialog.svelte";
+  import CalendarClockIcon from "@lucide/svelte/icons/calendar-clock";
+  import {
+    CounterProposalState,
+    canProposeTime,
+    sentCounterNote,
+  } from "../lib/counter-proposal.svelte";
   import type { Shortcut } from "../lib/commands/shortcut";
   import { mailviewUrl, parseAgentMessage } from "../lib/agent";
   import { fileSize } from "../lib/format";
@@ -34,6 +41,7 @@
       | "acceptCounter"
       | "declineCounter"
       | "respondToInvitation"
+      | "proposeNewTime"
       | "allowRemoteImages"
       | "setPreferPlainText"
       | "openExternal"
@@ -44,6 +52,12 @@
   }
 
   let { message, api, onKey }: Props = $props();
+
+  /** « Proposer un autre horaire » : la carte se relit après l'envoi. */
+  const counterProposal = new CounterProposalState(
+    { proposeNewTime: (m, p) => api.proposeNewTime(m, p) },
+    { zone: systemTimeZone, onSent: () => void loadInvitation() },
+  );
 
   let view = $state<MessageViewDto | null>(null);
   /** Invitation portée par le message (carte en tête), s'il y en a une. */
@@ -218,10 +232,13 @@
       {@const card = invitation}
       {@const changes = changeLines(card, getLocale())}
       {@const note = reviewNote(card)}
+      {@const counterNote = sentCounterNote(card, getLocale())}
       <InvitationCard
         {card}
         locale={getLocale()}
-        actions={card.review.proposal === "nothing" && !card.respondable ? undefined : cardActions}
+        actions={card.review.proposal === "nothing" && !card.respondable && !canProposeTime(card)
+          ? undefined
+          : cardActions}
       >
         {#if changes.length > 0}
           <div class="changes">
@@ -236,6 +253,11 @@
         {#if note}
           <p class="review-note" role="status">{note}</p>
         {/if}
+        {#if counterNote !== null}
+          <p class="counter-note" class:declined={card.sent_counter?.declined} role="status">
+            {counterNote}
+          </p>
+        {/if}
         {#if followError}
           <p class="error" role="alert">{followError}</p>
         {/if}
@@ -245,7 +267,19 @@
         {#if card.respondable}
           <InvitationResponse {card} onRespond={respond} />
         {/if}
+        {#if canProposeTime(card)}
+          <button
+            class="btn"
+            type="button"
+            title={m.invitation_propose_time_hint()}
+            onclick={() => counterProposal.start(message, card)}
+          >
+            <CalendarClockIcon size={16} aria-hidden="true" />
+            <span>{m.invitation_propose_time()}</span>
+          </button>
+        {/if}
       {/snippet}
+      <ProposeTimeDialog proposal={counterProposal} locale={getLocale()} />
     {/if}
     {#if view.blocked_images > 0}
       <div class="banner" role="status">
@@ -317,6 +351,16 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+
+  .counter-note {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
+  .counter-note.declined {
+    color: var(--color-warning);
   }
 
   .frame {

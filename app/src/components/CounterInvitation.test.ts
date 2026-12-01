@@ -43,6 +43,7 @@ const card: Invitation = {
   respondable: false,
   review: { standing: "current", proposal: "nothing", is_update: false, changes: [] },
   counter,
+  sent_counter: null,
 };
 
 function mount(state: NonNullable<Invitation["counter"]>["state"] = "pending") {

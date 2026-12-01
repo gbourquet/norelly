@@ -87,6 +87,8 @@ import {
   type InvitationDto_Serialize,
   type InvitationReplyDto,
   type InvitationResponseDto,
+  type CounterProposalDto,
+  type EventTimesInputDto,
   type MailLinkDto,
   type EditScopeDto,
   type EventTimeDto,
@@ -216,6 +218,7 @@ export type { EventFromMailDto, MailLinkDto };
 /** Carte d'une invitation reçue (textes bruts, affichés échappés). */
 export type Invitation = InvitationDto_Serialize;
 export type InvitationParticipant = Invitation["attendees"][number];
+export type { CounterProposalDto, EventTimesInputDto };
 export type CalendarEventDto = CalendarEventDto_Serialize;
 export type RepeatDto = RepeatDto_Serialize;
 export type { CalendarEventRefDto, EventDraftDto };
@@ -750,6 +753,10 @@ export const api = {
     response: InvitationResponseDto,
     reply: InvitationReplyDto | null,
   ): Promise<null> => unwrap(commands.respondToInvitation(message, response, reply)),
+  /** Propose un autre horaire à l'organisateur de l'invitation du message
+   * `message` (horaire revalidé en Rust, message mis en file d'envoi). */
+  proposeNewTime: (message: number, proposal: CounterProposalDto): Promise<void> =>
+    unwrap(commands.proposeNewTime(message, proposal)).then(() => undefined),
   /** Occurrence `occurrence` (clé `recurrence_id` d'une occurrence lue) de
    * l'événement `uid`, à sa date, heures dans le fuseau `zone`. */
   getCalendarOccurrence: (

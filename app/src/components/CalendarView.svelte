@@ -1,10 +1,13 @@
 <script lang="ts" generics="C">
-  // Agenda, vues jour et semaine : barre de navigation (aujourd'hui,
-  // précédent, suivant, choix de la vue), en-tête des jours, bandeau des
+  // Agenda : barre de navigation (aujourd'hui, précédent, suivant, choix
+  // de la vue : jour, semaine, mois, planning) ; le mois et le planning
+  // ont leur composant. Vues jour et semaine : en-tête des jours, bandeau des
   // événements sur la journée entière, grille des heures avec les
   // événements côte à côte quand ils se chevauchent, ligne de l'heure
   // actuelle. Tout le texte d'un événement est affiché échappé.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import CalendarMonth from "./CalendarMonth.svelte";
+  import CalendarPlanning from "./CalendarPlanning.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import type { CommandRegistry } from "../lib/commands/registry";
   import { RegistryWatch } from "../lib/commands/watch.svelte";
@@ -21,7 +24,7 @@
     timedSegments,
     type Segment,
   } from "../lib/calendar-layout";
-  import { addDays } from "../lib/calendar-dates";
+  import { addDays, startOfMonth } from "../lib/calendar-dates";
   import { formatDay, formatHour, formatTime, periodTitle } from "../lib/calendar-format";
 
   interface Props {
@@ -47,7 +50,17 @@
   const bar = $derived(calendarToolbar(calendar.view));
   const locale = $derived(calendar.locale);
   const days = $derived(calendar.days);
-  const title = $derived(periodTitle(days, locale));
+  const title = $derived.by(() => {
+    if (calendar.view === "month") {
+      return formatDay(startOfMonth(calendar.anchor), locale, { month: "long", year: "numeric" });
+    }
+    if (calendar.view === "agenda") {
+      return m.calendar_planning_from({
+        day: formatDay(calendar.anchor, locale, { day: "numeric", month: "long", year: "numeric" }),
+      });
+    }
+    return periodTitle(days, locale);
+  });
   const hours = Array.from({ length: 24 }, (_, h) => h);
 
   const titleOf = (o: CalendarOccurrence): string => o.title.trim() || m.calendar_no_title();
@@ -139,11 +152,18 @@
   onMount(() => {
     // Heure actuelle tenue à jour (ligne, changement de jour).
     const timer = setInterval(() => calendar.tick(), 30_000);
-    if (scroller !== undefined) {
-      const minutes = calendar.showsToday ? Math.max(calendar.nowMinutes - 60, 0) : FIRST_HOUR * 60;
-      scroller.scrollTop = (minutes / MINUTES_PER_DAY) * scroller.scrollHeight;
-    }
     return () => clearInterval(timer);
+  });
+
+  // Grille des heures affichée (ouverture, retour depuis le mois ou le
+  // planning) : défilée vers l'heure actuelle, ou le début de journée.
+  $effect(() => {
+    const grid = scroller;
+    if (grid === undefined) return;
+    untrack(() => {
+      const minutes = calendar.showsToday ? Math.max(calendar.nowMinutes - 60, 0) : FIRST_HOUR * 60;
+      grid.scrollTop = (minutes / MINUTES_PER_DAY) * grid.scrollHeight;
+    });
   });
 </script>
 
@@ -195,110 +215,120 @@
     <p class="notice" role="status">{m.calendar_truncated()}</p>
   {/if}
 
-  <div class="scroll" bind:this={scroller}>
-    <div class="sticky">
-      <div class="row head">
-        <div class="gutter"></div>
-        {#each days as day (day)}
-          {@const today = day === calendar.today}
-          <div class="day-head" class:today>
-            <span class="weekday">{formatDay(day, locale, { weekday: "short" })}</span>
-            <span class="number" aria-current={today ? "date" : undefined}
-              >{formatDay(day, locale, { day: "numeric" })}</span
-            >
-            <span class="visually-hidden"
-              >{formatDay(day, locale, { month: "long", year: "numeric" })}</span
-            >
-          </div>
-        {/each}
-      </div>
-      <div class="row band-row">
-        <div class="gutter band-label">{m.calendar_all_day()}</div>
-        <ul
-          class="band"
-          aria-label={m.calendar_all_day_band()}
-          style:--band-rows={Math.max(bandHeight, 1)}
-        >
-          {#each band as bar (bar.key)}
-            {@const color = colorOf(bar.occurrence)}
-            <li
-              class="bar"
-              class:starts-before={bar.startsBefore}
-              class:ends-after={bar.endsAfter}
-              style:grid-column="{bar.first + 1} / {bar.last + 2}"
-              style:grid-row={bar.row + 1}
-              style:background={color?.background ?? "var(--color-accent)"}
-              style:color={color?.text ?? "var(--color-text-on-accent)"}
-              title={bandLabel(bar.occurrence)}
-              aria-label={bandLabel(bar.occurrence)}
-            >
-              <span class="event-title">{titleOf(bar.occurrence)}</span>
-            </li>
-          {/each}
-        </ul>
-      </div>
-    </div>
-
-    <div class="row hours">
-      <div class="gutter hour-labels" aria-hidden="true">
-        {#each hours as hour (hour)}
-          <span class="hour-label">{hour === 0 ? "" : formatHour(hour, locale)}</span>
-        {/each}
-      </div>
-      {#each columns as column (column.day)}
-        {@const today = column.day === calendar.today}
-        <ul
-          class="day-column"
-          class:today
-          aria-label={m.calendar_events_of({
-            day: formatDay(column.day, locale, { weekday: "long", day: "numeric", month: "long" }),
-          })}
-        >
-          {#each column.events as event (event.key)}
-            {@const o = event.occurrence}
-            {@const place = event.place}
-            {@const color = colorOf(o)}
-            {@const height = Math.max(event.segment.end - event.segment.start, MIN_EVENT_MINUTES)}
-            <li
-              class="event"
-              class:short={height < 45}
-              class:starts-before={event.segment.startsBefore}
-              class:ends-after={event.segment.endsAfter}
-              style:top={pct(event.segment.start)}
-              style:height={pct(height)}
-              style:left="{((place?.column ?? 0) / (place?.columns ?? 1)) * 100}%"
-              style:width="{((place?.span ?? 1) / (place?.columns ?? 1)) * 100}%"
-              style:background={color?.background ?? "var(--color-accent)"}
-              style:color={color?.text ?? "var(--color-text-on-accent)"}
-              title={timedLabel(o)}
-              aria-label={timedLabel(o)}
-            >
-              <span class="event-title">{titleOf(o)}</span>
-              <span class="event-time"
-                >{m.calendar_event_range({
-                  start: formatTime(o.start, locale),
-                  end: formatTime(o.end, locale),
-                })}</span
+  {#if calendar.view === "month"}
+    <CalendarMonth {calendar} />
+  {:else if calendar.view === "agenda"}
+    <CalendarPlanning {calendar} />
+  {:else}
+    <div class="scroll" bind:this={scroller}>
+      <div class="sticky">
+        <div class="row head">
+          <div class="gutter"></div>
+          {#each days as day (day)}
+            {@const today = day === calendar.today}
+            <div class="day-head" class:today>
+              <span class="weekday">{formatDay(day, locale, { weekday: "short" })}</span>
+              <span class="number" aria-current={today ? "date" : undefined}
+                >{formatDay(day, locale, { day: "numeric" })}</span
               >
-              {#if o.location.trim() !== ""}<span class="event-place">{o.location}</span>{/if}
-            </li>
+              <span class="visually-hidden"
+                >{formatDay(day, locale, { month: "long", year: "numeric" })}</span
+              >
+            </div>
           {/each}
-          {#if today}
-            <li
-              class="now"
-              style:top={pct(calendar.nowMinutes)}
-              aria-label={m.calendar_now({
-                time: formatTime(
-                  `${column.day}T${String(Math.floor(calendar.nowMinutes / 60)).padStart(2, "0")}:${String(calendar.nowMinutes % 60).padStart(2, "0")}:00`,
-                  locale,
-                ),
-              })}
-            ></li>
-          {/if}
-        </ul>
-      {/each}
+        </div>
+        <div class="row band-row">
+          <div class="gutter band-label">{m.calendar_all_day()}</div>
+          <ul
+            class="band"
+            aria-label={m.calendar_all_day_band()}
+            style:--band-rows={Math.max(bandHeight, 1)}
+          >
+            {#each band as bar (bar.key)}
+              {@const color = colorOf(bar.occurrence)}
+              <li
+                class="bar"
+                class:starts-before={bar.startsBefore}
+                class:ends-after={bar.endsAfter}
+                style:grid-column="{bar.first + 1} / {bar.last + 2}"
+                style:grid-row={bar.row + 1}
+                style:background={color?.background ?? "var(--color-accent)"}
+                style:color={color?.text ?? "var(--color-text-on-accent)"}
+                title={bandLabel(bar.occurrence)}
+                aria-label={bandLabel(bar.occurrence)}
+              >
+                <span class="event-title">{titleOf(bar.occurrence)}</span>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      </div>
+
+      <div class="row hours">
+        <div class="gutter hour-labels" aria-hidden="true">
+          {#each hours as hour (hour)}
+            <span class="hour-label">{hour === 0 ? "" : formatHour(hour, locale)}</span>
+          {/each}
+        </div>
+        {#each columns as column (column.day)}
+          {@const today = column.day === calendar.today}
+          <ul
+            class="day-column"
+            class:today
+            aria-label={m.calendar_events_of({
+              day: formatDay(column.day, locale, {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+              }),
+            })}
+          >
+            {#each column.events as event (event.key)}
+              {@const o = event.occurrence}
+              {@const place = event.place}
+              {@const color = colorOf(o)}
+              {@const height = Math.max(event.segment.end - event.segment.start, MIN_EVENT_MINUTES)}
+              <li
+                class="event"
+                class:short={height < 45}
+                class:starts-before={event.segment.startsBefore}
+                class:ends-after={event.segment.endsAfter}
+                style:top={pct(event.segment.start)}
+                style:height={pct(height)}
+                style:left="{((place?.column ?? 0) / (place?.columns ?? 1)) * 100}%"
+                style:width="{((place?.span ?? 1) / (place?.columns ?? 1)) * 100}%"
+                style:background={color?.background ?? "var(--color-accent)"}
+                style:color={color?.text ?? "var(--color-text-on-accent)"}
+                title={timedLabel(o)}
+                aria-label={timedLabel(o)}
+              >
+                <span class="event-title">{titleOf(o)}</span>
+                <span class="event-time"
+                  >{m.calendar_event_range({
+                    start: formatTime(o.start, locale),
+                    end: formatTime(o.end, locale),
+                  })}</span
+                >
+                {#if o.location.trim() !== ""}<span class="event-place">{o.location}</span>{/if}
+              </li>
+            {/each}
+            {#if today}
+              <li
+                class="now"
+                style:top={pct(calendar.nowMinutes)}
+                aria-label={m.calendar_now({
+                  time: formatTime(
+                    `${column.day}T${String(Math.floor(calendar.nowMinutes / 60)).padStart(2, "0")}:${String(calendar.nowMinutes % 60).padStart(2, "0")}:00`,
+                    locale,
+                  ),
+                })}
+              ></li>
+            {/if}
+          </ul>
+        {/each}
+      </div>
     </div>
-  </div>
+  {/if}
 </div>
 
 <style>
@@ -349,6 +379,9 @@
 
   .view:last-child {
     border-radius: 0 var(--radius) var(--radius) 0;
+  }
+
+  .view + .view {
     margin-left: calc(-1 * var(--border-width));
   }
 

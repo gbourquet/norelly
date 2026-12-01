@@ -117,6 +117,7 @@ pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
         mail_link: dto.mail.as_ref().map(link_of).transpose()?,
         repeat: repeat_of(dto.repeat)?,
         reminders,
+        participants: None,
     })
 }
 
@@ -156,6 +157,10 @@ pub(super) fn failure(e: EventFailure) -> IpcError {
             IpcError::invalid(FieldDto::EventLink)
         }
         EventFailure::Edit(EventEditError::Event(e)) => event_error(e),
+        EventFailure::Edit(EventEditError::NotOrganizer | EventEditError::TooManyAttendees) => {
+            IpcError::invalid(FieldDto::Event)
+        }
+        EventFailure::Invitation(e) => IpcError::internal(e),
         EventFailure::Store(CalendarStoreError::UnknownCalendar) => {
             IpcError::not_found(FieldDto::Calendar)
         }

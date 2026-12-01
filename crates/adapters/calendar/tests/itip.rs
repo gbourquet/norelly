@@ -11,6 +11,7 @@ use norelly_domain::calendar::itip::{
 };
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::ports::CalendarCodec;
+use norelly_test_support::calendar_contracts::{itip_stamp, without_stamp};
 
 const REQUEST: &str = "BEGIN:VCALENDAR\r\n\
 VERSION:2.0\r\n\
@@ -114,7 +115,9 @@ fn organisateur_participants_et_statut_dans_le_modele() {
 fn aller_retour_itip_avec_parametres_inconnus() {
     let decoded = ICalendarCodec.decode(REQUEST.as_bytes()).unwrap();
     let object = &decoded.objects[0];
-    let written = ICalendarCodec.encode_itip(Method::Reply, object).unwrap();
+    let written = ICalendarCodec
+        .encode_itip(Method::Reply, object, itip_stamp())
+        .unwrap();
     // Lignes repliées (RFC 5545 § 3.1) remises bout à bout.
     let text = String::from_utf8(written.clone())
         .unwrap()
@@ -127,7 +130,7 @@ fn aller_retour_itip_avec_parametres_inconnus() {
 
     let again = ICalendarCodec.decode(&written).unwrap();
     assert_eq!(again.method, Some(Method::Reply));
-    assert_eq!(again.objects, decoded.objects);
+    assert_eq!(without_stamp(&again.objects[0]), decoded.objects[0]);
 }
 
 #[test]
@@ -153,11 +156,11 @@ fn marque_d_invitation_jamais_ecrite() {
     );
     let marked = CalendarObject::single(event).unwrap();
     let written = ICalendarCodec
-        .encode_itip(Method::Request, &marked)
+        .encode_itip(Method::Request, &marked, itip_stamp())
         .unwrap();
     let again = ICalendarCodec.decode(&written).unwrap();
     assert_eq!(master(&again.objects[0]).input().invitation, None);
-    assert_eq!(again.objects, decoded.objects);
+    assert_eq!(without_stamp(&again.objects[0]), decoded.objects[0]);
 }
 
 #[test]
@@ -188,7 +191,7 @@ fn participants_au_dela_de_la_borne_gardes_opaques() {
     let input = master(&decoded.objects[0]).input();
     assert_eq!(input.attendees.len(), MAX_ATTENDEES);
     let written = ICalendarCodec
-        .encode_itip(Method::Request, &decoded.objects[0])
+        .encode_itip(Method::Request, &decoded.objects[0], itip_stamp())
         .unwrap();
     let text = String::from_utf8(written).unwrap();
     // Tous réécrits : ceux du modèle et ceux gardés opaques.
@@ -199,4 +202,23 @@ fn participants_au_dela_de_la_borne_gardes_opaques() {
 fn methode_inconnue_ignoree() {
     let odd = REQUEST.replace("METHOD:REQUEST", "METHOD:X-INCONNUE");
     assert_eq!(ICalendarCodec.decode(odd.as_bytes()).unwrap().method, None);
+}
+
+#[test]
+fn message_itip_horodate_de_l_envoi() {
+    // Un horodatage reçu (et gardé) est remplacé par celui de l'envoi.
+    let stamped = REQUEST.replace(
+        "SEQUENCE:1\r\n",
+        "SEQUENCE:1\r\nDTSTAMP:20250101T000000Z\r\n",
+    );
+    let decoded = ICalendarCodec.decode(stamped.as_bytes()).unwrap();
+    let written = ICalendarCodec
+        .encode_itip(Method::Request, &decoded.objects[0], itip_stamp())
+        .unwrap();
+    let text = String::from_utf8(written).unwrap();
+    assert_eq!(text.matches("DTSTAMP").count(), 1, "{text}");
+    assert!(text.contains("DTSTAMP:20261201T093000Z\r\n"), "{text}");
+    // Un fichier ordinaire garde le sien.
+    let plain = String::from_utf8(ICalendarCodec.encode(&decoded.objects).unwrap()).unwrap();
+    assert!(plain.contains("DTSTAMP:20250101T000000Z"), "{plain}");
 }

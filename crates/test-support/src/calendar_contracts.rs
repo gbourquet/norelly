@@ -1005,6 +1005,8 @@ pub struct FakeCalendarCodec {
     pub known: Vec<u8>,
     pub decoded: DecodedCalendar,
     exported: Exported,
+    /// Horodatages des messages iTIP écrits, dans l'ordre.
+    stamps: Arc<Mutex<Vec<Instant>>>,
 }
 
 impl FakeCalendarCodec {
@@ -1014,7 +1016,17 @@ impl FakeCalendarCodec {
             known,
             decoded,
             exported: Arc::default(),
+            stamps: Arc::default(),
         }
+    }
+
+    /// Horodatages des messages iTIP écrits, dans l'ordre.
+    #[must_use]
+    pub fn stamps(&self) -> Vec<Instant> {
+        self.stamps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -1056,7 +1068,12 @@ impl CalendarCodec for FakeCalendarCodec {
         &self,
         method: Method,
         object: &CalendarObject,
+        stamp: Instant,
     ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.stamps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(stamp);
         Ok(self.export(Some(method), std::slice::from_ref(object)))
     }
 }
@@ -1295,6 +1312,39 @@ pub fn sample_invitation() -> DecodedCalendar {
     }
 }
 
+/// Horodatage (`DTSTAMP`) des messages iTIP écrits par les contrats :
+/// 1er décembre 2026, 9 h 30 UTC.
+#[must_use]
+pub fn itip_stamp() -> Instant {
+    Instant::saturating_from_unix_seconds(1_796_117_400)
+}
+
+/// L'objet sans l'horodatage (`DTSTAMP`) gardé parmi ses propriétés
+/// inconnues : il change à chaque message iTIP écrit.
+#[must_use]
+pub fn without_stamp(object: &CalendarObject) -> CalendarObject {
+    let strip = |event: &Event| {
+        let mut input = event.input().clone();
+        let kept: String = input
+            .extra
+            .as_str()
+            .split_inclusive("\r\n")
+            .filter(|line| {
+                !line
+                    .get(..8)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("DTSTAMP:"))
+            })
+            .collect();
+        input.extra = OpaqueProperties::new(kept).unwrap_or_else(|_| panic!("opaque"));
+        Event::from_stored(input).unwrap_or_else(|_| panic!("événement"))
+    };
+    CalendarObject::new(
+        object.master().map(strip),
+        object.overrides().iter().map(strip).collect(),
+    )
+    .unwrap_or_else(|_| panic!("objet"))
+}
+
 /// Contrat des messages iTIP : `sample` se lit en `expected` (méthode,
 /// organisateur, participants, statut) ; un message écrit avec une
 /// méthode se relit avec elle, sans les marques propres au poste.
@@ -1315,15 +1365,16 @@ pub fn calendar_codec_itip_contract(
     );
     for method in [Method::Reply, Method::Cancel, Method::Counter] {
         let written = codec
-            .encode_itip(method, &marked)
+            .encode_itip(method, &marked, itip_stamp())
             .unwrap_or_else(|e| panic!("écriture refusée : {e}"));
+        let decoded = codec
+            .decode(&written)
+            .unwrap_or_else(|e| panic!("relecture refusée : {e}"));
+        assert_eq!(decoded.method, Some(method));
+        assert_eq!(decoded.skipped, 0);
         assert_eq!(
-            codec.decode(&written),
-            Ok(DecodedCalendar {
-                method: Some(method),
-                objects: vec![without_local_marks(&marked)],
-                skipped: 0,
-            })
+            decoded.objects.iter().map(without_stamp).collect::<Vec<_>>(),
+            vec![without_local_marks(&marked)]
         );
     }
 }

@@ -31,6 +31,7 @@ pub mod cost;
 pub mod edit;
 pub mod event;
 pub mod expansion;
+pub mod imip;
 pub mod itip;
 pub mod mail_link;
 pub mod object;

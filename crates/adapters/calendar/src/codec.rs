@@ -30,6 +30,7 @@ use norelly_domain::calendar::time::Instant;
 use crate::JiffTimeZones;
 use crate::convert::{
     alarm_component, event_entries, normalize_until, read_duration, read_rule, read_time,
+    time_entry,
 };
 use crate::itip::{method_entry, read_attendee, read_organizer, read_status};
 
@@ -657,20 +658,39 @@ fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
     }
 }
 
-/// Message iTIP : un VCALENDAR de méthode `method` portant `object`.
+/// Message iTIP : un VCALENDAR de méthode `method` portant `object`,
+/// horodaté `stamp`.
 pub(crate) fn encode_itip(
     method: Method,
     object: &CalendarObject,
+    stamp: Instant,
 ) -> Result<Vec<u8>, CalendarCodecError> {
-    write(Some(method), std::slice::from_ref(object))
+    write(Some((method, stamp)), std::slice::from_ref(object))
 }
 
 pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
     write(None, objects)
 }
 
+/// Horodate le VEVENT `id` de `stamp` (`DTSTAMP`, juste après l'`UID`), à
+/// la place de l'horodatage qu'il portait.
+fn restamp(calendar: &mut ICalendar, id: u32, stamp: Instant) {
+    if let Some(event) = calendar.components.get_mut(id as usize) {
+        event
+            .entries
+            .retain(|entry| entry.name != ICalendarProperty::Dtstamp);
+        let at = usize::from(!event.entries.is_empty());
+        event.entries.insert(
+            at,
+            time_entry(ICalendarProperty::Dtstamp, &EventTime::Utc(stamp.to_utc())),
+        );
+    }
+}
+
+/// Fichier iCalendar portant `objects` ; message iTIP de méthode et
+/// d'horodatage `itip`.
 fn write(
-    method: Option<Method>,
+    itip: Option<(Method, Instant)>,
     objects: &[CalendarObject],
 ) -> Result<Vec<u8>, CalendarCodecError> {
     let events: usize = objects
@@ -681,12 +701,15 @@ fn write(
         return Err(CalendarCodecError::TooManyEvents);
     }
     let mut calendar = new_calendar();
-    if let (Some(method), Some(root)) = (method, calendar.components.first_mut()) {
+    if let (Some((method, _)), Some(root)) = (itip, calendar.components.first_mut()) {
         root.entries.push(method_entry(method));
     }
     for object in objects {
         for event in object.master().into_iter().chain(object.overrides()) {
-            push_event(&mut calendar, event.input(), true);
+            let id = push_event(&mut calendar, event.input(), true);
+            if let Some((_, stamp)) = itip {
+                restamp(&mut calendar, id, stamp);
+            }
         }
     }
     calendar.add_missing_timezones();

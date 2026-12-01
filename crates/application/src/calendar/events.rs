@@ -20,8 +20,11 @@ use norelly_domain::calendar::series::{
 };
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::ports::{
-    CalendarQuery, CalendarStore, CalendarStoreError, RecurrenceExpander, StoreError, TimeZones,
+    CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, ItipComposer, OutboxId,
+    OutboxStore, RecurrenceExpander, StoreError, TimeZones,
 };
+
+use super::imip::{ItipSendFailure, MeetingInvitations};
 
 /// Échec d'un cas d'usage d'événement, sans effet.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -34,6 +37,10 @@ pub enum EventFailure {
     Edit(#[from] EventEditError),
     #[error(transparent)]
     Store(#[from] CalendarStoreError),
+    /// Invitations de la réunion impossibles à préparer ou à mettre en
+    /// file.
+    #[error(transparent)]
+    Invitation(#[from] ItipSendFailure),
 }
 
 impl From<StoreError> for EventFailure {
@@ -69,6 +76,32 @@ impl<S: CalendarStore, Z: TimeZones> CreateEvent<'_, S, Z> {
         let object = new_event(uid, draft, self.zones)?;
         self.store.create_object(calendar, &object).await?;
         Ok(object)
+    }
+
+    /// Comme [`Self::execute`], pour une réunion : ses participants
+    /// reçoivent l'invitation `invitations`, préparée avant
+    /// l'enregistrement (refusée : rien n'est enregistré) et mise en file
+    /// après. Rend aussi le message en file (`None` sans participant).
+    pub async fn execute_inviting<C, M, O>(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        draft: EventDraft,
+        invitations: &MeetingInvitations<'_, C, M, O>,
+    ) -> Result<(CalendarObject, Option<OutboxId>), EventFailure>
+    where
+        C: CalendarCodec,
+        M: ItipComposer,
+        O: OutboxStore,
+    {
+        let object = new_event(uid, draft, self.zones)?;
+        let prepared = invitations.prepare(None, &object)?;
+        self.store.create_object(calendar, &object).await?;
+        let queued = match &prepared {
+            Some(prepared) => Some(invitations.queue(prepared).await?),
+            None => None,
+        };
+        Ok((object, queued))
     }
 }
 
@@ -120,13 +153,56 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
             .await?
             .ok_or(EventFailure::NotFound)?;
         let edited = edited_event(&current, draft, self.zones)?;
+        self.store_edited(calendar, uid, target, &edited).await?;
+        Ok(edited)
+    }
+
+    /// Range l'événement modifié dans `target` : à sa place, ou créé
+    /// dans l'autre agenda puis retiré de l'ancien.
+    async fn store_edited(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        target: CalendarId,
+        edited: &CalendarObject,
+    ) -> Result<(), EventFailure> {
         if target == calendar {
-            self.store.replace_object(calendar, &edited).await?;
+            self.store.replace_object(calendar, edited).await?;
         } else {
-            self.store.create_object(target, &edited).await?;
+            self.store.create_object(target, edited).await?;
             self.store.delete_object(calendar, uid).await?;
         }
-        Ok(edited)
+        Ok(())
+    }
+
+    /// Comme [`Self::execute`], pour une réunion : les participants
+    /// ajoutés reçoivent l'invitation `invitations` (voir
+    /// [`CreateEvent::execute_inviting`]).
+    pub async fn execute_inviting<C, M, O>(
+        &self,
+        (calendar, uid): (CalendarId, &str),
+        target: CalendarId,
+        draft: EventDraft,
+        invitations: &MeetingInvitations<'_, C, M, O>,
+    ) -> Result<(CalendarObject, Option<OutboxId>), EventFailure>
+    where
+        C: CalendarCodec,
+        M: ItipComposer,
+        O: OutboxStore,
+    {
+        let current = self
+            .store
+            .object(calendar, uid)
+            .await?
+            .ok_or(EventFailure::NotFound)?;
+        let edited = edited_event(&current, draft, self.zones)?;
+        let prepared = invitations.prepare(Some(&current), &edited)?;
+        self.store_edited(calendar, uid, target, &edited).await?;
+        let queued = match &prepared {
+            Some(prepared) => Some(invitations.queue(prepared).await?),
+            None => None,
+        };
+        Ok((edited, queued))
     }
 }
 
@@ -313,3 +389,6 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod meeting_tests;

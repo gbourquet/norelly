@@ -3350,6 +3350,7 @@ dependencies = [
  "lettre",
  "mail-parser",
  "norelly-domain",
+ "norelly-test-support",
  "proptest",
  "sha2",
  "thiserror 2.0.21",

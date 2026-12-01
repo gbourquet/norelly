@@ -14,6 +14,7 @@
 //! ([`EventEditError::SeriesReadOnly`]).
 
 use super::event::{Event, EventEnd, EventError, EventInput, EventTime, Transparency};
+use super::imip::{DraftParticipants, OrganizeError, organize};
 use super::mail_link::MailLink;
 use super::object::CalendarObject;
 use super::reminder::Reminder;
@@ -54,6 +55,9 @@ pub struct EventDraft {
     /// Rappels affichés ; remplacent ceux de l'événement modifié (les
     /// rappels par courriel ou par son, opaques, restent).
     pub reminders: Vec<Reminder>,
+    /// Réunion organisée : le compte organisateur et les invités ; `None`
+    /// garde l'organisateur et les participants de l'événement modifié.
+    pub participants: Option<DraftParticipants>,
 }
 
 impl EventDraft {
@@ -72,6 +76,7 @@ impl EventDraft {
             mail_link: None,
             repeat: Repeat::Keep,
             reminders: Vec::new(),
+            participants: None,
         }
     }
 }
@@ -98,6 +103,21 @@ pub enum EventEditError {
     /// Une occurrence seule ne change pas d'agenda.
     #[error("occurrence déplacée seule dans un autre agenda")]
     OccurrenceMove,
+    /// Participants changés sur une réunion organisée par quelqu'un
+    /// d'autre, ou par un autre compte.
+    #[error("réunion organisée par quelqu'un d'autre")]
+    NotOrganizer,
+    #[error("trop de participants")]
+    TooManyAttendees,
+}
+
+impl From<OrganizeError> for EventEditError {
+    fn from(error: OrganizeError) -> Self {
+        match error {
+            OrganizeError::NotOrganizer => Self::NotOrganizer,
+            OrganizeError::TooManyAttendees => Self::TooManyAttendees,
+        }
+    }
 }
 
 /// Événement modifiable de l'objet : l'événement seul ou celui de la
@@ -143,7 +163,8 @@ fn single(input: EventInput, zones: &impl TimeZones) -> Result<CalendarObject, E
 /// Reporte le brouillon sur `input` (copie de `previous`, l'événement
 /// modifié, s'il y en a un) : textes d'une ligne sans blancs autour,
 /// description aux fins de ligne `\n`, lien de visioconférence `http` ou
-/// `https` normalisé, début et fin, répétition, rappels.
+/// `https` normalisé, début et fin, répétition, rappels, réunion
+/// organisée ([`organize`]).
 ///
 /// Répétition : `Never` retire règle et dates ajoutées ou retirées ;
 /// `Keep`, ou un choix simple identique à celui de `previous`, garde la
@@ -189,6 +210,12 @@ pub(crate) fn apply(
     input.conference = conference_link(&draft.conference)?;
     input.transparency = draft.transparency;
     input.reminders = draft.reminders;
+    if let Some(participants) = draft.participants {
+        let (organizer, attendees) =
+            organize(input.organizer.as_ref(), &input.attendees, participants)?;
+        input.organizer = organizer;
+        input.attendees = attendees;
+    }
     Ok(())
 }
 
@@ -307,6 +334,7 @@ mod tests {
     use super::*;
     use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
     use crate::calendar::event::{EventDuration, EventField, OpaqueProperties};
+    use crate::compose::draft::Recipient;
     use crate::calendar::recurrence::{
         Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput,
     };
@@ -707,6 +735,60 @@ mod tests {
                 end: wall(day(2025, 6, 2), 6, 0),
                 end_zone: zone("America/New_York"),
             }
+        );
+    }
+
+    fn guests(list: &[&str]) -> DraftParticipants {
+        let address = |raw: &str| crate::address::EmailAddress::parse(raw).unwrap();
+        DraftParticipants {
+            organizer: Recipient::new("Alice", address("alice@example.com")),
+            attendees: list.iter().map(|a| Recipient::new("", address(a))).collect(),
+        }
+    }
+
+    #[test]
+    fn creation_d_une_reunion() {
+        let mut meeting = draft();
+        meeting.participants = Some(guests(&["bob@example.org"]));
+        let object = new_event("reunion@norelly", meeting, &ZoneTable).unwrap();
+        let input = master(&object);
+        assert_eq!(
+            input.organizer.as_ref().map(|o| o.address.to_string()),
+            Some("alice@example.com".to_owned())
+        );
+        let attendees: Vec<_> = input
+            .attendees
+            .iter()
+            .map(|a| (a.address.to_string(), a.rsvp))
+            .collect();
+        assert_eq!(attendees, [("bob@example.org".to_owned(), true)]);
+    }
+
+    #[test]
+    fn modification_sans_participants_saisis_garde_la_reunion() {
+        let mut meeting = draft();
+        meeting.participants = Some(guests(&["bob@example.org"]));
+        let object = new_event("reunion@norelly", meeting, &ZoneTable).unwrap();
+        let edited = edited_event(&object, draft(), &ZoneTable).unwrap();
+        assert_eq!(master(&edited).organizer, master(&object).organizer);
+        assert_eq!(master(&edited).attendees, master(&object).attendees);
+    }
+
+    #[test]
+    fn participants_d_une_invitation_recue_non_modifiables() {
+        let mut meeting = draft();
+        let mut bob = guests(&["alice@example.com"]);
+        bob.organizer = Recipient::new(
+            "Bob",
+            crate::address::EmailAddress::parse("bob@example.org").unwrap(),
+        );
+        meeting.participants = Some(bob);
+        let received = new_event("recue@norelly", meeting, &ZoneTable).unwrap();
+        let mut again = draft();
+        again.participants = Some(guests(&["carol@example.net"]));
+        assert_eq!(
+            edited_event(&received, again, &ZoneTable),
+            Err(EventEditError::NotOrganizer)
         );
     }
 

@@ -17,6 +17,7 @@ use crate::auth::{AuthError, AuthMechanism};
 use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar};
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
+use crate::calendar::imip::ItipMail;
 use crate::calendar::itip::{Method, RawInvitation};
 use crate::calendar::object::CalendarObject;
 use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
@@ -1603,6 +1604,36 @@ pub trait MessageComposer: Send + Sync {
     fn quote_html(&self, text: &str, attribution: &str) -> String;
 }
 
+/// Nom du fichier iCalendar joint à un message iTIP, celui qu'emploient
+/// Google et Outlook.
+pub const ITIP_FILE_NAME: &str = "invite.ics";
+
+/// Message iTIP à construire (iMIP, RFC 6047).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItipComposition {
+    pub mail: ItipMail,
+    /// Fichier iCalendar du message ([`CalendarCodec::encode_itip`]).
+    pub icalendar: Vec<u8>,
+    /// Date, secondes Unix.
+    pub date: i64,
+}
+
+/// Construction MIME des messages iTIP (adaptateur `render`).
+pub trait ItipComposer: Send + Sync {
+    /// Message iMIP lisible par Gmail, Outlook et Apple : `From`
+    /// (l'expéditeur), `To` (les destinataires), sujet, date,
+    /// `Message-ID` aléatoire ; corps `multipart/mixed` portant un
+    /// `multipart/alternative` (le texte lisible en `text/plain`, puis le
+    /// fichier iCalendar en `text/calendar; method=<METHOD>`) et le même
+    /// fichier joint ([`ITIP_FILE_NAME`], `application/ics`). Enveloppe :
+    /// l'expéditeur et les destinataires ; copie locale (Envoyés)
+    /// identique au message transmis.
+    fn compose_itip(
+        &self,
+        composition: &ItipComposition,
+    ) -> Result<ComposedMessage, ComposeBuildError>;
+}
+
 /// Suggestions au plus, quelle que soit la demande.
 pub const MAX_CONTACT_SUGGESTIONS: usize = 20;
 
@@ -1895,13 +1926,16 @@ pub trait CalendarCodec: Send + Sync {
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError>;
 
     /// Message iTIP (RFC 5546) : un VCALENDAR de méthode `method`
-    /// (`METHOD`) portant `object` ; relu par [`Self::decode`], il rend
-    /// cette méthode et cet objet. Les marques propres au poste (lien vers
-    /// un mail, invitation reçue) ne sont jamais écrites.
+    /// (`METHOD`) portant `object`, chaque événement horodaté de l'envoi
+    /// `stamp` (`DTSTAMP`, à la place de celui qu'il portait) ; relu par
+    /// [`Self::decode`], il rend cette méthode et cet objet (l'horodatage
+    /// gardé parmi les propriétés inconnues). Les marques propres au poste
+    /// (lien vers un mail, invitation reçue) ne sont jamais écrites.
     fn encode_itip(
         &self,
         method: Method,
         object: &CalendarObject,
+        stamp: Instant,
     ) -> Result<Vec<u8>, CalendarCodecError>;
 }
 

@@ -81,7 +81,8 @@ impl CalendarCodec for ICalendarCodec {
         &self,
         method: Method,
         object: &CalendarObject,
+        stamp: Instant,
     ) -> Result<Vec<u8>, CalendarCodecError> {
-        codec::encode_itip(method, object)
+        codec::encode_itip(method, object, stamp)
     }
 }

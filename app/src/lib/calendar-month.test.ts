@@ -58,7 +58,13 @@ describe("vue mois : placement d'une semaine", () => {
       3,
     );
     expect(layout.items).toEqual([
-      expect.objectContaining({ key: "voyage", first: 0, last: 6, startsBefore: true, endsAfter: true }),
+      expect.objectContaining({
+        key: "voyage",
+        first: 0,
+        last: 6,
+        startsBefore: true,
+        endsAfter: true,
+      }),
     ]);
   });
 

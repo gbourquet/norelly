@@ -611,8 +611,7 @@ export const api = {
     after: string | null,
     zone: string,
     limit: number,
-  ): Promise<CalendarPlanning> =>
-    unwrap(commands.readCalendarPlanning(from, after, zone, limit)),
+  ): Promise<CalendarPlanning> => unwrap(commands.readCalendarPlanning(from, after, zone, limit)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

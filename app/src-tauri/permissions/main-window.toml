@@ -113,6 +113,7 @@ permissions = [
   "allow-remove-cancelled-event",
   "allow-accept-counter",
   "allow-decline-counter",
+  "allow-respond-to-invitation",
   "allow-get-calendar-occurrence",
   "allow-update-calendar-occurrence",
   "allow-delete-calendar-occurrence",

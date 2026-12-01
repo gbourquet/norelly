@@ -85,6 +85,8 @@ import {
   type AttendeeResponseDto,
   type EventFromMailDto,
   type InvitationDto_Serialize,
+  type InvitationReplyDto,
+  type InvitationResponseDto,
   type MailLinkDto,
   type EditScopeDto,
   type EventTimeDto,
@@ -741,6 +743,13 @@ export const api = {
    * refus. */
   declineCounter: (message: number, subject: string, text: string): Promise<null> =>
     unwrap(commands.declineCounter(message, subject, text)),
+  /** Répond à l'invitation du message (Rust la relit et décide) ; envoie
+   * `reply` à l'organisateur, ou rien (`null` : réponse silencieuse). */
+  respondToInvitation: (
+    message: number,
+    response: InvitationResponseDto,
+    reply: InvitationReplyDto | null,
+  ): Promise<null> => unwrap(commands.respondToInvitation(message, response, reply)),
   /** Occurrence `occurrence` (clé `recurrence_id` d'une occurrence lue) de
    * l'événement `uid`, à sa date, heures dans le fuseau `zone`. */
   getCalendarOccurrence: (

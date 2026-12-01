@@ -295,6 +295,7 @@ describe("traduction des erreurs IPC", () => {
       event_repeat: true,
       event_reminders: true,
       reminder: true,
+      invitation_comment: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

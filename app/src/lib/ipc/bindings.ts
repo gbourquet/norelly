@@ -502,6 +502,12 @@ export const commands = {
 	 */
 	declineCounter: (message: number, subject: string, text: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("decline_counter", { message, subject, text })),
 	/**
+	 *  Répond `response` à l'invitation du message `message` ; envoie le
+	 *  message de réponse `reply` à l'organisateur, ou rien (`None` : réponse
+	 *  silencieuse). La carte et l'agenda se relisent ensuite.
+	 */
+	respondToInvitation: (message: number, response: InvitationResponseDto, reply: InvitationReplyDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("respond_to_invitation", { message, response, reply })),
+	/**
 	 *  Occurrence `occurrence` de l'événement `uid` de l'agenda `calendar`,
 	 *  pour sa fiche et le dialogue : à sa date, heures rendues dans le fuseau
 	 *  IANA `zone` de l'utilisateur ; répétition de la série.
@@ -2417,7 +2423,9 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Rappels d'un événement. */
 "event_reminders" | 
 /**  Rappel dû désigné (occurrence, durée du report). */
-"reminder";
+"reminder" | 
+/**  Commentaire d'une réponse à une invitation. */
+"invitation_comment";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -2583,6 +2591,11 @@ export type InvitationDto_Deserialize = {
 	pending: boolean,
 	conflicts: InvitationConflictDto[],
 	/**
+	 *  L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
+	 *  décidé en Rust (`can_respond`).
+	 */
+	respondable: boolean,
+	/**
 	 *  L'invitation au regard de l'agenda : version, changements, action
 	 *  proposée (décidés en Rust).
 	 */
@@ -2629,6 +2642,11 @@ export type InvitationDto_Serialize = {
 	pending: boolean,
 	conflicts: InvitationConflictDto[],
 	/**
+	 *  L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
+	 *  décidé en Rust (`can_respond`).
+	 */
+	respondable: boolean,
+	/**
 	 *  L'invitation au regard de l'agenda : version, changements, action
 	 *  proposée (décidés en Rust).
 	 */
@@ -2647,6 +2665,22 @@ export type InvitationProposalDto = "nothing" |
 "add_to_calendar" | 
 /**  « Retirer de l'agenda » (`remove_cancelled_event`). */
 "remove_from_calendar";
+
+/**
+ *  Message de réponse à l'organisateur : sujet et texte écrits par
+ *  l'interface dans la langue de l'utilisateur (ADR-011), commentaire
+ *  facultatif saisi ; revalidés par le domaine.
+ */
+export type InvitationReplyDto = {
+	subject: string,
+	text: string,
+	comment: string,
+};
+
+/**  Réponse à une invitation. */
+export type InvitationResponseDto = "accept" | 
+/**  Peut-être. */
+"tentative" | "decline";
 
 /**  Lecture d'une invitation au regard de l'agenda. */
 export type InvitationReviewDto = InvitationReviewDto_Serialize | InvitationReviewDto_Deserialize;

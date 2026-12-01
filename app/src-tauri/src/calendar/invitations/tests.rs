@@ -117,6 +117,8 @@ async fn the_card_of_an_invitation_is_read_in_the_user_time_zone() {
     assert!(card.in_calendar.is_some(), "ajoutée à l'agenda");
     assert!(!card.pending, "déjà acceptée par l'utilisateur");
     assert!(card.conflicts.is_empty());
+    // L'utilisateur est l'organisateur : il ne se répond pas.
+    assert!(!card.respondable);
 
     // Vue de New York : six heures plus tôt.
     let new_york = message_invitation(t.state(), first(&t), "America/New_York".into())

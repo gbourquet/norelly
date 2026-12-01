@@ -349,6 +349,8 @@ pub enum FieldDto {
     EventReminders,
     /// Rappel dû désigné (occurrence, durée du report).
     Reminder,
+    /// Commentaire d'une réponse à une invitation.
+    InvitationComment,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -2840,6 +2842,9 @@ pub struct InvitationDto {
     /// Il y est en attente de réponse.
     pub pending: bool,
     pub conflicts: Vec<InvitationConflictDto>,
+    /// L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
+    /// décidé en Rust (`can_respond`).
+    pub respondable: bool,
     /// L'invitation au regard de l'agenda : version, changements, action
     /// proposée (décidés en Rust).
     pub review: InvitationReviewDto,
@@ -2941,6 +2946,26 @@ pub struct CounterDto {
     /// Mot du participant ; vide s'il n'y en a pas.
     pub comment: String,
     pub state: CounterStateDto,
+}
+
+/// Réponse à une invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitationResponseDto {
+    Accept,
+    /// Peut-être.
+    Tentative,
+    Decline,
+}
+
+/// Message de réponse à l'organisateur : sujet et texte écrits par
+/// l'interface dans la langue de l'utilisateur (ADR-011), commentaire
+/// facultatif saisi ; revalidés par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct InvitationReplyDto {
+    pub subject: String,
+    pub text: String,
+    pub comment: String,
 }
 
 /// Occurrences d'une période des agendas affichés, par début, puis fin.

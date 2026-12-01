@@ -326,8 +326,24 @@ pub(crate) fn invitation_dto(
         attendees: input
             .attendees
             .iter()
-            .map(|a| attendee_dto(a, own))
+            .map(|a| {
+                let mut dto = attendee_dto(a, own);
+                // L'utilisateur, avec la réponse enregistrée dans l'agenda.
+                if let Some(recorded) = card
+                    .own
+                    .as_ref()
+                    .filter(|o| same_address(&o.address, &a.address))
+                {
+                    dto.partstat = partstat_dto(recorded.partstat);
+                }
+                dto
+            })
             .collect(),
+        respondable: norelly_domain::calendar::reply::can_respond(
+            card.message.method(),
+            card.message.object(),
+            own.map(std::slice::from_ref).unwrap_or_default(),
+        ),
         organizer_check: check_dto(card.organizer),
         own: card.own.as_ref().map(|a| partstat_dto(a.partstat)),
         in_calendar: card

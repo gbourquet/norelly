@@ -159,6 +159,8 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_event_reminders();
     case "reminder":
       return m.field_reminder();
+    case "invitation_comment":
+      return m.field_invitation_comment();
     case null:
       return "?";
   }

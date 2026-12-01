@@ -100,6 +100,7 @@ permissions = [
   "allow-set-calendar-visible",
   "allow-calendar-event-count",
   "allow-delete-calendar",
+  "allow-read-calendar-planning",
   "allow-update-status",
   "allow-install-update",
 ]

@@ -73,6 +73,7 @@ import {
   type CalendarDto,
   type CalendarOwnerDto,
   type CalendarPeriodDto_Serialize,
+  type CalendarPlanningDto_Serialize,
   type CivilDateDto,
   type PrimaryCalendarNamesDto,
 } from "./bindings";
@@ -184,6 +185,7 @@ export type CardDavStatus = CardDavStatusDto_Serialize;
 export type { CalendarDto, CalendarOwnerDto, CivilDateDto, PrimaryCalendarNamesDto };
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
+export type CalendarPlanning = CalendarPlanningDto_Serialize;
 
 export { IpcFailure } from "../errors";
 
@@ -600,6 +602,17 @@ export const api = {
   /** Supprime l'agenda et ses événements (pas un agenda principal) ;
    * renvoie leur nombre. */
   deleteCalendar: (id: number): Promise<number> => unwrap(commands.deleteCalendar(id)),
+
+  /** Une page du planning : au plus `limit` occurrences à partir du jour
+   * `from`, ou après le curseur `after` rendu par la page précédente,
+   * dans le fuseau IANA `zone` de l'utilisateur. */
+  readCalendarPlanning: (
+    from: CivilDateDto,
+    after: string | null,
+    zone: string,
+    limit: number,
+  ): Promise<CalendarPlanning> =>
+    unwrap(commands.readCalendarPlanning(from, after, zone, limit)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

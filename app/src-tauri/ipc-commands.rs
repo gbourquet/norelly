@@ -98,6 +98,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_calendar_visible",
     "calendar_event_count",
     "delete_calendar",
+    "read_calendar_planning",
     "update_status",
     "install_update",
 ];

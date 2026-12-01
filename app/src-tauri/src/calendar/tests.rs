@@ -418,3 +418,112 @@ fn period_refusals_name_their_field() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_planning_is_read_page_by_page_from_a_day() {
+    let t = test_app().await;
+    let calendar = this_computer(&t).await;
+    // Le lundi à 10 h (Paris), depuis le 2 novembre ; un rendez-vous déjà
+    // passé, un autre le mercredi.
+    store(
+        &t,
+        calendar,
+        &series(
+            "hebdo",
+            paris(date(2026, 11, 2), 10, 0),
+            Frequency::Weekly,
+            RecurrenceEnd::Forever,
+        ),
+    )
+    .await;
+    store(
+        &t,
+        calendar,
+        &single_event("passe", paris(date(2026, 11, 25), 9, 0)),
+    )
+    .await;
+    store(
+        &t,
+        calendar,
+        &single_event("mercredi", paris(date(2026, 12, 2), 9, 0)),
+    )
+    .await;
+
+    let first = read_calendar_planning(t.state(), day(2026, 12, 1), None, "Europe/Paris".into(), 2)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let starts: Vec<(&str, &str)> = first
+        .occurrences
+        .iter()
+        .map(|o| (o.uid.as_str(), o.start.as_str()))
+        .collect();
+    assert_eq!(
+        starts,
+        vec![
+            ("mercredi", "2026-12-02T09:00:00"),
+            ("hebdo", "2026-12-07T10:00:00"),
+        ]
+    );
+    let next = first.next.unwrap_or_else(|| panic!("page suivante"));
+
+    let second = read_calendar_planning(
+        t.state(),
+        day(2026, 12, 1),
+        Some(next),
+        "Europe/Paris".into(),
+        2,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let starts: Vec<&str> = second
+        .occurrences
+        .iter()
+        .map(|o| o.start.as_str())
+        .collect();
+    assert_eq!(starts, vec!["2026-12-14T10:00:00", "2026-12-21T10:00:00"]);
+    assert!(second.next.is_some());
+}
+
+#[tokio::test]
+async fn planning_inputs_are_revalidated() {
+    let t = test_app().await;
+    let read = |from: CivilDateDto, after: Option<&str>, zone: &str| {
+        read_calendar_planning(
+            t.state(),
+            from,
+            after.map(str::to_owned),
+            zone.to_owned(),
+            50,
+        )
+    };
+    assert_eq!(
+        code(read(day(2026, 13, 1), None, "Europe/Paris").await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Period))
+    );
+    assert_eq!(
+        code(read(day(2026, 12, 1), None, "Mars/Olympus").await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::TimeZone))
+    );
+    assert_eq!(
+        code(read(day(2026, 12, 1), None, "pas un fuseau").await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::TimeZone))
+    );
+    for cursor in ["", "pas un curseur", "20000;0;0;0;-;a@"] {
+        assert_eq!(
+            code(read(day(2026, 12, 1), Some(cursor), "Europe/Paris").await),
+            (ErrorCodeDto::InvalidInput, Some(FieldDto::Cursor)),
+            "{cursor}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_empty_planning_ends() {
+    let t = test_app().await;
+    this_computer(&t).await;
+    let page = read_calendar_planning(t.state(), day(2026, 12, 1), None, "Europe/Paris".into(), 50)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(page.occurrences.is_empty());
+    assert_eq!(page.next, None);
+}

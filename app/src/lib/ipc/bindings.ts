@@ -419,6 +419,14 @@ export const commands = {
 	 *  principal ne se supprime pas.
 	 */
 	deleteCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar", { id })),
+	/**
+	 *  Une page du planning : au plus `limit` occurrences (ramené de 1 à
+	 *  200) des agendas affichés, à partir du jour `from` (occurrences déjà
+	 *  commencées comprises), ou après le curseur `after` rendu par la page
+	 *  précédente ; jours de minuit à minuit et heures dans le fuseau IANA
+	 *  `zone` de l'utilisateur.
+	 */
+	readCalendarPlanning: (from: CivilDateDto, after: string | null, zone: string, limit: number) => typedError<CalendarPlanningDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_planning", { from, after, zone, limit })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -722,6 +730,35 @@ export type CalendarPeriodDto_Deserialize = {
 export type CalendarPeriodDto_Serialize = {
 	occurrences: CalendarOccurrenceDto_Serialize[],
 	failed: CalendarObjectRefDto[],
+};
+
+/**
+ *  Une page du planning : prochaines occurrences des agendas affichés,
+ *  dans l'ordre, et le curseur de la page suivante (`None` : planning
+ *  fini). Le curseur est rendu tel quel et revalidé par le domaine.
+ */
+export type CalendarPlanningDto = CalendarPlanningDto_Serialize | CalendarPlanningDto_Deserialize;
+
+/**
+ *  Une page du planning : prochaines occurrences des agendas affichés,
+ *  dans l'ordre, et le curseur de la page suivante (`None` : planning
+ *  fini). Le curseur est rendu tel quel et revalidé par le domaine.
+ */
+export type CalendarPlanningDto_Deserialize = {
+	occurrences: CalendarOccurrenceDto_Deserialize[],
+	failed: CalendarObjectRefDto[],
+	next?: string | null,
+};
+
+/**
+ *  Une page du planning : prochaines occurrences des agendas affichés,
+ *  dans l'ordre, et le curseur de la page suivante (`None` : planning
+ *  fini). Le curseur est rendu tel quel et revalidé par le domaine.
+ */
+export type CalendarPlanningDto_Serialize = {
+	occurrences: CalendarOccurrenceDto_Serialize[],
+	failed: CalendarObjectRefDto[],
+	next: string | null,
 };
 
 /**  Compte CardDAV relié (sans mot de passe). */

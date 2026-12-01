@@ -2675,3 +2675,13 @@ pub struct CalendarPeriodDto {
     pub occurrences: Vec<CalendarOccurrenceDto>,
     pub failed: Vec<CalendarObjectRefDto>,
 }
+
+/// Une page du planning : prochaines occurrences des agendas affichés,
+/// dans l'ordre, et le curseur de la page suivante (`None` : planning
+/// fini). Le curseur est rendu tel quel et revalidé par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarPlanningDto {
+    pub occurrences: Vec<CalendarOccurrenceDto>,
+    pub failed: Vec<CalendarObjectRefDto>,
+    pub next: Option<String>,
+}

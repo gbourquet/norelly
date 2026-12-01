@@ -1,6 +1,8 @@
 //! Commandes IPC de l'agenda (ADR-018) : liste des agendas, agendas
 //! principaux créés d'office, gestion des agendas (créer, renommer,
-//! couleur, afficher ou masquer, supprimer), occurrences d'une période.
+//! couleur, afficher ou masquer, supprimer), occurrences d'une période,
+//! planning lu par pages (curseur revalidé par le domaine,
+//! `PlanningCursor::parse`).
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -11,7 +13,7 @@
 
 use norelly_application::calendar::{
     CalendarFailure, CreateCalendar, EnsurePrimaryCalendars, ManageCalendar, Period,
-    PrimaryCalendarNames, ReadPeriod,
+    PlanningFailure, PrimaryCalendarNames, ReadPeriod, ReadPlanning,
 };
 use norelly_calendar::{CalcardExpander, JiffTimeZones};
 use norelly_domain::account::AccountId;
@@ -22,6 +24,7 @@ use norelly_domain::calendar::event::{Event, EventTime};
 use norelly_domain::calendar::expansion::OccurrenceSource;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::period::{PeriodError, local_days};
+use norelly_domain::calendar::planning::{PlanningCursor, PlanningPageSize, PlanningStart};
 use norelly_domain::calendar::time::{Date, Instant, TimeZoneId};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{CalendarQuery, CalendarStoreError, TimeZones};
@@ -30,8 +33,8 @@ use tauri::State;
 
 use crate::ipc::{
     CalendarDto, CalendarObjectRefDto, CalendarOccurrenceDto, CalendarOwnerDto, CalendarPeriodDto,
-    CivilDateDto, ErrorCodeDto, EventTimeDto, FieldDto, IpcError, LabelColorDto,
-    PrimaryCalendarNamesDto, id32,
+    CalendarPlanningDto, CivilDateDto, ErrorCodeDto, EventTimeDto, FieldDto, IpcError,
+    LabelColorDto, PrimaryCalendarNamesDto, id32,
 };
 use crate::state::AppState;
 
@@ -404,6 +407,47 @@ pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32,
     .await
     .map_err(change_error)?;
     count(n)
+}
+
+/// Une page du planning : au plus `limit` occurrences (ramené de 1 à
+/// 200) des agendas affichés, à partir du jour `from` (occurrences déjà
+/// commencées comprises), ou après le curseur `after` rendu par la page
+/// précédente ; jours de minuit à minuit et heures dans le fuseau IANA
+/// `zone` de l'utilisateur.
+#[tauri::command]
+#[specta::specta]
+pub async fn read_calendar_planning(
+    state: State<'_, AppState>,
+    from: CivilDateDto,
+    after: Option<String>,
+    zone: String,
+    limit: u32,
+) -> Result<CalendarPlanningDto, IpcError> {
+    let zone = TimeZoneId::new(&zone).map_err(|_| IpcError::invalid(FieldDto::TimeZone))?;
+    let start = match after {
+        Some(raw) => PlanningStart::After(
+            PlanningCursor::parse(&raw).map_err(|_| IpcError::invalid(FieldDto::Cursor))?,
+        ),
+        None => PlanningStart::From(date_of(from)?),
+    };
+    let services = &state.calendar;
+    let page = ReadPlanning {
+        query: &services.store,
+        expander: &services.expander,
+        zones: &services.zones,
+    }
+    .execute(start, PlanningPageSize::new(limit), &zone)
+    .await
+    .map_err(|e| match e {
+        PlanningFailure::Store(e) => IpcError::storage(e),
+        PlanningFailure::Period(e) => period_error(e),
+    })?;
+    let period = period_dto(page.period, &zone, &services.zones)?;
+    Ok(CalendarPlanningDto {
+        occurrences: period.occurrences,
+        failed: period.failed,
+        next: page.next.map(|cursor| cursor.encode()),
+    })
 }
 
 #[cfg(test)]

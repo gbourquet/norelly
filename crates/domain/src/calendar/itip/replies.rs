@@ -6,11 +6,11 @@
 //! l'organisateur ([`replied`]), à ces conditions :
 //! - l'utilisateur organise l'événement (son organisateur est l'une des
 //!   adresses du compte) ;
-//! - l'expéditeur du message est le participant qui répond, comme pour
-//!   l'organisateur d'une invitation ([`super::check_organizer`]) : un
-//!   seul expéditeur, non falsifié d'après le serveur du compte ;
-//! - ce participant figure déjà parmi ceux de l'événement : une réponse
-//!   n'ajoute jamais de participant.
+//! - l'expéditeur du message est le participant qui répond, déjà parmi
+//!   ceux de l'événement, comme pour une proposition d'horaire
+//!   ([`check_attendee_sender`]) : un seul expéditeur, non falsifié
+//!   d'après le serveur du compte ; une réponse n'ajoute jamais de
+//!   participant.
 //!
 //! Une réponse à toute la série vaut pour la série et pour ses
 //! occurrences modifiées où il figure ; une réponse à une occurrence
@@ -18,6 +18,7 @@
 
 use super::{ItipMessage, Method, PartStat, main_event, same_address};
 use crate::address::EmailAddress;
+use crate::calendar::counter::check_attendee_sender;
 use crate::calendar::event::Event;
 use crate::calendar::object::CalendarObject;
 use crate::mailbox::Correspondent;
@@ -37,7 +38,10 @@ pub fn replied(
     if message.method() != Method::Reply || !organized_by(existing, own) {
         return None;
     }
-    let sender = sender(from, auth)?;
+    // Même contrôle que pour une proposition d'horaire : un seul
+    // expéditeur, non falsifié, participant de la réunion.
+    let (attendee, _) = check_attendee_sender(main_event(existing)?, from, auth).ok()?;
+    let sender = attendee.address.clone();
     let mut master = existing.master().cloned();
     let mut overrides = existing.overrides().to_vec();
     let mut changed = false;
@@ -79,18 +83,6 @@ pub fn organized_by(object: &CalendarObject, own: &[EmailAddress]) -> bool {
     main_event(object)
         .and_then(|e| e.input().organizer.as_ref())
         .is_some_and(|o| own.iter().any(|a| same_address(a, &o.address)))
-}
-
-/// Adresse de l'expéditeur d'une réponse : un seul expéditeur, d'adresse
-/// valide, que le serveur du compte n'a pas constaté falsifié.
-fn sender(from: &[Correspondent], auth: SenderAuth) -> Option<EmailAddress> {
-    if auth == SenderAuth::Fail {
-        return None;
-    }
-    let [from] = from else {
-        return None;
-    };
-    EmailAddress::parse(&from.address).ok()
 }
 
 /// Réponse de `sender` dans l'événement `answer` d'une réponse reçue.

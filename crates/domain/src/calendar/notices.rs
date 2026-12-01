@@ -59,6 +59,15 @@ fn notice(method: Method, object: CalendarObject, from: &EmailAddress) -> Option
     (!to.is_empty()).then_some(Notice { method, object, to })
 }
 
+/// La réunion `object` mise à jour (`REQUEST`) pour tous ses participants
+/// hors l'organisateur ; `None` sans organisateur ni participant. Seul
+/// message d'une réunion modifiée envoyé à tous (modification prévenue,
+/// proposition d'horaire acceptée).
+#[must_use]
+pub fn update_request(object: &CalendarObject) -> Option<Notice> {
+    notice(Method::Request, object.clone(), organizer(object)?)
+}
+
 /// Messages qui préviennent de la modification de `before` en `after`
 /// (et de la nouvelle série `split` d'un découpage).
 #[must_use]
@@ -70,7 +79,7 @@ pub fn update_notices(
     let Some(from) = organizer(after).or_else(|| organizer(before)) else {
         return Vec::new();
     };
-    let mut notices: Vec<Notice> = notice(Method::Request, after.clone(), from)
+    let mut notices: Vec<Notice> = update_request(after)
         .into_iter()
         .chain(split.and_then(|s| notice(Method::Request, s.clone(), from)))
         .collect();

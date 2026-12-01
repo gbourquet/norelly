@@ -91,6 +91,17 @@ fn modification_envoyee_a_tous_les_participants() {
 }
 
 #[test]
+fn mise_a_jour_a_tous_hors_l_organisateur() {
+    let after = object(meeting(1));
+    let request = update_request(&after).unwrap();
+    assert_eq!(request.method, Method::Request);
+    assert_eq!(addresses(&request.to), bob_carol());
+    let mut plain = meeting(0);
+    plain.organizer = None;
+    assert_eq!(update_request(&object(plain)), None);
+}
+
+#[test]
 fn participants_retires_recoivent_l_annulation() {
     let before = object(meeting(0));
     let mut edited = meeting(1);

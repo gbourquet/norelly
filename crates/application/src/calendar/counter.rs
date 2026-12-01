@@ -19,7 +19,8 @@ use norelly_domain::calendar::counter::{
     CounterDecision, CounterError, CounterRefusal, ReceivedCounter, accepted_counter,
     ensure_pending, review_counter,
 };
-use norelly_domain::calendar::imip::{ItipMail, itip_recipients};
+use norelly_domain::calendar::imip::ItipMail;
+use norelly_domain::calendar::notices::update_request;
 use norelly_domain::calendar::itip::{Method, main_event};
 use norelly_domain::compose::draft::Recipient;
 use norelly_domain::ports::{
@@ -170,7 +171,8 @@ where
         let loaded = self.load(message).await?;
         let moved = accepted_counter(&loaded.meeting.object, &loaded.counter, self.zones)?;
         let from = organizer_of(&loaded.meeting)?;
-        let to = itip_recipients(Method::Request, &moved, from.address());
+        // Tous les participants, comme une modification prévenue.
+        let to = update_request(&moved).map(|n| n.to).unwrap_or_default();
         let mail = ItipMail::new(Method::Request, &moved, from, to, subject, text)
             .map_err(ItipSendFailure::from)?;
         let built = self.sender.build(&mail, now)?;

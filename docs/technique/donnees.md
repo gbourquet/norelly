@@ -72,6 +72,7 @@ système.
 | 29 | `0029_gmail_message_id.sql` | `messages.gmail_msgid` : identifiant Gmail `X-GM-MSGID` (ADR-016), entier non signé de 64 bits rangé sous le même motif binaire en entier signé, `NULL` si le serveur n'annonce pas `X-GM-EXT-1` et pour les messages antérieurs ; index partiel `messages_by_gmail_msgid` (identifiant, taille, état du corps) ; sert à `MailStore::reuse_body` : corps (`body_state`, `body_blob`, `message_parts`) et texte cherchable (`message_texts.body`) recopiés depuis un message du même compte, même identifiant, même taille, déjà pourvu et hors copie provisoire, la règle du domaine (`BodyReuse::accepts`) décidant sur les candidats présélectionnés ; écritures en paramètres liés |
 | 30 | `0030_agenda.sql` | agenda (ADR-018) : `calendars` (compte propriétaire, `NULL` pour « Sur cet ordinateur », cascade à la suppression du compte ; nom, couleur `#rrggbb`, affiché, principal ; index unique partiel `calendars_one_primary` : un principal au plus par propriétaire) ; `calendar_objects` (un objet par `UID` et par agenda, cascade à la suppression de l'agenda ; plage possible des occurrences `span_start`, `span_end` en secondes Unix, `NULL` sans fin, et `long_span` pour une plage sans fin ou de plus de deux semaines ; index `calendar_objects_by_period (long_span, span_start)` : une plage courte se cherche par un intervalle étroit de son début, les longues sont parcourues à part) ; `calendar_events` (événements d'un objet, position 0 pour l'événement principal, 1, 2… pour les occurrences modifiées ; `data` : l'événement en JSON, `extra` : propriétés inconnues réécrites telles quelles) ; séries gardées comme règle et exceptions ; écritures en paramètres liés |
 | 31 | `0031_agenda_search.sql` | recherche dans l'agenda (ADR-003, ADR-018) : `calendar_texts` (un texte par événement de `calendar_events` : titre, lieu, description lus dans son JSON, vides si le JSON est illisible ; unique par objet et position) et `calendar_search`, index FTS5 à contenu externe sur cette table (`unicode61 remove_diacritics 2`, préfixes de 2 et 3 lettres, comme `message_search`) ; tenus à jour par des déclencheurs sur `calendar_events` et `calendar_texts`, dans la transaction de chaque écriture, suppressions en cascade comprises ; événements existants indexés à la montée de version |
+| 32 | `0032_rappels.sql` | rappels de l'agenda (ADR-018) : `calendar_reminders` (rappels dus pas encore acquittés, un par occurrence : agenda, `UID`, début de l'occurrence en secondes Unix ; échéance `fire_at`, fin du report `snoozed_until`, `NULL` sans report ; cascade à la suppression de l'agenda ; index `calendar_reminders_by_fire_at` pour l'oubli des plus anciens) ; `calendar_reminder_mark` (une ligne : instant du dernier passage du planificateur, d'où sont cherchés au lancement les rappels manqués) ; les rappels d'un événement eux-mêmes sont dans son JSON (`calendar_events.data`) |
 
 Le schéma courant complet est la somme de ces fichiers ; ils sont commentés
 en tête et à chaque table.
@@ -185,6 +186,14 @@ en tête et à chaque table.
   décroissante) et bornés (`MAX_EVENT_SEARCH_MATCHES`) ; une recherche
   est interrompue au-delà de `SEARCH_BUDGET`. Les participants
   (`ATTENDEE`, gardés dans les propriétés inconnues) ne sont pas indexés.
+- Rappels de l'agenda (ADR-018, `crates/adapters/sqlite/src/reminders.rs`) :
+  les rappels d'un événement sont dans son JSON ; l'état des rappels dus
+  (présentés, reportés) est une ligne par occurrence de
+  `calendar_reminders`, remplacée par un rappel plus tardif de la même
+  occurrence (report levé), supprimée à l'acquittement, avec son agenda,
+  ou une semaine après son échéance. Les rappels dus et le dernier
+  passage (`calendar_reminder_mark`) s'enregistrent dans une même
+  transaction. Une ligne illisible est écartée de la lecture.
 
 ### Lectures d'écran (CQRS léger)
 

@@ -4,7 +4,8 @@
 //! - boîtes, messages et état de synchronisation ([`mail`]) : `MailStore`
 //!   côté écriture, `FolderTreeQuery` et `MessageListQuery` côté lecture ;
 //! - carnet d'adresses ([`contacts`]) : `ContactBook` et `ContactDirectory` ;
-//! - agenda ([`calendar`]) : `CalendarStore` et `CalendarQuery`.
+//! - agenda ([`calendar`]) : `CalendarStore` et `CalendarQuery` ; rappels
+//!   ([`reminders`]) : `ReminderStore`.
 //!
 //! Mode WAL : un seul rédacteur (connexion protégée par un verrou) et un
 //! pool de lecteurs en lecture seule, utilisés depuis `spawn_blocking`.
@@ -25,6 +26,7 @@ pub mod conversations;
 pub mod labels;
 pub mod mail;
 pub mod preferences;
+pub mod reminders;
 pub mod search;
 
 use std::path::Path;
@@ -102,6 +104,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0029_gmail_message_id.sql")),
         M::up(include_str!("../migrations/0030_agenda.sql")),
         M::up(include_str!("../migrations/0031_agenda_search.sql")),
+        M::up(include_str!("../migrations/0032_rappels.sql")),
     ])
 }
 
@@ -802,6 +805,10 @@ mod tests {
          VALUES (2, 1, 'v31@norelly', 0, 3600, 0); \
          INSERT INTO calendar_events (object_id, position, data) \
          VALUES (2, 0, '{\"start\":{\"u\":0},\"title\":\"V31\"}');",
+        // v32 : un rappel dû de l'événement, et le dernier passage.
+        "INSERT INTO calendar_reminders (calendar_id, uid, occurrence_start, fire_at) \
+         VALUES (1, 'v30@norelly', 0, -600); \
+         INSERT INTO calendar_reminder_mark (id, last_run) VALUES (1, 31);",
     ];
 
     /// Montée vers la version 31 : les événements déjà présents sont

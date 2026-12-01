@@ -9,6 +9,7 @@
 //!   lecture par période) ;
 //! - [`mail_contracts`] : idem pour le stockage des messages ;
 //! - [`reading_contracts`] : conversations et préférences de lecture ;
+//! - [`reminder_contracts`] : état des rappels de l'agenda ;
 //! - [`search_contracts`] : recherche plein texte ;
 //! - [`contacts_contracts`] : carnet d'adresses ;
 //! - [`contact_lists_contracts`] : listes de diffusion du carnet ;
@@ -47,6 +48,7 @@ pub mod imap_control;
 pub mod labels_contracts;
 pub mod mail_contracts;
 pub mod reading_contracts;
+pub mod reminder_contracts;
 pub mod search_contracts;
 pub mod session_contract;
 pub mod synthetic;

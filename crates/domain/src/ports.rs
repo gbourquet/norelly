@@ -18,6 +18,7 @@ use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
 use crate::calendar::object::CalendarObject;
+use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
 use crate::calendar::search::EventQuery;
 use crate::calendar::time::{DateTime, Instant, TimeZoneId};
 use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
@@ -2039,6 +2040,55 @@ pub trait CalendarSearchIndex: Send + Sync {
         now: Instant,
         limit: usize,
     ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
+}
+
+/// État des rappels de l'agenda (ADR-018) : rappels dus pas encore
+/// acquittés, un par occurrence (présentés, ou reportés), et instant du
+/// dernier passage du planificateur, d'où repartir pour retrouver au
+/// lancement les rappels manqués. Supprimer un agenda supprime ses
+/// rappels.
+pub trait ReminderStore: Send + Sync {
+    /// Instant du dernier passage ; `None` avant le premier.
+    fn reminder_watermark(
+        &self,
+    ) -> impl Future<Output = Result<Option<Instant>, StoreError>> + Send;
+
+    /// Enregistre les rappels `due` et fixe le dernier passage à `until`,
+    /// d'un seul tenant. Le rappel d'une occurrence déjà enregistrée la
+    /// remplace s'il est plus tardif (et lève son report) ; sinon il est
+    /// ignoré. Renvoie les rappels enregistrés, à signaler.
+    fn record_due_reminders(
+        &self,
+        due: &[DueReminder],
+        until: Instant,
+    ) -> impl Future<Output = Result<Vec<DueReminder>, StoreError>> + Send;
+
+    /// Rappels enregistrés, dans un ordre quelconque.
+    fn pending_reminders(
+        &self,
+    ) -> impl Future<Output = Result<Vec<PendingReminder>, StoreError>> + Send;
+
+    /// Reporte le rappel de l'occurrence `key` jusqu'à `until` ; `false`
+    /// s'il n'est pas enregistré.
+    fn snooze_reminder(
+        &self,
+        key: &ReminderKey,
+        until: Instant,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Acquitte (retire) le rappel de l'occurrence `key` ; `false` s'il
+    /// n'est pas enregistré.
+    fn dismiss_reminder(
+        &self,
+        key: &ReminderKey,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Retire les rappels dus avant `before`, reportés ou non ; renvoie
+    /// leur nombre.
+    fn forget_reminders_before(
+        &self,
+        before: Instant,
+    ) -> impl Future<Output = Result<usize, StoreError>> + Send;
 }
 
 /// Position dans la liste des contacts, triée par [`ContactDraft::sort_key`]

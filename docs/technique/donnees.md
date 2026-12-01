@@ -165,7 +165,10 @@ en tête et à chaque table.
   jours ou de secondes) et relus par `Event::from_stored` : mêmes règles
   qu'à la saisie, sans consulter les fuseaux, pour qu'un fuseau retiré de
   la base ne rende pas l'événement illisible (son développement le
-  signale). Un agenda ou un objet illisible est écarté de la lecture et
+  signale). Le JSON d'un événement n'est analysé qu'en deçà d'environ
+  3 Mo (`MAX_EVENT_DATA_BYTES` : le double du plus gros JSON que
+  permettent les bornes du domaine, calculé champ par champ) ; au-delà,
+  l'objet est illisible. Un agenda ou un objet illisible est écarté de la lecture et
   journalisé une fois (son identifiant seul) ; il se remplace et se
   supprime normalement. Le lien d'un événement vers son mail d'origine
   (clé `mail` du JSON, absente sinon : sans migration) est le compte et le

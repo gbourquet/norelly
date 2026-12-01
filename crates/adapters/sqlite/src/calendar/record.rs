@@ -9,10 +9,12 @@
 
 use std::fmt;
 
+use norelly_domain::account::AccountId;
 use norelly_domain::calendar::event::{
     Event, EventDuration, EventEnd, EventError, EventInput, EventTime, OpaqueProperties,
     Transparency,
 };
+use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleError, RecurrenceRuleInput, WeekdayNum,
 };
@@ -25,6 +27,7 @@ use serde::{Deserialize, Serialize};
 pub(super) enum Defect {
     Json,
     Time,
+    MailLink,
     Rule(RecurrenceRuleError),
     Event(EventError),
 }
@@ -34,6 +37,7 @@ impl fmt::Display for Defect {
         match self {
             Self::Json => f.write_str("JSON illisible"),
             Self::Time => f.write_str("date, fuseau ou jour hors bornes"),
+            Self::MailLink => f.write_str("lien vers un mail invalide"),
             // Refus du domaine : une nature, jamais une valeur.
             Self::Rule(e) => write!(f, "règle refusée : {e}"),
             Self::Event(e) => write!(f, "événement refusé : {e}"),
@@ -275,6 +279,9 @@ struct EventRecord {
     exdates: Vec<TimeRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recurrence_id: Option<TimeRecord>,
+    /// Mail d'origine : compte et `Message-ID`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mail: Option<(i64, String)>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // signature imposée par serde
@@ -309,6 +316,10 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
         rdates: times(&input.rdates),
         exdates: times(&input.exdates),
         recurrence_id: input.recurrence_id.as_ref().map(TimeRecord::of),
+        mail: input
+            .mail_link
+            .as_ref()
+            .map(|link| (link.account().get(), link.message_id().to_owned())),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("événement d'agenda : {e}")))
 }
@@ -342,6 +353,13 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defe
     input.recurrence_id = record
         .recurrence_id
         .map(TimeRecord::into_time)
+        .transpose()?;
+    input.mail_link = record
+        .mail
+        .map(|(account, message_id)| {
+            let account = AccountId::new(account).map_err(|_| Defect::MailLink)?;
+            MailLink::new(account, &message_id).map_err(|_| Defect::MailLink)
+        })
         .transpose()?;
     input.extra = OpaqueProperties::new(extra).map_err(Defect::Event)?;
     Event::from_stored(input).map_err(Defect::Event)

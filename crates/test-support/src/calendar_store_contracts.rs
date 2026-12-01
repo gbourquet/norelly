@@ -13,6 +13,7 @@ use norelly_domain::calendar::event::{
     Event, EventDuration, EventEnd, EventInput, EventTime, OpaqueProperties, Transparency,
 };
 use norelly_domain::calendar::expansion::ExpansionRange;
+use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
@@ -320,8 +321,8 @@ pub fn series(
 
 /// Série mensuelle à l'heure de Paris qui porte toutes les parties d'une
 /// règle mensuelle, un lien de visioconférence, une adresse, « libre »,
-/// des `RDATE`, `EXDATE`, une occurrence modifiée en UTC
-/// et des propriétés inconnues.
+/// des `RDATE`, `EXDATE`, une occurrence modifiée en UTC, un lien vers
+/// le mail d'origine et des propriétés inconnues.
 #[must_use]
 pub fn rich_series() -> CalendarObject {
     let mut master = EventInput::new("riche@norelly.test", paris(date(2025, 6, 2), 10, 0));
@@ -333,6 +334,13 @@ pub fn rich_series() -> CalendarObject {
     master.conference = "https://visio.example/salle-2".to_owned();
     master.url = "https://agenda.example/riche".to_owned();
     master.transparency = Transparency::Free;
+    master.mail_link = Some(
+        MailLink::new(
+            AccountId::new(7).unwrap_or_else(|e| panic!("compte : {e}")),
+            "origine.1@mail.example",
+        )
+        .unwrap_or_else(|e| panic!("lien : {e}")),
+    );
     master.rule = Some(rule(Frequency::Monthly, |r| {
         r.interval = 2;
         r.by_day = vec![

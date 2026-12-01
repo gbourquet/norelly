@@ -11,10 +11,23 @@
 // - dans l'agenda, « Planning » liste les deux invitations, hachurées et
 //   nommées « (invitation en attente de réponse) ».
 //
+// Organiser une réunion, à la souris : « Nouvel événement », un invité
+// saisi dans « Participants », le compte qui envoie les invitations
+// montré ; à l'enregistrement, Mailpit reçoit l'invitation (texte
+// lisible, partie `text/calendar; method=REQUEST`, fichier `invite.ics`).
+//
 // Les invitations tombent après-demain à 9 h UTC : le planning, qui part
 // d'aujourd'hui, les montre quel que soit le jour du passage.
-import { $, expect } from "@wdio/globals";
-import { address, addTestAccount, appendMessages, removeTestAccount } from "./helpers.mjs";
+import { $, browser, expect } from "@wdio/globals";
+import {
+  address,
+  addTestAccount,
+  appendMessages,
+  mailpitMessage,
+  mailpitMessages,
+  mailpitRaw,
+  removeTestAccount,
+} from "./helpers.mjs";
 
 const REVIEW = "Revue trimestrielle invitations";
 const SPOOF = "Point budget urgent invitations";
@@ -146,5 +159,63 @@ describe("invitations reçues", () => {
       await event.waitForDisplayed({ timeout: 30000 });
       await expect(event).toHaveElementClass("pending");
     }
+  });
+});
+
+const MEETING = "Réunion organisée invitations";
+
+describe("organiser une réunion", () => {
+  before(async () => {
+    await addTestAccount();
+  });
+
+  after(async () => {
+    if (await toolbar().isExisting()) {
+      await $("nav").$("button=Courrier").click();
+      await toolbar().waitForExist({ reverse: true, timeout: 10000 });
+    }
+    await removeTestAccount();
+  });
+
+  it("invite un participant : l'invitation part par Mailpit", async () => {
+    await $("nav").$("button=Agenda").click();
+    await toolbar().waitForDisplayed({ timeout: 20000 });
+    await $("nav").$("button*=Nouvel événement").click();
+    const creation = $('//div[@role="dialog"][.//h2[normalize-space()="Nouvel événement"]]');
+    await creation.waitForDisplayed();
+    await creation.$('input[placeholder="Ajouter un titre"]').setValue(MEETING);
+    // Le compte qui envoie n'apparaît qu'avec un premier invité.
+    await expect(
+      creation.$('//label[span[normalize-space()="Envoyer les invitations depuis"]]'),
+    ).not.toBeExisting();
+    const guests = creation.$('input[aria-label="Participants"]');
+    await guests.setValue("bob@norelly.test");
+    await browser.keys("Enter");
+    await expect(creation).toHaveText(expect.stringContaining("bob@norelly.test"));
+    const sender = creation.$(
+      '//label[span[normalize-space()="Envoyer les invitations depuis"]]//select',
+    );
+    await expect(sender).toBeDisplayed();
+    await expect(sender).toHaveText(expect.stringContaining(address));
+    await expect(creation).toHaveText(
+      expect.stringContaining("Chaque nouveau participant recevra une invitation"),
+    );
+    await creation.$("button=Enregistrer").click();
+    await creation.waitForDisplayed({ reverse: true });
+
+    let sent;
+    for (let i = 0; i < 60 && sent === undefined; i += 1) {
+      sent = (await mailpitMessages()).find((m) => m.Subject.includes(MEETING));
+      if (sent === undefined) await browser.pause(1000);
+    }
+    expect(sent).toBeDefined();
+    expect(sent.Subject.startsWith(`Invitation : ${MEETING} (`)).toBe(true);
+    expect(sent.From.Address).toBe(address);
+    expect(sent.To.map((t) => t.Address)).toEqual(["bob@norelly.test"]);
+    const message = await mailpitMessage(sent.ID);
+    expect(message.Text).toContain(MEETING);
+    const raw = await mailpitRaw(sent.ID);
+    expect(raw).toContain("text/calendar; charset=utf-8; method=REQUEST");
+    expect(raw).toContain('filename="invite.ics"');
   });
 });

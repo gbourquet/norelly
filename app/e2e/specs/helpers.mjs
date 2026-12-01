@@ -225,6 +225,12 @@ export async function mailpitMessage(id) {
   return response.json();
 }
 
+/** Message reçu par Mailpit, brut (en-têtes et parties MIME). */
+export async function mailpitRaw(id) {
+  const response = await fetch(`${mailpit}/api/v1/message/${id}/raw`);
+  return response.text();
+}
+
 /** En-têtes transmis d'un message reçu par Mailpit (nom → valeurs). */
 export async function mailpitHeaders(id) {
   const response = await fetch(`${mailpit}/api/v1/message/${id}/headers`);

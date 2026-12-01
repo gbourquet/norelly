@@ -15,6 +15,9 @@
 //   numéro d'un jour ouvre la vue jour ;
 // - « Planning » liste les prochains événements (aucun ici) ; « 3 » et
 //   « 4 » ouvrent le mois et le planning ; la vue choisie est retenue ;
+// - « Nouvel événement » : dialogue complet, fiche (texte échappé, lien
+//   de visio), modification, suppression confirmée ; clic sur un créneau :
+//   création rapide, titre seul, Entrée ;
 // - raccourcis en accélérateurs : « 2 » revient à la semaine, Ctrl+1 au
 //   courrier ;
 // - « Courrier » revient aux dossiers.
@@ -194,6 +197,65 @@ describe("agenda", () => {
       async () => (await title().getText()).startsWith("À partir du "),
       "planning retenu",
     );
+  });
+
+  it("crée un événement par « Nouvel événement », l'ouvre, le modifie, le supprime", async () => {
+    // La grille des heures (le planning est retenu par le test précédent).
+    await button("Semaine").click();
+    await waitFor(async () => (await dayColumns()).length === 7, "semaine affichée");
+    await $("nav").$("button*=Nouvel événement").click();
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed();
+    await expect(dialog).toHaveText(expect.stringContaining("Nouvel événement"));
+    await dialog.$('input[placeholder="Ajouter un titre"]').setValue("Point budget");
+    await dialog.$('//label[span[normalize-space()="Lieu"]]//input').setValue("Salle 2");
+    await dialog
+      .$('//label[span[normalize-space()="Lien de visio"]]//input')
+      .setValue("https://visio.norelly.test/budget");
+    await dialog
+      .$('//label[span[normalize-space()="Description"]]//textarea')
+      .setValue("<b>Ordre</b> du jour");
+    await dialog.$("button=Enregistrer").click();
+    await dialog.waitForDisplayed({ reverse: true });
+
+    const event = $('button[aria-label^="Ouvrir l\'événement : Point budget"]');
+    await event.waitForDisplayed({ timeout: 10000 });
+    await event.click();
+    const details = $('[role="dialog"]');
+    await details.waitForDisplayed();
+    await expect(details).toHaveText(expect.stringContaining("Salle 2"));
+    // Description affichée en texte : la balise reste visible telle quelle.
+    await expect(details).toHaveText(expect.stringContaining("<b>Ordre</b> du jour"));
+    await expect(details.$("button*=Rejoindre la visio")).toBeDisplayed();
+
+    await details.$("button*=Modifier").click();
+    const edit = $('[role="dialog"]');
+    await expect(edit).toHaveText(expect.stringContaining("Modifier l'événement"));
+    await edit.$('input[placeholder="Ajouter un titre"]').setValue("Point budget avancé");
+    await edit.$("label*=Libre").click();
+    await edit.$("button=Enregistrer").click();
+    const moved = $('button[aria-label^="Ouvrir l\'événement : Point budget avancé"]');
+    await moved.waitForDisplayed({ timeout: 10000 });
+
+    await moved.click();
+    await $('[role="dialog"]').$("button*=Supprimer").click();
+    await $('[role="dialog"]').$("button=Oui, supprimer").click();
+    await moved.waitForExist({ reverse: true, timeout: 10000 });
+  });
+
+  it("crée un événement d'un clic sur un créneau (titre seul, Entrée)", async () => {
+    const slot = $('button[aria-label^="Créer un événement le "]');
+    await slot.click();
+    const quick = $('[role="dialog"]');
+    await quick.waitForDisplayed();
+    await quick.$('input[placeholder="Ajouter un titre"]').setValue("Café");
+    await browser.keys("Enter");
+    const event = $('button[aria-label^="Ouvrir l\'événement : Café"]');
+    await event.waitForDisplayed({ timeout: 10000 });
+    await event.click();
+    await $('[role="dialog"]').$("button*=Supprimer").click();
+    await $('[role="dialog"]').$("button=Oui, supprimer").click();
+    await event.waitForExist({ reverse: true, timeout: 10000 });
   });
 
   it("raccourcis en accélérateurs, puis retour au courrier", async () => {

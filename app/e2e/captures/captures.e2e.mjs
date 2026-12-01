@@ -997,6 +997,39 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     const grid = $(`[role="toolbar"][aria-label="${msg("calendar_toolbar")}"]`);
     await grid.waitForDisplayed({ timeout: 20000 });
     await $(`[aria-label="${msg("calendar_all_day_band")}"]`).waitForDisplayed();
+
+    // Un événement par « Nouvel événement » : le dialogue complet.
+    const event =
+      lang === "fr"
+        ? { title: "Réunion de l'association", place: "Salle des fêtes", quick: "Déjeuner" }
+        : { title: "Club meeting", place: "Village hall", quick: "Lunch" };
+    await $("nav")
+      .$(`button*=${msg("cmd_calendar_new_event")}`)
+      .click();
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed();
+    await dialog.$(`input[placeholder="${msg("event_title_placeholder")}"]`).setValue(event.title);
+    await dialog
+      .$(`//label[span[normalize-space()="${msg("event_field_location")}"]]//input`)
+      .setValue(event.place);
+    await dialog
+      .$(`//label[span[normalize-space()="${msg("event_field_conference")}"]]//input`)
+      .setValue("https://visio.norelly.test/association");
+    await capture("calendar-event-dialog");
+    await dialog.$(`button=${msg("event_save")}`).click();
+    await dialog.waitForDisplayed({ reverse: true });
+    // Un autre d'un clic sur un créneau : la création rapide.
+    // Libellé du créneau sans le jour ni l'heure : son début.
+    const slot = msg("event_create_at", { day: "", time: "" }).split("  ")[0];
+    await $(`button[aria-label^="${slot} "]`).click();
+    const quick = $('[role="dialog"]');
+    await quick.waitForDisplayed();
+    await quick.$(`input[placeholder="${msg("event_title_placeholder")}"]`).setValue(event.quick);
+    await browser.keys("Enter");
+    await quick.waitForDisplayed({ reverse: true });
+    await $(
+      `button[aria-label^="${msg("event_open", { event: event.quick })}"]`,
+    ).waitForDisplayed();
     await capture("calendar-week");
     await button(msg("calendar_view_day")).click();
     await browser.waitUntil(

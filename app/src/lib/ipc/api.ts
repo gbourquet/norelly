@@ -722,6 +722,15 @@ export const api = {
    * l'invitation du message `message`, quand sa carte le propose. */
   removeCancelledEvent: (message: number): Promise<void> =>
     unwrap(commands.removeCancelledEvent(message)).then(() => undefined),
+  /** Accepte la proposition d'horaire du message : la réunion est
+   * déplacée et tous les participants reçoivent la mise à jour (sujet et
+   * texte lisible écrits par l'interface). */
+  acceptCounter: (message: number, subject: string, text: string): Promise<null> =>
+    unwrap(commands.acceptCounter(message, subject, text)),
+  /** Refuse la proposition d'horaire du message : le participant reçoit le
+   * refus. */
+  declineCounter: (message: number, subject: string, text: string): Promise<null> =>
+    unwrap(commands.declineCounter(message, subject, text)),
   /** Occurrence `occurrence` (clé `recurrence_id` d'une occurrence lue) de
    * l'événement `uid`, à sa date, heures dans le fuseau `zone`. */
   getCalendarOccurrence: (

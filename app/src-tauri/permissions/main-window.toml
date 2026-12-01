@@ -111,6 +111,8 @@ permissions = [
   "allow-message-invitation",
   "allow-add-invitation-to-calendar",
   "allow-remove-cancelled-event",
+  "allow-accept-counter",
+  "allow-decline-counter",
   "allow-get-calendar-occurrence",
   "allow-update-calendar-occurrence",
   "allow-delete-calendar-occurrence",

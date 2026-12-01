@@ -248,6 +248,9 @@ pub enum ErrorCodeDto {
     InvitationActionUnavailable,
     /// Le compte n'a pas d'agenda principal.
     CalendarNoPrimary,
+    /// Proposition d'horaire déjà acceptée ou refusée, dépassée par une
+    /// modification de la réunion, ou sur une réunion qui se répète.
+    CounterNotPending,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -2840,6 +2843,10 @@ pub struct InvitationDto {
     /// L'invitation au regard de l'agenda : version, changements, action
     /// proposée (décidés en Rust).
     pub review: InvitationReviewDto,
+    /// Proposition d'un autre horaire reçue par l'organisateur (méthode
+    /// `counter`, participant connu de la réunion) ; l'horaire proposé est
+    /// `start`, `end`.
+    pub counter: Option<CounterDto>,
 }
 
 /// L'invitation comparée à l'agenda.
@@ -2903,6 +2910,37 @@ pub struct InvitationReviewDto {
     /// connue.
     pub is_update: bool,
     pub changes: Vec<InvitationChangeDto>,
+}
+
+/// Où en est une proposition d'horaire reçue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CounterStateDto {
+    /// À accepter ou à refuser.
+    Pending,
+    Accepted,
+    Declined,
+    /// La réunion a changé depuis la proposition.
+    Outdated,
+    /// Proposition sur une réunion qui se répète : affichée seulement.
+    Unsupported,
+}
+
+/// Proposition d'un autre horaire, vérifiée en Rust (participant connu,
+/// réunion organisée par le compte). Texte brut, affiché échappé ;
+/// heures murales dans le fuseau de l'utilisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CounterDto {
+    /// Le participant qui propose.
+    pub proposer: ParticipantDto,
+    /// L'expéditeur est attesté par le serveur du compte.
+    pub authenticated: bool,
+    /// Horaire actuel de la réunion ; `None` s'il n'a pu être calculé.
+    pub current_start: Option<String>,
+    pub current_end: Option<String>,
+    /// Mot du participant ; vide s'il n'y en a pas.
+    pub comment: String,
+    pub state: CounterStateDto,
 }
 
 /// Occurrences d'une période des agendas affichés, par début, puis fin.

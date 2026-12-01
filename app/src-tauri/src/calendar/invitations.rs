@@ -11,27 +11,33 @@
 
 use std::sync::Arc;
 
+use norelly_application::account_actor::unix_now;
+use norelly_application::calendar::counter::{AnswerCounter, CounterFailure};
+use norelly_application::calendar::imip::{ItipSendFailure, SendItip};
 use norelly_application::calendar::invitations::{
     ApplyReceivedInvitations, InvitationCard, ReadMessageInvitation,
 };
 use norelly_domain::account::Account;
+use norelly_domain::calendar::counter::{CounterError, CounterState};
 use norelly_domain::calendar::event::{EventEnd, EventTime};
+use norelly_domain::calendar::imip::ItipMailError;
 use norelly_domain::calendar::itip::updates::{EventChange, InvitationReview, Proposal, Standing};
 use norelly_domain::calendar::itip::{
     Attendee, AttendeeRole, EventStatus, Method, Organizer, OrganizerCheck, PartStat, same_address,
 };
 use norelly_domain::calendar::time::{Instant, SECONDS_PER_DAY, TimeZoneId};
-use norelly_domain::ports::{AccountRepository, MessageId, TimeZones};
+use norelly_domain::ports::{AccountRepository, InvitationStore, MessageId, TimeZones};
+use norelly_render::compose::MimeComposer;
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_sqlite::mail::SqliteMailStore;
 use tauri::State;
 
 use super::events::user_zone;
 use crate::ipc::{
-    AttendeeRoleDto, CalendarEventRefDto, EventStatusDto, FieldDto, InvitationChangeDto,
-    InvitationConflictDto, InvitationDto, InvitationProposalDto, InvitationReviewDto,
-    InvitationStandingDto, IpcError, ItipMethodDto, OrganizerCheckDto, PartStatDto, ParticipantDto,
-    id32,
+    AttendeeRoleDto, CalendarEventRefDto, CounterDto, CounterStateDto, ErrorCodeDto,
+    EventStatusDto, FieldDto, InvitationChangeDto, InvitationConflictDto, InvitationDto,
+    InvitationProposalDto, InvitationReviewDto, InvitationStandingDto, IpcError, ItipMethodDto,
+    OrganizerCheckDto, PartStatDto, ParticipantDto, id32,
 };
 use crate::state::AppState;
 
@@ -92,6 +98,111 @@ pub async fn message_invitation(
     };
     card.map(|card| invitation_dto(&card, own.as_ref(), &zone, &state.calendar.zones))
         .transpose()
+}
+
+/// Accepte la proposition d'horaire portée par le message `message` : la
+/// réunion prend l'horaire proposé et tous les participants reçoivent la
+/// mise à jour, de sujet `subject` et de texte lisible `text` (écrits par
+/// l'interface, ADR-011).
+#[tauri::command]
+#[specta::specta]
+pub async fn accept_counter(
+    state: State<'_, AppState>,
+    message: u32,
+    subject: String,
+    text: String,
+) -> Result<(), IpcError> {
+    answer_counter(&state, message, true, &subject, &text).await
+}
+
+/// Refuse la proposition d'horaire portée par le message `message` : le
+/// participant reçoit le refus (sujet `subject`, texte `text`).
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_counter(
+    state: State<'_, AppState>,
+    message: u32,
+    subject: String,
+    text: String,
+) -> Result<(), IpcError> {
+    answer_counter(&state, message, false, &subject, &text).await
+}
+
+/// Accepte (`accept`) ou refuse la proposition du message `message`, puis
+/// réveille l'envoi du compte.
+async fn answer_counter(
+    state: &AppState,
+    message: u32,
+    accept: bool,
+    subject: &str,
+    text: &str,
+) -> Result<(), IpcError> {
+    let message =
+        MessageId::new(i64::from(message)).ok_or_else(|| IpcError::invalid(FieldDto::Message))?;
+    let codec = crate::state::calendar_codec();
+    let answer = AnswerCounter {
+        invitations: &*state.mail.store,
+        accounts: &state.accounts,
+        calendars: &state.calendar.store,
+        zones: &state.calendar.zones,
+        codec: Arc::new(crate::state::calendar_codec()),
+        sender: SendItip {
+            codec: &codec,
+            composer: &MimeComposer,
+            outbox: &*state.mail.compose,
+        },
+    };
+    let now = unix_now();
+    let answered = if accept {
+        answer.accept(message, subject, text, now).await
+    } else {
+        answer.decline(message, subject, text, now).await
+    };
+    answered.map_err(counter_failure)?;
+    if let Some(item) = state
+        .mail
+        .store
+        .message_invitation(message)
+        .await
+        .map_err(IpcError::storage)?
+    {
+        state.mail.compose_now(item.account).await;
+    }
+    Ok(())
+}
+
+/// Échec du traitement d'une proposition en code.
+fn counter_failure(e: CounterFailure) -> IpcError {
+    match e {
+        // Une proposition écartée (participant inconnu, réunion absente ou
+        // organisée par quelqu'un d'autre) n'a pas de carte.
+        CounterFailure::NotFound | CounterFailure::Refused(_) => {
+            IpcError::not_found(FieldDto::Message)
+        }
+        CounterFailure::Counter(CounterError::NotPending) => {
+            IpcError::new(ErrorCodeDto::CounterNotPending)
+        }
+        CounterFailure::Counter(CounterError::Event(_)) => IpcError::invalid(FieldDto::EventTimes),
+        CounterFailure::Send(ItipSendFailure::Mail(ItipMailError::InvalidSubject)) => {
+            IpcError::new(ErrorCodeDto::InvalidSubject)
+        }
+        CounterFailure::Send(ItipSendFailure::Mail(ItipMailError::BodyTooLarge)) => {
+            IpcError::new(ErrorCodeDto::BodyTooLarge)
+        }
+        CounterFailure::Send(ItipSendFailure::Store(e)) => IpcError::storage(e),
+        CounterFailure::Send(e) => IpcError::internal(e),
+        CounterFailure::Store(e) => IpcError::storage(e),
+    }
+}
+
+const fn counter_state_dto(state: CounterState) -> CounterStateDto {
+    match state {
+        CounterState::Pending => CounterStateDto::Pending,
+        CounterState::Accepted => CounterStateDto::Accepted,
+        CounterState::Declined => CounterStateDto::Declined,
+        CounterState::Outdated => CounterStateDto::Outdated,
+        CounterState::Unsupported => CounterStateDto::Unsupported,
+    }
 }
 
 pub(crate) const fn method_dto(method: Method) -> ItipMethodDto {
@@ -230,6 +341,14 @@ pub(crate) fn invitation_dto(
             })
             .transpose()?,
         pending,
+        counter: card.counter.as_ref().map(|view| CounterDto {
+            proposer: attendee_dto(&view.counter.proposer, own),
+            authenticated: view.counter.authenticated,
+            current_start: view.current.and_then(|slot| local(slot.start)),
+            current_end: view.current.and_then(|slot| local(slot.end)),
+            comment: view.counter.comment.clone(),
+            state: counter_state_dto(view.counter.state),
+        }),
         conflicts: card
             .conflicts
             .iter()

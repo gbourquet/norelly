@@ -483,6 +483,18 @@ export const commands = {
 	 */
 	removeCancelledEvent: (message: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("remove_cancelled_event", { message })),
 	/**
+	 *  Accepte la proposition d'horaire portée par le message `message` : la
+	 *  réunion prend l'horaire proposé et tous les participants reçoivent la
+	 *  mise à jour, de sujet `subject` et de texte lisible `text` (écrits par
+	 *  l'interface, ADR-011).
+	 */
+	acceptCounter: (message: number, subject: string, text: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("accept_counter", { message, subject, text })),
+	/**
+	 *  Refuse la proposition d'horaire portée par le message `message` : le
+	 *  participant reçoit le refus (sujet `subject`, texte `text`).
+	 */
+	declineCounter: (message: number, subject: string, text: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("decline_counter", { message, subject, text })),
+	/**
 	 *  Occurrence `occurrence` de l'événement `uid` de l'agenda `calendar`,
 	 *  pour sa fiche et le dialogue : à sa date, heures rendues dans le fuseau
 	 *  IANA `zone` de l'utilisateur ; répétition de la série.
@@ -1659,6 +1671,58 @@ export type CorrespondentDto_Serialize = {
 	contact_badge: boolean,
 };
 
+/**
+ *  Proposition d'un autre horaire, vérifiée en Rust (participant connu,
+ *  réunion organisée par le compte). Texte brut, affiché échappé ;
+ *  heures murales dans le fuseau de l'utilisateur.
+ */
+export type CounterDto = CounterDto_Serialize | CounterDto_Deserialize;
+
+/**
+ *  Proposition d'un autre horaire, vérifiée en Rust (participant connu,
+ *  réunion organisée par le compte). Texte brut, affiché échappé ;
+ *  heures murales dans le fuseau de l'utilisateur.
+ */
+export type CounterDto_Deserialize = {
+	/**  Le participant qui propose. */
+	proposer: ParticipantDto,
+	/**  L'expéditeur est attesté par le serveur du compte. */
+	authenticated: boolean,
+	/**  Horaire actuel de la réunion ; `None` s'il n'a pu être calculé. */
+	current_start?: string | null,
+	current_end?: string | null,
+	/**  Mot du participant ; vide s'il n'y en a pas. */
+	comment: string,
+	state: CounterStateDto,
+};
+
+/**
+ *  Proposition d'un autre horaire, vérifiée en Rust (participant connu,
+ *  réunion organisée par le compte). Texte brut, affiché échappé ;
+ *  heures murales dans le fuseau de l'utilisateur.
+ */
+export type CounterDto_Serialize = {
+	/**  Le participant qui propose. */
+	proposer: ParticipantDto,
+	/**  L'expéditeur est attesté par le serveur du compte. */
+	authenticated: boolean,
+	/**  Horaire actuel de la réunion ; `None` s'il n'a pu être calculé. */
+	current_start: string | null,
+	current_end: string | null,
+	/**  Mot du participant ; vide s'il n'y en a pas. */
+	comment: string,
+	state: CounterStateDto,
+};
+
+/**  Où en est une proposition d'horaire reçue. */
+export type CounterStateDto = 
+/**  À accepter ou à refuser. */
+"pending" | "accepted" | "declined" | 
+/**  La réunion a changé depuis la proposition. */
+"outdated" | 
+/**  Proposition sur une réunion qui se répète : affichée seulement. */
+"unsupported";
+
 /**  Serveur découvert. */
 export type DiscoveredServerDto = {
 	server: ServerDto,
@@ -2082,6 +2146,11 @@ export type ErrorCodeDto =
 "invitation_action_unavailable" | 
 /**  Le compte n'a pas d'agenda principal. */
 "calendar_no_primary" | 
+/**
+ *  Proposition d'horaire déjà acceptée ou refusée, dépassée par une
+ *  modification de la réunion, ou sur une réunion qui se répète.
+ */
+"counter_not_pending" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -2496,6 +2565,12 @@ export type InvitationDto_Deserialize = {
 	 *  proposée (décidés en Rust).
 	 */
 	review: InvitationReviewDto_Deserialize,
+	/**
+	 *  Proposition d'un autre horaire reçue par l'organisateur (méthode
+	 *  `counter`, participant connu de la réunion) ; l'horaire proposé est
+	 *  `start`, `end`.
+	 */
+	counter?: CounterDto_Deserialize | null,
 };
 
 /**
@@ -2536,6 +2611,12 @@ export type InvitationDto_Serialize = {
 	 *  proposée (décidés en Rust).
 	 */
 	review: InvitationReviewDto_Serialize,
+	/**
+	 *  Proposition d'un autre horaire reçue par l'organisateur (méthode
+	 *  `counter`, participant connu de la réunion) ; l'horaire proposé est
+	 *  `start`, `end`.
+	 */
+	counter: CounterDto_Serialize | null,
 };
 
 /**  Action proposée sur la carte d'une invitation. */

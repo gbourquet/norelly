@@ -356,6 +356,8 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_invitation_action_unavailable();
     case "calendar_no_primary":
       return m.err_calendar_no_primary();
+    case "counter_not_pending":
+      return m.err_counter_not_pending();
     case "internal":
       return m.err_internal();
   }

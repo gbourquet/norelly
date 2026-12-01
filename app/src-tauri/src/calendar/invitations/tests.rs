@@ -5,7 +5,10 @@ use norelly_test_support::calendar_contracts::SAMPLE_INVITATION;
 
 use super::*;
 use crate::calendar::ensure_primary_calendars;
-use crate::ipc::{CounterStateDto, ErrorCodeDto, PrimaryCalendarNamesDto};
+use crate::ipc::{
+    CivilDateDto, CivilDateTimeDto, CounterProposalDto, CounterStateDto, ErrorCodeDto,
+    EventTimesDto, EventTimesInputDto, PrimaryCalendarNamesDto, SentCounterDto,
+};
 use crate::test_app::{TestApp, test_app};
 
 /// Lie l'invitation `icalendar`, de méthode `method`, au message d'UID 1
@@ -187,14 +190,22 @@ async fn a_time_proposal_shows_both_times_and_is_declined_once() {
     let proposal = card.counter.unwrap_or_else(|| panic!("proposition"));
     assert_eq!(proposal.proposer.address, "e1@example.com");
     assert_eq!(proposal.comment, "Plutôt l'après-midi");
-    assert_eq!(proposal.current_start.as_deref(), Some("2025-06-02T10:00:00"));
+    assert_eq!(
+        proposal.current_start.as_deref(),
+        Some("2025-06-02T10:00:00")
+    );
     assert_eq!(proposal.current_end.as_deref(), Some("2025-06-02T11:00:00"));
     assert_eq!(proposal.state, CounterStateDto::Pending);
     assert!(!proposal.authenticated);
 
-    decline_counter(t.state(), first(&t), "Refusé".into(), "Horaire maintenu".into())
-        .await
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    decline_counter(
+        t.state(),
+        first(&t),
+        "Refusé".into(),
+        "Horaire maintenu".into(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
     let outbox = t
         .state()
         .mail
@@ -228,9 +239,14 @@ async fn a_time_proposal_shows_both_times_and_is_declined_once() {
 async fn an_accepted_time_proposal_moves_the_meeting() {
     let t = test_app().await;
     counter(&t).await;
-    accept_counter(t.state(), first(&t), "Mis à jour".into(), "Nouvel horaire".into())
-        .await
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    accept_counter(
+        t.state(),
+        first(&t),
+        "Mis à jour".into(),
+        "Nouvel horaire".into(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
     let outbox = t
         .state()
         .mail
@@ -250,7 +266,10 @@ async fn an_accepted_time_proposal_moves_the_meeting() {
         .unwrap_or_else(|| panic!("carte"));
     let proposal = card.counter.unwrap_or_else(|| panic!("proposition"));
     assert_eq!(proposal.state, CounterStateDto::Accepted);
-    assert_eq!(proposal.current_start.as_deref(), Some("2025-06-02T14:00:00"));
+    assert_eq!(
+        proposal.current_start.as_deref(),
+        Some("2025-06-02T14:00:00")
+    );
 }
 
 #[tokio::test]
@@ -265,5 +284,136 @@ async fn answering_a_proposal_rejects_an_invalid_message() {
     assert_eq!(
         code(decline_counter(t.state(), first(&t), "s".into(), "t".into()).await),
         Err((ErrorCodeDto::NotFound, Some(FieldDto::Message)))
+    );
+}
+
+/// Invitation de Carol, où l'utilisateur (alice@example.com) est invité.
+const INVITED: &str = "BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Norelly//Tests//FR\r\n\
+METHOD:REQUEST\r\n\
+BEGIN:VEVENT\r\n\
+UID:revue@norelly.test\r\n\
+SEQUENCE:1\r\n\
+DTSTART;TZID=Europe/Paris:20250602T100000\r\n\
+DTEND;TZID=Europe/Paris:20250602T110000\r\n\
+SUMMARY:Revue de projet\r\n\
+ORGANIZER;CN=Carol:mailto:carol@example.net\r\n\
+ATTENDEE;PARTSTAT=ACCEPTED:mailto:carol@example.net\r\n\
+ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alice@example.com\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+fn june(day: u8, hour: u8) -> CivilDateTimeDto {
+    CivilDateTimeDto {
+        date: CivilDateDto {
+            year: 2025,
+            month: 6,
+            day,
+        },
+        hour,
+        minute: 0,
+    }
+}
+
+fn proposal(day: u8, start: u8, end: u8) -> CounterProposalDto {
+    CounterProposalDto {
+        times: EventTimesInputDto::Timed {
+            start: june(day, start),
+            start_zone: "Europe/Paris".into(),
+            end: june(day, end),
+            end_zone: "Europe/Paris".into(),
+        },
+        comment: "Jeudi m'irait mieux.".into(),
+        subject: "Nouvel horaire proposé : Revue de projet".into(),
+        text: "Alice propose jeudi 5 juin, 14:00.".into(),
+    }
+}
+
+#[tokio::test]
+async fn proposing_a_new_time_queues_a_counter_and_shows_it_on_the_card() {
+    let t = test_app().await;
+    invite_with(&t, Method::Request, INVITED).await;
+    propose_new_time(t.state(), first(&t), proposal(5, 14, 15))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+
+    let outbox = t
+        .state()
+        .mail
+        .compose
+        .outbox(t.account)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].message.recipients, ["carol@example.net"]);
+    let raw = String::from_utf8_lossy(&outbox[0].message.raw).replace("\r\n ", "");
+    assert!(raw.contains("METHOD:COUNTER"), "{raw}");
+    assert!(raw.contains("COMMENT:Jeudi m'irait mieux."), "{raw}");
+
+    let card = message_invitation(t.state(), first(&t), "Europe/Paris".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("carte"));
+    assert_eq!(
+        card.sent_counter,
+        Some(SentCounterDto {
+            times: EventTimesDto::Timed {
+                start: "2025-06-05T14:00:00".into(),
+                start_zone: "Europe/Paris".into(),
+                end: "2025-06-05T15:00:00".into(),
+                end_zone: "Europe/Paris".into(),
+            },
+            declined: false,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_proposal_is_revalidated() {
+    let t = test_app().await;
+    invite_with(&t, Method::Request, INVITED).await;
+    let code = |r: Result<(), IpcError>| match r {
+        Err(e) => (e.code, e.field),
+        Ok(()) => panic!("erreur attendue"),
+    };
+    assert_eq!(
+        code(propose_new_time(t.state(), 0, proposal(5, 14, 15)).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Message))
+    );
+    assert_eq!(
+        code(propose_new_time(t.state(), first(&t), proposal(2, 10, 11)).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::EventTimes))
+    );
+    assert_eq!(
+        code(propose_new_time(t.state(), first(&t), proposal(5, 15, 14)).await).0,
+        ErrorCodeDto::EventEndBeforeStart
+    );
+    let mut hostile = proposal(5, 14, 15);
+    hostile.subject = "Objet\r\nBcc: eve@example.com".into();
+    assert_eq!(
+        code(propose_new_time(t.state(), first(&t), hostile).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Message))
+    );
+    assert!(
+        t.state()
+            .mail
+            .compose
+            .outbox(t.account)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn the_organizer_cannot_propose_a_new_time_to_himself() {
+    let t = test_app().await;
+    // L'utilisateur organise la réunion d'exemple.
+    invite(&t).await;
+    let result = propose_new_time(t.state(), first(&t), proposal(5, 14, 15)).await;
+    assert!(
+        matches!(&result, Err(e) if e.code == ErrorCodeDto::InvalidInput && e.field == Some(FieldDto::Event)),
+        "{result:?}"
     );
 }

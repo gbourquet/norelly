@@ -1,7 +1,8 @@
 //! Invitations reçues par mail (iTIP, iMIP) : carte d'une invitation en
-//! tête du message qui la porte ([`message_invitation`]) et application
+//! tête du message qui la porte ([`message_invitation`]), application
 //! des invitations reçues à l'agenda après chaque synchronisation
-//! ([`apply_received`]).
+//! ([`apply_received`]) et proposition d'un autre horaire à
+//! l'organisateur ([`propose_new_time`]).
 //!
 //! Le message et le fuseau reçus de l'interface sont revalidés
 //! (`MessageId::new`, `TimeZoneId::new` et le port des fuseaux) ; la
@@ -17,14 +18,17 @@ use norelly_application::calendar::imip::{ItipSendFailure, SendItip};
 use norelly_application::calendar::invitations::{
     ApplyReceivedInvitations, InvitationCard, ReadMessageInvitation,
 };
+use norelly_application::calendar::proposal::{CounterDraft, ProposalFailure, ProposeNewTime};
 use norelly_domain::account::Account;
 use norelly_domain::calendar::counter::{CounterError, CounterState};
 use norelly_domain::calendar::event::{EventEnd, EventTime};
 use norelly_domain::calendar::imip::ItipMailError;
+use norelly_domain::calendar::itip::main_event;
 use norelly_domain::calendar::itip::updates::{EventChange, InvitationReview, Proposal, Standing};
 use norelly_domain::calendar::itip::{
     Attendee, AttendeeRole, EventStatus, Method, Organizer, OrganizerCheck, PartStat, same_address,
 };
+use norelly_domain::calendar::proposal::{ProposalError, counter_times};
 use norelly_domain::calendar::time::{Instant, SECONDS_PER_DAY, TimeZoneId};
 use norelly_domain::ports::{AccountRepository, InvitationStore, MessageId, TimeZones};
 use norelly_render::compose::MimeComposer;
@@ -32,12 +36,12 @@ use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_sqlite::mail::SqliteMailStore;
 use tauri::State;
 
-use super::events::user_zone;
+use super::events::{event_error, times_dto, times_of, user_zone};
 use crate::ipc::{
-    AttendeeRoleDto, CalendarEventRefDto, CounterDto, CounterStateDto, ErrorCodeDto,
-    EventStatusDto, FieldDto, InvitationChangeDto, InvitationConflictDto, InvitationDto,
-    InvitationProposalDto, InvitationReviewDto, InvitationStandingDto, IpcError, ItipMethodDto,
-    OrganizerCheckDto, PartStatDto, ParticipantDto, id32,
+    AttendeeRoleDto, CalendarEventRefDto, CounterDto, CounterProposalDto, CounterStateDto,
+    ErrorCodeDto, EventStatusDto, FieldDto, InvitationChangeDto, InvitationConflictDto,
+    InvitationDto, InvitationProposalDto, InvitationReviewDto, InvitationStandingDto, IpcError,
+    ItipMethodDto, OrganizerCheckDto, PartStatDto, ParticipantDto, SentCounterDto, id32,
 };
 use crate::state::AppState;
 
@@ -287,6 +291,27 @@ fn attendee_dto(
     }
 }
 
+/// Dernier autre horaire proposé, retenu sur l'invitation de l'agenda ;
+/// `None` s'il n'y en a pas (ou s'il ne peut être présenté).
+fn sent_counter_dto(
+    card: &InvitationCard,
+    zone: &TimeZoneId,
+    zones: &impl TimeZones,
+) -> Option<SentCounterDto> {
+    let entry = card.in_calendar.as_ref()?;
+    let counter = main_event(&entry.object)?
+        .input()
+        .invitation
+        .as_ref()?
+        .counter
+        .as_ref()?;
+    let times = counter_times(counter, zone, zones).ok()?;
+    Some(SentCounterDto {
+        times: times_dto(&times),
+        declined: counter.declined,
+    })
+}
+
 /// Carte pour l'interface, heures murales dans le fuseau `zone`.
 pub(crate) fn invitation_dto(
     card: &InvitationCard,
@@ -386,6 +411,7 @@ pub(crate) fn invitation_dto(
             })
             .collect::<Result<_, _>>()?,
         review: review_dto(&card.review, zone, zones),
+        sent_counter: sent_counter_dto(card, zone, zones),
     })
 }
 
@@ -449,6 +475,72 @@ fn review_dto(
         },
         is_update: review.is_update,
         changes: review.changes.iter().map(change).collect(),
+    }
+}
+
+/// Propose un autre horaire à l'organisateur de l'invitation du message
+/// `message` : le message `COUNTER` part par la file d'envoi du compte
+/// qui l'a reçue, la proposition reste visible sur la carte.
+#[tauri::command]
+#[specta::specta]
+pub async fn propose_new_time(
+    state: State<'_, AppState>,
+    message: u32,
+    proposal: CounterProposalDto,
+) -> Result<(), IpcError> {
+    let message =
+        MessageId::new(i64::from(message)).ok_or_else(|| IpcError::invalid(FieldDto::Message))?;
+    let times = times_of(proposal.times)?;
+    let codec = crate::state::calendar_codec();
+    let sent = ProposeNewTime {
+        invitations: &*state.mail.store,
+        accounts: &state.accounts,
+        calendars: &state.calendar.store,
+        zones: &state.calendar.zones,
+        sender: SendItip {
+            codec: &codec,
+            composer: &MimeComposer,
+            outbox: &*state.mail.compose,
+        },
+    }
+    .execute(
+        message,
+        &CounterDraft {
+            times,
+            comment: &proposal.comment,
+            subject: &proposal.subject,
+            text: &proposal.text,
+        },
+        unix_now(),
+    )
+    .await
+    .map_err(proposal_failure)?;
+    state.mail.compose_now(sent.account).await;
+    Ok(())
+}
+
+/// Refus d'une proposition en code : horaire, invitation ou message en
+/// cause.
+fn proposal_failure(e: ProposalFailure) -> IpcError {
+    match e {
+        ProposalFailure::NotFound => IpcError::not_found(FieldDto::Message),
+        ProposalFailure::NotInCalendar => IpcError::not_found(FieldDto::Event),
+        ProposalFailure::Proposal(ProposalError::Event(e)) => event_error(e),
+        ProposalFailure::Proposal(ProposalError::SameTime | ProposalError::Repeat) => {
+            IpcError::invalid(FieldDto::EventTimes)
+        }
+        ProposalFailure::Proposal(
+            ProposalError::NotInvited
+            | ProposalError::NotAttendee
+            | ProposalError::NoOrganizer
+            | ProposalError::OwnMeeting
+            | ProposalError::Cancelled,
+        ) => IpcError::invalid(FieldDto::Event),
+        ProposalFailure::Send(ItipSendFailure::Mail(_)) => IpcError::invalid(FieldDto::Message),
+        ProposalFailure::Send(ItipSendFailure::Store(e)) => IpcError::storage(e),
+        ProposalFailure::Send(e) => IpcError::internal(e),
+        ProposalFailure::Accounts(e) => IpcError::storage(e),
+        ProposalFailure::Store(e) => IpcError::storage(e),
     }
 }
 

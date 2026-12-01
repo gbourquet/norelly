@@ -508,6 +508,12 @@ export const commands = {
 	 */
 	respondToInvitation: (message: number, response: InvitationResponseDto, reply: InvitationReplyDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("respond_to_invitation", { message, response, reply })),
 	/**
+	 *  Propose un autre horaire à l'organisateur de l'invitation du message
+	 *  `message` : le message `COUNTER` part par la file d'envoi du compte
+	 *  qui l'a reçue, la proposition reste visible sur la carte.
+	 */
+	proposeNewTime: (message: number, proposal: CounterProposalDto) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("propose_new_time", { message, proposal })),
+	/**
 	 *  Occurrence `occurrence` de l'événement `uid` de l'agenda `calendar`,
 	 *  pour sa fiche et le dialogue : à sa date, heures rendues dans le fuseau
 	 *  IANA `zone` de l'utilisateur ; répétition de la série.
@@ -1742,6 +1748,19 @@ export type CounterDto_Serialize = {
 	state: CounterStateDto,
 };
 
+/**
+ *  Autre horaire proposé pour une invitation reçue : horaire saisi,
+ *  commentaire facultatif, sujet et texte lisible du message (écrits par
+ *  l'interface dans la langue de l'utilisateur), revalidés par le
+ *  domaine.
+ */
+export type CounterProposalDto = {
+	times: EventTimesInputDto,
+	comment: string,
+	subject: string,
+	text: string,
+};
+
 /**  Où en est une proposition d'horaire reçue. */
 export type CounterStateDto = 
 /**  À accepter ou à refuser. */
@@ -2606,6 +2625,8 @@ export type InvitationDto_Deserialize = {
 	 *  `start`, `end`.
 	 */
 	counter?: CounterDto_Deserialize | null,
+	/**  Dernier autre horaire proposé par l'utilisateur à l'organisateur. */
+	sent_counter?: SentCounterDto | null,
 };
 
 /**
@@ -2657,6 +2678,8 @@ export type InvitationDto_Serialize = {
 	 *  `start`, `end`.
 	 */
 	counter: CounterDto_Serialize | null,
+	/**  Dernier autre horaire proposé par l'utilisateur à l'organisateur. */
+	sent_counter: SentCounterDto | null,
 };
 
 /**  Action proposée sur la carte d'une invitation. */
@@ -3276,6 +3299,15 @@ export type SenderAuthDto =
  *  confiance) : rien à signaler.
  */
 "unknown";
+
+/**
+ *  Autre horaire proposé par l'utilisateur, tel que le dialogue le
+ *  présente, et son refus éventuel par l'organisateur.
+ */
+export type SentCounterDto = {
+	times: EventTimesDto,
+	declined: boolean,
+};
 
 /**  Serveur (affichage et saisie). */
 export type ServerDto = {

@@ -149,6 +149,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::invitations::accept_counter,
             calendar::invitations::decline_counter,
             calendar::invitation_reply::respond_to_invitation,
+            calendar::invitations::propose_new_time,
             calendar::occurrences::get_calendar_occurrence,
             calendar::occurrences::update_calendar_occurrence,
             calendar::occurrences::delete_calendar_occurrence,

@@ -2852,6 +2852,8 @@ pub struct InvitationDto {
     /// `counter`, participant connu de la réunion) ; l'horaire proposé est
     /// `start`, `end`.
     pub counter: Option<CounterDto>,
+    /// Dernier autre horaire proposé par l'utilisateur à l'organisateur.
+    pub sent_counter: Option<SentCounterDto>,
 }
 
 /// L'invitation comparée à l'agenda.
@@ -2966,6 +2968,26 @@ pub struct InvitationReplyDto {
     pub subject: String,
     pub text: String,
     pub comment: String,
+}
+
+/// Autre horaire proposé par l'utilisateur, tel que le dialogue le
+/// présente, et son refus éventuel par l'organisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SentCounterDto {
+    pub times: EventTimesDto,
+    pub declined: bool,
+}
+
+/// Autre horaire proposé pour une invitation reçue : horaire saisi,
+/// commentaire facultatif, sujet et texte lisible du message (écrits par
+/// l'interface dans la langue de l'utilisateur), revalidés par le
+/// domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct CounterProposalDto {
+    pub times: EventTimesInputDto,
+    pub comment: String,
+    pub subject: String,
+    pub text: String,
 }
 
 /// Occurrences d'une période des agendas affichés, par début, puis fin.

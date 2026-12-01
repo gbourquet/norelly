@@ -112,6 +112,7 @@ const APP_COMMANDS: &[&str] = &[
     "accept_counter",
     "decline_counter",
     "respond_to_invitation",
+    "propose_new_time",
     "get_calendar_occurrence",
     "update_calendar_occurrence",
     "delete_calendar_occurrence",

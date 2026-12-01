@@ -99,7 +99,26 @@ pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
         .iter()
         .map(reminder_of)
         .collect::<Result<Vec<_>, _>>()?;
-    let times = match dto.times {
+    Ok(EventDraft {
+        title: dto.title,
+        times: times_of(dto.times)?,
+        location: dto.location,
+        description: dto.description,
+        conference: dto.conference,
+        transparency: match dto.transparency {
+            TransparencyDto::Busy => Transparency::Busy,
+            TransparencyDto::Free => Transparency::Free,
+        },
+        mail_link: dto.mail.as_ref().map(link_of).transpose()?,
+        repeat: repeat_of(dto.repeat)?,
+        reminders,
+        participants: None,
+    })
+}
+
+/// Début et fin saisis, dates, heures et fuseaux revalidés.
+pub(super) fn times_of(dto: EventTimesInputDto) -> Result<DraftTimes, IpcError> {
+    Ok(match dto {
         EventTimesInputDto::AllDay { first, last } => DraftTimes::AllDay {
             first: date_of(first)?,
             last: date_of(last)?,
@@ -115,21 +134,6 @@ pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
             end: wall_of(end)?,
             end_zone: zone_of(&end_zone)?,
         },
-    };
-    Ok(EventDraft {
-        title: dto.title,
-        times,
-        location: dto.location,
-        description: dto.description,
-        conference: dto.conference,
-        transparency: match dto.transparency {
-            TransparencyDto::Busy => Transparency::Busy,
-            TransparencyDto::Free => Transparency::Free,
-        },
-        mail_link: dto.mail.as_ref().map(link_of).transpose()?,
-        repeat: repeat_of(dto.repeat)?,
-        reminders,
-        participants: None,
     })
 }
 
@@ -218,7 +222,7 @@ fn invitation_error(e: ItipSendFailure) -> IpcError {
 }
 
 /// Refus du domaine en code : le champ en cause, ou une erreur propre.
-fn event_error(e: EventError) -> IpcError {
+pub(super) fn event_error(e: EventError) -> IpcError {
     match e {
         EventError::EndBeforeStart => IpcError::new(ErrorCodeDto::EventEndBeforeStart),
         EventError::UnknownTimeZone => IpcError::invalid(FieldDto::TimeZone),
@@ -267,7 +271,7 @@ pub(super) fn failure(e: EventFailure) -> IpcError {
     }
 }
 
-fn times_dto(times: &DraftTimes) -> EventTimesDto {
+pub(super) fn times_dto(times: &DraftTimes) -> EventTimesDto {
     match times {
         DraftTimes::AllDay { first, last } => EventTimesDto::AllDay {
             first: first.to_string(),

@@ -907,6 +907,7 @@ describe("lecture", () => {
       "Répondre R",
       "Répondre à tous A",
       "Transférer F",
+      "Créer un événement",
       "Archiver E",
       "Supprimer #",
       "Marquer comme non lu Maj+U",

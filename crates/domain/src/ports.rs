@@ -2662,6 +2662,16 @@ pub trait InvitationStore: Send + Sync {
         limit: usize,
     ) -> impl Future<Output = Result<Vec<MessageInvitation>, StoreError>> + Send;
 
+    /// Invitations du compte `account` pour l'événement `uid` (versions
+    /// successives, annulation, copies d'un même mail), au plus `limit`,
+    /// du dernier message reçu au premier.
+    fn uid_invitations(
+        &self,
+        account: AccountId,
+        uid: &str,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<MessageInvitation>, StoreError>> + Send;
+
     /// Marque l'invitation du message `message` comme appliquée (sans
     /// effet si elle n'existe pas).
     fn mark_invitation_applied(

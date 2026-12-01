@@ -1283,6 +1283,23 @@ impl InvitationStore for InMemoryMailStore {
             .collect())
     }
 
+    async fn uid_invitations(
+        &self,
+        account: AccountId,
+        uid: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageInvitation>, StoreError> {
+        let mut found: Vec<MessageInvitation> = lock(&self.state)
+            .invitations()
+            .into_iter()
+            .map(|(i, _)| i)
+            .filter(|i| i.account == account && i.invitation.uid() == uid)
+            .collect();
+        found.reverse();
+        found.truncate(limit);
+        Ok(found)
+    }
+
     async fn mark_invitation_applied(&self, message: MessageId) -> Result<(), StoreError> {
         let mut s = lock(&self.state);
         for m in s.messages.values_mut().flat_map(BTreeMap::values_mut) {
@@ -1424,6 +1441,34 @@ where
             .collect::<Vec<_>>(),
         ["a2", "b"]
     );
+
+    // Invitations d'un même événement : celle du dernier message d'abord,
+    // bornées, propres au compte.
+    assert!(
+        store
+            .record_invitation(inbox, uid(3), &raw("a2", Method::Cancel))
+            .await?
+    );
+    let methods = |found: Vec<MessageInvitation>| {
+        found
+            .iter()
+            .map(|i| (i.invitation.uid().to_owned(), i.invitation.method()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        methods(store.uid_invitations(account, "a2", 10).await?),
+        [
+            ("a2".to_owned(), Method::Cancel),
+            ("a2".to_owned(), Method::Request)
+        ]
+    );
+    assert_eq!(
+        methods(store.uid_invitations(account, "a2", 1).await?),
+        [("a2".to_owned(), Method::Cancel)]
+    );
+    assert!(store.uid_invitations(other, "a2", 10).await?.is_empty());
+    assert!(store.uid_invitations(account, "c", 10).await?.is_empty());
+    assert!(store.uid_invitations(account, "z", 10).await?.is_empty());
 
     // Supprimée avec son message ; message sans invitation.
     store

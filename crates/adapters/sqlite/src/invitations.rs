@@ -34,6 +34,16 @@ const UNAPPLIED: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_
      WHERE i.applied = 0 AND b.account_id = ?1 \
      ORDER BY i.message_id LIMIT ?2";
 
+/// Invitations du compte `?1` pour l'événement `?2`, au plus `?3`, du
+/// dernier message au premier.
+const BY_UID: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_address, \
+     m.sender_auth, m.message_id, i.method, i.uid, i.icalendar \
+     FROM message_invitations i \
+     JOIN messages m ON m.id = i.message_id \
+     JOIN mailboxes b ON b.id = m.mailbox_id \
+     WHERE b.account_id = ?1 AND i.uid = ?2 \
+     ORDER BY i.message_id DESC LIMIT ?3";
+
 type InvitationRow = (
     i64,
     i64,
@@ -159,6 +169,27 @@ impl InvitationStore for SqliteMailStore {
                 let mut stmt = c.prepare_cached(UNAPPLIED).map_err(store_error)?;
                 let rows = stmt
                     .query_map(params![account.get(), limit], row_of)
+                    .map_err(store_error)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(store_error)
+            })
+            .await?;
+        Ok(rows.into_iter().filter_map(invitation_of).collect())
+    }
+
+    async fn uid_invitations(
+        &self,
+        account: AccountId,
+        uid: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageInvitation>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let uid = uid.to_owned();
+        let rows = self
+            .db()
+            .read(move |c| {
+                let mut stmt = c.prepare_cached(BY_UID).map_err(store_error)?;
+                let rows = stmt
+                    .query_map(params![account.get(), uid, limit], row_of)
                     .map_err(store_error)?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(store_error)
             })

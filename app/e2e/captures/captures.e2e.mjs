@@ -990,6 +990,27 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     await capture("sender-domain-name");
   });
 
+  it("agenda : semaine, puis un jour (à la souris)", async () => {
+    await $("nav")
+      .$(`button=${msg("sidebar_calendar")}`)
+      .click();
+    const grid = $(`[role="toolbar"][aria-label="${msg("calendar_toolbar")}"]`);
+    await grid.waitForDisplayed({ timeout: 20000 });
+    await $(`[aria-label="${msg("calendar_all_day_band")}"]`).waitForDisplayed();
+    await capture("calendar-week");
+    await button(msg("calendar_view_day")).click();
+    await browser.waitUntil(
+      async () =>
+        (await $$(`ul[aria-label^="${msg("calendar_events_of", { day: "" })}"]`)).length === 1,
+      { timeout: 10000, timeoutMsg: "vue jour non affichée" },
+    );
+    await capture("calendar-day");
+    await button(msg("calendar_view_week")).click();
+    await $("nav")
+      .$(`button=${msg("sidebar_mail")}`)
+      .click();
+  });
+
   // En dernier : ouvrir ce menu ramène le focus en bas de la barre latérale,
   // ce qui déplacerait la liste des dossiers des scénarios suivants.
   it("menu « Aide » (à la souris)", async () => {

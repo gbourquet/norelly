@@ -1709,7 +1709,7 @@ async fn trapped_message_to_event_cannot_alter_the_database()
     use norelly_domain::calendar::search::{EventQuery, EventSearchPageSize, EventSearchStart};
     use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
     use norelly_domain::labels::LabelColor;
-    use norelly_domain::ports::{CalendarQuery, CalendarStore};
+    use norelly_domain::ports::{CalendarQuery, CalendarStore, MessageLocator};
     use norelly_sqlite::calendar::SqliteCalendarStore;
 
     let l = local("sql-injection-agenda").await;
@@ -1796,7 +1796,7 @@ async fn trapped_message_to_event_cannot_alter_the_database()
         draft.mail_link = prefill.link.clone();
         let uid = format!("piege-{n}'\";--@norelly");
         let object = create.execute(ids[0], &uid, draft).await?;
-        created.push((n, uid, prefill, object));
+        created.push((n, uid, prefill, object, item.id));
     }
     created.sort_by_key(|(n, ..)| *n);
 
@@ -1811,7 +1811,7 @@ async fn trapped_message_to_event_cannot_alter_the_database()
     );
 
     // Valeurs relues à l'identique depuis le JSON stocké.
-    for (_, uid, prefill, object) in &created {
+    for (_, uid, prefill, object, _) in &created {
         let stored = calendars.object(ids[0], uid).await?.ok_or("perdu")?;
         assert_eq!(&stored, object);
         let event = stored.master().ok_or("sans événement")?.input();
@@ -1851,6 +1851,19 @@ async fn trapped_message_to_event_cannot_alter_the_database()
             "{payload:?} introuvable : {uids:?}"
         );
         assert!(!uids.contains(&"temoin@norelly"), "{payload:?} : {uids:?}");
+    }
+
+    // Lien vers le mail d'origine : le Message-ID piégé, relu du JSON de
+    // l'événement, repasse par `find_message` (paramètre lié) et retrouve
+    // son message, et lui seul.
+    for (n, _, prefill, _, message) in &created {
+        let link = prefill.link.as_ref().ok_or("sans lien")?;
+        assert!(link.message_id().contains("DROP-TABLE"), "{link:?}");
+        let hit = MessageLocator::find_message(&*l.store, l.account, link.message_id())
+            .await?
+            .ok_or_else(|| format!("message piégé {n} introuvable par son Message-ID"))?;
+        assert_eq!(hit.id, *message, "message piégé {n}");
+        assert_eq!(hit.subject, format!("Re: {}", FTS_PAYLOADS[*n]));
     }
     assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
     assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");

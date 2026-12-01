@@ -13,6 +13,7 @@
   import type { Invitation } from "../lib/ipc/api";
   import {
     conflictWhen,
+    invitationBadge,
     invitationHeading,
     invitationWhen,
     organizerWarning,
@@ -34,6 +35,7 @@
   const when = $derived(invitationWhen(card, locale) ?? m.invitation_when_unknown());
   const warning = $derived(organizerWarning(card));
   const attendees = $derived(shownAttendees(card));
+  const badge = $derived(invitationBadge(card));
 </script>
 
 <section class="card" aria-label={m.invitation_label({ title })}>
@@ -46,7 +48,9 @@
   <header class="head">
     <CalendarIcon size={20} aria-hidden="true" />
     <div class="titles">
-      <span class="kind">{invitationHeading(card)}</span>
+      <span class="kind"
+        >{invitationHeading(card)}{#if badge}<span class="tag badge">{badge}</span>{/if}</span
+      >
       <h3 class="title">{title}</h3>
     </div>
   </header>
@@ -183,6 +187,14 @@
     color: var(--color-text-muted);
     font-size: var(--font-size-xs);
     font-weight: var(--font-weight-normal);
+  }
+
+  .badge {
+    margin-left: var(--space-2);
+    background: var(--color-accent);
+    color: var(--color-text-on-accent);
+    letter-spacing: normal;
+    text-transform: none;
   }
 
   .cancelled {

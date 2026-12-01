@@ -12,6 +12,7 @@
   import { getLocale } from "../lib/paraglide/runtime.js";
   import { systemTimeZone } from "../lib/calendar-format";
   import InvitationCard from "./InvitationCard.svelte";
+  import { changeLines, invitationBadge, reviewNote } from "../lib/invitation";
   import type { Shortcut } from "../lib/commands/shortcut";
   import { mailviewUrl, parseAgentMessage } from "../lib/agent";
   import { fileSize } from "../lib/format";
@@ -22,6 +23,8 @@
       Api,
       | "openMessage"
       | "messageInvitation"
+      | "addInvitationToCalendar"
+      | "removeCancelledEvent"
       | "allowRemoteImages"
       | "setPreferPlainText"
       | "openExternal"
@@ -36,6 +39,9 @@
   let view = $state<MessageViewDto | null>(null);
   /** Invitation portée par le message (carte en tête), s'il y en a une. */
   let invitation = $state<Invitation | null>(null);
+  /** Action proposée sur la carte en cours (ajout, retrait) et son échec. */
+  let following = $state(false);
+  let followError = $state<string | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let height = $state(80);
@@ -63,10 +69,28 @@
     }
   }
 
+  /** Suit l'action que Rust propose sur la carte (ajouter l'événement à
+   * l'agenda, retirer l'événement annulé), puis relit la carte. */
+  async function followProposal(proposal: "add" | "remove"): Promise<void> {
+    const shown = message;
+    following = true;
+    followError = null;
+    try {
+      if (proposal === "add") await api.addInvitationToCalendar(shown);
+      else await api.removeCancelledEvent(shown);
+      await loadInvitation();
+    } catch (e) {
+      if (shown === message) followError = errorText(e);
+    } finally {
+      following = false;
+    }
+  }
+
   $effect(() => {
     void message;
     view = null;
     invitation = null;
+    followError = null;
     void load();
     void loadInvitation();
   });
@@ -129,6 +153,26 @@
   }
 </script>
 
+{#snippet proposalActions()}
+  {#if invitation?.review.proposal === "add_to_calendar"}
+    <button
+      class="btn btn-primary"
+      type="button"
+      disabled={following}
+      title={m.invitation_add_to_calendar_hint()}
+      onclick={() => followProposal("add")}>{m.invitation_add_to_calendar()}</button
+    >
+  {:else if invitation?.review.proposal === "remove_from_calendar"}
+    <button
+      class="btn"
+      type="button"
+      disabled={following}
+      title={m.invitation_remove_from_calendar_hint()}
+      onclick={() => followProposal("remove")}>{m.invitation_remove_from_calendar()}</button
+    >
+  {/if}
+{/snippet}
+
 <svelte:window
   onmessage={onMessage}
   onbeforeprint={keepWidthForPrint}
@@ -142,7 +186,31 @@
     <p class="loading">{m.common_loading()}</p>
   {:else}
     {#if invitation}
-      <InvitationCard card={invitation} locale={getLocale()} />
+      {@const card = invitation}
+      {@const changes = changeLines(card, getLocale())}
+      {@const note = reviewNote(card)}
+      <InvitationCard
+        {card}
+        locale={getLocale()}
+        actions={card.review.proposal === "nothing" ? undefined : proposalActions}
+      >
+        {#if changes.length > 0}
+          <div class="changes">
+            <p class="changes-title">{invitationBadge(card) ?? m.invitation_changes()}</p>
+            <ul>
+              {#each changes as line, i (i)}
+                <li>{line}</li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+        {#if note}
+          <p class="review-note" role="status">{note}</p>
+        {/if}
+        {#if followError}
+          <p class="error" role="alert">{followError}</p>
+        {/if}
+      </InvitationCard>
     {/if}
     {#if view.blocked_images > 0}
       <div class="banner" role="status">
@@ -238,6 +306,30 @@
   .mode {
     display: flex;
     justify-content: flex-end;
+  }
+
+  .changes {
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--color-hover);
+    font-size: var(--font-size-sm);
+  }
+
+  .changes-title {
+    margin: 0 0 var(--space-1);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .changes ul {
+    margin: 0;
+    padding-left: var(--space-4);
+    overflow-wrap: anywhere;
+  }
+
+  .review-note {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
   }
 
   /* Papier : le corps, l'avis d'affichage simplifié et le nom des pièces

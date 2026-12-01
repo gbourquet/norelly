@@ -6,6 +6,7 @@
 import { m } from "./paraglide/messages.js";
 import { addDays } from "./calendar-dates";
 import { eventWhen } from "./event-editor.svelte";
+import { formatDay, formatTime } from "./calendar-format";
 import type { Invitation, InvitationParticipant } from "./ipc/api";
 
 /** Participants montrés sur la carte avant « et N autres ». */
@@ -101,4 +102,84 @@ export function shownAttendees(card: Invitation): { list: InvitationParticipant[
     list: ordered.slice(0, SHOWN_ATTENDEES),
     more: Math.max(0, ordered.length - SHOWN_ATTENDEES),
   };
+}
+
+const LONG_DAY: Intl.DateTimeFormatOptions = {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+};
+
+type InvitationChange = Invitation["review"]["changes"][number];
+
+/** Marque d'une mise à jour d'une invitation déjà connue ; `null` sinon. */
+export function invitationBadge(card: Invitation): string | null {
+  return card.review.is_update ? m.invitation_badge_update() : null;
+}
+
+/** Horaire précédent (heures murales du fuseau de l'utilisateur) ; `null`
+ * s'il est illisible. */
+function previousWhen(change: Extract<InvitationChange, { kind: "time" }>, locale: string) {
+  const start = change.previous_start;
+  if (start === null) return null;
+  const end = change.previous_end;
+  if (change.all_day) {
+    const first = start.slice(0, 10);
+    const after = end?.slice(0, 10) ?? first;
+    const last = after > first ? addDays(after, -1) : first;
+    return eventWhen({ kind: "all_day", first, last }, locale);
+  }
+  if (end === null) {
+    return m.invitation_change_moment({
+      day: formatDay(start.slice(0, 10), locale, LONG_DAY),
+      time: formatTime(start, locale),
+    });
+  }
+  return eventWhen({ kind: "timed", start, start_zone: "", end, end_zone: "" }, locale);
+}
+
+/** Une ligne par changement depuis la version précédente, avec la valeur
+ * précédente quand elle se montre. */
+export function changeLines(card: Invitation, locale: string): string[] {
+  return card.review.changes.map((change) => {
+    switch (change.kind) {
+      case "time": {
+        const before = previousWhen(change, locale);
+        return before === null
+          ? m.invitation_change_time()
+          : m.invitation_change_time_before({ before });
+      }
+      case "title":
+        return change.previous.trim() === ""
+          ? m.invitation_change_title_added()
+          : m.invitation_change_title_before({ before: change.previous });
+      case "location":
+        return change.previous.trim() === ""
+          ? m.invitation_change_location_added()
+          : m.invitation_change_location_before({ before: change.previous });
+      case "repeat":
+        return m.invitation_change_repeat();
+      case "description":
+        return m.invitation_change_description();
+      case "conference":
+        return m.invitation_change_conference();
+    }
+  });
+}
+
+/** Où en est l'agenda par rapport à cette invitation (décidé en Rust) ;
+ * `null` quand la carte suffit (invitation nouvelle, à jour). */
+export function reviewNote(card: Invitation): string | null {
+  switch (card.review.standing) {
+    case "outdated":
+      return m.invitation_outdated();
+    case "not_applied":
+      return m.invitation_not_applied();
+    case "absent":
+      return m.invitation_absent();
+    case "current":
+      if (card.method === "cancel") return m.invitation_marked_cancelled();
+      return card.review.is_update ? m.invitation_up_to_date() : null;
+  }
 }

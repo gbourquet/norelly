@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import type { Invitation, InvitationParticipant } from "./ipc/api";
 import {
   SHOWN_ATTENDEES,
+  changeLines,
+  invitationBadge,
+  reviewNote,
   invitationHeading,
   invitationWhen,
   organizerWarning,
@@ -46,6 +49,7 @@ const card: Invitation = {
   in_calendar: { calendar: 3, uid: "revue@example.com" },
   pending: true,
   conflicts: [],
+  review: { standing: "current", proposal: "nothing", is_update: false, changes: [] },
 };
 
 describe("carte d'une invitation", () => {
@@ -100,5 +104,85 @@ describe("carte d'une invitation", () => {
     expect(shown.list).toHaveLength(SHOWN_ATTENDEES);
     expect(shown.list[0]?.is_self).toBe(true);
     expect(shown.more).toBe(3);
+  });
+});
+
+describe("mise à jour et annulation reçues", () => {
+  const update: Invitation = {
+    ...card,
+    review: {
+      standing: "current",
+      proposal: "nothing",
+      is_update: true,
+      changes: [
+        {
+          kind: "time",
+          previous_start: "2026-12-02T09:00:00",
+          previous_end: "2026-12-02T10:00:00",
+          all_day: false,
+        },
+        { kind: "location", previous: "Salle 1" },
+        { kind: "location", previous: "" },
+        { kind: "title", previous: "Revue" },
+        { kind: "repeat" },
+        { kind: "description" },
+        { kind: "conference", previous: "" },
+      ],
+    },
+  };
+
+  it("annonce une mise à jour", () => {
+    expect(invitationBadge(update)).toBe("Mise à jour");
+    expect(invitationBadge(card)).toBeNull();
+  });
+
+  it("dit chaque changement avec la valeur précédente", () => {
+    expect(changeLines(update, "fr")).toEqual([
+      "Horaire modifié (avant : mercredi 2 décembre 2026, 9:00 – 10:00)",
+      "Lieu modifié (avant : Salle 1)",
+      "Lieu ajouté",
+      "Titre modifié (avant : Revue)",
+      "Répétition modifiée",
+      "Description modifiée",
+      "Lien de visio modifié",
+    ]);
+  });
+
+  it("dit l'horaire d'origine d'une occurrence, ou qu'il est illisible", () => {
+    const one = (change: Invitation["review"]["changes"][number]) =>
+      changeLines({ ...update, review: { ...update.review, changes: [change] } }, "fr");
+    expect(
+      one({
+        kind: "time",
+        previous_start: "2026-12-02T09:00:00",
+        previous_end: null,
+        all_day: false,
+      }),
+    ).toEqual(["Horaire modifié (avant : mercredi 2 décembre 2026, 9:00)"]);
+    expect(one({ kind: "time", previous_start: null, previous_end: null, all_day: false })).toEqual(
+      ["Horaire modifié"],
+    );
+    expect(
+      one({
+        kind: "time",
+        previous_start: "2026-12-24T00:00:00",
+        previous_end: "2026-12-25T00:00:00",
+        all_day: true,
+      }),
+    ).toEqual(["Horaire modifié (avant : jeudi 24 décembre 2026, journée entière)"]);
+  });
+
+  it("dit où en est l'agenda, d'après Rust", () => {
+    const note = (standing: Invitation["review"]["standing"], method = card.method) =>
+      reviewNote({ ...update, method, review: { ...update.review, standing } });
+    expect(note("current")).toBe("Votre agenda est à jour.");
+    expect(note("current", "cancel")).toBe("Marqué annulé dans votre agenda.");
+    expect(note("outdated")).toBe(
+      "Une version plus récente de cet événement est déjà dans votre agenda.",
+    );
+    expect(note("not_applied")).toContain("pas été appliqué");
+    expect(note("absent")).toBe("Cet événement n'est pas dans votre agenda.");
+    // Une invitation nouvelle, à jour : rien de plus que la carte.
+    expect(reviewNote(card)).toBeNull();
   });
 });

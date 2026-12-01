@@ -467,6 +467,11 @@ export const commands = {
 	 */
 	findLinkedMail: (link: MailLinkDto) => typedError<ConversationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("find_linked_mail", { link })),
 	/**
+	 *  Carte de l'invitation portée par le message `message`, heures dans le
+	 *  fuseau `zone` de l'utilisateur ; `None` s'il n'en porte pas.
+	 */
+	messageInvitation: (message: number, zone: string) => typedError<InvitationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("message_invitation", { message, zone })),
+	/**
 	 *  Occurrence `occurrence` de l'événement `uid` de l'agenda `calendar`,
 	 *  pour sa fiche et le dialogue : à sa date, heures rendues dans le fuseau
 	 *  IANA `zone` de l'utilisateur ; répétition de la série.
@@ -707,6 +712,9 @@ export type AttachmentDto = {
 	can_open: boolean,
 };
 
+/**  Rôle d'un participant. */
+export type AttendeeRoleDto = "chair" | "required" | "optional" | "non_participant";
+
 export type BodyModeDto = "html" | "text" | "empty";
 
 /**  Avis sur un corps non affiché (texte localisé par l'interface). */
@@ -850,6 +858,11 @@ export type CalendarOccurrenceDto_Deserialize = {
 	 *  par la borne du domaine.
 	 */
 	truncated: boolean,
+	/**
+	 *  Invitation reçue à laquelle l'utilisateur n'a pas encore répondu :
+	 *  affichée « en attente » (hachurée).
+	 */
+	pending: boolean,
 };
 
 /**
@@ -874,6 +887,11 @@ export type CalendarOccurrenceDto_Serialize = {
 	 *  par la borne du domaine.
 	 */
 	truncated: boolean,
+	/**
+	 *  Invitation reçue à laquelle l'utilisateur n'a pas encore répondu :
+	 *  affichée « en attente » (hachurée).
+	 */
+	pending: boolean,
 };
 
 /**
@@ -2080,6 +2098,9 @@ export type EventFromMailDto_Serialize = {
 	mail: MailLinkDto | null,
 };
 
+/**  Statut d'un événement. */
+export type EventStatusDto = "tentative" | "confirmed" | "cancelled";
+
 /**
  *  Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
  *  du début de la série : la clé d'une exception. Dates `AAAA-MM-JJ`,
@@ -2336,6 +2357,93 @@ export type ImportRejectionDto = {
 	reason: ImportRejectReasonDto,
 };
 
+/**  Événement de l'agenda en conflit avec une invitation. */
+export type InvitationConflictDto = {
+	calendar: number,
+	uid: string,
+	title: string,
+	/**  Heures murales dans le fuseau de l'utilisateur. */
+	start: string,
+	end: string,
+};
+
+/**
+ *  Carte d'une invitation reçue, en tête du message qui la porte. Textes
+ *  bruts, affichés échappés ; heures murales dans le fuseau de
+ *  l'utilisateur.
+ */
+export type InvitationDto = InvitationDto_Serialize | InvitationDto_Deserialize;
+
+/**
+ *  Carte d'une invitation reçue, en tête du message qui la porte. Textes
+ *  bruts, affichés échappés ; heures murales dans le fuseau de
+ *  l'utilisateur.
+ */
+export type InvitationDto_Deserialize = {
+	method: ItipMethodDto,
+	uid: string,
+	title: string,
+	location: string,
+	/**
+	 *  Début et fin de la première occurrence ; `None` si elle n'a pu être
+	 *  calculée (fuseau inconnu, série refusée).
+	 */
+	start?: string | null,
+	end?: string | null,
+	all_day: boolean,
+	/**  L'événement se répète. */
+	recurring: boolean,
+	status?: EventStatusDto | null,
+	organizer?: ParticipantDto | null,
+	attendees: ParticipantDto[],
+	organizer_check: OrganizerCheckDto,
+	/**
+	 *  Réponse de l'utilisateur ; `None` s'il ne figure pas parmi les
+	 *  participants.
+	 */
+	own?: PartStatDto | null,
+	/**  L'événement dans l'agenda du compte, s'il y est. */
+	in_calendar?: CalendarEventRefDto | null,
+	/**  Il y est en attente de réponse. */
+	pending: boolean,
+	conflicts: InvitationConflictDto[],
+};
+
+/**
+ *  Carte d'une invitation reçue, en tête du message qui la porte. Textes
+ *  bruts, affichés échappés ; heures murales dans le fuseau de
+ *  l'utilisateur.
+ */
+export type InvitationDto_Serialize = {
+	method: ItipMethodDto,
+	uid: string,
+	title: string,
+	location: string,
+	/**
+	 *  Début et fin de la première occurrence ; `None` si elle n'a pu être
+	 *  calculée (fuseau inconnu, série refusée).
+	 */
+	start: string | null,
+	end: string | null,
+	all_day: boolean,
+	/**  L'événement se répète. */
+	recurring: boolean,
+	status: EventStatusDto | null,
+	organizer: ParticipantDto | null,
+	attendees: ParticipantDto[],
+	organizer_check: OrganizerCheckDto,
+	/**
+	 *  Réponse de l'utilisateur ; `None` s'il ne figure pas parmi les
+	 *  participants.
+	 */
+	own: PartStatDto | null,
+	/**  L'événement dans l'agenda du compte, s'il y est. */
+	in_calendar: CalendarEventRefDto | null,
+	/**  Il y est en attente de réponse. */
+	pending: boolean,
+	conflicts: InvitationConflictDto[],
+};
+
 /**
  *  Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
  *  technique brut facultatif (réponse d'un serveur, erreur du système),
@@ -2364,6 +2472,9 @@ export type IpcError_Serialize = {
 	field: FieldDto | null,
 	detail: string | null,
 };
+
+/**  Méthode iTIP d'une invitation reçue. */
+export type ItipMethodDto = "publish" | "request" | "reply" | "add" | "cancel" | "refresh" | "counter" | "decline_counter";
 
 /**  Étiquette proposée par le menu « Étiqueter… ». */
 export type LabelChoiceDto = LabelChoiceDto_Serialize | LabelChoiceDto_Deserialize;
@@ -2529,6 +2640,20 @@ export type OccurrenceScopeDto = {
 	scope: EditScopeDto,
 };
 
+/**
+ *  Confiance dans l'organisateur d'une invitation, décidée en Rust
+ *  d'après l'expéditeur authentifié du message.
+ */
+export type OrganizerCheckDto = 
+/**  L'expéditeur est l'organisateur, attesté par le serveur. */
+"authenticated" | 
+/**  L'expéditeur est l'organisateur, sans attestation. */
+"unverified" | 
+/**  L'expéditeur n'est pas l'organisateur annoncé : à signaler. */
+"mismatch" | 
+/**  Expéditeur falsifié selon le serveur : à signaler. */
+"forged";
+
 /**  Message de la file d'envoi. */
 export type OutboxItemDto = {
 	id: number,
@@ -2541,6 +2666,22 @@ export type OutboxItemDto = {
 
 /**  État d'un message de la file d'envoi. */
 export type OutboxStateDto = { state: "queued"; not_before: number } | { state: "sending" } | { state: "sent" } | { state: "failed"; failure: SendFailureDto };
+
+/**  Réponse d'un participant. */
+export type PartStatDto = "needs_action" | "accepted" | "declined" | "tentative" | "delegated";
+
+/**
+ *  Organisateur ou participant d'une invitation (texte brut, affiché
+ *  échappé).
+ */
+export type ParticipantDto = {
+	name: string,
+	address: string,
+	role: AttendeeRoleDto,
+	partstat: PartStatDto,
+	/**  C'est l'utilisateur (adresse du compte). */
+	is_self: boolean,
+};
 
 /**
  *  Noms des agendas principaux, dans la langue de l'utilisateur
@@ -2936,7 +3077,12 @@ export type SyncEventDto_Deserialize = { kind: "folder_changed"; account: number
  */
 { kind: "sync_progress"; account: number; done: number; total: number } | 
 /**  Connexion perdue : catégorie et détail technique brut éventuel. */
-{ kind: "offline"; account: number; failure: FailureKindDto; detail?: string | null };
+{ kind: "offline"; account: number; failure: FailureKindDto; detail?: string | null } | 
+/**
+ *  L'agenda du compte a changé (invitations reçues ajoutées) : la vue
+ *  de l'agenda se relit.
+ */
+{ kind: "calendar_changed"; account: number };
 
 /**  Événement de synchronisation relayé à l'interface. */
 export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; mailbox: number } | { kind: "folders_changed"; account: number } | { kind: "online"; account: number } | 
@@ -2952,7 +3098,12 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
  */
 { kind: "sync_progress"; account: number; done: number; total: number } | 
 /**  Connexion perdue : catégorie et détail technique brut éventuel. */
-{ kind: "offline"; account: number; failure: FailureKindDto; detail: string | null };
+{ kind: "offline"; account: number; failure: FailureKindDto; detail: string | null } | 
+/**
+ *  L'agenda du compte a changé (invitations reçues ajoutées) : la vue
+ *  de l'agenda se relit.
+ */
+{ kind: "calendar_changed"; account: number };
 
 /**  Disponibilité pendant un événement. */
 export type TransparencyDto = 

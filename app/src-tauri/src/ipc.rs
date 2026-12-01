@@ -1166,6 +1166,11 @@ pub enum SyncEventDto {
         failure: FailureKindDto,
         detail: Option<String>,
     },
+    /// L'agenda du compte a changé (invitations reçues ajoutées) : la vue
+    /// de l'agenda se relit.
+    CalendarChanged {
+        account: u32,
+    },
 }
 
 /// Événement de la rédaction relayé à l'interface.
@@ -2700,6 +2705,9 @@ pub struct CalendarOccurrenceDto {
     /// D'autres occurrences de la série sur la période ont été écartées
     /// par la borne du domaine.
     pub truncated: bool,
+    /// Invitation reçue à laquelle l'utilisateur n'a pas encore répondu :
+    /// affichée « en attente » (hachurée).
+    pub pending: bool,
 }
 
 /// Objet d'agenda impossible à développer (fuseau inconnu, série
@@ -2709,6 +2717,118 @@ pub struct CalendarObjectRefDto {
     pub calendar: u32,
     pub uid: String,
     pub title: String,
+}
+
+/// Méthode iTIP d'une invitation reçue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ItipMethodDto {
+    Publish,
+    Request,
+    Reply,
+    Add,
+    Cancel,
+    Refresh,
+    Counter,
+    DeclineCounter,
+}
+
+/// Réponse d'un participant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PartStatDto {
+    NeedsAction,
+    Accepted,
+    Declined,
+    Tentative,
+    Delegated,
+}
+
+/// Rôle d'un participant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AttendeeRoleDto {
+    Chair,
+    Required,
+    Optional,
+    NonParticipant,
+}
+
+/// Statut d'un événement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum EventStatusDto {
+    Tentative,
+    Confirmed,
+    Cancelled,
+}
+
+/// Confiance dans l'organisateur d'une invitation, décidée en Rust
+/// d'après l'expéditeur authentifié du message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OrganizerCheckDto {
+    /// L'expéditeur est l'organisateur, attesté par le serveur.
+    Authenticated,
+    /// L'expéditeur est l'organisateur, sans attestation.
+    Unverified,
+    /// L'expéditeur n'est pas l'organisateur annoncé : à signaler.
+    Mismatch,
+    /// Expéditeur falsifié selon le serveur : à signaler.
+    Forged,
+}
+
+/// Organisateur ou participant d'une invitation (texte brut, affiché
+/// échappé).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ParticipantDto {
+    pub name: String,
+    pub address: String,
+    pub role: AttendeeRoleDto,
+    pub partstat: PartStatDto,
+    /// C'est l'utilisateur (adresse du compte).
+    pub is_self: bool,
+}
+
+/// Événement de l'agenda en conflit avec une invitation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InvitationConflictDto {
+    pub calendar: u32,
+    pub uid: String,
+    pub title: String,
+    /// Heures murales dans le fuseau de l'utilisateur.
+    pub start: String,
+    pub end: String,
+}
+
+/// Carte d'une invitation reçue, en tête du message qui la porte. Textes
+/// bruts, affichés échappés ; heures murales dans le fuseau de
+/// l'utilisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InvitationDto {
+    pub method: ItipMethodDto,
+    pub uid: String,
+    pub title: String,
+    pub location: String,
+    /// Début et fin de la première occurrence ; `None` si elle n'a pu être
+    /// calculée (fuseau inconnu, série refusée).
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub all_day: bool,
+    /// L'événement se répète.
+    pub recurring: bool,
+    pub status: Option<EventStatusDto>,
+    pub organizer: Option<ParticipantDto>,
+    pub attendees: Vec<ParticipantDto>,
+    pub organizer_check: OrganizerCheckDto,
+    /// Réponse de l'utilisateur ; `None` s'il ne figure pas parmi les
+    /// participants.
+    pub own: Option<PartStatDto>,
+    /// L'événement dans l'agenda du compte, s'il y est.
+    pub in_calendar: Option<CalendarEventRefDto>,
+    /// Il y est en attente de réponse.
+    pub pending: bool,
+    pub conflicts: Vec<InvitationConflictDto>,
 }
 
 /// Occurrences d'une période des agendas affichés, par début, puis fin.

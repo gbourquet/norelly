@@ -350,10 +350,17 @@ struct EventRecord {
     organizer: Option<ParticipantRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attendees: Vec<ParticipantRecord>,
-    /// Invitation reçue : adresse de l'utilisateur parmi les participants
-    /// (`Some(None)` : invité sans y figurer).
+    /// Invitation reçue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    invitation: Option<Option<String>>,
+    invitation: Option<InvitationRecord>,
+}
+
+/// Marque d'invitation reçue : adresse de l'utilisateur parmi les
+/// participants, absente s'il n'y figure pas.
+#[derive(Debug, Serialize, Deserialize)]
+struct InvitationRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invited_as: Option<String>,
 }
 
 /// Organisateur ou participant : adresse, nom, rôle et réponse (codes
@@ -532,10 +539,9 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
             .iter()
             .map(ParticipantRecord::of_attendee)
             .collect(),
-        invitation: input
-            .invitation
-            .as_ref()
-            .map(|i| i.invited_as.as_ref().map(ToString::to_string)),
+        invitation: input.invitation.as_ref().map(|i| InvitationRecord {
+            invited_as: i.invited_as.as_ref().map(ToString::to_string),
+        }),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("événement d'agenda : {e}")))
 }
@@ -604,6 +610,7 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defe
         .map(|own| {
             Ok(ReceivedInvitation {
                 invited_as: own
+                    .invited_as
                     .map(|raw| EmailAddress::parse(&raw).map_err(|_| Defect::Participant))
                     .transpose()?,
             })

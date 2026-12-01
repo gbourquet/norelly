@@ -15,6 +15,7 @@
 
 pub mod events;
 pub mod from_mail;
+pub mod invitations;
 pub mod occurrences;
 pub mod reminders;
 pub mod search;
@@ -177,6 +178,7 @@ fn period_dto(
             end,
             all_day: event.is_all_day(),
             truncated: period.truncated.contains(&item.object),
+            pending: event.is_pending_invitation(),
         });
     }
     let failed = failed

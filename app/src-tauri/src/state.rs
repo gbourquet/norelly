@@ -245,6 +245,22 @@ pub type AppTokens = TokenBroker<AppOAuth, AppSecrets>;
 pub type AppImap = FreshTokens<ImapConnector, AppOAuth, AppSecrets>;
 pub type AppSmtp = FreshTokens<SmtpSender, AppOAuth, AppSecrets>;
 
+/// Traducteur iCalendar (import, invitations).
+#[must_use]
+pub fn calendar_codec() -> norelly_calendar::ICalendarCodec {
+    norelly_calendar::ICalendarCodec
+}
+
+/// Lecture des invitations des corps téléchargés : partie iCalendar du
+/// message (`render`), lue par le traducteur.
+#[must_use]
+pub fn invitation_reader() -> norelly_application::calendar::invitations::InvitationReader {
+    norelly_application::calendar::invitations::InvitationReader {
+        parts: Arc::new(norelly_render::calendar_part::MimeCalendarExtractor),
+        codec: Arc::new(calendar_codec()),
+    }
+}
+
 /// Horloge murale en secondes depuis 1970.
 fn wall_clock() -> u64 {
     std::time::SystemTime::now()

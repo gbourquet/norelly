@@ -1006,6 +1006,17 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     );
     await capture("calendar-day");
     await button(msg("calendar_view_week")).click();
+    // Création d'un agenda : nom, propriétaire, couleur.
+    await button(msg("calendar_new")).click();
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed();
+    await dialog
+      .$(`//label[span="${msg("calendar_field_name")}"]//input`)
+      .setValue(lang === "fr" ? "Sport" : "Sports");
+    await dialog.$(`input[type="radio"][aria-label="${msg("calendar_color_green")}"]`).click();
+    await capture("calendar-new");
+    await dialog.$(`button=${msg("common_cancel")}`).click();
+    await dialog.waitForDisplayed({ reverse: true });
     await $("nav")
       .$(`button=${msg("sidebar_mail")}`)
       .click();

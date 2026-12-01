@@ -7,6 +7,10 @@
 // - « Semaine suivante », « Semaine précédente » et « Aujourd'hui » ;
 // - le mini-calendrier change de mois et saute à une date ;
 // - « Jour » affiche un seul jour, « Jour suivant » avance d'un jour ;
+// - « Nouvel agenda » crée un agenda rattaché au compte, sa case le masque
+//   et le réaffiche, son menu « ⋯ » le renomme puis le supprime après
+//   une confirmation qui dit combien d'événements disparaissent ; un
+//   agenda principal n'a pas « Supprimer » ;
 // - raccourcis en accélérateurs : « 2 » revient à la semaine, Ctrl+1 au
 //   courrier ;
 // - « Courrier » revient aux dossiers.
@@ -93,6 +97,59 @@ describe("agenda", () => {
     await waitFor(async () => (await title().getText()) !== today, "jour suivant");
     await button("Aujourd'hui").click();
     await waitFor(async () => (await title().getText()) === today, "retour au jour");
+  });
+
+  it("crée, masque, renomme puis supprime un agenda, à la souris", async () => {
+    await button("Nouvel agenda").click();
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed();
+    await dialog.$("//label[span='Nom']//input").setValue("Sport");
+    await dialog
+      .$("//label[span='Rattaché à']//select")
+      .selectByVisibleText("norelly@norelly.test");
+    await dialog.$('input[type="radio"][aria-label="Vert"]').click();
+    await dialog.$("button=Créer l'agenda").click();
+    await dialog.waitForDisplayed({ reverse: true });
+    const sport = $('nav input[type="checkbox"][aria-label="Afficher « Sport »"]');
+    await sport.waitForDisplayed();
+    await expect(sport).toBeSelected();
+    // Rangé sous le compte : après l'en-tête de l'adresse.
+    const owner = await sport.$("./ancestor::ul/preceding-sibling::h3[1]").getText();
+    expect(owner).toBe("norelly@norelly.test");
+
+    // Masquer puis réafficher.
+    await sport.click();
+    await waitFor(async () => !(await sport.isSelected()), "agenda masqué");
+    await sport.click();
+    await waitFor(async () => sport.isSelected(), "agenda réaffiché");
+
+    // Renommer par son menu « ⋯ ».
+    await button("Actions de l'agenda « Sport »").click();
+    await $('[role="menuitem"]*=Renommer').click();
+    await dialog.waitForDisplayed();
+    await dialog.$("//label[span='Nom']//input").setValue("Course à pied");
+    await dialog.$("button=Enregistrer").click();
+    await dialog.waitForDisplayed({ reverse: true });
+    const renamed = $('nav input[aria-label="Afficher « Course à pied »"]');
+    await renamed.waitForDisplayed();
+
+    // Un agenda principal ne propose pas « Supprimer ».
+    await button("Actions de l'agenda « Sur cet ordinateur »").click();
+    await $('[role="menuitem"]*=Renommer').waitForDisplayed();
+    await expect($('[role="menuitem"]*=Supprimer')).not.toBeExisting();
+    await browser.keys("Escape");
+
+    // Supprimer : la confirmation dit combien d'événements disparaissent.
+    await button("Actions de l'agenda « Course à pied »").click();
+    await $('[role="menuitem"]*=Supprimer').click();
+    await dialog.waitForDisplayed();
+    await waitFor(
+      async () => (await dialog.getText()).includes("Cet agenda ne contient aucun événement."),
+      "nombre d'événements affiché",
+    );
+    await dialog.$("button=Supprimer l'agenda").click();
+    await dialog.waitForDisplayed({ reverse: true });
+    await waitFor(async () => !(await renamed.isExisting()), "agenda supprimé");
   });
 
   it("raccourcis en accélérateurs, puis retour au courrier", async () => {

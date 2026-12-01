@@ -359,7 +359,10 @@ describe("dialogue d'un événement : répétition", () => {
     await fireEvent.change(select("Répéter"), { target: { value: "custom" } });
     await fireEvent.change(select("Unité"), { target: { value: "daily" } });
     expect(screen.queryByRole("group", { name: "Les jours" })).toBeNull();
-    const until = screen.getByLabelText("Date de fin", { selector: ".end-input" });
+    // Deux champs distincts pour un lecteur d'écran : fin de l'événement
+    // et fin de la répétition.
+    expect(screen.getAllByLabelText("Date de fin")).toHaveLength(1);
+    const until = screen.getByLabelText("Date de fin de la répétition");
     expect(until).toBeDisabled();
     await fireEvent.click(screen.getByRole("radio", { name: "Le" }));
     expect(until).toBeEnabled();

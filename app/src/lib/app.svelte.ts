@@ -28,6 +28,7 @@ import {
   DeleteContactListState,
 } from "./contact-lists.svelte";
 import { SearchState } from "./search.svelte";
+import { CalendarState } from "./calendar.svelte";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
 import type { LabelDto, SitePageDto } from "./ipc/api";
@@ -103,6 +104,8 @@ export interface AppContext {
   contactsMarked: number;
   /** La section « Listes » de la vue Contacts est affichée. */
   listsView: boolean;
+  /** L'agenda est affiché. */
+  calendarView: boolean;
   /** Une liste est visée (menu d'une ligne, liste ouverte). */
   listTargets: number;
   /** Personne d'un message visée ([`AppState.targetPerson`]) : déjà dans
@@ -117,7 +120,7 @@ function personKind(person: CorrespondentDto | null): PersonKind {
 }
 
 /** Vue affichée dans les panneaux de liste et de lecture. */
-export type ViewName = "mail" | "contacts";
+export type ViewName = "mail" | "contacts" | "calendar";
 
 class AppState {
   accounts = $state<AccountDto[]>([]);
@@ -176,6 +179,30 @@ class AppState {
   }
 
   context(): AppContext {
+    if (this.view === "calendar") {
+      // Courrier et carnet masqués : leurs commandes ne visent rien.
+      return {
+        selectedAccount: this.selectedAccount,
+        folder: null,
+        dialog: this.dialog,
+        conversations: 0,
+        reading: false,
+        hasTargets: false,
+        labelsRefused: false,
+        marked: 0,
+        canUndo: mail.lastAction !== null,
+        searching: false,
+        results: 0,
+        contactsView: false,
+        contactsEmpty: false,
+        contactTargets: 0,
+        contactsMarked: 0,
+        listsView: false,
+        listTargets: 0,
+        person: null,
+        calendarView: true,
+      };
+    }
     if (this.view === "contacts") {
       // Courrier masqué : ses commandes ne visent rien ; section « Listes »
       // affichée : celles des contacts non plus.
@@ -199,6 +226,7 @@ class AppState {
         listsView,
         listTargets: listsView && this.listTargetId() !== null ? 1 : 0,
         person: null,
+        calendarView: false,
       };
     }
     return {
@@ -228,6 +256,7 @@ class AppState {
       listsView: false,
       listTargets: 0,
       person: personKind(this.targetPerson()),
+      calendarView: false,
     };
   }
 
@@ -302,6 +331,31 @@ class AppState {
     this.view = "mail";
     this.contactTarget = null;
     if (fromContacts) void mail.reload();
+  }
+
+  /** Affiche l'agenda à la place du courrier, sur la période qui contient
+   * aujourd'hui (ADR-018) ; déjà affiché : rien ne change. */
+  async showCalendar(): Promise<void> {
+    if (this.view === "calendar") return;
+    this.view = "calendar";
+    this.contactTarget = null;
+    search.close();
+    await calendar.open();
+  }
+
+  /** Crée les agendas principaux qui manquent (cet ordinateur, chaque
+   * compte), nommés dans la langue de l'interface (ADR-011) ; au
+   * démarrage et après l'ajout d'un compte. Un échec est sans
+   * conséquence : réessayé au prochain démarrage. */
+  async ensurePrimaryCalendars(): Promise<void> {
+    try {
+      await calendar.ensurePrimary({
+        this_computer: m.calendar_primary_this_computer(),
+        account: m.calendar_primary_account(),
+      });
+    } catch {
+      // Rien à afficher : l'agenda reste lisible sans eux.
+    }
   }
 
   /** Contexte des commandes qui visent le contact `id` (menu d'une
@@ -494,6 +548,10 @@ export const mail = new MailState(
 );
 
 export const search = new SearchState(api);
+
+/** Agenda : vues jour et semaine, dans le fuseau du système et la langue
+ * de l'interface. */
+export const calendar = new CalendarState(api, { locale: () => activeLocale() });
 
 /** Étiquettes de chaque compte, relues avec ses dossiers. */
 export const labels = new LabelsState(api);
@@ -934,6 +992,71 @@ export function registerAppCommands(): () => void {
       when: (ctx) =>
         ctx.selectedAccount !== null && ctx.folder !== null && isEditableFolder(ctx.folder),
       run: () => app.open("delete-folder"),
+    }),
+    registry.register({
+      id: "mail.open",
+      title: m.cmd_mail(),
+      group: m.group_general(),
+      shortcut: "Ctrl+1",
+      keywords: words(m.cmd_mail_keywords()),
+      run: () => app.showMail(),
+    }),
+    registry.register({
+      id: "calendar.open",
+      title: m.cmd_calendar(),
+      group: m.group_calendar(),
+      shortcut: "Ctrl+2",
+      keywords: words(m.cmd_calendar_keywords()),
+      run: () => app.showCalendar(),
+    }),
+    registry.register({
+      id: "calendar.today",
+      title: m.cmd_calendar_today(),
+      group: m.group_calendar(),
+      shortcut: "t",
+      keywords: words(m.cmd_calendar_today_keywords()),
+      when: (ctx) => ctx.calendarView,
+      run: () => calendar.goToday(),
+    }),
+    registry.register({
+      id: "calendar.previous",
+      title: m.cmd_calendar_previous(),
+      group: m.group_calendar(),
+      shortcut: "Alt+Left",
+      keywords: words(m.cmd_calendar_previous_keywords()),
+      when: (ctx) => ctx.calendarView,
+      run: () => calendar.previous(),
+    }),
+    registry.register({
+      id: "calendar.next",
+      title: m.cmd_calendar_next(),
+      group: m.group_calendar(),
+      shortcut: "Alt+Right",
+      keywords: words(m.cmd_calendar_next_keywords()),
+      when: (ctx) => ctx.calendarView,
+      run: () => calendar.next(),
+    }),
+    registry.register({
+      id: "calendar.day",
+      title: m.cmd_calendar_day(),
+      group: m.group_calendar(),
+      shortcut: "1",
+      keywords: words(m.cmd_calendar_day_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        await calendar.setView("day");
+      },
+    }),
+    registry.register({
+      id: "calendar.week",
+      title: m.cmd_calendar_week(),
+      group: m.group_calendar(),
+      shortcut: "2",
+      keywords: words(m.cmd_calendar_week_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        await calendar.setView("week");
+      },
     }),
     registry.register({
       id: "contacts.open",

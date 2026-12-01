@@ -1005,5 +1005,7 @@
   "calendar_list": "Agendas",
   "calendar_hidden": "masqué",
   "calendar_primary_this_computer": "Sur cet ordinateur",
-  "calendar_primary_account": "Agenda"
+  "calendar_primary_account": "Agenda",
+  "key_left": "←",
+  "key_right": "→"
 }

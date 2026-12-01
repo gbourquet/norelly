@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { LIST, SIDEBAR } from "../components/ThreePaneLayout.svelte";
 import {
   bulkActions,
+  calendarToolbar,
+  viewSwitchActions,
   contactBulkActions,
   contactMenuActions,
   contactsHeaderActions,
@@ -352,5 +354,27 @@ describe("fitByPriority", () => {
 describe("menu « Aide »", () => {
   it("guide d'utilisation, raccourcis clavier, site de Norelly", () => {
     expect(ids(helpMenuActions())).toEqual(["help.guide", "help.shortcuts", "help.website"]);
+  });
+});
+
+describe("agenda", () => {
+  it("bascule Courrier / Agenda en haut du panneau de navigation", () => {
+    expect(ids(viewSwitchActions())).toEqual(["mail.open", "calendar.open"]);
+  });
+
+  it("barre de l'agenda : aujourd'hui, précédent, suivant, puis les vues", () => {
+    const bar = calendarToolbar("week");
+    expect(ids(bar.navigation)).toEqual(["calendar.today", "calendar.previous", "calendar.next"]);
+    expect(ids(bar.views)).toEqual(["calendar.day", "calendar.week"]);
+  });
+
+  it("précédent et suivant disent ce qu'ils font selon la vue", () => {
+    const label = (view: "day" | "week", i: number) =>
+      calendarToolbar(view).navigation[i]?.label?.();
+    expect(label("week", 1)).toBe("Semaine précédente");
+    expect(label("week", 2)).toBe("Semaine suivante");
+    expect(label("day", 1)).toBe("Jour précédent");
+    expect(label("day", 2)).toBe("Jour suivant");
+    expect(calendarToolbar("day").views.map((v) => v.label?.())).toEqual(["Jour", "Semaine"]);
   });
 });

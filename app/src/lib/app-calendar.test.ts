@@ -1,0 +1,121 @@
+// Vue Agenda dans l'application : bascule Courrier / Agenda, commandes
+// de navigation actives dans l'agenda seulement, agendas principaux créés
+// avec des noms dans la langue de l'interface (ADR-011).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConversationDto } from "./ipc/api";
+import { setLocale } from "./paraglide/runtime.js";
+
+const periods = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const ensured = vi.hoisted(() => ({ names: [] as unknown[], created: 0 }));
+
+vi.mock("./ipc/api", () => ({
+  IpcFailure: class extends Error {},
+  api: {
+    listConversations: vi.fn(async () => ({ items: [], next: null })),
+    listContacts: vi.fn(async () => ({ items: [], next: null })),
+    listCalendars: vi.fn(async () => []),
+    ensurePrimaryCalendars: vi.fn(async (names: unknown) => {
+      ensured.names.push(names);
+      return ensured.created;
+    }),
+    readCalendarPeriod: vi.fn(async (...args: unknown[]) => {
+      periods.calls.push(args);
+      return { occurrences: [], failed: [] };
+    }),
+  },
+}));
+
+const { app, calendar, mail, registerAppCommands, registry } = await import("./app.svelte");
+
+const conversation: ConversationDto = {
+  id: 1,
+  account: 1,
+  mailbox: 1,
+  date: 0,
+  subject: "Bonjour",
+  senders: [],
+  messages: 1,
+  unread: 0,
+  flagged: false,
+  has_attachments: false,
+  labels: [],
+};
+
+function enabled(id: string): boolean {
+  const command = registry.get(id);
+  if (command === undefined) throw new Error(`commande ${id} absente`);
+  return registry.isEnabled(command, app.context());
+}
+
+const run = (id: string) => registry.execute(id, app.context());
+
+describe("vue Agenda", () => {
+  let off: () => void = () => undefined;
+
+  beforeEach(() => {
+    off = registerAppCommands();
+    mail.conversations = [conversation];
+    mail.selectedIndex = 0;
+    periods.calls = [];
+  });
+
+  afterEach(() => {
+    off();
+    app.showMail();
+    mail.conversations = [];
+    setLocale("fr", { reload: false });
+  });
+
+  it("« Ouvrir l'agenda » affiche la semaine en cours et masque le courrier", async () => {
+    expect(enabled("action.archive")).toBe(true);
+    expect(await run("calendar.open")).toBe(true);
+    expect(app.view).toBe("calendar");
+    expect(calendar.view).toBe("week");
+    expect(calendar.showsToday).toBe(true);
+    expect(periods.calls).toHaveLength(1);
+    for (const id of ["action.archive", "conversation.next", "conversation.open"])
+      expect(enabled(id), id).toBe(false);
+    expect(app.context().calendarView).toBe(true);
+  });
+
+  it("navigation active dans l'agenda seulement", async () => {
+    for (const id of ["calendar.today", "calendar.next", "calendar.previous"])
+      expect(enabled(id), id).toBe(false);
+    await run("calendar.open");
+    for (const id of ["calendar.today", "calendar.next", "calendar.previous"])
+      expect(enabled(id), id).toBe(true);
+    const first = calendar.days[0];
+    await run("calendar.next");
+    expect(calendar.days[0]).not.toBe(first);
+    await run("calendar.today");
+    expect(calendar.days[0]).toBe(first);
+  });
+
+  it("vue jour et vue semaine ouvrent l'agenda", async () => {
+    expect(await run("calendar.day")).toBe(true);
+    expect(app.view).toBe("calendar");
+    expect(calendar.view).toBe("day");
+    expect(calendar.days).toHaveLength(1);
+    await run("calendar.week");
+    expect(calendar.days).toHaveLength(7);
+  });
+
+  it("« Ouvrir le courrier » revient au courrier", async () => {
+    await run("calendar.open");
+    expect(await run("mail.open")).toBe(true);
+    expect(app.view).toBe("mail");
+    expect(enabled("action.archive")).toBe(true);
+  });
+
+  it("les agendas principaux sont nommés dans la langue de l'interface", async () => {
+    ensured.names = [];
+    setLocale("fr", { reload: false });
+    await app.ensurePrimaryCalendars();
+    setLocale("en", { reload: false });
+    await app.ensurePrimaryCalendars();
+    expect(ensured.names).toEqual([
+      { this_computer: "Sur cet ordinateur", account: "Agenda" },
+      { this_computer: "On this computer", account: "Calendar" },
+    ]);
+  });
+});

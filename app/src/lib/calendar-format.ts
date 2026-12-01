@@ -82,4 +82,3 @@ export function periodTitle(days: string[], locale: string): string {
   });
   return format.formatRange(wall(`${first}T00:00:00`), wall(`${last}T00:00:00`));
 }
-

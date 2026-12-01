@@ -64,6 +64,8 @@ describe("raccourcis", () => {
     expect(formatShortcut(parseShortcut("?"))).toEqual(["?"]);
     expect(formatShortcut(parseShortcut("Esc"))).toEqual(["Échap"]);
     expect(formatShortcut(parseShortcut("Delete"))).toEqual(["Suppr"]);
+    expect(formatShortcut(parseShortcut("Alt+Left"))).toEqual(["Alt", "←"]);
+    expect(formatShortcut(parseShortcut("Alt+Right"))).toEqual(["Alt", "→"]);
     expect(formatShortcut(parseShortcut("Enter"))).toEqual(["Entrée"]);
   });
 });

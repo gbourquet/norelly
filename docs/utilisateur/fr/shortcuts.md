@@ -30,6 +30,7 @@ laissez la souris dessus un instant.
 | Guide d'utilisation | palette |
 | Site de Norelly | palette |
 | Paramètres… | `Ctrl+,` |
+| Ouvrir le courrier | `Ctrl+1` |
 
 ## Lecture
 
@@ -113,6 +114,21 @@ message de la conversation ouverte.
 
 Les actions d'une liste de diffusion visent la liste ouverte à droite dans
 la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
+
+## Agenda
+
+| Action | Raccourci |
+|---|---|
+| Ouvrir l'agenda | `Ctrl+2` |
+| Revenir à aujourd'hui | `T` |
+| Période précédente | `Alt+←` |
+| Période suivante | `Alt+→` |
+| Afficher un jour | `1` |
+| Afficher la semaine | `2` |
+
+`Alt+←` et `Alt+→` reculent ou avancent d'une semaine dans la vue
+**Semaine**, d'un jour dans la vue **Jour**. `1` et `2` ouvrent aussi
+l'agenda s'il n'est pas affiché ; `Ctrl+1` revient au courrier.
 
 ## Comptes
 

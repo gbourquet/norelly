@@ -36,6 +36,13 @@ import FolderXIcon from "@lucide/svelte/icons/folder-x";
 import BookOpenIcon from "@lucide/svelte/icons/book-open";
 import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import GlobeIcon from "@lucide/svelte/icons/globe";
+import InboxIcon from "@lucide/svelte/icons/inbox";
+import CalendarIcon from "@lucide/svelte/icons/calendar";
+import CalendarCheckIcon from "@lucide/svelte/icons/calendar-check";
+import CalendarDayIcon from "@lucide/svelte/icons/calendar-1";
+import CalendarRangeIcon from "@lucide/svelte/icons/calendar-range";
+import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
+import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 import { m } from "./paraglide/messages.js";
 import type { FolderDto } from "./ipc/api";
 import { isEditableFolder } from "./folder-edit.svelte";
@@ -370,6 +377,44 @@ export function contactsHeaderActions(): { primary: VisibleAction[]; more: Visib
     more: [
       { command: "contacts.find-duplicates", icon: UsersIcon },
       { command: "contacts.carddav", icon: CloudSyncIcon },
+    ],
+  };
+}
+
+/** Bascule en haut du panneau de navigation (ADR-018) : le courrier,
+ * puis l'agenda. Les tâches s'y ajouteront. */
+export function viewSwitchActions(): VisibleAction[] {
+  return [
+    { command: "mail.open", icon: InboxIcon, label: m.sidebar_mail },
+    { command: "calendar.open", icon: CalendarIcon, label: m.sidebar_calendar },
+  ];
+}
+
+/** Barre de l'agenda : revenir à aujourd'hui, période précédente et
+ * suivante (libellées selon la vue), puis le choix de la vue. Le mois et
+ * le planning s'ajouteront aux vues. */
+export function calendarToolbar(view: "day" | "week"): {
+  navigation: VisibleAction[];
+  views: VisibleAction[];
+} {
+  const day = view === "day";
+  return {
+    navigation: [
+      { command: "calendar.today", icon: CalendarCheckIcon, label: m.calendar_today },
+      {
+        command: "calendar.previous",
+        icon: ChevronLeftIcon,
+        label: day ? m.calendar_previous_day : m.calendar_previous_week,
+      },
+      {
+        command: "calendar.next",
+        icon: ChevronRightIcon,
+        label: day ? m.calendar_next_day : m.calendar_next_week,
+      },
+    ],
+    views: [
+      { command: "calendar.day", icon: CalendarDayIcon, label: m.calendar_view_day },
+      { command: "calendar.week", icon: CalendarRangeIcon, label: m.calendar_view_week },
     ],
   };
 }

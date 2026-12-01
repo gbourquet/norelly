@@ -50,4 +50,22 @@ describe("mise en page en trois panneaux", () => {
     );
     expect(JSON.parse(localStorage.getItem(KEY) ?? "{}")).toEqual({ sidebar: 240, list: 396 });
   });
+
+  it("un panneau large remplace la liste et la lecture (agenda)", () => {
+    render(ThreePaneLayout, {
+      sidebar: pane("navigation"),
+      list: pane("liste"),
+      reader: pane("lecture"),
+      wide: pane("agenda"),
+    });
+    expect(screen.getByText("agenda")).toBeTruthy();
+    expect(screen.queryByText("liste")).toBeNull();
+    expect(screen.queryByText("lecture")).toBeNull();
+    expect(
+      screen.queryByRole("separator", { name: "Largeur de la liste des messages" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("separator", { name: "Largeur du panneau de navigation" }),
+    ).toBeTruthy();
+  });
 });

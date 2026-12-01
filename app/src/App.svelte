@@ -50,6 +50,9 @@
   import DeleteContactListDialog from "./components/DeleteContactListDialog.svelte";
   import UsersIcon from "@lucide/svelte/icons/users";
   import PersonMenu from "./components/PersonMenu.svelte";
+  import CalendarView from "./components/CalendarView.svelte";
+  import MiniCalendar from "./components/MiniCalendar.svelte";
+  import CalendarList from "./components/CalendarList.svelte";
   import BookUserIcon from "@lucide/svelte/icons/book-user";
   import { notificationText } from "./lib/notifications";
   import { readerActions } from "./lib/visible-actions";
@@ -57,6 +60,7 @@
   import {
     addToList,
     app,
+    calendar,
     carddav,
     compose,
     contactDeletion,
@@ -111,6 +115,9 @@
         app.refreshAccounts().then(() => performance.mark("norelly:accounts-read")),
         mail.show(UNIFIED_INBOX),
       ]);
+      // Agendas principaux (cet ordinateur, chaque compte), nommés dans la
+      // langue de l'interface.
+      void app.ensurePrimaryCalendars();
       try {
         const off = await api.onSyncEvent((event) => {
           void mail.onSyncEvent(event);
@@ -439,7 +446,11 @@
   </div>
 {/if}
 
-<ThreePaneLayout>
+{#snippet calendarMain()}
+  <CalendarView {calendar} {registry} context={app.context()} />
+{/snippet}
+
+<ThreePaneLayout wide={app.view === "calendar" ? calendarMain : undefined}>
   {#snippet sidebar()}
     <Sidebar
       accounts={app.accounts}
@@ -460,6 +471,7 @@
       }}
       {drag}
       contactsActive={app.view === "contacts"}
+      calendarActive={app.view === "calendar"}
       onFolder={(account, folder, target) => {
         if (!target) {
           return { ...app.context(), selectedAccount: app.accountById(account), folder };
@@ -468,7 +480,12 @@
         app.folderTarget = folder;
         return app.context();
       }}
-    />
+    >
+      {#snippet calendarPane()}
+        <MiniCalendar {calendar} onPick={(day) => void calendar.goTo(day)} />
+        <CalendarList calendars={calendar.calendars} accounts={app.accounts} />
+      {/snippet}
+    </Sidebar>
   {/snippet}
   {#snippet list()}
     {#if app.view === "contacts"}
@@ -618,6 +635,8 @@
     if (notice !== null) mail.notice = { text: notice, undoable: false };
     app.selectedAccountId = account.id;
     void app.refreshAccounts().then(() => mail.reload());
+    // Agenda principal du nouveau compte.
+    void app.ensurePrimaryCalendars();
   }}
 />
 <FolderPicker

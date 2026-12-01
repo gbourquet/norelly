@@ -1005,5 +1005,7 @@
   "calendar_list": "Calendars",
   "calendar_hidden": "hidden",
   "calendar_primary_this_computer": "On this computer",
-  "calendar_primary_account": "Calendar"
+  "calendar_primary_account": "Calendar",
+  "key_left": "←",
+  "key_right": "→"
 }

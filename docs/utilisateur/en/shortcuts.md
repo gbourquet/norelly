@@ -29,6 +29,7 @@ for a moment.
 | User guide | palette |
 | Norelly website | palette |
 | Settings… | `Ctrl+,` |
+| Open mail | `Ctrl+1` |
 
 ## Reading
 
@@ -112,6 +113,21 @@ message of the open conversation.
 
 Mailing list actions apply to the list shown on the right in the **Lists**
 section (or to the list whose menu is open with a right-click).
+
+## Calendar
+
+| Action | Shortcut |
+|---|---|
+| Open calendar | `Ctrl+2` |
+| Go to today | `T` |
+| Previous period | `Alt+←` |
+| Next period | `Alt+→` |
+| Show one day | `1` |
+| Show the week | `2` |
+
+`Alt+←` and `Alt+→` go back or forward one week in the **Week** view, one
+day in the **Day** view. `1` and `2` also open the calendar if it is not
+shown; `Ctrl+1` goes back to your mail.
 
 ## Accounts
 

@@ -1,29 +1,37 @@
 //! Commandes IPC de l'agenda (ADR-018) : liste des agendas, agendas
-//! principaux créés d'office, occurrences d'une période.
+//! principaux créés d'office, gestion des agendas (créer, renommer,
+//! couleur, afficher ou masquer, supprimer), occurrences d'une période.
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
-//! (`Date::new`, `TimeZoneId::new`, `local_days`, `CalendarName::new`) ;
+//! (`Date::new`, `TimeZoneId::new`, `local_days`, `CalendarName::new`,
+//! `LabelColor::parse`, `CalendarId::new`, `AccountId::new`) ;
 //! les refus deviennent des codes, aucun texte destiné à l'utilisateur
 //! (ADR-011).
 
 use norelly_application::calendar::{
-    CalendarFailure, EnsurePrimaryCalendars, Period, PrimaryCalendarNames, ReadPeriod,
+    CalendarFailure, CreateCalendar, EnsurePrimaryCalendars, ManageCalendar, Period,
+    PrimaryCalendarNames, ReadPeriod,
 };
 use norelly_calendar::{CalcardExpander, JiffTimeZones};
-use norelly_domain::calendar::agenda::{CalendarName, CalendarOwner, StoredCalendar};
+use norelly_domain::account::AccountId;
+use norelly_domain::calendar::agenda::{
+    CalendarError, CalendarId, CalendarName, CalendarOwner, StoredCalendar,
+};
 use norelly_domain::calendar::event::{Event, EventTime};
 use norelly_domain::calendar::expansion::OccurrenceSource;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::period::{PeriodError, local_days};
 use norelly_domain::calendar::time::{Date, Instant, TimeZoneId};
-use norelly_domain::ports::{CalendarQuery, TimeZones};
+use norelly_domain::labels::LabelColor;
+use norelly_domain::ports::{CalendarQuery, CalendarStoreError, TimeZones};
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use tauri::State;
 
 use crate::ipc::{
     CalendarDto, CalendarObjectRefDto, CalendarOccurrenceDto, CalendarOwnerDto, CalendarPeriodDto,
-    CivilDateDto, EventTimeDto, FieldDto, IpcError, LabelColorDto, PrimaryCalendarNamesDto, id32,
+    CivilDateDto, ErrorCodeDto, EventTimeDto, FieldDto, IpcError, LabelColorDto,
+    PrimaryCalendarNamesDto, id32,
 };
 use crate::state::AppState;
 
@@ -245,6 +253,157 @@ pub async fn read_calendar_period(
     .await
     .map_err(IpcError::storage)?;
     period_dto(period, &zone, &services.zones)
+}
+
+/// Changement d'agenda refusé, en code : le nom pris, l'agenda principal,
+/// l'agenda ou le compte inconnus ; le reste est une erreur de stockage.
+fn change_error(e: CalendarFailure) -> IpcError {
+    match e {
+        CalendarFailure::Calendar(CalendarError::NameTaken) => IpcError {
+            field: Some(FieldDto::CalendarName),
+            ..IpcError::new(ErrorCodeDto::CalendarExists)
+        },
+        CalendarFailure::Calendar(_) => IpcError::invalid(FieldDto::CalendarName),
+        CalendarFailure::UnknownOwner => IpcError::not_found(FieldDto::Account),
+        CalendarFailure::Store(CalendarStoreError::UnknownCalendar) => {
+            IpcError::not_found(FieldDto::Calendar)
+        }
+        CalendarFailure::Store(CalendarStoreError::PrimaryCalendar) => IpcError {
+            field: Some(FieldDto::Calendar),
+            ..IpcError::new(ErrorCodeDto::CalendarPrimary)
+        },
+        other => failure(other),
+    }
+}
+
+/// Identifiant d'agenda reçu de l'interface ; hors bornes : agenda
+/// inconnu.
+fn calendar_id(raw: u32) -> Result<CalendarId, IpcError> {
+    CalendarId::new(i64::from(raw)).ok_or_else(|| IpcError::not_found(FieldDto::Calendar))
+}
+
+fn calendar_color(raw: &str) -> Result<LabelColor, IpcError> {
+    LabelColor::parse(raw).ok_or_else(|| IpcError::invalid(FieldDto::CalendarColor))
+}
+
+fn calendar_owner(dto: CalendarOwnerDto) -> Result<CalendarOwner, IpcError> {
+    match dto {
+        CalendarOwnerDto::ThisComputer => Ok(CalendarOwner::ThisComputer),
+        CalendarOwnerDto::Account { account } => AccountId::new(i64::from(account))
+            .map(CalendarOwner::Account)
+            .map_err(|_| IpcError::not_found(FieldDto::Account)),
+    }
+}
+
+fn count(n: usize) -> Result<u32, IpcError> {
+    u32::try_from(n).map_err(|_| IpcError::internal("nombre d'événements"))
+}
+
+/// Nouvel agenda de `owner` (cet ordinateur ou un compte), affiché ; nom
+/// et couleur `#rrggbb` revalidés par le domaine, nom libre chez ce
+/// propriétaire.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_calendar(
+    state: State<'_, AppState>,
+    owner: CalendarOwnerDto,
+    name: String,
+    color: String,
+) -> Result<CalendarDto, IpcError> {
+    let name = calendar_name(&name)?;
+    let color = calendar_color(&color)?;
+    let owner = calendar_owner(owner)?;
+    let created = CreateCalendar {
+        accounts: &state.accounts,
+        store: &state.calendar.store,
+    }
+    .execute(owner, name, color)
+    .await
+    .map_err(change_error)?;
+    calendar_dto(&created)
+}
+
+/// Renomme l'agenda ; le nom doit rester libre chez son propriétaire.
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_calendar(
+    state: State<'_, AppState>,
+    id: u32,
+    name: String,
+) -> Result<(), IpcError> {
+    let id = calendar_id(id)?;
+    let name = calendar_name(&name)?;
+    ManageCalendar {
+        store: &state.calendar.store,
+    }
+    .rename(id, name)
+    .await
+    .map_err(change_error)
+}
+
+/// Couleur `#rrggbb` de l'agenda.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_calendar_color(
+    state: State<'_, AppState>,
+    id: u32,
+    color: String,
+) -> Result<(), IpcError> {
+    let id = calendar_id(id)?;
+    let color = calendar_color(&color)?;
+    ManageCalendar {
+        store: &state.calendar.store,
+    }
+    .set_color(id, color)
+    .await
+    .map_err(change_error)
+}
+
+/// Affiche ou masque l'agenda : ses événements sont lus ou non.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_calendar_visible(
+    state: State<'_, AppState>,
+    id: u32,
+    visible: bool,
+) -> Result<(), IpcError> {
+    let id = calendar_id(id)?;
+    ManageCalendar {
+        store: &state.calendar.store,
+    }
+    .set_visible(id, visible)
+    .await
+    .map_err(change_error)
+}
+
+/// Nombre d'événements de l'agenda, que sa suppression ferait
+/// disparaître (dialogue de confirmation).
+#[tauri::command]
+#[specta::specta]
+pub async fn calendar_event_count(state: State<'_, AppState>, id: u32) -> Result<u32, IpcError> {
+    let id = calendar_id(id)?;
+    let n = ManageCalendar {
+        store: &state.calendar.store,
+    }
+    .object_count(id)
+    .await
+    .map_err(change_error)?;
+    count(n)
+}
+
+/// Supprime l'agenda et ses événements ; renvoie leur nombre. Un agenda
+/// principal ne se supprime pas.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32, IpcError> {
+    let id = calendar_id(id)?;
+    let n = ManageCalendar {
+        store: &state.calendar.store,
+    }
+    .delete(id)
+    .await
+    .map_err(change_error)?;
+    count(n)
 }
 
 #[cfg(test)]

@@ -71,6 +71,7 @@ import {
   type CardDavReportDto,
   type CardDavStatusDto_Serialize,
   type CalendarDto,
+  type CalendarOwnerDto,
   type CalendarPeriodDto_Serialize,
   type CivilDateDto,
   type PrimaryCalendarNamesDto,
@@ -180,7 +181,7 @@ export type SearchPage = SearchPageDto_Serialize;
 export type Draft = DraftDto_Serialize;
 /** Compte CardDAV relié et dernière synchronisation du carnet. */
 export type CardDavStatus = CardDavStatusDto_Serialize;
-export type { CalendarDto, CivilDateDto, PrimaryCalendarNamesDto };
+export type { CalendarDto, CalendarOwnerDto, CivilDateDto, PrimaryCalendarNamesDto };
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 
@@ -577,6 +578,28 @@ export const api = {
     end: CivilDateDto,
     zone: string,
   ): Promise<CalendarPeriod> => unwrap(commands.readCalendarPeriod(first, end, zone)),
+
+  /** Nouvel agenda de `owner`, affiché ; nom et couleur `#rrggbb`
+   * revalidés par Rust (nom libre chez ce propriétaire). */
+  createCalendar: (owner: CalendarOwnerDto, name: string, color: string): Promise<CalendarDto> =>
+    unwrap(commands.createCalendar(owner, name, color)),
+
+  renameCalendar: (id: number, name: string): Promise<void> =>
+    unwrap(commands.renameCalendar(id, name)).then(() => undefined),
+
+  setCalendarColor: (id: number, color: string): Promise<void> =>
+    unwrap(commands.setCalendarColor(id, color)).then(() => undefined),
+
+  /** Affiche ou masque un agenda. */
+  setCalendarVisible: (id: number, visible: boolean): Promise<void> =>
+    unwrap(commands.setCalendarVisible(id, visible)).then(() => undefined),
+
+  /** Nombre d'événements qu'effacerait la suppression de l'agenda. */
+  calendarEventCount: (id: number): Promise<number> => unwrap(commands.calendarEventCount(id)),
+
+  /** Supprime l'agenda et ses événements (pas un agenda principal) ;
+   * renvoie leur nombre. */
+  deleteCalendar: (id: number): Promise<number> => unwrap(commands.deleteCalendar(id)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

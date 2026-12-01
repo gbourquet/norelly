@@ -230,6 +230,10 @@ pub enum ErrorCodeDto {
     CardDavNotConfigured,
     /// Une synchronisation du carnet est déjà en cours.
     CardDavSyncBusy,
+    /// Le propriétaire a déjà un agenda de ce nom.
+    CalendarExists,
+    /// Un agenda principal ne se supprime pas.
+    CalendarPrimary,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -304,6 +308,8 @@ pub enum FieldDto {
     Calendar,
     /// Nom d'un agenda.
     CalendarName,
+    /// Couleur d'un agenda.
+    CalendarColor,
     /// Période de l'agenda demandée (dates, durée).
     Period,
     /// Fuseau horaire de l'utilisateur.
@@ -2573,8 +2579,9 @@ pub struct CardDavStatusDto {
 // Agenda (ADR-018)
 // ---------------------------------------------------------------------------
 
-/// Propriétaire d'un agenda.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+/// Propriétaire d'un agenda ; reçu de l'interface, le compte est
+/// revalidé (il doit exister).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CalendarOwnerDto {
     /// « Sur cet ordinateur » : hors compte.
@@ -2583,7 +2590,7 @@ pub enum CalendarOwnerDto {
     Account { account: u32 },
 }
 
-/// Agenda de la liste des agendas (lecture seule).
+/// Agenda de la liste des agendas.
 #[derive(Debug, Clone, Serialize, Type)]
 pub struct CalendarDto {
     pub id: u32,

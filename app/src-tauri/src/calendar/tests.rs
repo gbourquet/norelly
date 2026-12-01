@@ -263,6 +263,143 @@ async fn period_inputs_are_revalidated() {
     );
 }
 
+fn account_owner(t: &TestApp) -> CalendarOwnerDto {
+    CalendarOwnerDto::Account {
+        account: u32::try_from(t.account.get()).unwrap_or_else(|_| panic!("id")),
+    }
+}
+
+#[tokio::test]
+async fn a_calendar_is_created_renamed_colored_and_hidden() {
+    let t = test_app().await;
+    let created = create_calendar(
+        t.state(),
+        account_owner(&t),
+        "  Travail ".into(),
+        "#2E8540".into(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(created.name, "Travail");
+    assert_eq!(created.color.background, "#2e8540");
+    assert!(created.visible && !created.primary);
+    assert_eq!(created.owner, account_owner(&t));
+
+    rename_calendar(t.state(), created.id, "Bureau".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    set_calendar_color(t.state(), created.id, "#c0392b".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    set_calendar_visible(t.state(), created.id, false)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let listed = list_calendars(t.state())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let changed = listed
+        .iter()
+        .find(|c| c.id == created.id)
+        .unwrap_or_else(|| panic!("agenda"));
+    assert_eq!(changed.name, "Bureau");
+    assert_eq!(changed.color.background, "#c0392b");
+    assert!(!changed.visible);
+}
+
+#[tokio::test]
+async fn calendar_inputs_are_revalidated() {
+    let t = test_app().await;
+    let owner = account_owner(&t);
+    let name_field = (ErrorCodeDto::InvalidInput, Some(FieldDto::CalendarName));
+    assert_eq!(
+        code(create_calendar(t.state(), owner, " ".into(), "#3366cc".into()).await),
+        name_field
+    );
+    assert_eq!(
+        code(create_calendar(t.state(), owner, "Travail".into(), "bleu".into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::CalendarColor))
+    );
+    assert_eq!(
+        code(
+            create_calendar(
+                t.state(),
+                CalendarOwnerDto::Account { account: 999 },
+                "Travail".into(),
+                "#3366cc".into()
+            )
+            .await
+        ),
+        (ErrorCodeDto::NotFound, Some(FieldDto::Account))
+    );
+    let work = create_calendar(t.state(), owner, "Travail".into(), "#3366cc".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        code(create_calendar(t.state(), owner, "travail".into(), "#3366cc".into()).await),
+        (ErrorCodeDto::CalendarExists, Some(FieldDto::CalendarName))
+    );
+    assert_eq!(
+        code(rename_calendar(t.state(), work.id, "Agen\u{7}da".into()).await),
+        name_field
+    );
+    let unknown = (ErrorCodeDto::NotFound, Some(FieldDto::Calendar));
+    assert_eq!(
+        code(rename_calendar(t.state(), 999, "X".into()).await),
+        unknown
+    );
+    assert_eq!(
+        code(set_calendar_color(t.state(), work.id, "#33".into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::CalendarColor))
+    );
+    assert_eq!(
+        code(set_calendar_visible(t.state(), 999, false).await),
+        unknown
+    );
+    assert_eq!(code(calendar_event_count(t.state(), 0).await), unknown);
+}
+
+#[tokio::test]
+async fn deleting_a_calendar_tells_how_many_events_go_and_spares_a_primary() {
+    let t = test_app().await;
+    let primary = this_computer(&t).await;
+    let family = create_calendar(
+        t.state(),
+        CalendarOwnerDto::ThisComputer,
+        "Famille".into(),
+        "#7d4cdb".into(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let family_id = CalendarId::new(i64::from(family.id)).unwrap_or_else(|| panic!("id"));
+    store(
+        &t,
+        family_id,
+        &single_event("a@", paris(date(2026, 3, 2), 9, 0)),
+    )
+    .await;
+    store(
+        &t,
+        family_id,
+        &single_event("b@", paris(date(2026, 3, 3), 9, 0)),
+    )
+    .await;
+
+    assert_eq!(
+        calendar_event_count(t.state(), family.id).await.ok(),
+        Some(2)
+    );
+    let primary_id = u32::try_from(primary.get()).unwrap_or_else(|_| panic!("id"));
+    assert_eq!(
+        code(delete_calendar(t.state(), primary_id).await),
+        (ErrorCodeDto::CalendarPrimary, Some(FieldDto::Calendar))
+    );
+    assert_eq!(delete_calendar(t.state(), family.id).await.ok(), Some(2));
+    assert_eq!(
+        code(delete_calendar(t.state(), family.id).await),
+        (ErrorCodeDto::NotFound, Some(FieldDto::Calendar))
+    );
+}
+
 #[test]
 fn period_refusals_name_their_field() {
     assert_eq!(

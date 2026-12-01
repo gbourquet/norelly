@@ -397,6 +397,28 @@ export const commands = {
 	 *  l'utilisateur, heures rendues dans ce fuseau.
 	 */
 	readCalendarPeriod: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarPeriodDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_period", { first, end, zone })),
+	/**
+	 *  Nouvel agenda de `owner` (cet ordinateur ou un compte), affiché ; nom
+	 *  et couleur `#rrggbb` revalidés par le domaine, nom libre chez ce
+	 *  propriétaire.
+	 */
+	createCalendar: (owner: CalendarOwnerDto, name: string, color: string) => typedError<CalendarDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar", { owner, name, color })),
+	/**  Renomme l'agenda ; le nom doit rester libre chez son propriétaire. */
+	renameCalendar: (id: number, name: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("rename_calendar", { id, name })),
+	/**  Couleur `#rrggbb` de l'agenda. */
+	setCalendarColor: (id: number, color: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("set_calendar_color", { id, color })),
+	/**  Affiche ou masque l'agenda : ses événements sont lus ou non. */
+	setCalendarVisible: (id: number, visible: boolean) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("set_calendar_visible", { id, visible })),
+	/**
+	 *  Nombre d'événements de l'agenda, que sa suppression ferait
+	 *  disparaître (dialogue de confirmation).
+	 */
+	calendarEventCount: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("calendar_event_count", { id })),
+	/**
+	 *  Supprime l'agenda et ses événements ; renvoie leur nombre. Un agenda
+	 *  principal ne se supprime pas.
+	 */
+	deleteCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar", { id })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -595,7 +617,7 @@ export type BodyModeDto = "html" | "text" | "empty";
 /**  Avis sur un corps non affiché (texte localisé par l'interface). */
 export type BodyNoticeDto = "too_complex" | "too_long" | "not_available";
 
-/**  Agenda de la liste des agendas (lecture seule). */
+/**  Agenda de la liste des agendas. */
 export type CalendarDto = {
 	id: number,
 	name: string,
@@ -677,7 +699,10 @@ export type CalendarOccurrenceDto_Serialize = {
 	truncated: boolean,
 };
 
-/**  Propriétaire d'un agenda. */
+/**
+ *  Propriétaire d'un agenda ; reçu de l'interface, le compte est
+ *  revalidé (il doit exister).
+ */
 export type CalendarOwnerDto = 
 /**  « Sur cet ordinateur » : hors compte. */
 { kind: "this_computer" } | 
@@ -1753,6 +1778,10 @@ export type ErrorCodeDto =
 "card_dav_not_configured" | 
 /**  Une synchronisation du carnet est déjà en cours. */
 "card_dav_sync_busy" | 
+/**  Le propriétaire a déjà un agenda de ce nom. */
+"calendar_exists" | 
+/**  Un agenda principal ne se supprime pas. */
+"calendar_primary" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -1890,6 +1919,8 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 "calendar" | 
 /**  Nom d'un agenda. */
 "calendar_name" | 
+/**  Couleur d'un agenda. */
+"calendar_color" | 
 /**  Période de l'agenda demandée (dates, durée). */
 "period" | 
 /**  Fuseau horaire de l'utilisateur. */

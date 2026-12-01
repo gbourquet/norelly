@@ -135,6 +135,8 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_calendar();
     case "calendar_name":
       return m.field_calendar_name();
+    case "calendar_color":
+      return m.field_calendar_color();
     case "period":
       return m.field_period();
     case "time_zone":
@@ -320,6 +322,10 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_carddav_not_configured();
     case "card_dav_sync_busy":
       return m.err_carddav_sync_busy();
+    case "calendar_exists":
+      return m.err_calendar_exists();
+    case "calendar_primary":
+      return m.err_calendar_primary();
     case "internal":
       return m.err_internal();
   }

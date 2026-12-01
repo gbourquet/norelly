@@ -222,6 +222,35 @@ modification des événements répétés viendra ensuite.
 - Un événement disparu entre-temps : la fiche n'affiche qu'un message
   d'erreur.
 
+### Rechercher un événement
+
+- Un champ **Rechercher un événement**, toujours visible à droite de la
+  barre de l'agenda, cherche dans le **titre**, le **lieu** et la
+  **description** des événements, passés comme à venir. Le même geste
+  existe en raccourci (« / » quand l'agenda est affiché) et dans la
+  palette de commandes.
+- La recherche part d'elle-même après une courte pause de frappe, ou tout
+  de suite par **Entrée**. Le début d'un mot suffit (« dent » trouve
+  « Dentiste ») ; accents et majuscules sont indifférents ; plusieurs
+  mots doivent tous se trouver dans un même événement ; des mots entre
+  guillemets se cherchent à la suite.
+- Les résultats s'affichent à la place de la vue : d'abord ceux **à
+  venir** (un événement en cours compris), du plus proche au plus
+  lointain, puis ceux **passés**, du plus récent au plus ancien. Chacun
+  montre sa date (et son heure), la couleur de son agenda, son titre, son
+  lieu et le nom de son agenda. La suite se charge en faisant défiler la
+  liste, ou par **Afficher la suite**.
+- Un événement **répété** n'apparaît qu'une fois : à sa prochaine date,
+  ou à sa dernière s'il est terminé.
+- Seuls les agendas affichés sont fouillés.
+- Un clic sur un résultat ferme la recherche et ouvre son jour dans
+  l'affichage **Jour**.
+- **Échap**, la croix du champ, ou un champ vidé ferment la recherche :
+  la vue revient telle qu'elle était. Sans résultat, la liste le dit.
+- Le texte cherché n'est jamais interprété : une recherche ne peut pas
+  échouer à cause d'un caractère particulier. Une recherche démesurée
+  (trop longue, trop de mots) est refusée avec un message.
+
 ### Mini-calendrier
 
 - Le mini-calendrier, dans le panneau de gauche, montre un mois entier :
@@ -252,7 +281,8 @@ modification des événements répétés viendra ensuite.
 
 - Modifier ou supprimer un événement répété ; répéter un événement ;
   rappels ; déplacer ou redimensionner un événement à la souris ; créer
-  un événement depuis un mail ; inviter des personnes.
+  un événement depuis un mail ; inviter des personnes ; chercher un
+  événement par ses participants.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
 - Tâches.

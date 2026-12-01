@@ -112,6 +112,26 @@ mois ; cliquez sur un jour pour l'afficher (dans le **Planning**, la liste
 part de ce jour). Les jours affichés à droite y
 sont surlignés.
 
+## Retrouver un rendez-vous
+
+1. Cliquez dans le champ **Rechercher un événement**, à droite de la
+   barre de l'agenda (au clavier : **/**).
+2. Tapez un mot du titre, du lieu ou de la description : le début du mot
+   suffit, sans vous soucier des accents ni des majuscules (« dent »
+   trouve « Dentiste »). Mettez plusieurs mots entre guillemets pour les
+   trouver à la suite.
+3. Les rendez-vous trouvés s'affichent à la place de l'agenda : ceux **à
+   venir** d'abord, du plus proche au plus lointain, puis ceux **passés**,
+   du plus récent au plus ancien. Chacun montre sa date, la couleur et le
+   nom de son agenda.
+4. Cliquez sur un rendez-vous : l'agenda s'ouvre sur son jour.
+
+Un rendez-vous qui se répète n'apparaît qu'une fois, à sa prochaine date
+(ou à sa dernière, s'il est terminé). Les agendas masqués ne sont pas
+fouillés. La croix du champ, ou **Échap**, ferme la recherche.
+
+![La recherche dans l'agenda](captures/calendar-search.png)
+
 ## Vos agendas
 
 Sous le mini-calendrier, la liste **Agendas** montre vos agendas et leur

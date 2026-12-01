@@ -108,6 +108,25 @@ the month; click a day to show it (in the **Schedule**, the list starts
 from that day). The days shown on the right are
 highlighted in it.
 
+## Finding an appointment
+
+1. Click the **Search events** box, on the right of the calendar bar
+   (keyboard: **/**).
+2. Type a word from the title, the location or the description: the start
+   of the word is enough, and accents and capitals do not matter (“dent”
+   finds “Dentist”). Put several words in quotes to find them in a row.
+3. The appointments found are shown in place of the calendar: **upcoming**
+   ones first, from the nearest to the furthest, then **past** ones, from
+   the most recent to the oldest. Each shows its date, and the colour and
+   name of its calendar.
+4. Click an appointment: the calendar opens on its day.
+
+An appointment that repeats appears only once, on its next date (or its
+last one, if it is over). Hidden calendars are not searched. The cross in
+the box, or **Esc**, closes the search.
+
+![Searching the calendar](captures/calendar-search.png)
+
 ## Your calendars
 
 Below the mini calendar, the **Calendars** list shows your calendars and

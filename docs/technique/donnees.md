@@ -71,6 +71,7 @@ système.
 | 28 | `0028_carddav_book_full.sql` | `carddav_sync.book_full` : nombre de nouvelles fiches du serveur qu'un carnet plein (`MAX_CONTACTS`) n'a pas pu recevoir à la dernière synchronisation, compté aussi dans `skipped` ; 0 pour les bilans antérieurs |
 | 29 | `0029_gmail_message_id.sql` | `messages.gmail_msgid` : identifiant Gmail `X-GM-MSGID` (ADR-016), entier non signé de 64 bits rangé sous le même motif binaire en entier signé, `NULL` si le serveur n'annonce pas `X-GM-EXT-1` et pour les messages antérieurs ; index partiel `messages_by_gmail_msgid` (identifiant, taille, état du corps) ; sert à `MailStore::reuse_body` : corps (`body_state`, `body_blob`, `message_parts`) et texte cherchable (`message_texts.body`) recopiés depuis un message du même compte, même identifiant, même taille, déjà pourvu et hors copie provisoire, la règle du domaine (`BodyReuse::accepts`) décidant sur les candidats présélectionnés ; écritures en paramètres liés |
 | 30 | `0030_agenda.sql` | agenda (ADR-018) : `calendars` (compte propriétaire, `NULL` pour « Sur cet ordinateur », cascade à la suppression du compte ; nom, couleur `#rrggbb`, affiché, principal ; index unique partiel `calendars_one_primary` : un principal au plus par propriétaire) ; `calendar_objects` (un objet par `UID` et par agenda, cascade à la suppression de l'agenda ; plage possible des occurrences `span_start`, `span_end` en secondes Unix, `NULL` sans fin, et `long_span` pour une plage sans fin ou de plus de deux semaines ; index `calendar_objects_by_period (long_span, span_start)` : une plage courte se cherche par un intervalle étroit de son début, les longues sont parcourues à part) ; `calendar_events` (événements d'un objet, position 0 pour l'événement principal, 1, 2… pour les occurrences modifiées ; `data` : l'événement en JSON, `extra` : propriétés inconnues réécrites telles quelles) ; séries gardées comme règle et exceptions ; écritures en paramètres liés |
+| 31 | `0031_agenda_search.sql` | recherche dans l'agenda (ADR-003, ADR-018) : `calendar_texts` (un texte par événement de `calendar_events` : titre, lieu, description lus dans son JSON, vides si le JSON est illisible ; unique par objet et position) et `calendar_search`, index FTS5 à contenu externe sur cette table (`unicode61 remove_diacritics 2`, préfixes de 2 et 3 lettres, comme `message_search`) ; tenus à jour par des déclencheurs sur `calendar_events` et `calendar_texts`, dans la transaction de chaque écriture, suppressions en cascade comprises ; événements existants indexés à la montée de version |
 
 Le schéma courant complet est la somme de ces fichiers ; ils sont commentés
 en tête et à chaque table.
@@ -166,13 +167,26 @@ en tête et à chaque table.
   signale). Un agenda ou un objet illisible est écarté de la lecture et
   journalisé une fois (son identifiant seul) ; il se remplace et se
   supprime normalement.
+- Recherche dans l'agenda (`crates/adapters/sqlite/src/calendar/search.rs`,
+  port `CalendarSearchIndex`) : un texte par événement (principal ou
+  occurrence modifiée) dans `calendar_texts`, indexé par `calendar_search`
+  (FTS5) ; les déclencheurs le tiennent à jour quel que soit le chemin
+  d'écriture. Chaque terme analysé par le domaine (`EventQuery`) devient
+  une chaîne FTS5 entre guillemets, en préfixe sauf phrase ou mot d'une
+  lettre ; l'expression et toutes les valeurs passent en paramètres liés.
+  Les objets trouvés des agendas affichés sont rangés d'après leur plage
+  (non finie d'abord, par début ramené à maintenant, puis finie par fin
+  décroissante) et bornés (`MAX_EVENT_SEARCH_MATCHES`) ; une recherche
+  est interrompue au-delà de `SEARCH_BUDGET`. Les participants
+  (`ATTENDEE`, gardés dans les propriétés inconnues) ne sont pas indexés.
 
 ### Lectures d'écran (CQRS léger)
 
 Les écritures passent par le domaine ; les lectures d'écran passent par des
 ports de requête taillés pour l'écran, paginés par curseur
 (`FolderTreeQuery`, `ConversationQuery`, `MessageListQuery`, `SearchIndex`,
-`ContactQuery`, `ContactDirectory`) ou par période (`CalendarQuery`),
+`ContactQuery`, `ContactDirectory`, `CalendarSearchIndex`) ou par
+période (`CalendarQuery`),
 implémentés en SQL dans `crates/adapters/sqlite/src/`.
 Bancs : `crates/adapters/sqlite/benches/` (voir [tests](tests.md)).
 

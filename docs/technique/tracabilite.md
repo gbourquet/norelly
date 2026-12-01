@@ -900,6 +900,53 @@ Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement »,
   fiche, modification, suppression, création rapide) ; capture
   `calendar-event-dialog`.
 
+## Agenda : rechercher un événement
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Rechercher un
+événement »). Décisions : ADR-003, ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Requête : mots (en préfixe) et phrases entre guillemets, termes sans lettre ni chiffre ignorés, bornée comme celle du courrier (`MAX_QUERY_CHARS`, `MAX_CLAUSES`) ; les opérateurs du courrier ne sont que du texte | `crates/domain/src/calendar/search.rs` (`EventQuery`) |
+| Ordre : à venir (en cours compris, `EventTiming`) par début croissant, puis passés par début décroissant, puis agenda et `UID` ; page de 1 à `MAX_EVENT_SEARCH_PAGE` ; curseur = instant de la première page + dernière clé rendue, revalidé ; au plus `MAX_EVENT_SEARCH_MATCHES` objets par recherche | `crates/domain/src/calendar/search.rs` (`EventSearchKey`, `EventSearchCursor`, `search_page`) |
+| Une série, un résultat : sa première occurrence à venir, sinon sa dernière passée, cherchées par périodes de `EVENT_SEARCH_WINDOW_DAYS` jours, au plus `EVENT_SEARCH_WINDOWS` de chaque côté ; objet impossible à développer signalé à la première page seulement | `crates/domain/src/calendar/search.rs` (`upcoming_windows`, `past_windows`), `crates/application/src/calendar/search.rs` (`SearchEvents`) |
+| Index plein texte des événements (titre, lieu, description), accents et casse indifférents, tenu à jour dans la transaction de chaque écriture ; termes jamais lus comme syntaxe FTS5 ; agendas affichés seulement ; recherche interrompue au-delà de `SEARCH_BUDGET` | `crates/adapters/sqlite/migrations/0031_agenda_search.sql`, `crates/adapters/sqlite/src/calendar/search.rs` (port `CalendarSearchIndex`) |
+| Commande : requête (`EventQuery::parse`), fuseau (`TimeZoneId::new`, fuseau connu) et curseur (`EventSearchCursor::parse`) revalidés ; refus en `invalid_input` sur `query`, `time_zone` ou `cursor` | `app/src-tauri/src/calendar/search.rs` (`search_calendar_events`) |
+| Champ toujours visible dans la barre de l'agenda ; « / » cherche dans la vue affichée (agenda ou courrier) ; résultats à la place de la vue, « à venir » puis « passés », couleur et nom de l'agenda ; clic : jour ouvert dans la vue jour ; Échap, croix ou champ vidé : recherche fermée | `app/src/lib/calendar-search.svelte.ts` (`CalendarSearchState`, `searchSections`), `app/src/lib/visible-actions.ts` (`calendarToolbar`), `app/src/lib/app.svelte.ts` (`search.open`), `CalendarView.svelte`, `CalendarSearchResults.svelte` |
+
+### Clés des messages
+
+`calendar_search*`, `cmd_search*`.
+
+### Commandes
+
+`search.open` (`/`) : dans l'agenda, place le curseur dans son champ de
+recherche.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/search/tests.rs` (analyse de la
+  requête et bornes, ordre, pages et curseur, curseurs modifiés refusés,
+  périodes parcourues et leurs bornes).
+- Contrat (`crates/test-support/src/calendar_search_contracts.rs`, faux
+  et SQLite) : champs cherchés, accents et casse, préfixe et phrase, tous
+  les termes dans un même événement, agenda masqué, syntaxe FTS5
+  neutralisée, ordre et borne, index tenu à jour (remplacement,
+  suppression, agenda supprimé) ; montée vers la version 31
+  (`upgrading_to_v31_indexes_existing_events`).
+- Cas d'usage : `crates/application/src/calendar/search/tests.rs` (série
+  à sa prochaine ou dernière occurrence, occurrence déplacée, en cours
+  d'abord, pages, échecs signalés une fois).
+- Commande contre SQLite réel (`app/src-tauri/src/calendar/search/tests.rs`).
+- Interface : `calendar-search.test.ts`, `app-calendar.test.ts`,
+  `visible-actions.test.ts`.
+- Banc : `crates/adapters/sqlite/benches/calendar.rs` (recherche sur
+  20 000 événements et 500 séries).
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` ; capture
+  `calendar-search`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

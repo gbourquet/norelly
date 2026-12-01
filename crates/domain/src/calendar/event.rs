@@ -15,6 +15,7 @@ use super::recurrence::{RecurrenceEnd, RecurrenceRule};
 use super::reminder::{MAX_REMINDERS_PER_EVENT, Reminder};
 use super::time::{Date, DateTime, Instant, TimeZoneId};
 use super::zone::{TimeZoneError, zoned_instant};
+use crate::connection::is_format_char;
 use crate::ports::TimeZones;
 
 /// Longueur maximale d'un `UID`, en caractères.
@@ -298,7 +299,8 @@ impl Event {
     /// - `UID` non vide, sans caractère de contrôle ; titre et lieu sans
     ///   caractère de contrôle, description sans autre que saut de ligne
     ///   et tabulation ; liens (visioconférence, adresse) sans caractère
-    ///   de contrôle ; longueurs bornées ;
+    ///   de contrôle ; aucun texte avec un caractère de mise en forme
+    ///   invisible ou bidirectionnel ; longueurs bornées ;
     /// - fin de la même forme que le début (journée entière, flottante,
     ///   UTC ou fuseau), pas avant lui ; une journée entière finit au plus
     ///   tôt le lendemain, sa durée est en jours ;
@@ -455,7 +457,8 @@ pub fn check_uid(uid: &str) -> Result<(), EventError> {
 }
 
 /// Texte borné à `max_chars` caractères, sans caractère de contrôle (sauf
-/// saut de ligne et tabulation si `multi_line`).
+/// saut de ligne et tabulation si `multi_line`) ni caractère de mise en
+/// forme invisible ou bidirectionnel (U+202E retourne le texte affiché).
 fn check_text(
     field: EventField,
     text: &str,
@@ -465,7 +468,9 @@ fn check_text(
     if text.chars().count() > max_chars {
         return Err(EventError::TooLong(field));
     }
-    let allowed = |c: char| !c.is_control() || (multi_line && matches!(c, '\n' | '\t'));
+    let allowed = |c: char| {
+        (!c.is_control() || (multi_line && matches!(c, '\n' | '\t'))) && !is_format_char(c)
+    };
     if text.chars().all(allowed) {
         Ok(())
     } else {
@@ -545,27 +550,31 @@ fn check_end<Z: TimeZones>(input: &EventInput, zones: Option<&Z>) -> Result<(), 
     }
 }
 
-/// Texte d'une ligne reçu d'un fichier ou d'un serveur, rendu acceptable
-/// : caractères de contrôle remplacés par une espace, blancs de début et
-/// de fin retirés, tronqué à `max_chars` caractères.
+/// Texte d'une ligne reçu d'un fichier, d'un serveur ou d'un mail, rendu
+/// acceptable : caractères de contrôle remplacés par une espace,
+/// caractères de mise en forme invisibles ou bidirectionnels retirés,
+/// blancs de début et de fin retirés, tronqué à `max_chars` caractères.
 #[must_use]
 pub fn clean_single_line(raw: &str, max_chars: usize) -> String {
     let spaced: String = raw
         .chars()
+        .filter(|&c| !is_format_char(c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     spaced.trim().chars().take(max_chars).collect()
 }
 
-/// Texte de plusieurs lignes reçu d'un fichier ou d'un serveur, rendu
-/// acceptable : fins de ligne ramenées à `\n`, autres caractères de
-/// contrôle que la tabulation retirés, tronqué à `max_chars` caractères.
+/// Texte de plusieurs lignes reçu d'un fichier, d'un serveur ou d'un
+/// mail, rendu acceptable : fins de ligne ramenées à `\n`, autres
+/// caractères de contrôle que la tabulation et caractères de mise en
+/// forme invisibles ou bidirectionnels retirés, tronqué à `max_chars`
+/// caractères.
 #[must_use]
 pub fn clean_multi_line(raw: &str, max_chars: usize) -> String {
     raw.replace("\r\n", "\n")
         .replace('\r', "\n")
         .chars()
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .filter(|&c| (!c.is_control() || matches!(c, '\n' | '\t')) && !is_format_char(c))
         .take(max_chars)
         .collect()
 }
@@ -1066,5 +1075,63 @@ pub(crate) mod tests {
             "Ligne 1\nLigne 2\nLigne 3\t!"
         );
         assert_eq!(clean_multi_line("abc", 2), "ab");
+    }
+
+    #[test]
+    fn textes_recus_sans_mise_en_forme() {
+        // Inversion du sens d'écriture, largeur nulle, marques
+        // bidirectionnelles : retirées, sans espace à leur place.
+        assert_eq!(
+            clean_single_line("\u{202E}Facture \u{200B}gpj.exe\u{2066}", 100),
+            "Facture gpj.exe"
+        );
+        assert_eq!(
+            clean_multi_line("Ligne\u{202E} 1\n\u{FEFF}Ligne\u{2069} 2", 100),
+            "Ligne 1\nLigne 2"
+        );
+        for raw in ["a\u{202E}b", "\u{200D}", "x\u{00AD}y\u{061C}"] {
+            let single = clean_single_line(raw, 100);
+            let multi = clean_multi_line(raw, 100);
+            assert!(!single.chars().any(is_format_char), "{single:?}");
+            assert!(!multi.chars().any(is_format_char), "{multi:?}");
+        }
+    }
+
+    #[test]
+    fn textes_saisis_sans_mise_en_forme() {
+        let mut title = meeting();
+        title.title = "Réunion \u{202E}tegdub".to_owned();
+        assert_eq!(
+            check(title),
+            Err(EventError::InvalidCharacter(EventField::Title))
+        );
+        let mut place = meeting();
+        place.location = "Salle\u{200B}B".to_owned();
+        assert_eq!(
+            check(place),
+            Err(EventError::InvalidCharacter(EventField::Location))
+        );
+        let mut text = meeting();
+        text.description = "Ordre du jour :\n\u{2067}budget".to_owned();
+        assert_eq!(
+            check(text),
+            Err(EventError::InvalidCharacter(EventField::Description))
+        );
+        let mut link = meeting();
+        link.conference = "https://visio.example/\u{202D}abc".to_owned();
+        assert_eq!(
+            check(link),
+            Err(EventError::InvalidCharacter(EventField::Conference))
+        );
+        let mut link = meeting();
+        link.url = "https://a.example/\u{FEFF}".to_owned();
+        assert_eq!(
+            check(link),
+            Err(EventError::InvalidCharacter(EventField::Url))
+        );
+        assert_eq!(
+            check_uid("abc\u{200E}@norelly"),
+            Err(EventError::InvalidCharacter(EventField::Uid))
+        );
     }
 }

@@ -238,6 +238,24 @@ mod tests {
     }
 
     #[test]
+    fn mail_piege_sans_mise_en_forme() {
+        let prefill = prefill_from_mail(
+            &origin(
+                "Re: Facture \u{202E}fdp.exe",
+                "Bonjour\u{200B},\n\u{2066}payez\u{2069} ici",
+            ),
+            "De \u{202E}ecilA :",
+        );
+        assert_eq!(prefill.title, "Facture fdp.exe");
+        assert_eq!(prefill.description, "De ecilA :\n> Bonjour,\n> payez ici");
+        // Le préremplissage est accepté tel quel à la création.
+        let mut input = EventInput::new("e1", paris(wall(day(2025, 6, 2), 10, 0)));
+        input.title = prefill.title;
+        input.description = prefill.description;
+        assert!(Event::new(input, &ZoneTable).is_ok());
+    }
+
+    #[test]
     fn partage_sans_lien() {
         let mut input = EventInput::new("e1", paris(wall(day(2025, 6, 2), 10, 0)));
         input.title = "Réunion".to_owned();

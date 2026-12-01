@@ -1006,18 +1006,20 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     await $("nav")
       .$(`button*=${msg("cmd_calendar_new_event")}`)
       .click();
-    const dialog = $('[role="dialog"]');
-    await dialog.waitForDisplayed();
-    await dialog.$(`input[placeholder="${msg("event_title_placeholder")}"]`).setValue(event.title);
-    await dialog
+    const eventDialog = $('[role="eventDialog"]');
+    await eventDialog.waitForDisplayed();
+    await eventDialog
+      .$(`input[placeholder="${msg("event_title_placeholder")}"]`)
+      .setValue(event.title);
+    await eventDialog
       .$(`//label[span[normalize-space()="${msg("event_field_location")}"]]//input`)
       .setValue(event.place);
-    await dialog
+    await eventDialog
       .$(`//label[span[normalize-space()="${msg("event_field_conference")}"]]//input`)
       .setValue("https://visio.norelly.test/association");
-    await capture("calendar-event-dialog");
-    await dialog.$(`button=${msg("event_save")}`).click();
-    await dialog.waitForDisplayed({ reverse: true });
+    await capture("calendar-event-eventDialog");
+    await eventDialog.$(`button=${msg("event_save")}`).click();
+    await eventDialog.waitForDisplayed({ reverse: true });
     // Un autre d'un clic sur un créneau : la création rapide.
     // Libellé du créneau sans le jour ni l'heure : son début.
     const slot = msg("event_create_at", { day: "", time: "" }).split("  ")[0];
@@ -1047,7 +1049,11 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     );
     await capture("calendar-month");
     await button(msg("calendar_view_agenda")).click();
-    await $(`p=${msg("calendar_planning_empty")}`).waitForDisplayed({ timeout: 10000 });
+    // Le planning liste le rendez-vous créé plus haut (aujourd'hui).
+    await browser.waitUntil(async () => (await $("main").getText()).includes(event.title), {
+      timeout: 10000,
+      timeoutMsg: "planning non affiché",
+    });
     await capture("calendar-agenda");
     await button(msg("calendar_view_week")).click();
     // Création d'un agenda : nom, propriétaire, couleur.

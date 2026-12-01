@@ -182,6 +182,32 @@ modification des événements répétés viendra ensuite.
 - Le nouvel événement va dans le premier agenda affiché ; le dialogue
   permet d'en choisir un autre.
 
+### Créer un événement depuis un mail
+
+- **Créer un événement** se trouve dans le menu **Plus…** du mail ouvert
+  et dans le menu du clic droit sur une conversation de la liste (et dans
+  la palette de commandes). Il vise le dernier message de la
+  conversation.
+- L'agenda s'ouvre sur le dialogue d'un nouvel événement, prérempli :
+  - le **titre** reprend le sujet du mail, sans ses « Re : », « Fwd : »,
+    « TR : » et semblables ;
+  - la **description** cite le début du texte du mail (texte brut, coupé
+    proprement entre deux mots s'il est long), précédé de l'expéditeur et
+    de la date du mail ;
+  - la date est aujourd'hui, à l'heure pleine qui suit, pour une heure :
+    aucune date n'est lue dans le texte du mail ; on la règle dans le
+    dialogue.
+- Tout reste modifiable avant d'enregistrer ; **Annuler** ne crée rien.
+- L'événement garde un lien vers le mail d'où il vient : sa fiche propose
+  **Ouvrir le mail d'origine**, qui revient au courrier, sur le dossier
+  du mail, et l'ouvre. Le lien suit le mail s'il est rangé dans un autre
+  dossier. Si le mail a été supprimé, la fiche l'indique à la place du
+  lien, sans erreur.
+- Ce lien ne sert qu'à Norelly sur cet ordinateur : il ne quitte jamais
+  l'ordinateur quand un événement est partagé.
+- Si le mail n'est pas encore disponible sur l'ordinateur (pas encore
+  téléchargé), un message l'explique et rien ne s'ouvre.
+
 ### Le dialogue d'un événement
 
 - Il règle : le **titre** ; l'**agenda** (un agenda de compte est suivi
@@ -280,9 +306,11 @@ modification des événements répétés viendra ensuite.
 ## Hors périmètre (pour l'instant)
 
 - Modifier ou supprimer un événement répété ; répéter un événement ;
-  rappels ; déplacer ou redimensionner un événement à la souris ; créer
-  un événement depuis un mail ; inviter des personnes ; chercher un
-  événement par ses participants.
+  rappels ; déplacer ou redimensionner un événement à la souris ;
+  inviter des personnes (les correspondants d'un mail ne deviennent pas
+  encore des participants de l'événement créé depuis ce mail) ; lire une
+  date dans le texte d'un mail ; chercher un événement par ses
+  participants.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
 - Tâches.

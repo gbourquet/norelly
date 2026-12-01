@@ -166,7 +166,13 @@ en tête et à chaque table.
   la base ne rende pas l'événement illisible (son développement le
   signale). Un agenda ou un objet illisible est écarté de la lecture et
   journalisé une fois (son identifiant seul) ; il se remplace et se
-  supprime normalement.
+  supprime normalement. Le lien d'un événement vers son mail d'origine
+  (clé `mail` du JSON, absente sinon : sans migration) est le compte et le
+  `Message-ID`, qui survivent au déplacement du mail et à la
+  resynchronisation ; il se résout à l'ouverture
+  (`MessageLocator::find_message` : exemplaire visible, hors corbeille
+  d'abord), par un parcours des messages du compte (pas d'index sur
+  `messages.message_id`, acceptable pour un clic).
 - Recherche dans l'agenda (`crates/adapters/sqlite/src/calendar/search.rs`,
   port `CalendarSearchIndex`) : un texte par événement (principal ou
   occurrence modifiée) dans `calendar_texts`, indexé par `calendar_search`

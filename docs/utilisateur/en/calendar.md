@@ -88,6 +88,24 @@ Click **Save**: the appointment appears in the calendar. If something is
 wrong (the end is before the start, for example), a message explains it
 and nothing you typed is lost.
 
+## Creating an appointment from an email
+
+Does an email suggest a meeting? Open the email, click **More…** then
+**Create event** (or right-click the conversation in the list). The
+calendar opens on the dialog for a new appointment, already filled in:
+
+- the **title** is the subject of the email, without the "Re:" or
+  "Fwd:";
+- the **description** quotes the start of the email, with its sender and
+  date.
+
+Choose the day and the time (Norelly does not guess them from the text),
+then click **Save**.
+
+Later, the details of the appointment offer **Open the original email**
+to read the email again. If the email has been deleted since, the details
+say so.
+
 ## Opening, changing or deleting an appointment
 
 Click an appointment: its details open, with the day, the times, the

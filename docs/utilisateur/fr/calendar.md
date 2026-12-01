@@ -91,6 +91,23 @@ Cliquez sur **Enregistrer** : le rendez-vous apparaît dans l'agenda. Si
 quelque chose ne va pas (la fin est avant le début, par exemple), un
 message l'explique et rien de ce que vous avez saisi n'est perdu.
 
+## Créer un rendez-vous depuis un mail
+
+Un mail propose un rendez-vous ? Ouvrez le mail, cliquez sur **Plus…**
+puis sur **Créer un événement** (ou faites un clic droit sur la
+conversation dans la liste). L'agenda s'ouvre sur le dialogue d'un
+nouveau rendez-vous, déjà rempli :
+
+- le **titre** reprend le sujet du mail, sans les « Re : » ou « TR : » ;
+- la **description** cite le début du mail, avec son expéditeur et sa
+  date.
+
+Choisissez le jour et l'heure (Norelly ne les devine pas dans le texte),
+puis cliquez sur **Enregistrer**.
+
+Plus tard, la fiche du rendez-vous propose **Ouvrir le mail d'origine**
+pour relire le mail. Si le mail a été supprimé depuis, la fiche l'indique.
+
 ## Ouvrir, modifier ou supprimer un rendez-vous
 
 Cliquez sur un rendez-vous : sa fiche s'ouvre, avec le jour, les heures,

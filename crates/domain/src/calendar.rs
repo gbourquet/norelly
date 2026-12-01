@@ -25,6 +25,7 @@
 
 pub mod agenda;
 pub mod codec;
+pub mod cost;
 pub mod edit;
 pub mod event;
 pub mod expansion;

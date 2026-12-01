@@ -265,6 +265,13 @@ impl RecurrenceRule {
         &self.0.end
     }
 
+    /// Majorant des occurrences possibles d'une période de la règle (au
+    /// moins 1, au plus [`MAX_RULE_CANDIDATES_PER_PERIOD`]).
+    #[must_use]
+    pub fn candidates_per_period(&self) -> u64 {
+        candidates_per_period(&self.0).max(1)
+    }
+
     /// La règle fixe-t-elle l'heure (`BYHOUR`, `BYMINUTE`, `BYSECOND`) ou
     /// répète-t-elle plus d'une fois par jour ?
     #[must_use]

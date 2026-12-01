@@ -29,6 +29,7 @@ for a moment.
 | User guide | palette |
 | Norelly website | palette |
 | Settings… | `Ctrl+,` |
+| Open mail | `Ctrl+1` |
 
 ## Reading
 
@@ -38,11 +39,12 @@ for a moment.
 | Previous conversation | `K` |
 | Open conversation | `Enter` |
 | Back to list | `Esc` |
-| Search messages | `/` |
+| Search | `/` |
 | Unified inbox | palette |
 | Prefer plain text (or HTML) | palette |
 | Print | `Ctrl+P` |
 
+`/` searches your messages, or the calendar when it is shown.
 In the search, `J` and `K` move from one result to the next and `Esc`
 closes the search.
 
@@ -112,6 +114,29 @@ message of the open conversation.
 
 Mailing list actions apply to the list shown on the right in the **Lists**
 section (or to the list whose menu is open with a right-click).
+
+## Calendar
+
+| Action | Shortcut |
+|---|---|
+| Open calendar | `Ctrl+2` |
+| Go to today | `T` |
+| Previous period | `Alt+←` |
+| Next period | `Alt+→` |
+| Show one day | `1` |
+| Show the week | `2` |
+| New calendar | palette |
+| Show the month | `3` |
+| Show the schedule | `4` |
+| New event | `Shift+C` |
+| Create event | palette |
+| Show reminders | palette |
+
+`Alt+←` and `Alt+→` go back or forward one week in the **Week** and
+**Schedule** views, one day in the **Day** view, one month in the
+**Month** view. `1`, `2`, `3` and `4` also open the calendar if it is not
+shown; `Ctrl+1` goes back to your mail. In the calendar, `/` puts the
+cursor in the **Search the calendar** box; `Esc` closes the search.
 
 ## Accounts
 

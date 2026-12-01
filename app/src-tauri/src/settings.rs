@@ -105,6 +105,7 @@ pub fn settings_dto(s: &Settings) -> SettingsDto {
         notification_privacy: s.notification_privacy,
         attachment_threshold: s.attachment_threshold,
         mark_seen_delay_secs: s.mark_seen_delay_secs,
+        default_reminder_minutes: s.default_reminder_minutes,
     }
 }
 
@@ -124,6 +125,7 @@ fn settings_of(dto: SettingsDto) -> Settings {
         notification_privacy: dto.notification_privacy,
         attachment_threshold: dto.attachment_threshold,
         mark_seen_delay_secs: dto.mark_seen_delay_secs,
+        default_reminder_minutes: dto.default_reminder_minutes,
     }
 }
 

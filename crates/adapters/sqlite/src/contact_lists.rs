@@ -77,7 +77,7 @@ fn first_report(id: i64) -> bool {
 
 /// Valeur d'une colonne, `None` si elle n'a pas le type attendu (ligne
 /// corrompue) ; toute autre erreur de lecture est remontée.
-fn tolerant<T>(read: rusqlite::Result<T>) -> rusqlite::Result<Option<T>> {
+pub(crate) fn tolerant<T>(read: rusqlite::Result<T>) -> rusqlite::Result<Option<T>> {
     match read {
         Ok(value) => Ok(Some(value)),
         Err(

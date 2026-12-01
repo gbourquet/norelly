@@ -1,0 +1,432 @@
+# Agenda : vues jour, semaine, mois et planning
+
+[← Fonctionnalités](README.md)
+
+## But
+
+Voir ses rendez-vous à côté de son courrier, dans la même fenêtre : la
+semaine en cours d'un coup d'œil, une seule journée en détail, le mois
+entier, ou la liste des prochains rendez-vous ; passer
+d'une période à l'autre et revenir à aujourd'hui ; sauter à une date
+précise. Les heures sont celles de l'endroit où l'on se trouve, et
+l'agenda se lit sans connaître aucun raccourci.
+
+L'agenda reste **sur l'ordinateur**. On y range ses rendez-vous dans
+plusieurs agendas (travail, famille, sport…), chacun de sa couleur, qu'on
+crée, renomme, colore, masque ou supprime à la souris depuis la liste des
+agendas. On y crée, lit, modifie et supprime ses événements, y compris
+ceux qui se répètent : une seule date, celle-ci et les suivantes, ou
+toutes, comme dans Gmail ou Outlook.
+
+## Comportement attendu
+
+### Passer du courrier à l'agenda
+
+- En haut du panneau de gauche, deux boutons côte à côte, **Courrier** et
+  **Agenda**, montrent ce qui est affiché et permettent de passer de l'un
+  à l'autre.
+- **Agenda** ouvre la **semaine en cours**. L'agenda occupe toute la
+  largeur à droite du panneau de gauche ; le panneau de gauche montre un
+  mini-calendrier et la liste des agendas.
+- **Courrier** revient aux dossiers, là où on les avait laissés.
+- Les mêmes gestes existent dans la palette de commandes (« Ouvrir
+  l'agenda », « Ouvrir le courrier ») et en raccourcis (voir l'aide des
+  raccourcis).
+- Pendant que l'agenda est affiché, les actions du courrier (archiver,
+  supprimer, répondre…) ne visent rien.
+
+### Agendas créés d'office
+
+- Un agenda **« Sur cet ordinateur »** existe toujours, même sans compte.
+- Chaque compte de messagerie a son propre agenda principal (« Agenda »),
+  créé dès l'ajout du compte. Supprimer le compte supprime ses agendas.
+- Les noms de ces agendas sont écrits dans la langue de l'interface au
+  moment de leur création.
+- Chaque agenda a sa couleur ; ses événements s'affichent de cette
+  couleur.
+
+### Gérer ses agendas
+
+- La liste **Agendas**, dans le panneau de gauche sous le mini-calendrier,
+  range les agendas par propriétaire : **Sur cet ordinateur** d'abord,
+  puis chaque compte sous son adresse ; l'agenda principal en tête de son
+  groupe.
+- Chaque agenda a une **case à sa couleur** : cochée, ses événements sont
+  affichés ; décochée, ils disparaissent de la grille aussitôt (l'agenda et
+  ses événements restent enregistrés). Le choix est gardé d'une fois sur
+  l'autre.
+- Un bouton **Nouvel agenda**, sous la liste, ouvre une fenêtre : le nom,
+  le propriétaire (**Sur cet ordinateur** ou l'un des comptes) et la
+  couleur, à choisir parmi une palette lisible en thème clair comme en
+  thème sombre. Le nouvel agenda est affiché. La même action existe dans
+  la palette de commandes.
+- Chaque agenda a un menu **⋯** : **Renommer…** et **Changer la
+  couleur…** ouvrent la même fenêtre, sans le choix du propriétaire ;
+  **Supprimer…** demande confirmation en disant combien d'événements
+  disparaîtront avec l'agenda (« Cet agenda ne contient aucun
+  événement. », « Ses 12 événements seront supprimés eux aussi. »).
+- Un agenda **principal** (celui de cet ordinateur, celui de chaque
+  compte) se renomme et se colore, mais ne se supprime pas : son menu ne
+  propose pas **Supprimer…**.
+- Un propriétaire n'a pas deux agendas du même nom, majuscules comprises
+  (« Sport » et « sport » sont le même nom) : la fenêtre le dit et reste
+  ouverte. Deux propriétaires différents peuvent avoir chacun un agenda
+  du même nom.
+- Un nom ne peut pas être vide ; il est enregistré sans les espaces du
+  début et de la fin.
+
+### Semaine et jour
+
+- La barre du haut porte, de gauche à droite : **Aujourd'hui**, la
+  période précédente et la période suivante (flèches, dont l'infobulle
+  dit « Semaine précédente », « Jour suivant », « Mois suivant »…), le
+  titre de la période affichée, puis le choix de l'affichage **Jour**,
+  **Semaine**, **Mois** ou **Planning** (celui en cours est mis en
+  évidence).
+- L'affichage choisi est **retenu** : l'agenda rouvre dans le même
+  affichage, y compris au lancement suivant. La première fois, c'est la
+  semaine.
+- **Semaine** affiche sept jours ; la semaine commence le jour habituel de
+  la langue de l'interface (le lundi en français, le dimanche en anglais).
+- **Jour** affiche la journée de la période affichée ; dans la semaine en
+  cours, c'est aujourd'hui.
+- Le titre donne la période en toutes lettres : la journée (« mardi
+  1er décembre 2026 ») ou les bornes de la semaine.
+- Les dates en toutes lettres suivent l'usage de la langue : en français,
+  le premier du mois s'écrit « 1er » (« 1er décembre ») ; en anglais,
+  « December 1 ».
+- Les heures s'écrivent dans le format de la langue : sur 24 heures en
+  français, sur 12 heures en anglais.
+
+### Mois
+
+- **Mois** affiche le mois en six semaines complètes ; les jours des mois
+  voisins sont grisés et aujourd'hui est repéré. Le titre donne le mois et
+  l'année ; les flèches passent au mois précédent ou suivant.
+- Chaque jour montre ses événements : les journées entières et les
+  événements de 24 heures ou plus en barres de leur couleur qui
+  s'étendent sur leurs jours, les autres avec leur heure de début et leur
+  titre, dans l'ordre de la journée.
+- Quand un jour ne peut pas tout montrer, sa dernière ligne indique
+  **« +N autres »** ; un clic dessus ouvre ce jour dans l'affichage
+  **Jour**. Le nombre de lignes suit la taille de la fenêtre.
+- Un clic sur le numéro d'un jour ouvre ce jour dans l'affichage **Jour** ;
+  un clic sur un événement ouvre sa **fiche**.
+
+### Planning
+
+- **Planning** liste les prochains événements **jour par jour**, à partir
+  d'aujourd'hui : pour chaque jour, sa date (« mardi 1er décembre »,
+  aujourd'hui mis en évidence ; l'année n'est écrite que pour un jour
+  d'une autre année que l'année en cours, « vendredi 1er janvier 2027 »),
+  puis ses événements dans l'ordre, avec leurs heures (ou « Journée entière », ou les jours
+  couverts), la couleur de leur agenda, leur titre et leur lieu. Seuls
+  les jours qui ont des événements sont listés.
+- Un événement déjà commencé (un congé en cours) figure au premier jour
+  de la liste.
+- Un clic sur un événement ouvre sa **fiche**.
+- La suite se charge d'elle-même en faisant défiler la liste, ou par le
+  bouton **Afficher la suite** en bas.
+- Le titre dit d'où part la liste (« À partir du 1er décembre 2026 ») ; les
+  flèches la font partir une semaine plus tôt ou plus tard, un clic dans
+  le mini-calendrier la fait partir du jour choisi, **Aujourd'hui** la
+  ramène à aujourd'hui.
+- Sans aucun événement à venir, la liste le dit. Quand plus rien n'est
+  prévu dans l'année qui suit le dernier événement listé, la liste
+  s'arrête et le dit.
+
+### Aujourd'hui et l'heure actuelle
+
+- Le jour d'aujourd'hui est repéré dans l'en-tête des jours (date sur fond
+  de couleur) et dans le mini-calendrier.
+- Une ligne rouge marque l'heure actuelle dans la colonne d'aujourd'hui ;
+  elle avance d'elle-même. À l'ouverture, la grille montre l'heure
+  actuelle (ou le début de la matinée pour un autre jour).
+- **Aujourd'hui** ramène à la période qui contient aujourd'hui, dans
+  l'affichage en cours.
+
+### Événements
+
+- Un événement s'affiche à sa place dans la grille des heures, de la
+  hauteur de sa durée, avec son titre, ses heures et son lieu. Un
+  événement très court garde une hauteur lisible.
+- Les événements **sur la journée entière**, et ceux qui durent 24 heures
+  ou plus, sont dans un bandeau en haut, au-dessus des heures, en barres
+  qui s'étendent sur leurs jours. Une barre qui commence avant la période
+  affichée ou continue après est coupée net de ce côté.
+- Un événement qui passe minuit (sans durer 24 heures) apparaît dans
+  chacun de ses jours.
+- Quand des événements **se chevauchent**, ils se partagent la largeur du
+  jour, côte à côte, sans se masquer ; un événement s'étend sur les
+  colonnes restées libres pendant toute sa durée. Des événements qui se
+  suivent sans se chevaucher gardent toute la largeur.
+- Un événement sans titre s'affiche « (Sans titre) ». Le texte d'un
+  événement est toujours affiché tel quel, jamais interprété.
+- Les heures sont celles du **fuseau horaire de l'ordinateur** : un
+  rendez-vous fixé à 9 h 30 à Paris s'affiche à 3 h 30 sur un ordinateur
+  réglé sur New York. Une journée entière reste la même date partout.
+- Un événement répété apparaît à chacune de ses dates de la période.
+- Si un événement ne peut pas être affiché (fuseau horaire inconnu,
+  répétition illisible), un bandeau l'indique au-dessus de la grille, avec
+  leur nombre. Si un événement se répète trop souvent sur la période,
+  seules ses premières dates sont affichées et un bandeau le signale.
+
+### Créer un événement
+
+- Un bouton **Nouvel événement**, en haut du panneau de gauche (à la
+  place de « Nouveau message »), est toujours visible quand l'agenda est
+  affiché. Il ouvre le dialogue complet, sur aujourd'hui à l'heure pleine
+  qui suit (ou le premier jour affiché, le matin), pour une heure. Le même
+  geste existe dans la palette de commandes et en raccourci ; depuis le
+  courrier, il ouvre d'abord l'agenda.
+- Au survol de la grille, le créneau sous la souris est repéré (« + »
+  et l'heure). Un **clic sur un créneau libre** propose une **création
+  rapide** : le jour et l'heure choisis (à la demi-heure), pour une heure,
+  et seulement le titre à saisir. **Entrée** ou **Enregistrer**
+  l'enregistre ; **Plus d'options** ouvre le dialogue complet en gardant
+  ce qui a été saisi.
+- Un clic dans le bandeau des journées entières, hors d'un événement,
+  propose de même un événement sur la journée entière de ce jour.
+- Le nouvel événement va dans le premier agenda affiché ; le dialogue
+  permet d'en choisir un autre.
+
+### Créer un événement depuis un mail
+
+- **Créer un événement** se trouve dans le menu **Plus…** du mail ouvert
+  et dans le menu du clic droit sur une conversation de la liste (et dans
+  la palette de commandes). Il vise le dernier message de la
+  conversation.
+- L'agenda s'ouvre sur le dialogue d'un nouvel événement, prérempli :
+  - le **titre** reprend le sujet du mail, sans ses « Re : », « Fwd : »,
+    « TR : » et semblables ;
+  - la **description** cite le début du texte du mail (texte brut, coupé
+    proprement entre deux mots s'il est long), précédé de l'expéditeur et
+    de la date du mail ;
+  - la date est aujourd'hui, à l'heure pleine qui suit, pour une heure :
+    aucune date n'est lue dans le texte du mail ; on la règle dans le
+    dialogue.
+- Tout reste modifiable avant d'enregistrer ; **Annuler** ne crée rien.
+- L'événement garde un lien vers le mail d'où il vient : sa fiche propose
+  **Ouvrir le mail d'origine**, qui revient au courrier, sur le dossier
+  du mail, et l'ouvre. Le lien suit le mail s'il est rangé dans un autre
+  dossier. Si le mail a été supprimé, la fiche l'indique à la place du
+  lien, sans erreur.
+- Ce lien ne sert qu'à Norelly sur cet ordinateur : il ne quitte jamais
+  l'ordinateur quand un événement est partagé.
+- Si le mail n'est pas encore disponible sur l'ordinateur (pas encore
+  téléchargé), un message l'explique et rien ne s'ouvre.
+
+### Le dialogue d'un événement
+
+- Il règle : le **titre** ; l'**agenda** (un agenda de compte est suivi
+  de l'adresse du compte) ; **journée entière** ou non ; le **début** et
+  la **fin** (date, et heure sauf journée entière) ; le **fuseau horaire**
+  (celui de l'ordinateur par défaut), et au besoin un autre fuseau pour la
+  fin (un vol, par exemple) ; le **lieu** ; le **lien de visio** ; la
+  **description** ; la **disponibilité**, **occupé** (par défaut) ou
+  **libre** ; la **répétition** ; les **rappels**.
+- Changer le début déplace la fin d'autant : la durée est gardée.
+- Une journée entière va du premier au dernier jour choisis, compris.
+- Un titre vide est accepté (« (Sans titre) » s'affiche).
+- **Enregistrer** ferme le dialogue et la grille montre aussitôt
+  l'événement. Si quelque chose est refusé (fin avant le début, fuseau
+  inconnu, lien de visio qui n'est pas une adresse web, texte trop long),
+  un message l'explique dans le dialogue, sans rien perdre de la saisie.
+- Le lien de visio doit être une adresse web (`https://…` ou `http://…`).
+
+### Répéter un événement
+
+- La liste **Répéter** propose : **Ne se répète pas** (par défaut),
+  **Chaque jour**, **Chaque semaine le** jour du début, **Chaque mois le**
+  jour du début, **Chaque année le** jour du début, et **Personnalisée…**.
+- **Personnalisée** règle l'intervalle (tous les N jours, semaines, mois
+  ou années), les jours de la semaine pour une répétition hebdomadaire,
+  et la fin : **jamais**, **le** jour choisi (compris) ou **après** N
+  fois.
+- Une répétition reçue d'une autre application que ces choix ne savent
+  pas dire (« le deuxième mardi du mois », par exemple) s'affiche
+  correctement et le dialogue la résume en lecture seule : elle est
+  gardée telle quelle à l'enregistrement, sauf si l'on en choisit une
+  autre dans la liste.
+- Une répétition refusée (fin avant le début, intervalle ou nombre de
+  fois hors limites) est expliquée dans le dialogue, sans rien perdre de
+  la saisie.
+
+### Rappels
+
+- Un événement peut avoir plusieurs rappels (jusqu'à dix) : au début,
+  quelques minutes, heures ou jours avant ; pour une journée entière, le
+  jour même, la veille ou quelques jours avant, à 9 h. Dans le dialogue,
+  **Ajouter un rappel** en ajoute un, une liste le règle, une croix le
+  retire.
+- Un nouvel événement reçoit le **rappel par défaut** choisi dans les
+  paramètres (10 minutes avant, au départ ; « Aucun rappel » possible).
+  Une journée entière n'en reçoit pas d'office.
+- La fiche d'un événement liste ses rappels.
+- À l'heure dite, si Norelly est ouvert, une **notification** du système
+  affiche le titre de l'événement et son heure, rien d'autre, et le
+  panneau des **rappels** s'ouvre. Plusieurs rappels en même temps ne
+  donnent qu'une notification au-delà de trois.
+- Dans le panneau, chaque rappel propose **Reporter** (5, 10 ou
+  15 minutes, une heure, un jour) et **Ignorer** ; **Tout ignorer** les
+  ignore tous ; un clic sur le titre ouvre l'événement. Un rappel reporté
+  revient à la fin du report.
+- Norelly ne tourne pas en arrière-plan : les rappels passés pendant qu'il
+  était fermé sont présentés **ensemble**, au lancement, dans le panneau
+  des **rappels manqués**, sans notification. Seuls ceux de la dernière
+  semaine sont présentés ; au-delà de cinquante, les plus anciens sont
+  seulement comptés.
+- Le bouton **Rappels** de la barre de l'agenda ouvre le panneau à tout
+  moment ; il indique combien de rappels attendent.
+- Les événements d'un agenda masqué ne sonnent pas. Un événement
+  supprimé n'a plus de rappel.
+- Un rappel venu d'un autre agenda (fichier, invitation) est gardé : les
+  rappels qui affichent un message sont modifiables, les autres (courriel,
+  son) restent tels quels.
+
+### Ouvrir, modifier, supprimer un événement
+
+- Un clic sur un événement, dans tous les affichages (jour, semaine,
+  mois, planning), ouvre sa **fiche** ; pour un événement répété, celle de
+  l'occurrence cliquée. La fiche donne le titre, le jour et les heures (le
+  fuseau est indiqué s'il diffère de celui de l'ordinateur), agenda, lieu,
+  disponibilité, description.
+- Le texte de l'événement (titre, lieu, description) est toujours affiché
+  tel quel, jamais interprété ; la description garde ses retours à la
+  ligne.
+- Un lien de visio s'ouvre dans le navigateur par **Rejoindre la visio** ;
+  l'adresse est affichée à côté. Une page de l'événement, s'il en a une,
+  s'ouvre de même. Un lien qui n'est pas une adresse web sûre n'est pas
+  ouvert.
+- **Modifier** ouvre le dialogue avec les valeurs de l'événement. Changer
+  d'agenda y déplace l'événement.
+- **Supprimer** demande confirmation (« Supprimer cet événement ? ») avant
+  de supprimer ; **Annuler** laisse l'événement en place.
+- Un **événement répété** s'ouvre à la date cliquée ; sa fiche dit sa
+  répétition en clair (« Chaque semaine le mardi, 10 fois »).
+- Pour une date d'un événement répété, **Enregistrer** et **Supprimer**
+  demandent d'abord : **Cet événement**, **Cet événement et les
+  suivants** ou **Tous les événements** ; **Annuler** ne change rien et
+  laisse le dialogue ouvert.
+  - **Cet événement** : seule cette date change (ou disparaît), les
+    autres restent comme elles étaient.
+  - **Cet événement et les suivants** : la répétition s'arrête juste
+    avant cette date et une nouvelle répétition commence à cette date,
+    avec les changements ; une répétition limitée à N fois garde le même
+    nombre total de fois. Depuis la première date, cela revient à « Tous
+    les événements ».
+  - **Tous les événements** : toute la répétition change ; un changement
+    de jour ou d'heure s'applique à toutes les dates. Les dates modifiées
+    une à une gardent leurs changements tant que le début de la
+    répétition ne bouge pas.
+  - Si l'on a changé la répétition ou l'agenda, « Cet événement » n'est
+    pas proposé, et la fenêtre dit pourquoi : ce changement concerne
+    toute la série.
+- Une date d'une répétition reçue seule, sans le reste de la série (une
+  invitation à une seule date, par exemple), s'ouvre en lecture seule :
+  la fiche l'explique, sans proposer **Modifier** ni **Supprimer**.
+- Un événement disparu entre-temps : la fiche n'affiche qu'un message
+  d'erreur.
+
+### Déplacer ou changer la durée à la souris
+
+- Dans les affichages **Jour** et **Semaine**, un événement se **glisse**
+  à la souris : il se déplace à une autre heure, ou à un autre jour de la
+  semaine, en gardant sa durée. Pendant le glisser, un aperçu montre la
+  nouvelle place et les nouvelles heures ; l'événement d'origine reste
+  pâli à sa place.
+- Le **bord bas** d'un événement se tire pour changer l'heure de fin ; un
+  petit trait apparaît sur ce bord au survol et le curseur change. Le
+  début ne bouge pas ; l'événement dure au moins un quart d'heure et ne
+  finit jamais avant de commencer.
+- Le placement se fait **au quart d'heure près**. Un événement peut être
+  poussé au-delà de minuit : il continue le lendemain.
+- Une journée entière (ou un long événement) se glisse dans le bandeau du
+  haut, **par jour**.
+- **Relâcher** enregistre ; **Échap**, avant de relâcher, annule et
+  l'événement reprend sa place. Un simple clic, sans bouger, ouvre la
+  fiche comme d'habitude.
+- Pour une date d'un **événement répété**, la même question que dans le
+  dialogue est posée (**Cet événement**, **Cet événement et les
+  suivants**, **Tous les événements**) ; **Annuler** remet l'événement en
+  place.
+- Une date reçue seule, en lecture seule, ne se déplace pas : un message
+  le dit.
+- Si l'enregistrement est refusé, l'événement reprend sa place et un
+  message l'explique au-dessus de la grille.
+- Le glisser n'est qu'un raccourci : les mêmes changements se font dans
+  le dialogue, par **Modifier** (jour, heure de début, heure de fin).
+- La vue **Mois** ne permet pas de glisser : un événement s'y déplace par
+  son dialogue.
+
+### Rechercher un événement
+
+- Un champ **Rechercher un événement**, toujours visible à droite de la
+  barre de l'agenda, cherche dans le **titre**, le **lieu** et la
+  **description** des événements, passés comme à venir. Le même geste
+  existe en raccourci (« / » quand l'agenda est affiché) et dans la
+  palette de commandes.
+- La recherche part d'elle-même après une courte pause de frappe, ou tout
+  de suite par **Entrée**. Le début d'un mot suffit (« dent » trouve
+  « Dentiste ») ; accents et majuscules sont indifférents ; plusieurs
+  mots doivent tous se trouver dans un même événement ; des mots entre
+  guillemets se cherchent à la suite.
+- Les résultats s'affichent à la place de la vue : d'abord ceux **à
+  venir** (un événement en cours compris), du plus proche au plus
+  lointain, puis ceux **passés**, du plus récent au plus ancien. Chacun
+  montre sa date (et son heure), la couleur de son agenda, son titre, son
+  lieu et le nom de son agenda. La suite se charge en faisant défiler la
+  liste, ou par **Afficher la suite**.
+- Un événement **répété** n'apparaît qu'une fois : à sa prochaine date,
+  ou à sa dernière s'il est terminé.
+- Seuls les agendas affichés sont fouillés.
+- Un clic sur un résultat ferme la recherche et ouvre son jour dans
+  l'affichage **Jour**.
+- **Échap**, la croix du champ, ou un champ vidé ferment la recherche :
+  la vue revient telle qu'elle était. Sans résultat, la liste le dit.
+- Le texte cherché n'est jamais interprété : une recherche ne peut pas
+  échouer à cause d'un caractère particulier. Une recherche démesurée
+  (trop longue, trop de mots) est refusée avec un message.
+
+### Mini-calendrier
+
+- Le mini-calendrier, dans le panneau de gauche, montre un mois entier :
+  aujourd'hui y est repéré, et les jours affichés à droite sont surlignés.
+- Ses flèches changent de mois sans changer la période affichée.
+- Un clic sur un jour affiche la période qui le contient, dans l'affichage
+  en cours (la semaine de ce jour, ce jour, son mois, ou le planning à
+  partir de ce jour).
+
+### Erreurs
+
+- Si l'agenda ne peut pas être lu, un message l'explique au-dessus de la
+  grille ; il disparaît dès qu'une lecture réussit.
+
+## Cas limites
+
+- Sans aucun compte, l'agenda s'ouvre avec l'agenda « Sur cet
+  ordinateur », et un nouvel agenda ne peut être rattaché qu'à cet
+  ordinateur.
+- Un compte supprimé pendant qu'on crée un agenda pour lui : la création
+  est refusée et la fenêtre l'explique.
+- Une période change pendant une lecture lente : seule la dernière
+  période demandée s'affiche.
+- Le passage à l'heure d'été ou d'hiver ne décale pas les jours : une
+  journée commence toujours à minuit, heure de l'ordinateur.
+- Au tout premier lancement, aucun rappel n'est présenté comme manqué.
+- L'ordinateur sort de veille : les rappels passés pendant la veille
+  sonnent dans la minute.
+- Un rappel ignoré ailleurs (autre fenêtre) puis reporté : un message
+  l'explique, la liste se met à jour.
+
+## Hors périmètre (pour l'instant)
+
+- Rappels quand Norelly est fermé ; inviter des personnes (les
+  correspondants d'un mail ne deviennent pas
+  encore des participants de l'événement créé depuis ce mail) ; lire une
+  date dans le texte d'un mail ; chercher un événement par ses
+  participants.
+- Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
+  agendas.
+- Tâches.
+- Synchronisation avec un serveur d'agenda.

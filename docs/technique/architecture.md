@@ -70,6 +70,7 @@ relecture prioritaire du mainteneur.
 | `contact_import` | Plan d'import d'un carnet : noms en NFC (port `TextNormalizer`), nom imitant une adresse retiré, caractères invisibles refusés, doublons par `AddressKey`, rejets motivés, politique « ignorer » ou « compléter » ; listes de diffusion revalidées comme la saisie, membres retrouvés par adresse, doublons de nom |
 | `contact_photo` | Photos de contact : photo intégrée seulement, taille, formats (signature PNG, JPEG, WebP), dimensions bornées avant décodage, taille de la vignette réencodée ; plan des photos de l'import (`plan_import_with_photos`) |
 | `notify`, `settings` | Notifications à émettre ; paramètres |
+| `calendar` | Agenda (ADR-018) : dates civiles sans dépendance (`time` : date, heure, instant UTC, identifiant de fuseau IANA validé par sa forme), heure dans un trou ou en double selon RFC 5545 § 3.3.5 (`zone`, port `TimeZones`), événement validé (`event` : journée entière, flottant, UTC ou fuseau, `UID`, `SEQUENCE`, propriétés inconnues opaques), règle `RRULE` validée (`recurrence`), série et occurrences modifiées, plage possible de leurs occurrences calculée sans les fuseaux pour le stockage (`object`, `CalendarObject::span`), période et nombre d'occurrences bornés, troncature signalée (`expansion`, port `RecurrenceExpander`), bornes iCalendar (`codec`, port `CalendarCodec`), agenda (`agenda` : nom, couleur, affiché, compte ou « Sur cet ordinateur » ; agenda principal créé d'office, non supprimable, `missing_primary_owners`, `primary_calendar`), planning par pages (`planning` : fenêtres successives, clé d'ordre des occurrences, curseur revalidé, `PlanningScan`), recherche (`search` : requête `EventQuery`, ordre à venir puis passés, curseur revalidé, périodes où chercher l'occurrence d'une série), rappels (`reminder` : déclencheur relatif ou fixé, échéances pour des occurrences fournies, rattrapage borné, présentation plafonnée, report, prochain réveil) ; ports de stockage `CalendarStore`, `CalendarQuery`, `CalendarSearchIndex` et `ReminderStore` (rappels dus non acquittés, dernier passage) |
 | `ports` | Tous les traits (≈ 27) : `RemoteMailboxConnector`, `RemoteMailboxSession`, `MailSender`, `SecretStore`, `MailStore`, `BlobStore`, `PendingOpStore`, `DraftStore`, `OutboxStore`, `SearchIndex`, carnet (`ContactBook`, `DuplicateDismissals`), requêtes d'écran (`FolderTreeQuery`, `ConversationQuery`, `MessageListQuery`, `ContactDirectory`)… |
 
 Les ports asynchrones renvoient `impl Future + Send` (dispatch statique dans
@@ -89,6 +90,7 @@ Orchestration async des ports, sans règle métier propre :
 | `labels` | `ListLabels`, `CreateLabel`, `SetLabelColor`, `RenameLabel`, `DeleteLabel`, `ReplayRewrites` (réécriture sur le serveur, rejouée par l'acteur), `LabelMenuFor` |
 | `compose`, `compose_worker` | `SaveDraft`, `QueueMessage`, `PrepareReply`, `DeliverOutbox`, `RecoverOutbox`, `FileSentCopies`, `SyncDrafts` ; un travailleur par compte |
 | `contacts` | `CreateContact`, `UpdateContact`, `DeleteContacts`, `ListContacts`, `GetContact` |
+| `calendar` | `ReadPeriod` (objets de la période par `CalendarQuery`, occurrences par `RecurrenceExpander`, triées ; troncatures et échecs signalés), `ReadPlanning` (une page du planning : fenêtres lues par `ReadPeriod` selon `PlanningScan`, curseur de la page suivante), `EnsurePrimaryCalendars` (agendas principaux de cet ordinateur et des comptes, au démarrage et après l'ajout d'un compte), `search::SearchEvents` (objets trouvés par `CalendarSearchIndex`, une occurrence par série par `RecurrenceExpander`, page selon le curseur), `reminders` (`Reminders` : passage, prochain réveil, liste présentée, report, acquittement ; `run_scheduler` : planificateur tokio qui dort jusqu'au prochain rappel, réveillé par `ReminderControl` quand les événements changent) |
 
 ### Adaptateurs (`crates/adapters/*`)
 
@@ -97,13 +99,14 @@ Orchestration async des ports, sans règle métier propre :
 | `tls` | `ClientConfig` rustls : vérificateur de la plateforme + exception par empreinte | fichier sensible |
 | `imap` | `RemoteMailboxConnector`, `RemoteMailboxSession` : pilote d'E/S maison au-dessus d'`imap-next` (lignes bornées, délais, rejet des octets reçus après `STARTTLS`) | fichier sensible (`connection.rs`) |
 | `smtp` | `MailSender` : TLS par `norelly-tls`, puis `lettre` | STARTTLS exigé |
-| `sqlite` | `MailStore`, `AccountRepository`, requêtes d'écran, `PendingOpStore`, `DraftStore`, `OutboxStore`, `SearchIndex`, `SettingsStore`, `ContactBook`, `ContactDirectory`, `DuplicateDismissals`… | SQL paramétré uniquement (`check-sql.sh`) |
+| `sqlite` | `MailStore`, `AccountRepository`, requêtes d'écran, `PendingOpStore`, `DraftStore`, `OutboxStore`, `SearchIndex`, `SettingsStore`, `ContactBook`, `ContactDirectory`, `DuplicateDismissals`, `CalendarStore`, `CalendarQuery` (agendas, objets d'agenda par `UID`, séries en règle et exceptions, lecture par période sur la plage possible des objets), `CalendarSearchIndex` (FTS5 des événements), `ReminderStore` (rappels dus, report, dernier passage)… | SQL paramétré uniquement (`check-sql.sh`) |
 | `blobs` | `BlobStore` : `.eml.zst` par compte et empreinte, écriture atomique ; `ContactPhotoStore` : photos de contact réencodées par empreinte, lecture bornée et revérifiée | — |
 | `keyring` | `SecretStore` : Secret Service, Credential Manager ; fichier 0600 en dérogation | — |
 | `discovery` | `AutoconfigClient`, `SrvResolver`, `PortProber` | HTTPS seulement |
 | `oauth` | `OAuthClient` : navigateur du système (`BrowserOpener`), redirection locale sur `127.0.0.1` (port éphémère), PKCE S256, échange et rafraîchissement des jetons par HTTPS (`norelly-tls`) | `state` vérifié par le domaine, retour forgé ignoré, corps des réponses jamais recopié (ADR-013) |
 | `render` | Rendu MIME → vue, assainissement HTML et CSS, agent, construction MIME sortante, extraction du texte indexé | fichiers sensibles (`sanitize.rs`, `css.rs`, `agent.js`) |
 | `webdav` | `CardDavClient` : découverte des carnets (`/.well-known/carddav`, principal, dossier des carnets), liste des fiches et ETag, `addressbook-multiget`, écritures conditionnelles (`If-Match`, `If-None-Match: *`), HTTP Basic sur HTTPS (`norelly-tls`, vérification de la plateforme sans exception) | adresses citées par le serveur revalidées sur l'origine du carnet par le domaine, redirections suivies en découverte seulement, réponses bornées, DTD refusée (ADR-014) |
+| `calendar` | `TimeZones` (`jiff`, base IANA embarquée), `RecurrenceExpander` (`calcard-next`, `expand_dates_between` ; début d'une série sans `COUNT` avancé jusque peu avant la période), `CalendarCodec` (lecture et écriture iCalendar par `calcard-next`, fuseaux propriétaires ramenés à IANA, propriétés inconnues gardées et réécrites dans leur VEVENT, VTIMEZONE ajoutés) | seul à dépendre de `calcard-next` et `jiff` ; entrées hostiles bornées (taille, événements, occurrences), fuzzé (`ical_parse`, `rrule_expand`) ; fichier sensible |
 | `contacts-io` | `ContactCodec` (lecture vCard, CSV Google/Outlook/Thunderbird, LDIF ; écriture vCard 4.0/3.0, CSV Google, LDIF Thunderbird, d'un seul tenant ou par pages, `ContactEncoder`), `TextNormalizer` (NFC, NFD), `PhotoCodec` (photos réencodées en JPEG par la crate `image`, PNG, JPEG et WebP seulement) | entrées et sorties bornées, fuzzé (`contact_import`, `contact_export`) ; fichier lu et écrit par le shell, jamais d'URL suivie |
 
 ### Point d'assemblage et adaptateur entrant (`app/src-tauri`)
@@ -288,6 +291,69 @@ sequenceDiagram
   end
   Note over W,O: au démarrage, Sending → Failed(Uncertain), jamais renvoyé seul
 ```
+
+## Agenda (en construction)
+
+Architecture décidée par l'ADR-018. En place : le module
+`domain::calendar`, les ports `TimeZones`, `RecurrenceExpander`,
+`CalendarCodec`, `CalendarStore`, `CalendarQuery` et `CalendarSearchIndex`, l'adaptateur
+`calendar`, le stockage SQLite (`sqlite::calendar`), les cas d'usage
+`ReadPeriod`, `ReadPlanning`, `SearchEvents` et `EnsurePrimaryCalendars`, leurs faux et suites de contrat
+(`test-support`, `calendar_contracts`, `calendar_store_contracts`,
+`calendar_search_contracts`). À
+venir : commandes et vues.
+
+```mermaid
+flowchart LR
+  ui["app/src : vues jour, semaine, mois, planning"] --> cmd["Commandes IPC de l'agenda"]
+  cmd --> uc["Cas d'usage de l'agenda"]
+  uc --> dom["domain::calendar : dates civiles, événement, règle, découpage de série, exceptions, rappels dus"]
+  uc --> store["sqlite : CalendarStore, CalendarQuery (lecture par période), CalendarSearchIndex (FTS5)"]
+  uc --> exp["calendar : RecurrenceExpander (calcard-next), borné"]
+  dom -. port .-> tz["calendar : TimeZones (jiff, base IANA embarquée)"]
+  uc --> codec["calendar : CalendarCodec (iCalendar)"]
+```
+
+- Le domaine ne dépend d'aucune crate de dates : il reçoit l'instant
+  courant en paramètre et convertit heure locale et instant par le port
+  `TimeZones`, puis applique la règle de RFC 5545 pour une heure dans un
+  trou ou en double.
+- Une série est stockée comme règle et exceptions ; ses occurrences sont
+  calculées à la lecture par `RecurrenceExpander`, dans l'adaptateur
+  `calendar` (dérogation à l'ADR-008), sur une période et un nombre
+  d'occurrences bornés.
+- Lecture d'une période (`ReadPeriod`) : `CalendarQuery::objects_in` rend
+  les objets des agendas affichés dont la plage possible
+  (`CalendarObject::span`, écrite par le stockage) recoupe la période,
+  puis le cas d'usage en calcule les occurrences par
+  `RecurrenceExpander` : SQLite n'appelle jamais l'adaptateur `calendar`.
+  Bancs : `cargo bench -p norelly-sqlite --bench calendar` (requête) et
+  `cargo bench -p norelly-application --bench calendar_period` (requête
+  et développement), sur 20 000 événements et 500 séries.
+- Recherche (`SearchEvents`) : port de requête dédié,
+  `CalendarSearchIndex::search_events`, implémenté par un index FTS5 des
+  événements (titre, lieu, description) tenu à jour par des déclencheurs ;
+  il rend les objets trouvés des agendas affichés, rangés d'après leur
+  plage et bornés. Le cas d'usage calcule l'occurrence qui représente
+  chaque objet (la prochaine, sinon la dernière) par `RecurrenceExpander`
+  sur des périodes bornées, puis la règle du domaine
+  (`domain::calendar::search`) range les résultats (à venir, puis passés)
+  et découpe la page ; le curseur garde l'instant de la première page.
+  Banc : `cargo bench -p norelly-sqlite --bench calendar`.
+- Planning (`ReadPlanning`) : pagination par curseur sans port
+  supplémentaire. Le planning est lu par fenêtres successives d'un mois,
+  chacune comme une période (`ReadPeriod`, mêmes bornes) ; la règle
+  (`domain::calendar::planning`) range les occurrences par clé (début,
+  fin, agenda, `UID`, date dans la série), rattache chacune à la fenêtre
+  où elle commence et reprend après la dernière clé rendue, dans sa
+  fenêtre. Le curseur est un texte opaque pour l'interface, revalidé par
+  le domaine à chaque page ; une page parcourt au plus un an.
+- Agendas principaux : `EnsurePrimaryCalendars` crée celui de cet
+  ordinateur et de chaque compte qui n'en a pas (règle :
+  `missing_primary_owners`), avec le nom choisi par l'interface dans la
+  langue de l'utilisateur.
+- `crates/adapters/calendar` est le seul crate qui dépend de
+  `calcard-next` et de `jiff`.
 
 ## Pour aller plus loin
 

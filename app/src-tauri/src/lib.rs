@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod acl_tests;
 pub mod actions;
+pub mod calendar;
 pub mod carddav;
 #[cfg(test)]
 mod command_tests;
@@ -125,13 +126,39 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             carddav::carddav_status,
             carddav::sync_carddav,
             carddav::disconnect_carddav,
+            calendar::list_calendars,
+            calendar::ensure_primary_calendars,
+            calendar::read_calendar_period,
+            calendar::create_calendar,
+            calendar::rename_calendar,
+            calendar::set_calendar_color,
+            calendar::set_calendar_visible,
+            calendar::calendar_event_count,
+            calendar::delete_calendar,
+            calendar::read_calendar_planning,
+            calendar::search::search_calendar_events,
+            calendar::events::create_calendar_event,
+            calendar::events::get_calendar_event,
+            calendar::events::update_calendar_event,
+            calendar::events::delete_calendar_event,
+            calendar::from_mail::prepare_event_from_message,
+            calendar::from_mail::find_linked_mail,
+            calendar::occurrences::get_calendar_occurrence,
+            calendar::occurrences::update_calendar_occurrence,
+            calendar::occurrences::delete_calendar_occurrence,
+            calendar::reminders::start_reminders,
+            calendar::reminders::list_reminders,
+            calendar::reminders::snooze_reminder,
+            calendar::reminders::dismiss_reminder,
+            calendar::reminders::dismiss_all_reminders,
             updates::update_status,
             updates::install_update,
         ])
         .events(tauri_specta::collect_events![
             ipc::SyncEventDto,
             ipc::ComposeEventDto,
-            ipc::UpdateEventDto
+            ipc::UpdateEventDto,
+            ipc::ReminderEventDto
         ])
         // Borne du domaine reprise telle quelle par l'interface (cases
         // cochées du carnet) : Rust reste seul juge.

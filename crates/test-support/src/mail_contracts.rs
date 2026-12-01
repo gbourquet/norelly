@@ -8,7 +8,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use norelly_domain::account::AccountId;
 use norelly_domain::conversation::{
-    ConversationScope, MessageCopy, ShownCopy, ThreadKeys, ThreadMessage, shown_copies, thread,
+    ConversationScope, LocatedCopy, MessageCopy, ShownCopy, ThreadKeys, ThreadMessage,
+    original_copy, shown_copies, thread,
 };
 use norelly_domain::fetch_policy::PartPath;
 use norelly_domain::gmail::{BodyCandidate, BodyReuse, GmailMessageId};
@@ -2073,6 +2074,47 @@ impl MessageLocator for InMemoryMailStore {
             }
         }
         Ok(None)
+    }
+
+    async fn find_message(
+        &self,
+        account: AccountId,
+        message_id: &str,
+    ) -> Result<Option<SearchHit>, StoreError> {
+        let s = lock(&self.state);
+        let convs = s.conversations();
+        let found: Vec<Located<'_>> = s
+            .located()
+            .into_iter()
+            .filter(|l| {
+                l.account == account
+                    && l.message.stored.meta.headers.message_id.as_deref() == Some(message_id)
+            })
+            .collect();
+        let copies: Vec<LocatedCopy> = found
+            .iter()
+            .map(|l| LocatedCopy {
+                id: l.message.id,
+                received: l.message.stored.meta.internal_date,
+                discarded: matches!(l.role, MailboxRole::Trash | MailboxRole::Junk),
+            })
+            .collect();
+        Ok(original_copy(&copies).and_then(|i| found.get(i)).map(|l| {
+            let meta = &l.message.stored.meta;
+            SearchHit {
+                id: l.message.id,
+                account: l.account,
+                mailbox: l.mailbox,
+                conversation: convs.get(&l.message.id).copied(),
+                uid: meta.uid,
+                date: meta.sort_date(),
+                from: meta.headers.from.first().cloned(),
+                subject: meta.headers.subject.clone(),
+                snippet: String::new(),
+                flags: meta.flags.clone(),
+                has_attachments: meta.has_attachments(),
+            }
+        }))
     }
 }
 

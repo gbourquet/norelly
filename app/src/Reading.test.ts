@@ -262,6 +262,7 @@ describe("lecture", () => {
       notification_privacy: false,
       attachment_threshold: 2 * 1024 * 1024,
       mark_seen_delay_secs: 0,
+      default_reminder_minutes: 10,
     };
     render(App);
     const list = await screen.findByRole("listbox", { name: "Conversations" });
@@ -906,6 +907,7 @@ describe("lecture", () => {
       "Répondre R",
       "Répondre à tous A",
       "Transférer F",
+      "Créer un événement",
       "Archiver E",
       "Supprimer #",
       "Marquer comme non lu Maj+U",

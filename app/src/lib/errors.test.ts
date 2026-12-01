@@ -69,6 +69,26 @@ describe("traduction des erreurs IPC", () => {
     );
   });
 
+  it("explique les refus de l'agenda", () => {
+    expect(errorText(new IpcFailure("invalid_input", "time_zone"))).toBe(
+      "Valeur refusée : fuseau horaire.",
+    );
+    expect(errorText(new IpcFailure("invalid_input", "period"))).toBe(
+      "Valeur refusée : période de l'agenda.",
+    );
+    expect(errorText(new IpcFailure("invalid_input", "calendar_name"))).toBe(
+      "Valeur refusée : nom de l'agenda.",
+    );
+    expect(errorText(new IpcFailure("not_found", "calendar"))).toBe("Introuvable : agenda.");
+    expect(errorText(new IpcFailure("invalid_input", "event_link"))).toBe(
+      "Valeur refusée : lien de visio.",
+    );
+    expect(errorText(new IpcFailure("event_end_before_start"))).toBe(
+      "La fin de l'événement est avant son début.",
+    );
+    expect(errorText(new IpcFailure("not_found", "event"))).toBe("Introuvable : événement.");
+  });
+
   it("explique les refus des listes de diffusion", () => {
     expect(errorText(new IpcFailure("contact_list_no_name", "list_name"))).toBe(
       "Donnez un nom à la liste.",
@@ -207,6 +227,11 @@ describe("traduction des erreurs IPC", () => {
       card_dav_server_error: true,
       card_dav_not_configured: true,
       card_dav_sync_busy: true,
+      calendar_exists: true,
+      calendar_primary: true,
+      event_end_before_start: true,
+      event_series_read_only: true,
+      event_occurrence_move: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {
@@ -252,6 +277,20 @@ describe("traduction des erreurs IPC", () => {
       password: true,
       card_dav_server: true,
       card_dav_book: true,
+      calendar: true,
+      calendar_name: true,
+      calendar_color: true,
+      period: true,
+      time_zone: true,
+      event: true,
+      event_title: true,
+      event_times: true,
+      event_location: true,
+      event_description: true,
+      event_link: true,
+      event_repeat: true,
+      event_reminders: true,
+      reminder: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

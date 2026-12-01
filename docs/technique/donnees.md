@@ -70,6 +70,9 @@ système.
 | 27 | `0027_contact_photos.sql` | `contacts.photo` : empreinte SHA-256 (64 chiffres hexadécimaux) de la photo réencodée dans le magasin des photos, `NULL` sans photo ; plusieurs contacts peuvent porter la même photo ; index partiel `contacts_by_photo` (ménage) ; écrite par l'import seul (`ContactBook::import`, dans sa transaction), gardée par la modification ; la fusion garde celle de la fiche gardée, sinon prend celle de la première fiche absorbée (`merged_photo`) ; lue à part des autres colonnes (les étapes Rust des migrations 18 à 23 relisent les fiches avant qu'elle n'existe) ; une valeur qui n'est pas une empreinte valide est lue comme une absence de photo, jamais comme un chemin ; écritures en paramètres liés |
 | 28 | `0028_carddav_book_full.sql` | `carddav_sync.book_full` : nombre de nouvelles fiches du serveur qu'un carnet plein (`MAX_CONTACTS`) n'a pas pu recevoir à la dernière synchronisation, compté aussi dans `skipped` ; 0 pour les bilans antérieurs |
 | 29 | `0029_gmail_message_id.sql` | `messages.gmail_msgid` : identifiant Gmail `X-GM-MSGID` (ADR-016), entier non signé de 64 bits rangé sous le même motif binaire en entier signé, `NULL` si le serveur n'annonce pas `X-GM-EXT-1` et pour les messages antérieurs ; index partiel `messages_by_gmail_msgid` (identifiant, taille, état du corps) ; sert à `MailStore::reuse_body` : corps (`body_state`, `body_blob`, `message_parts`) et texte cherchable (`message_texts.body`) recopiés depuis un message du même compte, même identifiant, même taille, déjà pourvu et hors copie provisoire, la règle du domaine (`BodyReuse::accepts`) décidant sur les candidats présélectionnés ; écritures en paramètres liés |
+| 30 | `0030_agenda.sql` | agenda (ADR-018) : `calendars` (compte propriétaire, `NULL` pour « Sur cet ordinateur », cascade à la suppression du compte ; nom, couleur `#rrggbb`, affiché, principal ; index unique partiel `calendars_one_primary` : un principal au plus par propriétaire) ; `calendar_objects` (un objet par `UID` et par agenda, cascade à la suppression de l'agenda ; plage possible des occurrences `span_start`, `span_end` en secondes Unix, `NULL` sans fin, et `long_span` pour une plage sans fin ou de plus de deux semaines ; index `calendar_objects_by_period (long_span, span_start)` : une plage courte se cherche par un intervalle étroit de son début, les longues sont parcourues à part) ; `calendar_events` (événements d'un objet, position 0 pour l'événement principal, 1, 2… pour les occurrences modifiées ; `data` : l'événement en JSON, `extra` : propriétés inconnues réécrites telles quelles) ; séries gardées comme règle et exceptions ; écritures en paramètres liés |
+| 31 | `0031_agenda_search.sql` | recherche dans l'agenda (ADR-003, ADR-018) : `calendar_texts` (un texte par événement de `calendar_events` : titre, lieu, description lus dans son JSON, vides si le JSON est illisible ; unique par objet et position) et `calendar_search`, index FTS5 à contenu externe sur cette table (`unicode61 remove_diacritics 2`, préfixes de 2 et 3 lettres, comme `message_search`) ; tenus à jour par des déclencheurs sur `calendar_events` et `calendar_texts`, dans la transaction de chaque écriture, suppressions en cascade comprises ; événements existants indexés à la montée de version |
+| 32 | `0032_rappels.sql` | rappels de l'agenda (ADR-018) : `calendar_reminders` (rappels dus pas encore acquittés, un par occurrence : agenda, `UID`, début de l'occurrence en secondes Unix ; échéance `fire_at`, fin du report `snoozed_until`, `NULL` sans report ; cascade à la suppression de l'agenda ; index `calendar_reminders_by_fire_at` pour l'oubli des plus anciens) ; `calendar_reminder_mark` (une ligne : instant du dernier passage du planificateur, d'où sont cherchés au lancement les rappels manqués) ; les rappels d'un événement eux-mêmes sont dans son JSON (`calendar_events.data`) |
 
 Le schéma courant complet est la somme de ces fichiers ; ils sont commentés
 en tête et à chaque table.
@@ -146,13 +149,65 @@ en tête et à chaque table.
   compte pour un autre carnet ou un autre serveur oublie les ressources
   connues et la dernière synchronisation ; retirer le compte les oublie
   aussi, contacts gardés.
+- Agenda (ADR-018, `crates/adapters/sqlite/src/calendar.rs`) : un agenda
+  principal au plus par propriétaire (index unique partiel
+  `calendars_one_primary`), qui ne se supprime pas ; supprimer un agenda
+  supprime ses objets, supprimer un compte ses agendas (cascade). Un objet
+  est unique par `UID` dans son agenda. Les séries sont gardées comme
+  règle et exceptions, jamais en occurrences : la lecture par période rend
+  les objets dont la plage possible (`CalendarObject::span` du domaine,
+  écrite dans `span_start`, `span_end`) recoupe la période, et le cas
+  d'usage en calcule les occurrences (`RecurrenceExpander`). La plage est
+  calculée sans les fuseaux (heures murales lues en UTC, élargies de
+  trois jours de chaque côté) : changer son calcul, ou la borne des plages
+  longues (`long_span`, deux semaines), exige une migration qui recalcule
+  les colonnes. Les événements sont stockés en JSON (dates en nombres de
+  jours ou de secondes) et relus par `Event::from_stored` : mêmes règles
+  qu'à la saisie, sans consulter les fuseaux, pour qu'un fuseau retiré de
+  la base ne rende pas l'événement illisible (son développement le
+  signale). Le JSON d'un événement n'est analysé qu'en deçà d'environ
+  3 Mo (`MAX_EVENT_DATA_BYTES` : le double du plus gros JSON que
+  permettent les bornes du domaine, calculé champ par champ) ; au-delà,
+  la colonne n'est même pas lue (`octet_length` en paramètre lié dans
+  les requêtes de lecture) et l'objet est illisible. Un agenda ou un objet illisible est écarté de la lecture et
+  journalisé une fois (son identifiant seul) ; il se remplace et se
+  supprime normalement. Le lien d'un événement vers son mail d'origine
+  (clé `mail` du JSON, absente sinon : sans migration) est le compte et le
+  `Message-ID`, qui survivent au déplacement du mail et à la
+  resynchronisation ; il se résout à l'ouverture
+  (`MessageLocator::find_message` : exemplaire visible le premier remis
+  par le serveur, `original_copy`, hors corbeille d'abord à date de
+  remise égale), par un parcours des messages du compte (pas d'index sur
+  `messages.message_id`, acceptable pour un clic).
+- Recherche dans l'agenda (`crates/adapters/sqlite/src/calendar/search.rs`,
+  port `CalendarSearchIndex`) : un texte par événement (principal ou
+  occurrence modifiée) dans `calendar_texts`, indexé par `calendar_search`
+  (FTS5) ; les déclencheurs le tiennent à jour quel que soit le chemin
+  d'écriture. Chaque terme analysé par le domaine (`EventQuery`) devient
+  une chaîne FTS5 entre guillemets, en préfixe sauf phrase ou mot d'une
+  lettre ; l'expression et toutes les valeurs passent en paramètres liés.
+  Les objets trouvés des agendas affichés sont rangés d'après leur plage
+  (non finie d'abord, par début ramené à maintenant, puis finie par fin
+  décroissante) et bornés (`MAX_EVENT_SEARCH_MATCHES`) ; une recherche
+  est interrompue au-delà de `SEARCH_BUDGET`. Les participants
+  (`ATTENDEE`, gardés dans les propriétés inconnues) ne sont pas indexés.
+- Rappels de l'agenda (ADR-018, `crates/adapters/sqlite/src/reminders.rs`) :
+  les rappels d'un événement sont dans son JSON ; l'état des rappels dus
+  (présentés, reportés) est une ligne par occurrence de
+  `calendar_reminders`, remplacée par un rappel plus tardif de la même
+  occurrence (report levé), supprimée à l'acquittement, avec son agenda,
+  ou une semaine après son échéance. Les rappels dus et le dernier
+  passage (`calendar_reminder_mark`) s'enregistrent dans une même
+  transaction. Une ligne illisible est écartée de la lecture.
 
 ### Lectures d'écran (CQRS léger)
 
 Les écritures passent par le domaine ; les lectures d'écran passent par des
 ports de requête taillés pour l'écran, paginés par curseur
 (`FolderTreeQuery`, `ConversationQuery`, `MessageListQuery`, `SearchIndex`,
-`ContactQuery`, `ContactDirectory`), implémentés en SQL dans `crates/adapters/sqlite/src/`.
+`ContactQuery`, `ContactDirectory`, `CalendarSearchIndex`) ou par
+période (`CalendarQuery`),
+implémentés en SQL dans `crates/adapters/sqlite/src/`.
 Bancs : `crates/adapters/sqlite/benches/` (voir [tests](tests.md)).
 
 ## Stockage des messages bruts

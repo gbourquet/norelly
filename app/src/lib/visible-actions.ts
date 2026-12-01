@@ -36,8 +36,21 @@ import FolderXIcon from "@lucide/svelte/icons/folder-x";
 import BookOpenIcon from "@lucide/svelte/icons/book-open";
 import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import GlobeIcon from "@lucide/svelte/icons/globe";
+import InboxIcon from "@lucide/svelte/icons/inbox";
+import CalendarIcon from "@lucide/svelte/icons/calendar";
+import CalendarCheckIcon from "@lucide/svelte/icons/calendar-check";
+import CalendarDayIcon from "@lucide/svelte/icons/calendar-1";
+import CalendarRangeIcon from "@lucide/svelte/icons/calendar-range";
+import CalendarPlusIcon from "@lucide/svelte/icons/calendar-plus";
+import CalendarDaysIcon from "@lucide/svelte/icons/calendar-days";
+import ListIcon from "@lucide/svelte/icons/list";
+import SearchIcon from "@lucide/svelte/icons/search";
+import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
+import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
+import BellIcon from "@lucide/svelte/icons/bell";
 import { m } from "./paraglide/messages.js";
 import type { FolderDto } from "./ipc/api";
+import type { CalendarViewName } from "./calendar.svelte";
 import { isEditableFolder } from "./folder-edit.svelte";
 import { canHoldFolders } from "./new-folder.svelte";
 
@@ -64,6 +77,8 @@ const archive: VisibleAction = { command: "action.archive", icon: ArchiveIcon };
 const remove: VisibleAction = { command: "action.delete", icon: TrashIcon };
 const move: VisibleAction = { command: "action.move", icon: FolderInputIcon };
 const label: VisibleAction = { command: "action.label", icon: TagIcon };
+/** Créer un événement de l'agenda depuis le mail (dialogue prérempli). */
+const createEvent: VisibleAction = { command: "calendar.from-message", icon: CalendarPlusIcon };
 
 /** Bascule lu / non lu : propose l'état inverse de la conversation. */
 function readToggle(subject: ActionSubject | null): VisibleAction {
@@ -123,6 +138,7 @@ export function readerActions(
       { ...flagToggle(subject), section: 1 },
       { ...label, section: 1 },
       { ...move, section: 1 },
+      { ...createEvent, section: 1 },
       { command: "reading.plain-text", icon: FileTextIcon, section: 2 },
       { command: "reading.print", icon: PrinterIcon, section: 2 },
       { command: "conversation.previous", icon: ChevronUpIcon, section: 3 },
@@ -158,7 +174,8 @@ export function subjectOf(targets: ActionSubject[]): ActionSubject | null {
 }
 
 /** Menu contextuel d'une ligne : ouvrir, puis les actions de la barre du
- * mail ouvert, en groupes, puis le dernier expéditeur (`person`). */
+ * mail ouvert (créer un événement avec répondre et transférer), en
+ * groupes, puis le dernier expéditeur (`person`). */
 export function menuActions(
   subject: ActionSubject | null,
   person: PersonKind = null,
@@ -168,6 +185,7 @@ export function menuActions(
     { command: "compose.reply", icon: ReplyIcon, section: 1 },
     { command: "compose.reply-all", icon: ReplyAllIcon, section: 1 },
     { command: "compose.forward", icon: ForwardIcon, section: 1 },
+    { ...createEvent, section: 1 },
     { ...archive, section: 2 },
     { ...remove, section: 2 },
     { ...readToggle(subject), section: 3 },
@@ -371,6 +389,84 @@ export function contactsHeaderActions(): { primary: VisibleAction[]; more: Visib
       { command: "contacts.find-duplicates", icon: UsersIcon },
       { command: "contacts.carddav", icon: CloudSyncIcon },
     ],
+  };
+}
+
+/** Bascule en haut du panneau de navigation (ADR-018) : le courrier,
+ * puis l'agenda. Les tâches s'y ajouteront. */
+export function viewSwitchActions(): VisibleAction[] {
+  return [
+    { command: "mail.open", icon: InboxIcon, label: m.sidebar_mail },
+    { command: "calendar.open", icon: CalendarIcon, label: m.sidebar_calendar },
+  ];
+}
+
+/** Vue ouverte par chaque bouton de la bascule. */
+const SWITCH_VIEWS: Record<string, "mail" | "calendar"> = {
+  "mail.open": "mail",
+  "calendar.open": "calendar",
+};
+
+/** Le bouton de la bascule est pressé quand il ouvre la vue affichée : en
+ * vue Contacts (qui a sa propre entrée), aucun ne l'est. */
+export function viewSwitchPressed(
+  command: string,
+  view: "mail" | "contacts" | "calendar",
+): boolean {
+  return SWITCH_VIEWS[command] === view;
+}
+
+/** Libellés de « précédent » et « suivant » selon la vue (le planning
+ * avance d'une semaine). */
+const CALENDAR_STEPS: Record<CalendarViewName, { previous: () => string; next: () => string }> = {
+  day: { previous: m.calendar_previous_day, next: m.calendar_next_day },
+  week: { previous: m.calendar_previous_week, next: m.calendar_next_week },
+  month: { previous: m.calendar_previous_month, next: m.calendar_next_month },
+  agenda: { previous: m.calendar_previous_week, next: m.calendar_next_week },
+};
+
+/** Barre de l'agenda : revenir à aujourd'hui, période précédente et
+ * suivante (libellées selon la vue), le choix de la vue (jour, semaine,
+ * mois, planning), le champ de recherche des événements (« / » cherche
+ * dans la vue affichée), puis les rappels (à venir et manqués). */
+export function calendarToolbar(view: CalendarViewName): {
+  navigation: VisibleAction[];
+  views: VisibleAction[];
+  search: VisibleAction;
+  reminders: VisibleAction;
+} {
+  const step = CALENDAR_STEPS[view];
+  return {
+    navigation: [
+      { command: "calendar.today", icon: CalendarCheckIcon, label: m.calendar_today },
+      { command: "calendar.previous", icon: ChevronLeftIcon, label: step.previous },
+      { command: "calendar.next", icon: ChevronRightIcon, label: step.next },
+    ],
+    views: [
+      { command: "calendar.day", icon: CalendarDayIcon, label: m.calendar_view_day },
+      { command: "calendar.week", icon: CalendarRangeIcon, label: m.calendar_view_week },
+      { command: "calendar.month", icon: CalendarDaysIcon, label: m.calendar_view_month },
+      { command: "calendar.agenda", icon: ListIcon, label: m.calendar_view_agenda },
+    ],
+    search: { command: "search.open", icon: SearchIcon, label: m.calendar_search },
+    reminders: { command: "calendar.reminders", icon: BellIcon, label: m.reminders_button },
+  };
+}
+
+/** Sous la liste des agendas : créer un agenda (le propriétaire se
+ * choisit dans le dialogue). Les actions d'un agenda (renommer, couleur,
+ * supprimer) sont dans son menu « ⋯ », l'affichage dans sa case. */
+export function calendarListActions(): VisibleAction[] {
+  return [{ command: "calendar.new", icon: CalendarPlusIcon, label: m.calendar_new }];
+}
+
+/** Bouton principal du panneau de navigation en mode agenda, à la place
+ * de « Nouveau message » : créer un événement. */
+export function calendarCreateAction(): VisibleAction {
+  return {
+    command: "calendar.new-event",
+    icon: CalendarPlusIcon,
+    label: m.cmd_calendar_new_event,
   };
 }
 

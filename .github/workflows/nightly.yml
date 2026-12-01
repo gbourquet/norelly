@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [mime_message, sanitize_html, sanitize_css, autoconfig_xml, search_query, contact_import, contact_export]
+        target: [mime_message, sanitize_html, sanitize_css, autoconfig_xml, search_query, contact_import, contact_export, ical_parse, rrule_expand]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +43,7 @@ jobs:
       - name: Verrou du fuzzing à jour
         run: cargo +nightly-2026-11-20 metadata --manifest-path fuzz/Cargo.toml --locked --format-version 1 > /dev/null
       - name: Cinq minutes par cible
-        run: cargo +nightly-2026-11-20 fuzz run ${{ matrix.target }} -- -max_total_time=300 -max_len=65536 -timeout=10
+        run: cargo +nightly-2026-11-20 fuzz run ${{ matrix.target }} -- -max_total_time=300 -max_len=65536 -timeout=${{ matrix.target == 'rrule_expand' && 2 || 10 }}
       - if: failure()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:

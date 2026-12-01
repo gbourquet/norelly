@@ -5,7 +5,8 @@
   import type { Snippet } from "svelte";
   import Modal from "./Modal.svelte";
   import type { SettingsDto } from "../lib/ipc/api";
-  import { markSeenChoices } from "../lib/settings.svelte";
+  import { defaultReminderChoices, markSeenChoices } from "../lib/settings.svelte";
+  import { beforeStart, reminderLabel } from "../lib/event-reminders";
 
   interface Props {
     open: boolean;
@@ -96,6 +97,18 @@
               {:else}
                 {m.settings_mark_seen_after({ secs })}
               {/if}
+            </option>
+          {/each}
+        </select>
+      </label>
+      <label class="row">
+        <span>{m.settings_default_reminder()}</span>
+        <select bind:value={draft.default_reminder_minutes}>
+          {#each defaultReminderChoices(settings?.default_reminder_minutes ?? null) as minutes (minutes)}
+            <option value={minutes}>
+              {minutes === null
+                ? m.settings_default_reminder_none()
+                : reminderLabel(beforeStart(minutes), false)}
             </option>
           {/each}
         </select>

@@ -45,7 +45,15 @@ s'appelle toujours `tests/integration*.rs`.
 - `fakes.rs` : implémentations en mémoire des ports.
 - `*_contracts.rs` : suites de contrat (`SecretStore`, `AccountRepository`,
   `MailStore`, `BlobStore`, `PendingOpStore`, `DraftStore`, `OutboxStore`,
-  `SearchIndex`, carnet d'adresses, session IMAP…).
+  `SearchIndex`, carnet d'adresses, session IMAP…) ;
+  `calendar_contracts.rs` pour l'agenda (`TimeZones`,
+  `RecurrenceExpander`, `CalendarCodec`), avec des faux fuseaux écrits à
+  la main (Europe/Paris, America/New_York) pour les passages à l'heure
+  d'été et d'hiver ; l'adaptateur `calendar` est en outre comparé à ce
+  faux par des tests de propriétés ; `calendar_store_contracts.rs` pour
+  le stockage de l'agenda (`CalendarStore`, `CalendarQuery`), joué contre
+  le faux en mémoire et contre SQLite, avec le générateur d'agenda
+  synthétique des bancs (`synthetic_agenda`).
 
 Contre Dovecot, les capacités sont masquées par le connecteur
 (`ImapConnector::hiding_capabilities`) pour tester les chemins sans MOVE ou
@@ -194,6 +202,8 @@ mesure unitaire.
 | Carnet plein (`MAX_CONTACTS` = 25 000 fiches) : première page, page suivante, liste filtrée | même commande (banc `contacts`) | < 50 ms (mesuré 0,7 à 18 ms) |
 | Carnet plein : suggestions de destinataires (lectures du carnet) | même commande (banc `contacts`) | < 100 ms (mesuré 13 à 45 ms) |
 | Import d'un fichier de 25 000 fiches qui remplit le carnet | même commande (banc `contacts`) | < 20 s (mesuré ≈ 2,2 s) |
+| Agenda de 20 000 événements et 500 séries : requête d'une semaine et d'un mois affiché (six semaines) | même commande (banc `calendar`) | < 50 ms (mesuré 1,7 et 4,1 ms) |
+| Même agenda : lecture d'une période de bout en bout (requête SQLite et développement des séries par `calcard-next`) | `cargo bench -p norelly-application -- --test` (banc `calendar_period`) | < 100 ms (mesuré 5,2 et 9,6 ms) |
 | Démarrage de bout en bout | `NORELLY_E2E_PERF=1 pnpm -C app e2e` | < 400 ms (seuil porté par le mainteneur) |
 | Changement de dossier de bout en bout | idem | < 200 ms (mesuré 13 à 16 ms) |
 
@@ -220,7 +230,8 @@ recherche des doublons et de CardDAV.
 Les bancs de bout en bout tournent dans le job nocturne
 (`.github/workflows/nightly.yml`), avec cinq minutes de fuzzing par cible
 (`mime_message`, `sanitize_html`, `sanitize_css`, `autoconfig_xml`,
-`search_query`, `contact_import`, `contact_export`) et la suite de contrat contre Stalwart.
+`search_query`, `contact_import`, `contact_export`, `ical_parse`,
+`rrule_expand`) et la suite de contrat contre Stalwart.
 La cible `sanitize_html` vérifie chaque sortie avec l'oracle
 `norelly_render::oracle` (fonctionnalité `fuzz-oracle` du crate, activée
 par `fuzz/` seulement, jamais par l'application ; ses tests unitaires

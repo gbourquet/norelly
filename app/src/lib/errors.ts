@@ -131,6 +131,34 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_carddav_server();
     case "card_dav_book":
       return m.field_carddav_book();
+    case "calendar":
+      return m.field_calendar();
+    case "calendar_name":
+      return m.field_calendar_name();
+    case "calendar_color":
+      return m.field_calendar_color();
+    case "period":
+      return m.field_period();
+    case "time_zone":
+      return m.field_time_zone();
+    case "event":
+      return m.field_event();
+    case "event_title":
+      return m.field_event_title();
+    case "event_times":
+      return m.field_event_times();
+    case "event_location":
+      return m.field_event_location();
+    case "event_description":
+      return m.field_event_description();
+    case "event_link":
+      return m.field_event_link();
+    case "event_repeat":
+      return m.field_event_repeat();
+    case "event_reminders":
+      return m.field_event_reminders();
+    case "reminder":
+      return m.field_reminder();
     case null:
       return "?";
   }
@@ -312,6 +340,16 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_carddav_not_configured();
     case "card_dav_sync_busy":
       return m.err_carddav_sync_busy();
+    case "calendar_exists":
+      return m.err_calendar_exists();
+    case "calendar_primary":
+      return m.err_calendar_primary();
+    case "event_end_before_start":
+      return m.err_event_end_before_start();
+    case "event_series_read_only":
+      return m.err_event_series_read_only();
+    case "event_occurrence_move":
+      return m.err_event_occurrence_move();
     case "internal":
       return m.err_internal();
   }

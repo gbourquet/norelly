@@ -1,0 +1,643 @@
+//! Lecture et écriture iCalendar par `calcard-next`.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt::Write as _;
+
+use calcard_next::icalendar::timezone::TzResolver;
+use calcard_next::icalendar::{
+    ICalendar, ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarEntry,
+    ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarRelated,
+    ICalendarTransparency, ICalendarValue,
+};
+use calcard_next::{Entry, Parser};
+use norelly_domain::calendar::codec::{
+    CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
+};
+use norelly_domain::calendar::event::EventTime;
+use norelly_domain::calendar::event::{
+    Event, EventEnd, EventInput, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LINK_CHARS,
+    MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, OpaqueProperties, Transparency,
+    clean_multi_line, clean_single_line,
+};
+use norelly_domain::calendar::object::{CalendarObject, MAX_OVERRIDES};
+use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
+use norelly_domain::calendar::reminder::{
+    MAX_REMINDERS_PER_EVENT, Reminder, ReminderAnchor, ReminderTrigger,
+};
+use norelly_domain::calendar::time::Instant;
+
+use crate::JiffTimeZones;
+use crate::convert::{
+    alarm_component, event_entries, normalize_until, read_duration, read_rule, read_time,
+};
+
+/// Identifiant du produit écrit dans `PRODID`.
+const PRODUCT_ID: &str = "-//Norelly//Norelly//FR";
+
+/// Propriété propre à Norelly, autrefois porteuse du lien vers le mail
+/// d'origine. Ce lien ne passe jamais par un fichier (il désignerait un
+/// mail du poste choisi par l'expéditeur) : la propriété est écartée à la
+/// lecture, sans être gardée parmi les propriétés inconnues.
+const MAIL_LINK_PROPERTY: &str = "X-NORELLY-MAIL";
+
+/// `name` est [`MAIL_LINK_PROPERTY`].
+fn is_mail_link(name: &ICalendarProperty) -> bool {
+    matches!(name, ICalendarProperty::Other(name) if name.eq_ignore_ascii_case(MAIL_LINK_PROPERTY))
+}
+
+/// Clé d'une propriété qui ne peut figurer qu'une fois dans un VEVENT,
+/// `None` pour une propriété qui peut se répéter. RFC 5545 § 3.6.1 :
+/// `DTSTAMP`, `UID` (obligatoires, une fois) ; `CLASS`, `CREATED`,
+/// `DESCRIPTION`, `DTSTART`, `GEO`, `LAST-MODIFIED`, `LOCATION`,
+/// `ORGANIZER`, `PRIORITY`, `SEQUENCE`, `STATUS`, `SUMMARY`, `TRANSP`,
+/// `URL`, `RECURRENCE-ID` (une fois au plus) ; `RRULE` (« SHOULD NOT »
+/// plus d'une fois : une seconde règle, que le modèle ne garde pas, serait
+/// développée par d'autres clients) ; `DTEND` ou `DURATION`, l'un ou
+/// l'autre, une fois (même clé). RFC 7986 § 5.9 : `COLOR`. Se répètent
+/// légitimement, et ne sont donc pas ici : `ATTACH`, `ATTENDEE`,
+/// `CATEGORIES`, `COMMENT`, `CONTACT`, `EXDATE`, `RDATE`,
+/// `REQUEST-STATUS`, `RELATED-TO`, `RESOURCES`, `CONFERENCE`, `IMAGE`, les
+/// propriétés `X-` et inconnues.
+fn single_valued(name: &ICalendarProperty) -> Option<ICalendarProperty> {
+    use ICalendarProperty as P;
+    match name {
+        P::Duration => Some(P::Dtend),
+        P::Dtstamp
+        | P::Uid
+        | P::Class
+        | P::Created
+        | P::Description
+        | P::Dtstart
+        | P::Geo
+        | P::LastModified
+        | P::Location
+        | P::Organizer
+        | P::Priority
+        | P::Sequence
+        | P::Status
+        | P::Summary
+        | P::Transp
+        | P::Url
+        | P::RecurrenceId
+        | P::Rrule
+        | P::Dtend
+        | P::Color => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// Propriété que le modèle lit et réécrit lui-même : jamais reprise du
+/// texte opaque, où elle doublerait (ou contredirait) celle du modèle.
+/// `CONFERENCE` n'en est pas : seul le premier lien est dans le modèle,
+/// les suivants (téléphone…) restent opaques.
+fn model_owned(name: &ICalendarProperty) -> bool {
+    use ICalendarProperty as P;
+    is_mail_link(name)
+        || matches!(
+            name,
+            P::Uid
+                | P::Dtstart
+                | P::Dtend
+                | P::Duration
+                | P::Sequence
+                | P::RecurrenceId
+                | P::Rrule
+                | P::Rdate
+                | P::Exdate
+                | P::Summary
+                | P::Location
+                | P::Description
+                | P::Url
+                | P::Transp
+        )
+}
+
+/// Sous-composant admis dans un VEVENT (et dans ses sous-composants) :
+/// `VALARM` (RFC 5545 § 3.6.1), `PARTICIPANT`, `VLOCATION`, `VRESOURCE`
+/// (RFC 9073). Un VEVENT, VTODO, VJOURNAL, VFREEBUSY, VTIMEZONE ou
+/// VCALENDAR imbriqué, ou un composant inconnu, est écarté : réécrit, il
+/// ferait lire à d'autres clients un objet que Norelly n'a pas validé.
+fn nestable(kind: &ICalendarComponentType) -> bool {
+    matches!(
+        kind,
+        ICalendarComponentType::VAlarm
+            | ICalendarComponentType::Participant
+            | ICalendarComponentType::VLocation
+            | ICalendarComponentType::VResource
+    )
+}
+
+// ---------------------------------------------------------------------
+// Lecture
+// ---------------------------------------------------------------------
+
+pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError> {
+    if bytes.len() > MAX_ICALENDAR_BYTES {
+        return Err(CalendarCodecError::TooLarge);
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let mut parser = Parser::new(&text);
+    let mut calendars = Vec::new();
+    // Chaque entrée consomme au moins un octet : la boucle est bornée.
+    for _ in 0..=bytes.len() {
+        match parser.entry() {
+            Entry::ICalendar(calendar)
+                if calendar.components.first().is_some_and(|root| {
+                    root.component_type == ICalendarComponentType::VCalendar
+                }) =>
+            {
+                calendars.push(calendar);
+            }
+            Entry::Eof | Entry::TooManyComponents => break,
+            _ => {}
+        }
+    }
+    if calendars.is_empty() {
+        return Err(CalendarCodecError::NotICalendar);
+    }
+    let events: usize = calendars.iter().map(|c| top_events(c).count()).sum();
+    if events > MAX_ICALENDAR_EVENTS {
+        return Err(CalendarCodecError::TooManyEvents);
+    }
+
+    let mut grouped = Grouped::default();
+    for calendar in &calendars {
+        let resolver = calendar.build_tz_resolver();
+        for id in top_events(calendar) {
+            match read_event(calendar, id, &resolver)
+                .and_then(|input| Event::new(input, &JiffTimeZones).ok())
+            {
+                Some(event) => grouped.add(event),
+                None => grouped.skipped += 1,
+            }
+        }
+    }
+    Ok(grouped.finish())
+}
+
+/// VEVENT directement sous le VCALENDAR.
+fn top_events(calendar: &ICalendar) -> impl Iterator<Item = u32> + '_ {
+    calendar
+        .components
+        .first()
+        .map_or(&[][..], |root| root.component_ids.as_slice())
+        .iter()
+        .copied()
+        .filter(|id| {
+            calendar
+                .component_by_id(*id)
+                .is_some_and(|c| c.component_type == ICalendarComponentType::VEvent)
+        })
+}
+
+/// Événements regroupés par `UID`, dans l'ordre de leur première
+/// apparition.
+#[derive(Default)]
+struct Grouped {
+    order: Vec<String>,
+    objects: HashMap<String, (Option<Event>, Vec<Event>)>,
+    skipped: usize,
+}
+
+impl Grouped {
+    fn add(&mut self, event: Event) {
+        let uid = event.uid().to_owned();
+        let (master, overrides) = self.objects.entry(uid.clone()).or_insert_with(|| {
+            self.order.push(uid);
+            (None, Vec::new())
+        });
+        match event.recurrence_id() {
+            None if master.is_none() => *master = Some(event),
+            Some(original)
+                if overrides.len() < MAX_OVERRIDES
+                    && overrides
+                        .iter()
+                        .all(|o| o.recurrence_id() != Some(original)) =>
+            {
+                overrides.push(event);
+            }
+            // Deuxième événement principal, occurrence en double ou de trop.
+            _ => self.skipped += 1,
+        }
+    }
+
+    fn finish(mut self) -> DecodedCalendar {
+        let mut objects = Vec::new();
+        for uid in &self.order {
+            let Some((master, overrides)) = self.objects.remove(uid) else {
+                continue;
+            };
+            let count = overrides.len();
+            match CalendarObject::new(master.clone(), overrides) {
+                Ok(object) => objects.push(object),
+                Err(_) => {
+                    // Occurrences modifiées incompatibles avec la série :
+                    // la série seule est gardée.
+                    self.skipped += count;
+                    if let Some(object) = master.and_then(|m| CalendarObject::single(m).ok()) {
+                        objects.push(object);
+                    }
+                }
+            }
+        }
+        DecodedCalendar {
+            objects,
+            skipped: self.skipped,
+        }
+    }
+}
+
+/// Texte d'une propriété (valeurs jointes par une virgule).
+fn text_of(entry: &ICalendarEntry) -> String {
+    entry
+        .values
+        .iter()
+        .filter_map(ICalendarValue::as_text)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Événement lu d'un VEVENT, non validé ; `None` s'il lui manque son
+/// `UID` ou son début, ou si une valeur connue est illisible.
+fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Option<EventInput> {
+    let component = calendar.component_by_id(id)?;
+    let mut uid = None;
+    let mut start = None;
+    let mut end = None;
+    let mut sequence = 0;
+    let mut title = String::new();
+    let mut location = String::new();
+    let mut description = String::new();
+    let mut conference = String::new();
+    let mut url = String::new();
+    let mut transparency = Transparency::Busy;
+    let mut rule = None;
+    let mut rdates = Vec::new();
+    let mut exdates = Vec::new();
+    let mut recurrence_id = None;
+    let mut reminders = Vec::new();
+    let mut extra = String::new();
+    let mut seen = HashSet::new();
+
+    for entry in &component.entries {
+        // Une propriété à valeur unique en double est écartée, ni lue ni
+        // gardée : seule la première compte.
+        if let Some(key) = single_valued(&entry.name)
+            && !seen.insert(key)
+        {
+            continue;
+        }
+        let tz_id = entry.tz_id();
+        let first = entry.values.first();
+        match &entry.name {
+            ICalendarProperty::Uid => {
+                // Gardé tel quel : réécrit, il ne désignerait plus le
+                // même événement sur le serveur. Un UID que refuse
+                // `check_uid` (contrôle, mise en forme, longueur) fait
+                // écarter l'événement par `Event::new`.
+                uid = Some(text_of(entry));
+            }
+            ICalendarProperty::Dtstart => {
+                start = Some(read_time(first?, tz_id, resolver)?);
+            }
+            ICalendarProperty::Dtend => {
+                end = Some(EventEnd::At(read_time(first?, tz_id, resolver)?));
+            }
+            ICalendarProperty::Duration => match first? {
+                ICalendarValue::Duration(duration) => {
+                    end = Some(EventEnd::Duration(read_duration(duration)?));
+                }
+                _ => return None,
+            },
+            ICalendarProperty::Sequence => match first {
+                Some(ICalendarValue::Integer(n)) => sequence = u32::try_from(*n).unwrap_or(0),
+                _ => sequence = 0,
+            },
+            ICalendarProperty::Summary => {
+                title = clean_single_line(&text_of(entry), MAX_EVENT_TITLE_CHARS);
+            }
+            ICalendarProperty::Location => {
+                location = clean_single_line(&text_of(entry), MAX_EVENT_LOCATION_CHARS);
+            }
+            ICalendarProperty::Description => {
+                description = clean_multi_line(&text_of(entry), MAX_EVENT_DESCRIPTION_CHARS);
+            }
+            // Le premier lien de visioconférence (RFC 7986) ; les autres
+            // (téléphone…) restent en propriétés inconnues.
+            ICalendarProperty::Conference if conference.is_empty() => {
+                conference = clean_single_line(&text_of(entry), MAX_EVENT_LINK_CHARS);
+            }
+            ICalendarProperty::Url => {
+                url = clean_single_line(&text_of(entry), MAX_EVENT_LINK_CHARS);
+            }
+            ICalendarProperty::Transp => {
+                transparency = match first {
+                    Some(ICalendarValue::Transparency(ICalendarTransparency::Transparent)) => {
+                        Transparency::Free
+                    }
+                    _ => Transparency::Busy,
+                };
+            }
+            ICalendarProperty::Rrule => match first? {
+                ICalendarValue::RecurrenceRule(value) => rule = Some(read_rule(value)?),
+                _ => return None,
+            },
+            ICalendarProperty::Rdate => {
+                for value in &entry.values {
+                    rdates.push(read_time(value, tz_id, resolver)?);
+                }
+            }
+            ICalendarProperty::Exdate => {
+                for value in &entry.values {
+                    exdates.push(read_time(value, tz_id, resolver)?);
+                }
+            }
+            ICalendarProperty::RecurrenceId => {
+                recurrence_id = Some(read_time(first?, tz_id, resolver)?);
+            }
+            name if is_mail_link(name) => {}
+            _ => entry.write_to(&mut extra).ok()?,
+        }
+    }
+    // Rappels affichés dans le modèle (au plus la borne du domaine) ; les
+    // autres sous-composants admis dans un VEVENT restent opaques.
+    let mut opaque = Vec::new();
+    for id in &component.component_ids {
+        let Some(child) = calendar.component_by_id(*id) else {
+            continue;
+        };
+        if !nestable(&child.component_type) {
+            continue;
+        }
+        match read_reminder(child, resolver) {
+            Some(reminder) if reminders.len() < MAX_REMINDERS_PER_EVENT => {
+                reminders.push(reminder);
+            }
+            _ => opaque.push(*id),
+        }
+    }
+    write_subcomponents(calendar, &opaque, &mut extra).ok()?;
+
+    let start = start?;
+    let rule = match rule {
+        Some(mut rule) => {
+            if let RecurrenceEnd::Until(until) = rule.end {
+                rule.end = RecurrenceEnd::Until(normalize_until(until, &start));
+            }
+            Some(RecurrenceRule::new(rule).ok()?)
+        }
+        None => None,
+    };
+    let mut input = EventInput::new(uid?, start);
+    input.sequence = sequence;
+    input.end = end;
+    input.title = title;
+    input.location = location;
+    input.description = description;
+    input.conference = conference;
+    input.url = url;
+    input.transparency = transparency;
+    input.rule = rule;
+    input.rdates = rdates;
+    input.exdates = exdates;
+    input.recurrence_id = recurrence_id;
+    input.reminders = reminders;
+    input.extra = OpaqueProperties::new(extra).ok()?;
+    Some(input)
+}
+
+/// Rappel du modèle lu d'un VALARM : `ACTION:DISPLAY`, un seul `TRIGGER`
+/// (durée, rapportée au début ou à la fin, ou heure UTC), et sinon
+/// seulement un texte (`DESCRIPTION`) ou des identifiants (`UID`,
+/// `X-WR-ALARMUID`), que le modèle ne garde pas. Tout autre VALARM
+/// (courriel, son, répétition, propriété inconnue) reste opaque : `None`.
+fn read_reminder(component: &ICalendarComponent, resolver: &TzResolver<&str>) -> Option<Reminder> {
+    if component.component_type != ICalendarComponentType::VAlarm
+        || !component.component_ids.is_empty()
+    {
+        return None;
+    }
+    let mut display = false;
+    let mut trigger = None;
+    for entry in &component.entries {
+        match &entry.name {
+            ICalendarProperty::Action if !display => {
+                display = matches!(
+                    entry.values.as_slice(),
+                    [ICalendarValue::Action(ICalendarAction::Display)]
+                );
+                if !display {
+                    return None;
+                }
+            }
+            ICalendarProperty::Trigger if trigger.is_none() => {
+                trigger = Some(read_trigger(entry, resolver)?);
+            }
+            ICalendarProperty::Description | ICalendarProperty::Uid => {}
+            ICalendarProperty::Other(name) if name.eq_ignore_ascii_case("X-WR-ALARMUID") => {}
+            _ => return None,
+        }
+    }
+    if !display {
+        return None;
+    }
+    Reminder::new(trigger?).ok()
+}
+
+/// Déclencheur d'un VALARM : durée signée (`RELATED=START` ou `END`), ou
+/// heure UTC (`VALUE=DATE-TIME`).
+fn read_trigger(entry: &ICalendarEntry, resolver: &TzResolver<&str>) -> Option<ReminderTrigger> {
+    let mut anchor = ReminderAnchor::Start;
+    for param in &entry.params {
+        match (&param.name, &param.value) {
+            (ICalendarParameterName::Related, ICalendarParameterValue::Related(related)) => {
+                anchor = match related {
+                    ICalendarRelated::Start => ReminderAnchor::Start,
+                    ICalendarRelated::End => ReminderAnchor::End,
+                };
+            }
+            (ICalendarParameterName::Value, _) => {}
+            _ => return None,
+        }
+    }
+    match entry.values.as_slice() {
+        [ICalendarValue::Duration(duration)] => {
+            let seconds = (i64::from(duration.weeks) * 7 + i64::from(duration.days)) * 86_400
+                + i64::from(duration.hours) * 3600
+                + i64::from(duration.minutes) * 60
+                + i64::from(duration.seconds);
+            Some(ReminderTrigger::Relative {
+                anchor,
+                offset_seconds: if duration.neg { -seconds } else { seconds },
+            })
+        }
+        [value @ ICalendarValue::PartialDateTime(_)] if anchor == ReminderAnchor::Start => {
+            match read_time(value, None, resolver)? {
+                EventTime::Utc(utc) => Some(ReminderTrigger::Absolute(Instant::from_utc(utc))),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Écrit les sous-composants `ids` (rappels…) tels quels, sans récursion
+/// (imbrication hostile) ; ceux qui n'ont pas leur place dans un VEVENT
+/// sont écartés avec leur contenu, à toute profondeur.
+fn write_subcomponents(calendar: &ICalendar, ids: &[u32], out: &mut String) -> std::fmt::Result {
+    enum Step<'a> {
+        Open(&'a ICalendarComponent),
+        Close(&'a ICalendarComponent),
+    }
+    let open = |id: &u32| {
+        calendar
+            .component_by_id(*id)
+            .filter(|c| nestable(&c.component_type))
+            .map(Step::Open)
+    };
+    let mut stack: Vec<Step<'_>> = ids.iter().rev().filter_map(open).collect();
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Open(child) => {
+                write!(out, "BEGIN:{}\r\n", child.component_type.as_str())?;
+                for entry in &child.entries {
+                    entry.write_to(out)?;
+                }
+                stack.push(Step::Close(child));
+                stack.extend(child.component_ids.iter().rev().filter_map(open));
+            }
+            Step::Close(child) => write!(out, "END:{}\r\n", child.component_type.as_str())?,
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
+// Écriture
+// ---------------------------------------------------------------------
+
+/// Nouveau VCALENDAR vide (`VERSION`, `PRODID`).
+pub(crate) fn new_calendar() -> ICalendar {
+    let mut root = ICalendarComponent::new(ICalendarComponentType::VCalendar);
+    root.entries = vec![
+        ICalendarEntry::new(ICalendarProperty::Version).with_value("2.0".to_owned()),
+        ICalendarEntry::new(ICalendarProperty::Prodid).with_value(PRODUCT_ID.to_owned()),
+    ];
+    ICalendar {
+        components: vec![root],
+    }
+}
+
+/// Ajoute un VEVENT sous le VCALENDAR de `calendar` et rend son numéro.
+pub(crate) fn push_event(calendar: &mut ICalendar, input: &EventInput, complete: bool) -> u32 {
+    let id = u32::try_from(calendar.components.len()).unwrap_or(u32::MAX);
+    let mut component = ICalendarComponent::new(ICalendarComponentType::VEvent);
+    component.entries = event_entries(input, complete);
+    calendar.components.push(component);
+    if let Some(root) = calendar.components.first_mut() {
+        root.component_ids.push(id);
+    }
+    if complete {
+        for reminder in &input.reminders {
+            let alarm = u32::try_from(calendar.components.len()).unwrap_or(u32::MAX);
+            calendar
+                .components
+                .push(alarm_component(reminder, &input.title));
+            if let Some(event) = calendar.components.get_mut(id as usize) {
+                event.component_ids.push(alarm);
+            }
+        }
+    }
+    if complete && !input.extra.is_empty() {
+        append_opaque(calendar, id, input.extra.as_str());
+    }
+    id
+}
+
+/// Recopie sous le VEVENT `id` les propriétés et sous-composants du texte
+/// opaque `extra`, relu dans un VEVENT d'emballage : seul le contenu de ce
+/// premier VEVENT est repris, si bien qu'un texte opaque ne peut ni fermer
+/// l'événement ni en ouvrir un autre. N'en sont repris ni les propriétés
+/// du modèle, ni une propriété à valeur unique déjà présente, ni un
+/// sous-composant qui n'a pas sa place dans un VEVENT : quelle que soit
+/// l'origine du texte opaque, l'événement écrit reste celui du modèle.
+fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
+    let wrapped =
+        format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n");
+    let Ok(source) = ICalendar::parse(&wrapped) else {
+        return;
+    };
+    let Some(event_id) = top_events(&source).next() else {
+        return;
+    };
+    let Some(event) = source.component_by_id(event_id) else {
+        return;
+    };
+    if let Some(target) = calendar.components.get_mut(id as usize) {
+        let mut seen: HashSet<ICalendarProperty> = target
+            .entries
+            .iter()
+            .filter_map(|entry| single_valued(&entry.name))
+            .collect();
+        target.entries.extend(
+            event
+                .entries
+                .iter()
+                .filter(|entry| {
+                    !model_owned(&entry.name)
+                        && single_valued(&entry.name).is_none_or(|key| seen.insert(key))
+                })
+                .cloned(),
+        );
+    }
+    let mut queue: VecDeque<(u32, u32)> = event
+        .component_ids
+        .iter()
+        .map(|child| (*child, id))
+        .collect();
+    while let Some((source_id, parent)) = queue.pop_front() {
+        let Some(child) = source
+            .component_by_id(source_id)
+            .filter(|c| nestable(&c.component_type))
+        else {
+            continue;
+        };
+        let new_id = u32::try_from(calendar.components.len()).unwrap_or(u32::MAX);
+        calendar.components.push(ICalendarComponent {
+            component_type: child.component_type.clone(),
+            entries: child.entries.clone(),
+            component_ids: Vec::new(),
+        });
+        if let Some(parent) = calendar.components.get_mut(parent as usize) {
+            parent.component_ids.push(new_id);
+        }
+        queue.extend(
+            child
+                .component_ids
+                .iter()
+                .map(|grandchild| (*grandchild, new_id)),
+        );
+    }
+}
+
+pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
+    let events: usize = objects
+        .iter()
+        .map(|o| usize::from(o.master().is_some()) + o.overrides().len())
+        .sum();
+    if events > MAX_ICALENDAR_EVENTS {
+        return Err(CalendarCodecError::TooManyEvents);
+    }
+    let mut calendar = new_calendar();
+    for object in objects {
+        for event in object.master().into_iter().chain(object.overrides()) {
+            push_event(&mut calendar, event.input(), true);
+        }
+    }
+    calendar.add_missing_timezones();
+    let mut out = String::new();
+    calendar
+        .write_to(&mut out)
+        .map_err(|_| CalendarCodecError::NotICalendar)?;
+    Ok(out.into_bytes())
+}

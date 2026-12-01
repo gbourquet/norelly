@@ -310,9 +310,25 @@ en le complétant (`plan_import`).
 
 - SQL : paramètres liés uniquement (`scripts/check-sql.sh`) ; requêtes de
   recherche traduites en chaînes FTS5 citées, en paramètre lié ; tests
-  `hostile_message_sql.rs` avec des charges dans chaque champ stocké.
+  `hostile_message_sql.rs` avec des charges dans chaque champ stocké,
+  jusqu'à l'agenda (mail piégé → événement créé → recherche).
 - Tout texte venu du serveur est assaini et borné à l'entrée du domaine
   (`mailbox.rs`, `conversation.rs`).
+- Agenda : textes d'un événement reçus (fichier, serveur, mail cité)
+  nettoyés des caractères de contrôle et de mise en forme invisibles ou
+  bidirectionnels (`clean_single_line`, `clean_multi_line`) ; un
+  événement saisi qui en contient est refusé (`Event::new`), de même un
+  nom d'agenda (`CalendarName`). Seule exception : un liant U+200C ou
+  U+200D placé entre deux caractères visibles (émojis composés, persan,
+  écritures indiennes) est gardé ; il ne change pas le sens d'écriture.
+  Le courrier garde la règle stricte (`is_format_char`). L'`UID` reçu
+  n'est jamais réécrit : refusé par `check_uid`, l'événement est écarté.
+- Exemplaires d'un même `Message-ID` : le premier remis par le serveur
+  (date de remise, que l'expéditeur ne choisit pas) l'emporte, dans une
+  conversation (`shown_copies`) comme pour le lien d'un événement vers son
+  mail d'origine (`original_copy`), où que l'original soit rangé, même à
+  la corbeille : un message forgé qui reprend ce `Message-ID` avec un
+  en-tête `Date` récent ne prend pas sa place.
 - Bornes partout : profondeur MIME, nombre de parties, tailles, nombre de
   clauses, de destinataires, de pièces jointes, d'opérations en attente,
   durée d'une recherche (2 s).
@@ -345,6 +361,49 @@ en le complétant (`plan_import`).
   (`abandon_rewrite`) ; charges d'injection dans les mots-clés, la couleur,
   `PERMANENTFLAGS`, la recherche et les réécritures couvertes par
   `hostile_message_sql.rs`.
+- Agenda, iCalendar reçu (ADR-018, `crates/adapters/calendar/src/codec.rs`) :
+  une propriété à valeur unique d'un VEVENT (RFC 5545 § 3.6.1 : `UID`,
+  `DTSTART`, `DTEND` ou `DURATION`, `RRULE`, `RECURRENCE-ID`, `SUMMARY`,
+  `DTSTAMP`…) en double est écartée, seule la première compte ; un
+  composant imbriqué autre que `VALARM`, `PARTICIPANT`, `VLOCATION`,
+  `VRESOURCE` est écarté ; l'écriture refait ce tri sur les propriétés
+  inconnues gardées, pour ne jamais republier un objet ambigu (autre
+  `UID`, autre début, règle démesurée). Le lien vers le mail d'origine
+  ne vit que dans SQLite : `X-NORELLY-MAIL` est écarté à la lecture
+  (un fichier ne relie jamais un événement à un mail du poste) et jamais
+  écrit. Invariants rejoués par le fuzzing (`ical_parse.rs`).
+- Récurrences de l'agenda (`RRULE` reçue d'un fichier ou d'un serveur) :
+  le calcul parcourt toutes les occurrences possibles de chaque période
+  de la règle, même hors de la période affichée. Le domaine refuse une
+  règle de plus de 5 000 occurrences possibles par période
+  (`MAX_RULE_CANDIDATES_PER_PERIOD`, `TooDense` : chaque seconde de
+  chaque jour de l'année en compte 31 millions) ; l'adaptateur avance le
+  début d'une série sans `COUNT` jusque peu avant la période affichée, à
+  toutes les fréquences (au 1er du mois ou de l'année pour une règle
+  mensuelle ou annuelle, ses jours tirés du début écrits dans la règle),
+  et une série comptée est bornée par `MAX_RECURRENCE_COUNT`. Cela ne
+  borne ni une série comptée (calculée depuis son début : 3,6 s pour une
+  règle à la seconde filtrée par l'heure, datée de l'an 1), ni la
+  recherche de l'occurrence suivante (jusqu'à cent mille périodes vides :
+  14 s pour un 30 février à la seconde), ni le cumul des séries d'un
+  passage. Le domaine majore donc le travail du calcul de chaque objet
+  (`expansion_cost`, en pas d'environ 5 ns : appel, périodes traversées
+  selon la fréquence, occurrences possibles), infini pour une règle dont
+  il ne borne pas l'écart entre deux occurrences (plus fine que le jour
+  avec `BYMONTHDAY`, `BYYEARDAY` ou `BYSETPOS`, filtrée par l'heure ou la
+  minute avec un intervalle qui ne divise pas la minute ou l'heure).
+  Chaque passage (vue, page du planning, page de recherche, passage du
+  planificateur des rappels ; revalidation d'une occurrence et comptage
+  avant le découpage d'une série) calcule les objets les moins coûteux
+  d'abord, tant que leur somme tient dans `MAX_EXPANSION_COST` (20
+  millions de pas, environ 0,1 s en release au pire mesuré) ; les autres
+  sont signalés en échec, sans calcul. Le calcul d'un passage se fait
+  hors du runtime async (`spawn_blocking`). Test chronométré des règles
+  de la revue, seules et cumulées : `crates/adapters/calendar/tests/cost.rs`.
+  Cible de fuzzing `rrule_expand` : début de série et écart avec la
+  période (jusqu'à 9 999 ans) choisis par le fuzzer, seuls les objets
+  admis par le budget calculés, délai de libFuzzer de 2 s (une estimation
+  trop basse plante), corpus de départ `fuzz/corpus/rrule_expand/`.
 - Suppression d'un dossier : refusée s'il a un sous-dossier, d'après la
   liste du compte puis un `LIST "<parent><délim>%"` relu juste avant
   `DELETE`, où tout nom illisible ou refusé compte
@@ -370,6 +429,9 @@ reçus de l'interface ; types MIME recalculés.
   jour appelés depuis Rust. Notifications par `notify-rust` (ADR-015),
   depuis la seule commande `show_notification`, qui revalide le texte
   (contrôles retirés, longueur bornée, balisage freedesktop échappé).
+  Les rappels de l'agenda arrivés ensemble ne produisent jamais plus de
+  trois notifications : au-delà, le domaine les regroupe en une seule
+  (`reminder_notifications`) et l'interface n'en compose que le texte.
 - Noyau Tauri réduit au strict usage de l'interface, sans l'ensemble
   `core:default` : écoute et retrait des événements
   (`core:event:allow-listen`, `core:event:allow-unlisten`) et lecture du
@@ -654,6 +716,11 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/adapters/smtp/src/stream.rs` ;
 - `crates/adapters/render/src/sanitize.rs`, `css.rs`, `compose.rs`,
   `agent.js`, `oracle.rs` (oracle du fuzzing de l'assainissement) ;
+- agenda : `crates/adapters/calendar/src/` (lecture et écriture
+  iCalendar hostile, développement borné des récurrences),
+  `crates/domain/src/calendar/` (bornes, validation d'un événement, coût
+  d'un calcul), `crates/application/src/calendar.rs` (budget d'un
+  passage), `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs` ;
 - `crates/adapters/contacts-io/src/` (lecture et écriture de fichiers
   externes, décodage des photos `photo.rs`),
   `crates/domain/src/contact_import.rs`, `contact_export.rs`,

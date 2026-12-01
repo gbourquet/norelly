@@ -516,7 +516,8 @@ pub async fn reading_preferences_contract<P: ReadingPreferences>(
 /// Contrat de [`SettingsStore`] (stockage vide au départ).
 pub async fn settings_store_contract<S: SettingsStore>(store: &S) -> Result<(), StoreError> {
     use norelly_domain::settings::{
-        Language, MAX_ATTACHMENT_THRESHOLD, MAX_MARK_SEEN_DELAY_SECS, Settings, UpdateCheck,
+        Language, MAX_ATTACHMENT_THRESHOLD, MAX_DEFAULT_REMINDER_MINUTES, MAX_MARK_SEEN_DELAY_SECS,
+        Settings, UpdateCheck,
     };
     assert_eq!(
         store.settings().await?,
@@ -530,11 +531,13 @@ pub async fn settings_store_contract<S: SettingsStore>(store: &S) -> Result<(), 
         notification_privacy: true,
         attachment_threshold: 8 * 1024 * 1024,
         mark_seen_delay_secs: Some(12),
+        default_reminder_minutes: Some(60),
     };
     store.save_settings(&chosen).await?;
     assert_eq!(store.settings().await?, chosen);
     let never = Settings {
         mark_seen_delay_secs: None,
+        default_reminder_minutes: None,
         ..chosen
     };
     store.save_settings(&never).await?;
@@ -556,6 +559,15 @@ pub async fn settings_store_contract<S: SettingsStore>(store: &S) -> Result<(), 
     assert!(
         store.save_settings(&invalid).await.is_err(),
         "délai hors bornes refusé"
+    );
+    assert_eq!(store.settings().await?, chosen, "rien enregistré");
+    let invalid = Settings {
+        default_reminder_minutes: Some(MAX_DEFAULT_REMINDER_MINUTES + 1),
+        ..chosen
+    };
+    assert!(
+        store.save_settings(&invalid).await.is_err(),
+        "rappel hors bornes refusé"
     );
     assert_eq!(store.settings().await?, chosen, "rien enregistré");
     Ok(())
@@ -717,10 +729,154 @@ where
     Ok(())
 }
 
+/// Contrat de [`MessageLocator::find_message`] : comptes `account` et
+/// `other` existants, sans boîte.
+pub async fn find_message_contract<S>(
+    store: &S,
+    account: AccountId,
+    other: AccountId,
+) -> Result<(), StoreError>
+where
+    S: MailStore + MessageLocator,
+{
+    let boxes = store
+        .replace_mailboxes(
+            account,
+            &[
+                mailbox("INBOX", MailboxRole::Inbox, true),
+                mailbox("Trash", MailboxRole::Trash, true),
+                mailbox("Archives", MailboxRole::Archive, true),
+            ],
+        )
+        .await?;
+    let (inbox, trash, archives) = (
+        id_of(&boxes, "INBOX"),
+        id_of(&boxes, "Trash"),
+        id_of(&boxes, "Archives"),
+    );
+    let other_inbox = id_of(
+        &store
+            .replace_mailboxes(other, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+            .await?,
+        "INBOX",
+    );
+    let meeting = |n, date| threaded(n, date, "r1@a", &[], "Réunion", "Alice", false);
+    store
+        .apply_sync(inbox, &batch(vec![meeting(1, 100)]))
+        .await?;
+    // Exemplaire plus récent, mais à la corbeille.
+    store
+        .apply_sync(trash, &batch(vec![meeting(1, 300)]))
+        .await?;
+    store
+        .apply_sync(
+            archives,
+            &batch(vec![threaded(1, 200, "r2@a", &[], "Bilan", "Bob", true)]),
+        )
+        .await?;
+    store
+        .apply_sync(
+            other_inbox,
+            &batch(vec![threaded(1, 100, "r3@a", &[], "Ailleurs", "Eve", true)]),
+        )
+        .await?;
+
+    let found = store
+        .find_message(account, "r1@a")
+        .await?
+        .unwrap_or_else(|| panic!("r1 introuvable"));
+    assert_eq!(found.account, account);
+    assert_eq!(found.mailbox, inbox, "hors corbeille d'abord");
+    assert_eq!(found.subject, "Réunion");
+    assert_eq!(found.date, 100);
+    assert!(found.conversation.is_some());
+    assert!(!found.flags.seen);
+    assert_eq!(found.snippet, "");
+    assert_eq!(
+        found.from.as_ref().map(|f| f.address.as_str()),
+        Some("alice@example.com")
+    );
+    let archived = store.find_message(account, "r2@a").await?;
+    assert_eq!(archived.map(|h| h.mailbox), Some(archives));
+    // Autre compte, identifiant inconnu : rien.
+    assert_eq!(store.find_message(account, "r3@a").await?, None);
+    assert_eq!(store.find_message(account, "absent@a").await?, None);
+    assert!(store.find_message(other, "r3@a").await?.is_some());
+
+    // Retiré de la boîte de réception : l'exemplaire de la corbeille.
+    let mut removal = batch(vec![]);
+    removal.removed = vec![uid(1)];
+    store.apply_sync(inbox, &removal).await?;
+    let trashed = store.find_message(account, "r1@a").await?;
+    assert_eq!(trashed.map(|h| h.mailbox), Some(trash));
+    store.apply_sync(trash, &removal).await?;
+    assert_eq!(store.find_message(account, "r1@a").await?, None);
+
+    // Exemplaires forgés : même Message-ID, remis après l'original mais
+    // datés (en-tête Date) de plus récent. Le premier remis par le
+    // serveur l'emporte, comme dans les conversations, même quand
+    // l'original est à la corbeille et le forgé dans la boîte de
+    // réception.
+    let original = |n, own| threaded(n, 100, own, &[], "Déjeuner", "Alice", true);
+    let forged = |n, own| {
+        let mut m = threaded(n, 9_000, own, &[], "Déjeuner", "Usurpateur", false);
+        m.meta.internal_date = 500;
+        m
+    };
+    store
+        .apply_sync(inbox, &batch(vec![original(5, "o1@a"), forged(6, "o1@a")]))
+        .await?;
+    let kept = store
+        .find_message(account, "o1@a")
+        .await?
+        .unwrap_or_else(|| panic!("o1 introuvable"));
+    assert_eq!(
+        (kept.mailbox, kept.date, kept.from.map(|f| f.name)),
+        (inbox, 100, Some("Alice".to_owned())),
+        "l'original l'emporte sur le forgé daté de plus récent"
+    );
+    store
+        .apply_sync(trash, &batch(vec![original(5, "o2@a")]))
+        .await?;
+    store
+        .apply_sync(inbox, &batch(vec![forged(7, "o2@a")]))
+        .await?;
+    let trashed = store
+        .find_message(account, "o2@a")
+        .await?
+        .unwrap_or_else(|| panic!("o2 introuvable"));
+    assert_eq!(
+        (trashed.mailbox, trashed.from.map(|f| f.name)),
+        (trash, Some("Alice".to_owned())),
+        "l'original à la corbeille l'emporte sur le forgé reçu ensuite"
+    );
+
+    // Exemplaires d'une même remise (même date de remise) : hors
+    // corbeille d'abord, même si celui de la corbeille est plus ancien.
+    store
+        .apply_sync(trash, &batch(vec![original(6, "o3@a")]))
+        .await?;
+    store
+        .apply_sync(archives, &batch(vec![original(6, "o3@a")]))
+        .await?;
+    let copy = store.find_message(account, "o3@a").await?;
+    assert_eq!(copy.map(|h| h.mailbox), Some(archives));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mail_contracts::InMemoryMailStore;
+
+    #[tokio::test]
+    async fn in_memory_find_message_passes_contract() -> Result<(), StoreError> {
+        let (a, b) = (
+            AccountId::new(1).map_err(|e| StoreError(e.to_string()))?,
+            AccountId::new(2).map_err(|e| StoreError(e.to_string()))?,
+        );
+        find_message_contract(&InMemoryMailStore::default(), a, b).await
+    }
 
     #[tokio::test]
     async fn in_memory_forged_copies_pass_contract() -> Result<(), StoreError> {

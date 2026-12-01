@@ -1,6 +1,7 @@
 //! Domaine de Norelly : règles métier pures, sans E/S, et ports (traits).
 //!
 //! - [`address`] : adresse électronique validée ;
+//! - [`calendar`] : agenda (dates civiles, fuseaux, événements, récurrences) ;
 //! - [`account`] : compte (adresse, nom, serveurs) ;
 //! - [`discovery`] : stratégie d'autodécouverte des serveurs ;
 //! - [`endpoint`] : hôte, port, sécurité du transport ;
@@ -37,6 +38,7 @@ pub mod account;
 pub mod actions;
 pub mod address;
 pub mod auth;
+pub mod calendar;
 pub mod capabilities;
 pub mod carddav;
 pub mod compose;

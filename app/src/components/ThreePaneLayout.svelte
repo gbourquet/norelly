@@ -7,7 +7,8 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
   // Mise en page en 3 panneaux redimensionnables : navigation, liste, lecture.
-  // Les largeurs sont mémorisées localement (confort, non critique).
+  // Les largeurs sont mémorisées localement (confort, non critique). Un
+  // panneau large (`wide`, l'agenda) remplace la liste et la lecture.
   import type { Snippet } from "svelte";
   import Splitter from "./Splitter.svelte";
 
@@ -15,9 +16,11 @@
     sidebar: Snippet;
     list: Snippet;
     reader: Snippet;
+    /** Panneau unique à la place de la liste et de la lecture. */
+    wide?: Snippet;
   }
 
-  let { sidebar, list, reader }: Props = $props();
+  let { sidebar, list, reader, wide }: Props = $props();
 
   const STORAGE_KEY = "norelly.layout.v1";
 
@@ -64,18 +67,22 @@
       save();
     }}
   />
-  <section class="pane list" aria-label={m.layout_list()}>{@render list()}</section>
-  <Splitter
-    label={m.layout_list_width()}
-    value={sizes.list}
-    min={LIST.min}
-    max={LIST.max}
-    onChange={(v) => {
-      sizes.list = v;
-      save();
-    }}
-  />
-  <main class="pane reader" aria-label={m.layout_reader()}>{@render reader()}</main>
+  {#if wide}
+    <main class="pane reader" aria-label={m.layout_reader()}>{@render wide()}</main>
+  {:else}
+    <section class="pane list" aria-label={m.layout_list()}>{@render list()}</section>
+    <Splitter
+      label={m.layout_list_width()}
+      value={sizes.list}
+      min={LIST.min}
+      max={LIST.max}
+      onChange={(v) => {
+        sizes.list = v;
+        save();
+      }}
+    />
+    <main class="pane reader" aria-label={m.layout_reader()}>{@render reader()}</main>
+  {/if}
 </div>
 
 <style>

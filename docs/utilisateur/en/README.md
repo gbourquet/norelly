@@ -52,9 +52,11 @@ mode in the Windows or Linux settings.
    file, tidy up, delete, search, find a draft.
 4. [Keeping your contacts](contacts.md): add, edit, delete a contact,
    write to them.
-5. [What to do when an error message appears](errors.md)
-6. [Frequently asked questions](faq.md)
-7. [Keyboard shortcuts cheat sheet](shortcuts.md)
+5. [Viewing your calendar](calendar.md): the week, a day, adding,
+   changing or deleting an appointment, going to a date.
+6. [What to do when an error message appears](errors.md)
+7. [Frequently asked questions](faq.md)
+8. [Keyboard shortcuts cheat sheet](shortcuts.md)
 
 ## Three tips to get started
 

@@ -4,7 +4,8 @@
 use norelly_domain::address::EmailAddress;
 use norelly_domain::ports::{ReadingPreferences, SettingsStore, StoreError};
 use norelly_domain::settings::{
-    Language, Settings, UpdateCheck, mark_seen_delay_code, parse_mark_seen_delay,
+    Language, Settings, UpdateCheck, default_reminder_code, mark_seen_delay_code,
+    parse_default_reminder, parse_mark_seen_delay,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -111,6 +112,7 @@ const NOTIFY_KEY: &str = "notify.enabled";
 const PRIVACY_KEY: &str = "notify.privacy";
 const THRESHOLD_KEY: &str = "fetch.attachment_threshold";
 const MARK_SEEN_DELAY_KEY: &str = "app.mark_seen_delay";
+const DEFAULT_REMINDER_KEY: &str = "app.default_reminder";
 
 const fn flag(value: bool) -> &'static str {
     if value { "1" } else { "0" }
@@ -150,6 +152,10 @@ fn settings_of(rows: &[(String, String)]) -> Settings {
             None => defaults.mark_seen_delay_secs,
             Some(v) => parse_mark_seen_delay(v).unwrap_or(None),
         },
+        // Absent, illisible ou hors bornes : valeur par défaut.
+        default_reminder_minutes: value(DEFAULT_REMINDER_KEY)
+            .and_then(parse_default_reminder)
+            .unwrap_or(defaults.default_reminder_minutes),
     }
     .sanitized()
 }
@@ -199,6 +205,10 @@ impl SettingsStore for SqliteSettingsStore {
             (
                 MARK_SEEN_DELAY_KEY,
                 mark_seen_delay_code(settings.mark_seen_delay_secs),
+            ),
+            (
+                DEFAULT_REMINDER_KEY,
+                default_reminder_code(settings.default_reminder_minutes),
             ),
         ];
         self.db

@@ -1,0 +1,260 @@
+# Viewing your calendar
+
+[← Back to contents](README.md)
+
+The **calendar** shows your appointments in the same window as your
+messages. It stays on your computer. You add your appointments there,
+look at them, change them and delete them.
+
+## Opening the calendar
+
+At the top of the left-hand panel, there are two buttons side by side:
+**Mail** and **Calendar**. Click **Calendar**: the current week appears,
+across the whole width of the window. Click **Mail** to go back to your
+messages.
+
+![The calendar: the current week, the mini calendar on the left](captures/calendar-week.png)
+
+- Today is highlighted at the top of its column, and a **red line** marks
+  the current time.
+- Appointments that last **all day** (a birthday, a holiday) are in the
+  **All day** band, above the hours.
+- When two appointments happen at the same time, they are shown **side by
+  side**.
+- Rest the mouse on an appointment to read its full title, times and
+  place.
+
+## Changing week or day
+
+At the top of the calendar:
+
+- the **arrows** go to the previous or next week (or day);
+- **Today** goes back to the period that contains today;
+- **Day** shows a single day, **Week** the seven days, **Month** the
+  whole month, **Schedule** the list of your upcoming appointments.
+
+Norelly remembers your choice: the calendar opens again in the same view,
+even after you quit Norelly.
+
+![One day of the calendar](captures/calendar-day.png)
+
+## Seeing the month
+
+Click **Month**: the whole month is shown, week by week. The arrows go to
+the previous or next month.
+
+![The month in the calendar](captures/calendar-month.png)
+
+- Each day shows its appointments, with their time; appointments over
+  several days form a coloured bar.
+- When a day has too many appointments to show them all, click
+  **+N more**: the whole day opens.
+- Click the number of a day to show that day, or an appointment to open
+  its details.
+
+## Seeing your upcoming appointments
+
+Click **Schedule**: your upcoming appointments are listed day by day,
+starting today. Scroll down the list to see more, or click **Show more**
+at the bottom. Click an appointment to open its details.
+
+![The schedule of the calendar](captures/calendar-agenda.png)
+## Adding an appointment
+
+There are two ways:
+
+- **The quickest**: click in the grid, at the time you want (a "+" and
+  the time follow the mouse). Type the title, then press **Enter** or
+  click **Save**. The appointment lasts one hour. For an all-day
+  appointment, click in the **All day** band of that day.
+- **With all the details**: click **New event**, at the top left (or
+  **More options** in the quick add).
+
+![The dialog for a new appointment](captures/calendar-event-dialog.png)
+
+In this dialog, you choose:
+
+- the **title** and the **calendar** to keep the appointment in;
+- the **start** and the **end**: the date and the time. Tick **All day**
+  for a birthday or holidays: then choose the first and the last day.
+  When you change the start, the end follows;
+- the **time zone**, your computer's to begin with. For a trip that
+  changes time zone, tick **Different time zone for the end**;
+- the **location**, the **video call link** (the address of the online
+  meeting, which starts with `https://`) and a **description**;
+- **Busy** or **Free**: a "free" appointment does not make you
+  unavailable;
+- **Repeat**: **Every day**, **Every week** (on the same day), **Every
+  month**, **Every year**, or **Custom…** to choose yourself (every 2
+  weeks, on Tuesday and Thursday, until a date or a number of times);
+- the **reminders**: a new appointment already has the reminder chosen in
+  the settings (10 minutes before, to begin with). **Add a reminder** adds
+  another one (1 hour before, 1 day before…), the cross next to a
+  reminder removes it.
+
+Click **Save**: the appointment appears in the calendar. If something is
+wrong (the end is before the start, for example), a message explains it
+and nothing you typed is lost.
+
+## Creating an appointment from an email
+
+Does an email suggest a meeting? Open the email, click **More…** then
+**Create event** (or right-click the conversation in the list). The
+calendar opens on the dialog for a new appointment, already filled in:
+
+- the **title** is the subject of the email, without the "Re:" or
+  "Fwd:";
+- the **description** quotes the start of the email, with its sender and
+  date.
+
+Choose the day and the time (Norelly does not guess them from the text),
+then click **Save**.
+
+Later, the details of the appointment offer **Open the original email**
+to read the email again. If the email has been deleted since, the details
+say so.
+
+## Opening, changing or deleting an appointment
+
+Click an appointment, in any view: its details open, with the day, the
+times, the calendar, the location and the description.
+
+- **Join video call** opens the video call link in your browser.
+- **Edit** opens the dialog to change whatever you want, including the
+  calendar.
+- **Delete** asks for confirmation before deleting the appointment.
+
+### An appointment that repeats
+
+Its details say how it repeats ("Every week on Tuesday, 10 times", for
+example). When you change or delete it, Norelly asks what it applies to:
+
+- **This event**: only this date;
+- **This and following events**: this date and all the later ones;
+- **All events**: every date.
+
+**Cancel** changes nothing. If you changed the repetition or the
+calendar, only the last two choices are offered, because the change
+applies to the whole series.
+
+A repetition created in another application, which the choices of the
+list cannot express, is kept as is: the dialog sums it up without
+changing it.
+
+## Being reminded before an appointment
+
+When a reminder is due and Norelly is open, a notification shows the
+title and time of the appointment, and the **Reminders** window opens.
+For each reminder:
+
+- **Snooze**: choose from the list when to be reminded again (in 5, 10 or
+  15 minutes, in an hour or tomorrow);
+- **Dismiss**: the reminder goes away;
+- clicking the title opens the appointment.
+
+**Dismiss all** clears them all. The **Reminders** button, at the top of
+the calendar, opens this window again at any time.
+
+Norelly only reminds you while it is open. Reminders that went off while
+it was closed all appear together when it opens, in the **Missed
+reminders** window.
+
+To change the reminder of a new appointment, or have none: **Settings**,
+**Reminder for a new event**.
+
+## Moving an appointment or changing its length with the mouse
+
+In the **Day** or **Week** view:
+
+- **To move it**, click the appointment, keep the button pressed and
+  drag it to another time or another day. A preview shows the new
+  times. Release: it is saved, with the same length.
+- **To change the end time**, move the mouse over the bottom of the
+  appointment: a small line appears. Drag this edge up or down, then
+  release.
+- An all-day appointment is dragged the same way in the band at the top,
+  from one day to another.
+
+Times snap to the nearest quarter of an hour. Press **Esc** before
+releasing to cancel everything. For an appointment that repeats, Norelly
+asks the same question as for a change; **Cancel** puts it back in
+place.
+
+Rather not drag? Open the appointment, click **Edit** and change the day
+or the times in the dialog.
+
+## Going to a given date
+
+The **mini calendar**, on the left, shows one month. Its arrows change
+the month; click a day to show it (in the **Schedule**, the list starts
+from that day). The days shown on the right are
+highlighted in it.
+
+## Finding an appointment
+
+1. Click the **Search events** box, on the right of the calendar bar
+   (keyboard: **/**).
+2. Type a word from the title, the location or the description: the start
+   of the word is enough, and accents and capitals do not matter (“dent”
+   finds “Dentist”). Put several words in quotes to find them in a row.
+3. The appointments found are shown in place of the calendar: **upcoming**
+   ones first, from the nearest to the furthest, then **past** ones, from
+   the most recent to the oldest. Each shows its date, and the colour and
+   name of its calendar.
+4. Click an appointment: the calendar opens on its day.
+
+An appointment that repeats appears only once, on its next date (or its
+last one, if it is over). Hidden calendars are not searched. The cross in
+the box, or **Esc**, closes the search.
+
+![Searching the calendar](captures/calendar-search.png)
+
+## Your calendars
+
+Below the mini calendar, the **Calendars** list shows your calendars and
+their colour: each appointment takes the colour of its calendar. They are
+grouped by place: **On this computer** first, then each of your
+addresses.
+
+- **On this computer** always exists, even without an email address.
+- Each of your addresses also has its own calendar, created when you add
+  it.
+
+### Showing or hiding a calendar
+
+Each calendar has a **box in its colour**. Untick it: its appointments
+disappear from view, without being deleted. Tick it again to see them
+back.
+
+### Creating a calendar
+
+1. Click **New calendar**, below the list.
+2. Give it a name (for example "Sports" or "Family").
+3. In **Belongs to**, choose **On this computer** or one of your
+   addresses.
+4. Choose a colour, then click **Create calendar**.
+
+![Creating a calendar: name, place, colour](captures/calendar-new.png)
+
+Two calendars in the same place cannot have the same name.
+
+### Renaming, changing the colour, deleting
+
+Click the **⋯** button to the right of a calendar:
+
+- **Rename…** or **Change color…** open the calendar window; click
+  **Save**.
+- **Delete…** asks you to confirm, and tells you how many appointments
+  will be deleted with the calendar. This cannot be undone.
+
+The main calendar of this computer and the one of each address cannot be
+deleted: you can only rename them, change their colour or hide them.
+
+## Good to know
+
+- Times are those of your computer: if you travel and change the
+  computer's time zone, appointments are shown at local time.
+- In English, the week starts on Sunday and times use the 12-hour clock.
+- If an appointment cannot be shown, a banner says so above the calendar.
+- On the keyboard, **Shift+C** opens a new appointment. Shortcuts: see
+  the [cheat sheet](shortcuts.md#calendar).

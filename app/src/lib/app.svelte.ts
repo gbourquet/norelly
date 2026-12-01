@@ -28,9 +28,24 @@ import {
   DeleteContactListState,
 } from "./contact-lists.svelte";
 import { SearchState } from "./search.svelte";
+import { CalendarState } from "./calendar.svelte";
+import { CalendarSearchState } from "./calendar-search.svelte";
+import { CalendarManager } from "./calendar-manage.svelte";
+import { EventEditorState } from "./event-editor.svelte";
+import { RemindersState } from "./reminders.svelte";
+import { EventDrag } from "./event-drag.svelte";
+import { systemTimeZone } from "./calendar-format";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
-import type { LabelDto, SitePageDto } from "./ipc/api";
+import type {
+  CalendarDto,
+  CalendarOwnerDto,
+  LabelDto,
+  MailLinkDto,
+  ScopeDto,
+  SitePageDto,
+} from "./ipc/api";
+import { longDate } from "./format";
 import { UpdatesState } from "./updates.svelte";
 import type { ConversationMessage } from "./ipc/api";
 import { failureLabel } from "./outbox";
@@ -67,7 +82,9 @@ export type DialogName =
   | "contact-import"
   | "contact-export"
   | "contact-duplicates"
-  | "carddav";
+  | "carddav"
+  | "calendar-edit"
+  | "calendar-delete";
 
 export interface AppContext {
   selectedAccount: AccountDto | null;
@@ -103,6 +120,8 @@ export interface AppContext {
   contactsMarked: number;
   /** La section « Listes » de la vue Contacts est affichée. */
   listsView: boolean;
+  /** L'agenda est affiché. */
+  calendarView: boolean;
   /** Une liste est visée (menu d'une ligne, liste ouverte). */
   listTargets: number;
   /** Personne d'un message visée ([`AppState.targetPerson`]) : déjà dans
@@ -117,7 +136,7 @@ function personKind(person: CorrespondentDto | null): PersonKind {
 }
 
 /** Vue affichée dans les panneaux de liste et de lecture. */
-export type ViewName = "mail" | "contacts";
+export type ViewName = "mail" | "contacts" | "calendar";
 
 class AppState {
   accounts = $state<AccountDto[]>([]);
@@ -176,6 +195,30 @@ class AppState {
   }
 
   context(): AppContext {
+    if (this.view === "calendar") {
+      // Courrier et carnet masqués : leurs commandes ne visent rien.
+      return {
+        selectedAccount: this.selectedAccount,
+        folder: null,
+        dialog: this.dialog,
+        conversations: 0,
+        reading: false,
+        hasTargets: false,
+        labelsRefused: false,
+        marked: 0,
+        canUndo: mail.lastAction !== null,
+        searching: false,
+        results: 0,
+        contactsView: false,
+        contactsEmpty: false,
+        contactTargets: 0,
+        contactsMarked: 0,
+        listsView: false,
+        listTargets: 0,
+        person: null,
+        calendarView: true,
+      };
+    }
     if (this.view === "contacts") {
       // Courrier masqué : ses commandes ne visent rien ; section « Listes »
       // affichée : celles des contacts non plus.
@@ -199,6 +242,7 @@ class AppState {
         listsView,
         listTargets: listsView && this.listTargetId() !== null ? 1 : 0,
         person: null,
+        calendarView: false,
       };
     }
     return {
@@ -228,6 +272,7 @@ class AppState {
       listsView: false,
       listTargets: 0,
       person: personKind(this.targetPerson()),
+      calendarView: false,
     };
   }
 
@@ -304,6 +349,31 @@ class AppState {
     if (fromContacts) void mail.reload();
   }
 
+  /** Affiche l'agenda à la place du courrier, sur la période qui contient
+   * aujourd'hui (ADR-018) ; déjà affiché : rien ne change. */
+  async showCalendar(): Promise<void> {
+    if (this.view === "calendar") return;
+    this.view = "calendar";
+    this.contactTarget = null;
+    search.close();
+    await calendar.open();
+  }
+
+  /** Crée les agendas principaux qui manquent (cet ordinateur, chaque
+   * compte), nommés dans la langue de l'interface (ADR-011) ; au
+   * démarrage et après l'ajout d'un compte. Un échec est sans
+   * conséquence : réessayé au prochain démarrage. */
+  async ensurePrimaryCalendars(): Promise<void> {
+    try {
+      await calendar.ensurePrimary({
+        this_computer: m.calendar_primary_this_computer(),
+        account: m.calendar_primary_account(),
+      });
+    } catch {
+      // Rien à afficher : l'agenda reste lisible sans eux.
+    }
+  }
+
   /** Contexte des commandes qui visent le contact `id` (menu d'une
    * ligne). */
   contextFor(id: number): AppContext {
@@ -360,6 +430,23 @@ class AppState {
     this.contactTarget = null;
     this.personTarget = null;
     this.listTarget = null;
+    calendarManager.cancel();
+  }
+
+  /** Ouvre le dialogue d'un agenda : création (pour `owner`, cet
+   * ordinateur par défaut) ou modification de `target`. */
+  openCalendarForm(target: CalendarDto | null, owner?: CalendarOwnerDto): void {
+    if (target === null) calendarManager.startCreate(owner);
+    else calendarManager.startEdit(target);
+    this.dialog = "calendar-edit";
+  }
+
+  /** Ouvre la confirmation de suppression de `target` (son nombre
+   * d'événements est lu) ; rien pour un agenda principal. */
+  openCalendarDeletion(target: CalendarDto): void {
+    if (target.primary) return;
+    this.dialog = "calendar-delete";
+    void calendarManager.startDelete(target);
   }
 
   /** Ouvre l'éditeur : nouveau message, réponse ou transfert. */
@@ -494,6 +581,96 @@ export const mail = new MailState(
 );
 
 export const search = new SearchState(api);
+
+/** Agenda : vues jour et semaine, dans le fuseau du système et la langue
+ * de l'interface. */
+export const calendar = new CalendarState(api, { locale: () => activeLocale() });
+
+/** Recherche dans l'agenda (champ de la barre de l'agenda, « / »). */
+export const calendarSearch = new CalendarSearchState(api);
+
+/** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
+export const calendarManager = new CalendarManager(api, calendar);
+/** Événement de l'agenda : création rapide, fiche, dialogue ; la grille
+ * est relue après chaque enregistrement. Un nouvel événement va dans le
+ * premier agenda affiché. La fiche d'un événement créé depuis un mail
+ * rouvre ce mail ([`openLinkedMail`]). */
+export const eventEditor = new EventEditorState(api, {
+  zone: systemTimeZone,
+  defaultCalendar: () =>
+    (calendar.calendars.find((c) => c.visible) ?? calendar.calendars[0])?.id ?? null,
+  // Rappel par défaut des réglages (lus au lancement).
+  defaultReminder: () => settings.current?.default_reminder_minutes ?? null,
+  onSaved: () => calendar.load(),
+  openMail: (link) => openLinkedMail(link),
+});
+
+/** Déplacer et redimensionner un événement à la souris dans les vues jour
+ * et semaine ; même question de portée que le dialogue, grille relue
+ * après l'enregistrement. */
+export const eventDrag = new EventDrag(api, {
+  zone: systemTimeZone,
+  scope: eventEditor.scope,
+  onSaved: () => calendar.load(),
+});
+
+/** Rouvre le mail d'origine d'un événement : courrier affiché sur le
+ * dossier du mail, conversation ouverte ; faux s'il n'est plus là
+ * (supprimé), sans rien changer. */
+export async function openLinkedMail(link: MailLinkDto): Promise<boolean> {
+  const conversation = await api.findLinkedMail(link);
+  if (conversation === null) return false;
+  const scope: ScopeDto = { kind: "mailbox", id: conversation.mailbox };
+  app.showMail();
+  app.selectedAccountId = conversation.account;
+  search.close();
+  await mail.show(scope);
+  await mail.openConversation(conversation, scope);
+  return true;
+}
+
+/** Expéditeur tel que cité dans la description : « Nom <adresse> ». */
+function citedSender(from: CorrespondentDto | null): string {
+  if (from === null) return m.common_unknown_sender();
+  return from.name !== "" && from.name !== from.address
+    ? `${from.name} <${from.address}>`
+    : from.address;
+}
+
+/** « Créer un événement » : le dernier message de la conversation ouverte
+ * (ou visée, ouverte d'abord) préremplit le dialogue d'un nouvel
+ * événement (titre, citation, lien vers le mail, décidés par Rust), à
+ * l'heure pleine qui suit, dans l'agenda affiché. */
+async function createEventFromMessage(): Promise<void> {
+  if (mail.opened === null) await mail.open();
+  const message = mail.messages.at(-1);
+  if (message === undefined) return;
+  let prefill;
+  try {
+    prefill = await api.prepareEventFromMessage(
+      message.id,
+      m.event_from_mail_attribution({
+        from: citedSender(message.from),
+        date: longDate(message.date),
+      }),
+    );
+  } catch (e) {
+    mail.notice = { text: errorText(e), undoable: false };
+    return;
+  }
+  await app.showCalendar();
+  eventEditor.newEvent(calendar.today, calendar.nowMinutes, {
+    title: prefill.title,
+    description: prefill.description,
+    mail: prefill.mail,
+  });
+}
+/** Rappels de l'agenda : manqués présentés au lancement, rappels à
+ * échéance notifiés, report et acquittement. */
+export const reminders = new RemindersState(api, {
+  zone: systemTimeZone,
+  locale: () => activeLocale(),
+});
 
 /** Étiquettes de chaque compte, relues avec ses dossiers. */
 export const labels = new LabelsState(api);
@@ -681,7 +858,13 @@ export function registerAppCommands(): () => void {
       group: m.group_reading(),
       shortcut: "/",
       keywords: words(m.cmd_search_keywords()),
+      // Dans la vue affichée : les événements dans l'agenda, les
+      // messages ailleurs.
       run: () => {
+        if (app.view === "calendar") {
+          calendarSearch.open();
+          return;
+        }
         app.showMail();
         search.open();
       },
@@ -934,6 +1117,137 @@ export function registerAppCommands(): () => void {
       when: (ctx) =>
         ctx.selectedAccount !== null && ctx.folder !== null && isEditableFolder(ctx.folder),
       run: () => app.open("delete-folder"),
+    }),
+    registry.register({
+      id: "mail.open",
+      title: m.cmd_mail(),
+      group: m.group_general(),
+      shortcut: "Ctrl+1",
+      keywords: words(m.cmd_mail_keywords()),
+      run: () => app.showMail(),
+    }),
+    registry.register({
+      id: "calendar.open",
+      title: m.cmd_calendar(),
+      group: m.group_calendar(),
+      shortcut: "Ctrl+2",
+      keywords: words(m.cmd_calendar_keywords()),
+      run: () => app.showCalendar(),
+    }),
+    registry.register({
+      id: "calendar.reminders",
+      title: m.cmd_calendar_reminders(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_reminders_keywords()),
+      run: () => reminders.show(),
+    }),
+    registry.register({
+      id: "calendar.new",
+      title: m.cmd_calendar_new(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_new_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        app.openCalendarForm(null);
+      },
+    }),
+    registry.register({
+      id: "calendar.today",
+      title: m.cmd_calendar_today(),
+      group: m.group_calendar(),
+      shortcut: "t",
+      keywords: words(m.cmd_calendar_today_keywords()),
+      when: (ctx) => ctx.calendarView,
+      run: () => calendar.goToday(),
+    }),
+    registry.register({
+      id: "calendar.previous",
+      title: m.cmd_calendar_previous(),
+      group: m.group_calendar(),
+      shortcut: "Alt+Left",
+      keywords: words(m.cmd_calendar_previous_keywords()),
+      when: (ctx) => ctx.calendarView,
+      run: () => calendar.previous(),
+    }),
+    registry.register({
+      id: "calendar.next",
+      title: m.cmd_calendar_next(),
+      group: m.group_calendar(),
+      shortcut: "Alt+Right",
+      keywords: words(m.cmd_calendar_next_keywords()),
+      when: (ctx) => ctx.calendarView,
+      run: () => calendar.next(),
+    }),
+    registry.register({
+      id: "calendar.day",
+      title: m.cmd_calendar_day(),
+      group: m.group_calendar(),
+      shortcut: "1",
+      keywords: words(m.cmd_calendar_day_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        await calendar.setView("day");
+      },
+    }),
+    registry.register({
+      id: "calendar.week",
+      title: m.cmd_calendar_week(),
+      group: m.group_calendar(),
+      shortcut: "2",
+      keywords: words(m.cmd_calendar_week_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        await calendar.setView("week");
+      },
+    }),
+    registry.register({
+      id: "calendar.month",
+      title: m.cmd_calendar_month(),
+      group: m.group_calendar(),
+      shortcut: "3",
+      keywords: words(m.cmd_calendar_month_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        await calendar.setView("month");
+      },
+    }),
+    registry.register({
+      id: "calendar.agenda",
+      title: m.cmd_calendar_agenda(),
+      group: m.group_calendar(),
+      shortcut: "4",
+      keywords: words(m.cmd_calendar_agenda_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        await calendar.setView("agenda");
+      },
+    }),
+    registry.register({
+      id: "calendar.new-event",
+      title: m.cmd_calendar_new_event(),
+      group: m.group_calendar(),
+      shortcut: "Shift+C",
+      keywords: words(m.cmd_calendar_new_event_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        // Aujourd'hui à l'heure pleine suivante s'il est affiché, sinon le
+        // premier jour affiché, à 9 h.
+        const today = calendar.showsToday;
+        eventEditor.newEvent(
+          today ? calendar.today : (calendar.days[0] ?? calendar.today),
+          today ? calendar.nowMinutes : 8 * 60,
+        );
+      },
+    }),
+    registry.register({
+      id: "calendar.from-message",
+      title: m.cmd_calendar_from_message(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_from_message_keywords()),
+      // Comme « Répondre » : conversation ouverte, ou une seule visée dans
+      // la liste (menu contextuel), ouverte d'abord.
+      when: (ctx) => (ctx.reading ? mail.messages.length > 0 : ctx.hasTargets && ctx.marked === 0),
+      run: () => createEventFromMessage(),
     }),
     registry.register({
       id: "contacts.open",

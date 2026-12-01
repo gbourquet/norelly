@@ -1,0 +1,42 @@
+//! Agenda (ADR-018) : dates civiles, fuseaux, événements, récurrences et
+//! agendas, sans E/S.
+//!
+//! - [`time`] : date, heure, instant UTC, identifiant de fuseau IANA ;
+//! - [`zone`] : heure locale d'un fuseau, heure dans un trou ou en double ;
+//! - [`event`] : événement validé (journée entière, flottant, fuseau) ;
+//! - [`recurrence`] : règle de récurrence validée (`RRULE`) ;
+//! - [`repeat`] : répétition présentée en choix simple, ou personnalisée ;
+//! - [`object`] : un événement, ou une série et ses occurrences modifiées ;
+//! - [`edit`] : saisie d'un événement simple (création, modification) ;
+//! - [`mail_link`] : événement créé depuis un mail, lien vers ce mail ;
+//! - [`expansion`] : occurrences d'une série sur une période, bornées ;
+//! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
+//! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
+//! - [`planning`] : prochaines occurrences, lues par pages (curseur) ;
+//! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur) ;
+//! - [`search`] : recherche d'événements (requête, ordre, pages) ;
+//! - [`reminder`] : rappels d'un événement, échéances, manqués, report.
+//!
+//! Le domaine ne lit jamais l'horloge ni la base des fuseaux : l'instant
+//! courant est reçu en paramètre, les fuseaux passent par le port
+//! [`crate::ports::TimeZones`], le calcul des occurrences par
+//! [`crate::ports::RecurrenceExpander`], la lecture et l'écriture
+//! iCalendar par [`crate::ports::CalendarCodec`].
+
+pub mod agenda;
+pub mod codec;
+pub mod cost;
+pub mod edit;
+pub mod event;
+pub mod expansion;
+pub mod mail_link;
+pub mod object;
+pub mod period;
+pub mod planning;
+pub mod recurrence;
+pub mod reminder;
+pub mod repeat;
+pub mod search;
+pub mod series;
+pub mod time;
+pub mod zone;

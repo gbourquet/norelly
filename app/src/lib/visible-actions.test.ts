@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { LIST, SIDEBAR } from "../components/ThreePaneLayout.svelte";
+import type { CalendarViewName } from "./calendar.svelte";
 import {
   bulkActions,
+  calendarListActions,
+  calendarToolbar,
+  calendarCreateAction,
+  viewSwitchActions,
+  viewSwitchPressed,
   contactBulkActions,
   contactMenuActions,
   contactsHeaderActions,
@@ -38,6 +44,7 @@ describe("actions visibles", () => {
       "action.flag",
       "action.label",
       "action.move",
+      "calendar.from-message",
       "reading.plain-text",
       "reading.print",
       "conversation.previous",
@@ -49,7 +56,7 @@ describe("actions visibles", () => {
 
   it("menu « Plus… » en groupes : état, affichage, navigation", () => {
     const sections = readerActions(null).more.map((a) => a.section);
-    expect(sections).toEqual([1, 1, 1, 1, 2, 2, 3, 3]);
+    expect(sections).toEqual([1, 1, 1, 1, 1, 2, 2, 3, 3]);
     // Les actions principales repliées dans « Plus… » forment le premier groupe.
     expect(readerActions(null).primary.every((a) => (a.section ?? 0) === 0)).toBe(true);
   });
@@ -89,6 +96,7 @@ describe("actions visibles", () => {
       "compose.reply",
       "compose.reply-all",
       "compose.forward",
+      "calendar.from-message",
       "action.archive",
       "action.delete",
       "action.mark-read",
@@ -96,7 +104,7 @@ describe("actions visibles", () => {
       "action.label",
       "action.move",
     ]);
-    expect(actions.map((a) => a.section ?? 0)).toEqual([0, 1, 1, 1, 2, 2, 3, 3, 3, 3]);
+    expect(actions.map((a) => a.section ?? 0)).toEqual([0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 3]);
     expect(actions.find((a) => a.command === "action.flag")?.label?.()).toBe("Ne plus suivre");
   });
 
@@ -352,5 +360,72 @@ describe("fitByPriority", () => {
 describe("menu « Aide »", () => {
   it("guide d'utilisation, raccourcis clavier, site de Norelly", () => {
     expect(ids(helpMenuActions())).toEqual(["help.guide", "help.shortcuts", "help.website"]);
+  });
+});
+
+describe("agenda", () => {
+  it("« Nouvel événement » à la place de « Nouveau message » en mode agenda", () => {
+    const action = calendarCreateAction();
+    expect(action.command).toBe("calendar.new-event");
+    expect(action.label?.()).toBe("Nouvel événement");
+  });
+
+  it("bascule Courrier / Agenda en haut du panneau de navigation", () => {
+    expect(ids(viewSwitchActions())).toEqual(["mail.open", "calendar.open"]);
+  });
+
+  it("bascule : seul le bouton de la vue affichée est pressé, aucun en vue Contacts", () => {
+    const pressed = (view: "mail" | "contacts" | "calendar") =>
+      viewSwitchActions()
+        .filter((a) => viewSwitchPressed(a.command, view))
+        .map((a) => a.command);
+    expect(pressed("mail")).toEqual(["mail.open"]);
+    expect(pressed("calendar")).toEqual(["calendar.open"]);
+    expect(pressed("contacts")).toEqual([]);
+  });
+
+  it("barre de l'agenda : aujourd'hui, précédent, suivant, puis les vues", () => {
+    const bar = calendarToolbar("week");
+    expect(ids(bar.navigation)).toEqual(["calendar.today", "calendar.previous", "calendar.next"]);
+    expect(ids(bar.views)).toEqual([
+      "calendar.day",
+      "calendar.week",
+      "calendar.month",
+      "calendar.agenda",
+    ]);
+    // Les rappels (à venir, manqués) : un bouton libellé dans la barre.
+    expect(bar.reminders.command).toBe("calendar.reminders");
+    expect(bar.reminders.label?.()).toBe("Rappels");
+  });
+
+  it("barre de l'agenda : un champ visible pour chercher un événement", () => {
+    const { search } = calendarToolbar("month");
+    expect(search.command).toBe("search.open");
+    expect(search.label?.()).toBe("Rechercher dans l'agenda");
+  });
+
+  it("liste des agendas : un bouton visible pour créer un agenda", () => {
+    const actions = calendarListActions();
+    expect(ids(actions)).toEqual(["calendar.new"]);
+    expect(actions[0]?.label?.()).toBe("Nouvel agenda");
+  });
+
+  it("précédent et suivant disent ce qu'ils font selon la vue", () => {
+    const label = (view: CalendarViewName, i: number) =>
+      calendarToolbar(view).navigation[i]?.label?.();
+    expect(label("week", 1)).toBe("Semaine précédente");
+    expect(label("week", 2)).toBe("Semaine suivante");
+    expect(label("day", 1)).toBe("Jour précédent");
+    expect(label("day", 2)).toBe("Jour suivant");
+    expect(label("month", 1)).toBe("Mois précédent");
+    expect(label("month", 2)).toBe("Mois suivant");
+    expect(label("agenda", 1)).toBe("Semaine précédente");
+    expect(label("agenda", 2)).toBe("Semaine suivante");
+    expect(calendarToolbar("day").views.map((v) => v.label?.())).toEqual([
+      "Jour",
+      "Semaine",
+      "Mois",
+      "Planning",
+    ]);
   });
 });

@@ -230,6 +230,16 @@ pub enum ErrorCodeDto {
     CardDavNotConfigured,
     /// Une synchronisation du carnet est déjà en cours.
     CardDavSyncBusy,
+    /// Le propriétaire a déjà un agenda de ce nom.
+    CalendarExists,
+    /// Un agenda principal ne se supprime pas.
+    CalendarPrimary,
+    /// La fin d'un événement est avant son début.
+    EventEndBeforeStart,
+    /// Occurrence modifiée reçue sans sa série : lecture seule.
+    EventSeriesReadOnly,
+    /// Une occurrence seule ne change pas d'agenda.
+    EventOccurrenceMove,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -300,6 +310,34 @@ pub enum FieldDto {
     CardDavServer,
     /// Carnet distant choisi (pas proposé par la recherche).
     CardDavBook,
+    /// Agenda (identifiant).
+    Calendar,
+    /// Nom d'un agenda.
+    CalendarName,
+    /// Couleur d'un agenda.
+    CalendarColor,
+    /// Période de l'agenda demandée (dates, durée).
+    Period,
+    /// Fuseau horaire de l'utilisateur.
+    TimeZone,
+    /// Événement de l'agenda (UID).
+    Event,
+    /// Titre d'un événement.
+    EventTitle,
+    /// Début et fin d'un événement.
+    EventTimes,
+    /// Lieu d'un événement.
+    EventLocation,
+    /// Description d'un événement.
+    EventDescription,
+    /// Lien de visioconférence d'un événement.
+    EventLink,
+    /// Répétition d'un événement.
+    EventRepeat,
+    /// Rappels d'un événement.
+    EventReminders,
+    /// Rappel dû désigné (occurrence, durée du report).
+    Reminder,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -1460,6 +1498,11 @@ pub struct SettingsDto {
     #[serde(deserialize_with = "Option::deserialize")]
     #[specta(type = Option<u32>)]
     pub mark_seen_delay_secs: Option<u32>,
+    /// Rappel proposé pour un nouvel événement, en minutes avant son
+    /// début (`null` : aucun). Obligatoire à l'enregistrement.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<u32>)]
+    pub default_reminder_minutes: Option<u32>,
 }
 
 /// Où chercher.
@@ -1747,9 +1790,21 @@ mod error_tests {
             "notification_privacy": false,
             "attachment_threshold": 2_097_152,
             "mark_seen_delay_secs": null,
+            "default_reminder_minutes": null,
         });
         let never: Result<SettingsDto, _> = serde_json::from_value(value.clone());
-        assert_eq!(never.ok().map(|s| s.mark_seen_delay_secs), Some(None));
+        assert_eq!(
+            never
+                .ok()
+                .map(|s| (s.mark_seen_delay_secs, s.default_reminder_minutes)),
+            Some((None, None))
+        );
+        // Rappel par défaut omis : refusé, il ne vaut pas « aucun ».
+        let mut without_reminder = value.clone();
+        if let Some(map) = without_reminder.as_object_mut() {
+            map.remove("default_reminder_minutes");
+        }
+        assert!(serde_json::from_value::<SettingsDto>(without_reminder).is_err());
         if let Some(map) = value.as_object_mut() {
             map.remove("mark_seen_delay_secs");
         }
@@ -2559,4 +2614,402 @@ pub struct CardDavStatusDto {
     pub last_sync: Option<CardDavSyncDto>,
     /// Une synchronisation est en cours.
     pub syncing: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Agenda (ADR-018)
+// ---------------------------------------------------------------------------
+
+/// Propriétaire d'un agenda ; reçu de l'interface, le compte est
+/// revalidé (il doit exister).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CalendarOwnerDto {
+    /// « Sur cet ordinateur » : hors compte.
+    ThisComputer,
+    /// Un compte mail.
+    Account { account: u32 },
+}
+
+/// Agenda de la liste des agendas.
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct CalendarDto {
+    pub id: u32,
+    pub name: String,
+    /// Couleur de l'agenda (validée par le domaine) et texte lisible
+    /// dessus.
+    pub color: LabelColorDto,
+    /// Affiché (ses événements sont lus) ou masqué.
+    pub visible: bool,
+    /// Agenda principal de son propriétaire, créé d'office.
+    pub primary: bool,
+    pub owner: CalendarOwnerDto,
+}
+
+/// Noms des agendas principaux, dans la langue de l'utilisateur
+/// (ADR-011) ; revalidés par le domaine.
+#[derive(Debug, Clone, Deserialize, Type)]
+pub struct PrimaryCalendarNamesDto {
+    /// « Sur cet ordinateur ».
+    pub this_computer: String,
+    /// Agenda principal d'un compte.
+    pub account: String,
+}
+
+/// Date civile (sans fuseau), revalidée par le domaine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct CivilDateDto {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
+/// du début de la série : la clé d'une exception. Dates `AAAA-MM-JJ`,
+/// heures `AAAA-MM-JJTHH:MM:SS`. Renvoyée telle quelle pour désigner
+/// l'occurrence, et revalidée par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventTimeDto {
+    /// Journée entière.
+    Date { date: String },
+    /// Heure flottante (même heure murale partout).
+    Floating { local: String },
+    /// Heure UTC.
+    Utc { utc: String },
+    /// Heure murale d'un fuseau IANA.
+    Zoned { local: String, zone: String },
+}
+
+/// Occurrence d'un événement sur la période. Début et fin sont des
+/// heures murales du fuseau demandé (`AAAA-MM-JJTHH:MM:SS`, fin exclue) ;
+/// pour une journée entière, minuit du premier jour et minuit du
+/// lendemain du dernier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarOccurrenceDto {
+    pub calendar: u32,
+    pub uid: String,
+    /// `None` : événement qui ne se répète pas.
+    pub recurrence_id: Option<EventTimeDto>,
+    /// Texte brut, affiché échappé.
+    pub title: String,
+    pub location: String,
+    pub start: String,
+    pub end: String,
+    pub all_day: bool,
+    /// D'autres occurrences de la série sur la période ont été écartées
+    /// par la borne du domaine.
+    pub truncated: bool,
+}
+
+/// Objet d'agenda impossible à développer (fuseau inconnu, série
+/// refusée) : sans occurrence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarObjectRefDto {
+    pub calendar: u32,
+    pub uid: String,
+    pub title: String,
+}
+
+/// Occurrences d'une période des agendas affichés, par début, puis fin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarPeriodDto {
+    pub occurrences: Vec<CalendarOccurrenceDto>,
+    pub failed: Vec<CalendarObjectRefDto>,
+}
+
+/// Une page du planning : prochaines occurrences des agendas affichés,
+/// dans l'ordre, et le curseur de la page suivante (`None` : planning
+/// fini). Le curseur est rendu tel quel et revalidé par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarPlanningDto {
+    pub occurrences: Vec<CalendarOccurrenceDto>,
+    pub failed: Vec<CalendarObjectRefDto>,
+    pub next: Option<String>,
+}
+
+/// Heure murale saisie (sans fuseau), revalidée par le domaine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+pub struct CivilDateTimeDto {
+    pub date: CivilDateDto,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+/// Début et fin saisis d'un événement : jours compris d'une journée
+/// entière, ou heures murales chacune dans son fuseau IANA.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventTimesInputDto {
+    AllDay {
+        first: CivilDateDto,
+        last: CivilDateDto,
+    },
+    Timed {
+        start: CivilDateTimeDto,
+        start_zone: String,
+        end: CivilDateTimeDto,
+        end_zone: String,
+    },
+}
+
+/// Début et fin d'un événement tels que le dialogue les présente : jours
+/// compris (`AAAA-MM-JJ`) d'une journée entière, ou heures murales
+/// (`AAAA-MM-JJTHH:MM:SS`) chacune dans son fuseau IANA.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventTimesDto {
+    AllDay {
+        first: String,
+        last: String,
+    },
+    Timed {
+        start: String,
+        start_zone: String,
+        end: String,
+        end_zone: String,
+    },
+}
+
+/// Disponibilité pendant un événement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TransparencyDto {
+    /// Occupé.
+    Busy,
+    /// Libre : n'occupe pas le créneau.
+    Free,
+}
+
+/// Événement saisi dans le dialogue (ou la création rapide), revalidé par
+/// le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct EventDraftDto {
+    pub title: String,
+    pub times: EventTimesInputDto,
+    pub location: String,
+    pub description: String,
+    /// Lien de visioconférence (`http` ou `https`), vide sinon.
+    pub conference: String,
+    pub transparency: TransparencyDto,
+    /// Mail d'où l'événement est créé (pris à la création seulement).
+    pub mail: Option<MailLinkDto>,
+    pub repeat: RepeatInputDto,
+    /// Rappels affichés ; remplacent ceux de l'événement modifié.
+    pub reminders: Vec<ReminderDto>,
+}
+
+/// Lien d'un événement vers son mail d'origine : le compte et le
+/// `Message-ID` (sans chevrons), revalidés par le domaine. Jamais une
+/// adresse : il ne sert qu'à rouvrir le mail dans Norelly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct MailLinkDto {
+    pub account: u32,
+    pub message_id: String,
+}
+
+/// Préremplissage du dialogue d'un événement créé depuis un mail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct EventFromMailDto {
+    /// Sujet sans ses préfixes de réponse ou de transfert.
+    pub title: String,
+    /// Début du texte cité, précédé de l'attribution reçue.
+    pub description: String,
+    /// Absent si le mail n'a pas de `Message-ID`.
+    pub mail: Option<MailLinkDto>,
+}
+
+/// Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
+/// échappés ; liens ouverts par `open_external`, qui les revalide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarEventDto {
+    pub calendar: u32,
+    pub uid: String,
+    pub title: String,
+    pub times: EventTimesDto,
+    pub location: String,
+    pub description: String,
+    pub conference: String,
+    /// Adresse de l'événement (`URL`), vide sinon.
+    pub url: String,
+    pub transparency: TransparencyDto,
+    /// Mail d'où l'événement a été créé (lien « Ouvrir le mail
+    /// d'origine »).
+    pub mail: Option<MailLinkDto>,
+    /// Rappels affichés de l'événement.
+    pub reminders: Vec<ReminderDto>,
+    /// Se modifie et se supprime (événement, série). Sinon (occurrence
+    /// modifiée reçue sans sa série), lecture seule.
+    pub editable: bool,
+    /// Clé de l'occurrence présentée (lue par `get_calendar_occurrence`) ;
+    /// `None` : l'événement, ou toute la série.
+    pub occurrence: Option<EventTimeDto>,
+    pub repeat: RepeatDto,
+}
+
+/// Événement désigné par son agenda et son `UID`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarEventRefDto {
+    pub calendar: u32,
+    pub uid: String,
+}
+
+/// Fréquence d'une répétition simple.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RepeatFrequencyDto {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+/// Fréquence d'une règle personnalisée (`FREQ`), présentée au mieux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleFrequencyDto {
+    Secondly,
+    Minutely,
+    Hourly,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+/// Jour de la semaine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WeekdayDto {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+/// Fin d'une répétition : jamais, à une date comprise (dans le fuseau du
+/// début), après un nombre de fois.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepeatEndDto {
+    Never,
+    OnDate { date: CivilDateDto },
+    After { count: u32 },
+}
+
+/// Répétition simple : toutes les `interval` périodes, les jours
+/// `weekdays` d'une semaine (vide : le jour du début), jusqu'à `end`.
+/// Revalidée par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SimpleRepeatDto {
+    pub frequency: RepeatFrequencyDto,
+    pub interval: u32,
+    pub weekdays: Vec<WeekdayDto>,
+    pub end: RepeatEndDto,
+}
+
+/// Répétition d'un événement lu : aucune, simple, ou personnalisée (règle
+/// que le choix simple ne sait pas dire, présentée au mieux et gardée
+/// telle quelle).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepeatDto {
+    Never,
+    Simple {
+        repeat: SimpleRepeatDto,
+    },
+    Custom {
+        /// `None` : des dates ajoutées seulement, sans règle.
+        frequency: Option<RuleFrequencyDto>,
+        interval: u32,
+        end: RepeatEndDto,
+    },
+}
+
+/// Répétition saisie : aucune, simple, ou celle de l'événement modifié
+/// gardée telle quelle (aucune pour un nouvel événement).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepeatInputDto {
+    Never,
+    Simple { repeat: SimpleRepeatDto },
+    Keep,
+}
+
+/// Portée d'une modification ou d'une suppression dans une série.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum EditScopeDto {
+    /// Cet événement.
+    This,
+    /// Celui-ci et les suivants.
+    Following,
+    /// Tous les événements.
+    All,
+}
+
+/// Occurrence d'une série désignée par sa clé (`recurrence_id` d'une
+/// occurrence lue), et la portée choisie.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct OccurrenceScopeDto {
+    pub occurrence: EventTimeDto,
+    pub scope: EditScopeDto,
+}
+
+/// Rappel d'un événement, revalidé par le domaine (au plus quatre
+/// semaines avant ou après).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReminderDto {
+    /// Décalage en secondes du début, ou de la fin si `from_end` :
+    /// négatif avant, positif après.
+    Relative { seconds: i32, from_end: bool },
+    /// Instant fixé, heure UTC `AAAA-MM-JJTHH:MM:SS`.
+    Absolute { utc: String },
+}
+
+/// Un rappel dû, à présenter : l'occurrence (agenda, `UID`, début) et
+/// le titre de son événement (texte brut, affiché échappé).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ReminderAlertDto {
+    pub calendar: u32,
+    pub uid: String,
+    /// Début de l'occurrence, heure UTC `AAAA-MM-JJTHH:MM:SS` : la clé du
+    /// rappel, rendue telle quelle pour le reporter ou l'ignorer.
+    pub occurrence: String,
+    /// Début de l'occurrence, heure murale du fuseau de l'utilisateur
+    /// (`AAAA-MM-JJTHH:MM:SS`).
+    pub start: String,
+    pub all_day: bool,
+    pub title: String,
+}
+
+/// Rappels présentés, les plus récents d'abord, et ceux comptés sans
+/// être listés (au-delà de la borne du domaine).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ReminderListDto {
+    pub reminders: Vec<ReminderAlertDto>,
+    pub omitted: u32,
+}
+
+/// Une notification de rappels, décidée par le domaine : un rappel seul,
+/// ou plusieurs regroupés (le premier et leur nombre). L'interface n'en
+/// compose que le texte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReminderNotificationDto {
+    Single { reminder: ReminderAlertDto },
+    Group { first: ReminderAlertDto, count: u32 },
+}
+
+/// Rappels arrivés à échéance pendant que Norelly tourne (nouveaux, ou
+/// fin d'un report) : les notifications à afficher, regroupées par le
+/// domaine au-delà de quelques-unes ; l'interface les affiche et met sa
+/// liste à jour.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
+pub struct ReminderEventDto {
+    pub notifications: Vec<ReminderNotificationDto>,
 }

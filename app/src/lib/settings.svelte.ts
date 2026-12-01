@@ -27,6 +27,21 @@ export function markSeenChoices(current: number | null): (number | null)[] {
   return [...delays, null];
 }
 
+/** Rappels par défaut proposés (minutes avant le début), « aucun » en
+ * dernier. */
+const DEFAULT_REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440];
+
+/** Choix du rappel d'un nouvel événement (minutes ; `null` : aucun) ;
+ * un rappel enregistré hors de la liste y est ajouté, pour rester
+ * affiché. */
+export function defaultReminderChoices(current: number | null): (number | null)[] {
+  const minutes =
+    current === null || DEFAULT_REMINDERS.includes(current)
+      ? DEFAULT_REMINDERS
+      : [...DEFAULT_REMINDERS, current].sort((a, b) => a - b);
+  return [...minutes, null];
+}
+
 export class SettingsState {
   readonly #api: SettingsApi;
   current = $state<SettingsDto | null>(null);

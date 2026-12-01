@@ -1,0 +1,21 @@
+[package]
+name = "norelly-calendar"
+description = "Adaptateur de l'agenda : iCalendar (lecture, écriture), récurrences bornées et fuseaux IANA embarqués."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+norelly-domain.workspace = true
+calcard-next.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+norelly-test-support.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

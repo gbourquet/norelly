@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8486305081018c989e459a79c3b4b74761b4e68ddcad5850942fd4fc6745b652 # shrinks to (form, year, month, day, hour, zone) = (1, 1990, 1, 1, 0, 0), rule = RecurrenceRuleInput { frequency: Monthly, interval: 1, end: Forever, by_second: [], by_minute: [], by_hour: [], by_day: [WeekdayNum { ordinal: Some(-5), weekday: Monday }], by_month_day: [], by_year_day: [], by_week_no: [], by_month: [], by_set_pos: [], week_start: Monday }, until = Some(0), minutes = 0, from = 0, days = 1
+cc 1114e0b7d5e07d1b63c6391e9fb76004533b36389e4bb781aec07a77185d8b84 # shrinks to (form, year, month, day, hour, zone) = (1, 1992, 8, 27, 0, 0), rule = RecurrenceRuleInput { frequency: Yearly, interval: 1, end: Forever, by_second: [], by_minute: [], by_hour: [], by_day: [], by_month_day: [], by_year_day: [], by_week_no: [], by_month: [], by_set_pos: [], week_start: Monday }, until = Some(11448), minutes = 0, from = 8776, days = 1

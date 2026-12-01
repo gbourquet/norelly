@@ -52,6 +52,7 @@ const askedSettings = {
   notification_privacy: false,
   attachment_threshold: 2 * 1024 * 1024,
   mark_seen_delay_secs: 5,
+  default_reminder_minutes: 10,
 };
 let storedSettings = { ...askedSettings };
 let updatesSupported = true;

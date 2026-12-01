@@ -50,6 +50,17 @@
   import DeleteContactListDialog from "./components/DeleteContactListDialog.svelte";
   import UsersIcon from "@lucide/svelte/icons/users";
   import PersonMenu from "./components/PersonMenu.svelte";
+  import CalendarView from "./components/CalendarView.svelte";
+  import MiniCalendar from "./components/MiniCalendar.svelte";
+  import CalendarList from "./components/CalendarList.svelte";
+  import CalendarDialog from "./components/CalendarDialog.svelte";
+  import DeleteCalendarDialog from "./components/DeleteCalendarDialog.svelte";
+  import EventQuickDialog from "./components/EventQuickDialog.svelte";
+  import EventDialog from "./components/EventDialog.svelte";
+  import EventDetailsDialog from "./components/EventDetailsDialog.svelte";
+  import RecurringScopeDialog from "./components/RecurringScopeDialog.svelte";
+  import RemindersDialog from "./components/RemindersDialog.svelte";
+  import { systemTimeZone } from "./lib/calendar-format";
   import BookUserIcon from "@lucide/svelte/icons/book-user";
   import { notificationText } from "./lib/notifications";
   import { readerActions } from "./lib/visible-actions";
@@ -57,6 +68,12 @@
   import {
     addToList,
     app,
+    calendar,
+    calendarManager,
+    calendarSearch,
+    eventEditor,
+    reminders,
+    eventDrag,
     carddav,
     compose,
     contactDeletion,
@@ -94,6 +111,7 @@
     let unlisten: (() => void) | null = null;
     let unlistenCompose: (() => void) | null = null;
     let unlistenUpdate: (() => void) | null = null;
+    let unlistenReminders: (() => void) | null = null;
     let disposed = false;
     void settings.load();
     void updates.load().catch(() => undefined);
@@ -111,6 +129,9 @@
         app.refreshAccounts().then(() => performance.mark("norelly:accounts-read")),
         mail.show(UNIFIED_INBOX),
       ]);
+      // Agendas principaux (cet ordinateur, chaque compte), nommés dans la
+      // langue de l'interface.
+      void app.ensurePrimaryCalendars();
       try {
         const off = await api.onSyncEvent((event) => {
           void mail.onSyncEvent(event);
@@ -137,6 +158,12 @@
         const offUpdate = await api.onUpdateEvent((event) => updates.handle(event));
         if (disposed) offUpdate();
         else unlistenUpdate = offUpdate;
+        // Rappels de l'agenda : écoutés avant le démarrage, pour n'en
+        // manquer aucun ; les rappels manqués s'affichent ensemble.
+        const offReminders = await api.onReminderEvent((event) => void reminders.onDue(event));
+        if (disposed) offReminders();
+        else unlistenReminders = offReminders;
+        void reminders.start();
       } catch {
         // Hors de Tauri (tests) : pas d'événements.
       }
@@ -146,6 +173,7 @@
       unlisten?.();
       unlistenCompose?.();
       unlistenUpdate?.();
+      unlistenReminders?.();
       unregister();
     };
   });
@@ -439,7 +467,21 @@
   </div>
 {/if}
 
-<ThreePaneLayout>
+{#snippet calendarMain()}
+  <CalendarView
+    {calendar}
+    search={calendarSearch}
+    {registry}
+    context={app.context()}
+    onSlot={(day, minutes) => eventEditor.quickCreate(day, minutes)}
+    onAllDaySlot={(day) => eventEditor.quickCreateAllDay(day)}
+    onOpen={(o) => void eventEditor.show(o.calendar, o.uid, o.recurrence_id)}
+    reminderCount={reminders.alerts.length}
+    drag={eventDrag}
+  />
+{/snippet}
+
+<ThreePaneLayout wide={app.view === "calendar" ? calendarMain : undefined}>
   {#snippet sidebar()}
     <Sidebar
       accounts={app.accounts}
@@ -460,6 +502,7 @@
       }}
       {drag}
       contactsActive={app.view === "contacts"}
+      calendarActive={app.view === "calendar"}
       onFolder={(account, folder, target) => {
         if (!target) {
           return { ...app.context(), selectedAccount: app.accountById(account), folder };
@@ -468,7 +511,20 @@
         app.folderTarget = folder;
         return app.context();
       }}
-    />
+    >
+      {#snippet calendarPane()}
+        <MiniCalendar {calendar} onPick={(day) => void calendar.goTo(day)} />
+        <CalendarList
+          calendars={calendar.calendars}
+          accounts={app.accounts}
+          manager={calendarManager}
+          {registry}
+          context={app.context()}
+          onEdit={(target) => app.openCalendarForm(target)}
+          onDelete={(target) => app.openCalendarDeletion(target)}
+        />
+      {/snippet}
+    </Sidebar>
   {/snippet}
   {#snippet list()}
     {#if app.view === "contacts"}
@@ -618,6 +674,8 @@
     if (notice !== null) mail.notice = { text: notice, undoable: false };
     app.selectedAccountId = account.id;
     void app.refreshAccounts().then(() => mail.reload());
+    // Agenda principal du nouveau compte.
+    void app.ensurePrimaryCalendars();
   }}
 />
 <FolderPicker
@@ -934,6 +992,17 @@
     if (lists.shown) void lists.load();
   }}
 />
+<CalendarDialog
+  open={app.dialog === "calendar-edit"}
+  accounts={app.accounts}
+  manager={calendarManager}
+  onClose={() => app.close()}
+/>
+<DeleteCalendarDialog
+  open={app.dialog === "calendar-delete"}
+  manager={calendarManager}
+  onClose={() => app.close()}
+/>
 <DeleteContactListDialog
   open={app.dialog === "delete-contact-list"}
   id={app.listToDelete}
@@ -945,6 +1014,29 @@
     app.close();
     mail.notice = { text: m.lists_notice_deleted({ name }), undoable: false };
     void lists.removed(id);
+  }}
+/>
+<EventQuickDialog editor={eventEditor} locale={calendar.locale} />
+<EventDialog
+  editor={eventEditor}
+  calendars={calendar.calendars}
+  accounts={app.accounts}
+  zone={systemTimeZone()}
+  locale={calendar.locale}
+/>
+<EventDetailsDialog
+  editor={eventEditor}
+  calendars={calendar.calendars}
+  locale={calendar.locale}
+  zone={systemTimeZone()}
+/>
+<RecurringScopeDialog question={eventEditor.scope} />
+<RemindersDialog
+  {reminders}
+  locale={calendar.locale}
+  onOpenEvent={(alert) => {
+    reminders.close();
+    void eventEditor.show(alert.calendar, alert.uid);
   }}
 />
 <ChangePasswordDialog

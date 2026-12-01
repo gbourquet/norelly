@@ -379,6 +379,140 @@ export const commands = {
 	 *  gardés.
 	 */
 	disconnectCarddav: () => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("disconnect_carddav")),
+	/**
+	 *  Agendas, cet ordinateur d'abord, puis les comptes ; chacun avec son
+	 *  principal d'abord.
+	 */
+	listCalendars: () => typedError<CalendarDto[], IpcError_Serialize>(__TAURI_INVOKE("list_calendars")),
+	/**
+	 *  Crée l'agenda principal de cet ordinateur et de chaque compte qui n'en
+	 *  a pas, avec les noms choisis par l'interface ; renvoie le nombre
+	 *  d'agendas créés. Sans effet s'ils existent déjà : appelé au démarrage
+	 *  et après l'ajout d'un compte.
+	 */
+	ensurePrimaryCalendars: (names: PrimaryCalendarNamesDto) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("ensure_primary_calendars", { names })),
+	/**
+	 *  Occurrences des agendas affichés du jour `first` (compris) au jour
+	 *  `end` (exclu), de minuit à minuit dans le fuseau IANA `zone` de
+	 *  l'utilisateur, heures rendues dans ce fuseau.
+	 */
+	readCalendarPeriod: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarPeriodDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_period", { first, end, zone })),
+	/**
+	 *  Nouvel agenda de `owner` (cet ordinateur ou un compte), affiché ; nom
+	 *  et couleur `#rrggbb` revalidés par le domaine, nom libre chez ce
+	 *  propriétaire.
+	 */
+	createCalendar: (owner: CalendarOwnerDto, name: string, color: string) => typedError<CalendarDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar", { owner, name, color })),
+	/**  Renomme l'agenda ; le nom doit rester libre chez son propriétaire. */
+	renameCalendar: (id: number, name: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("rename_calendar", { id, name })),
+	/**  Couleur `#rrggbb` de l'agenda. */
+	setCalendarColor: (id: number, color: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("set_calendar_color", { id, color })),
+	/**  Affiche ou masque l'agenda : ses événements sont lus ou non. */
+	setCalendarVisible: (id: number, visible: boolean) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("set_calendar_visible", { id, visible })),
+	/**
+	 *  Nombre d'événements de l'agenda, que sa suppression ferait
+	 *  disparaître (dialogue de confirmation).
+	 */
+	calendarEventCount: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("calendar_event_count", { id })),
+	/**
+	 *  Supprime l'agenda et ses événements ; renvoie leur nombre. Un agenda
+	 *  principal ne se supprime pas.
+	 */
+	deleteCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar", { id })),
+	/**
+	 *  Une page du planning : au plus `limit` occurrences (ramené de 1 à
+	 *  200) des agendas affichés, à partir du jour `from` (occurrences déjà
+	 *  commencées comprises), ou après le curseur `after` rendu par la page
+	 *  précédente ; jours de minuit à minuit et heures dans le fuseau IANA
+	 *  `zone` de l'utilisateur.
+	 */
+	readCalendarPlanning: (from: CivilDateDto, after: string | null, zone: string, limit: number) => typedError<CalendarPlanningDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_planning", { from, after, zone, limit })),
+	/**
+	 *  Une page des événements des agendas affichés qui correspondent à
+	 *  `query` (titre, lieu, description) : au plus `limit` résultats (ramené
+	 *  de 1 à 100), une occurrence par événement ou série (la prochaine, ou la
+	 *  dernière si tout est passé), à venir d'abord puis passés ; après le
+	 *  curseur `after` rendu par la page précédente. Heures rendues dans le
+	 *  fuseau IANA `zone` de l'utilisateur.
+	 */
+	searchCalendarEvents: (query: string, zone: string, after: string | null, limit: number) => typedError<CalendarPlanningDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("search_calendar_events", { query, zone, after, limit })),
+	/**
+	 *  Crée un événement dans l'agenda `calendar` d'après le brouillon ;
+	 *  renvoie son agenda et son `UID`, tiré au hasard.
+	 */
+	createCalendarEvent: (calendar: number, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar_event", { calendar, draft })),
+	/**
+	 *  Événement `uid` de l'agenda `calendar`, heures UTC et flottantes
+	 *  rendues dans le fuseau IANA `zone` de l'utilisateur. Une série est lue
+	 *  par son événement principal ; une occurrence, par
+	 *  `get_calendar_occurrence`.
+	 */
+	getCalendarEvent: (calendar: number, uid: string, zone: string) => typedError<CalendarEventDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_event", { calendar, uid, zone })),
+	/**
+	 *  Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,
+	 *  et le range dans l'agenda `target` (le même ou un autre).
+	 */
+	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft })),
+	/**  Supprime l'événement `uid` de l'agenda `calendar`. */
+	deleteCalendarEvent: (calendar: number, uid: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid })),
+	/**
+	 *  Préremplit le dialogue d'un nouvel événement d'après le message
+	 *  `message` : titre (sujet sans préfixes), description (citation du
+	 *  début du texte, précédée de `attribution`), lien vers le mail.
+	 */
+	prepareEventFromMessage: (message: number, attribution: string) => typedError<EventFromMailDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("prepare_event_from_message", { message, attribution })),
+	/**
+	 *  Conversation à ouvrir pour rouvrir le mail d'origine `link` d'un
+	 *  événement ; `None` si le mail n'est plus là (supprimé), sans erreur.
+	 */
+	findLinkedMail: (link: MailLinkDto) => typedError<ConversationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("find_linked_mail", { link })),
+	/**
+	 *  Occurrence `occurrence` de l'événement `uid` de l'agenda `calendar`,
+	 *  pour sa fiche et le dialogue : à sa date, heures rendues dans le fuseau
+	 *  IANA `zone` de l'utilisateur ; répétition de la série.
+	 */
+	getCalendarOccurrence: (calendar: number, uid: string, occurrence: EventTimeDto, zone: string) => typedError<CalendarEventDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_occurrence", { calendar, uid, occurrence, zone })),
+	/**
+	 *  Modifie l'occurrence choisie de l'événement `uid` de l'agenda
+	 *  `calendar` d'après le brouillon, seule, avec les suivantes ou toute la
+	 *  série, et la range dans l'agenda `target` (une occurrence seule reste
+	 *  dans le sien). Les heures saisies sont celles de l'occurrence, dans le
+	 *  fuseau `zone` de l'utilisateur. Renvoie l'événement modifié : la
+	 *  nouvelle série pour « celui-ci et les suivants ».
+	 */
+	updateCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto, target: number, zone: string, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_occurrence", { calendar, uid, choice, target, zone, draft })),
+	/**
+	 *  Supprime l'occurrence choisie de l'événement `uid` de l'agenda
+	 *  `calendar`, seule, avec les suivantes, ou toute la série.
+	 */
+	deleteCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_occurrence", { calendar, uid, choice })),
+	/**
+	 *  Démarre les rappels dans le fuseau IANA `zone` de l'utilisateur (une
+	 *  fois ; un nouvel appel change seulement le fuseau) et rend les
+	 *  rappels à présenter, manqués compris. Les rappels qui arrivent
+	 *  ensuite à échéance sont émis ([`ReminderEventDto`]).
+	 */
+	startReminders: (zone: string) => typedError<ReminderListDto, IpcError_Serialize>(__TAURI_INVOKE("start_reminders", { zone })),
+	/**
+	 *  Rappels à présenter (actifs, récents, plafonnés), heures dans le
+	 *  fuseau IANA `zone`.
+	 */
+	listReminders: (zone: string) => typedError<ReminderListDto, IpcError_Serialize>(__TAURI_INVOKE("list_reminders", { zone })),
+	/**
+	 *  Reporte de `minutes` minutes le rappel de l'occurrence désignée ;
+	 *  rappel inconnu (déjà ignoré) : `not_found`.
+	 */
+	snoozeReminder: (calendar: number, uid: string, occurrence: string, minutes: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("snooze_reminder", { calendar, uid, occurrence, minutes })),
+	/**
+	 *  Ignore (acquitte) le rappel de l'occurrence désignée ; sans effet s'il
+	 *  l'est déjà.
+	 */
+	dismissReminder: (calendar: number, uid: string, occurrence: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("dismiss_reminder", { calendar, uid, occurrence })),
+	/**
+	 *  Ignore tous les rappels présentés (pas ceux reportés) ; renvoie leur
+	 *  nombre.
+	 */
+	dismissAllReminders: () => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("dismiss_all_reminders")),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -391,6 +525,7 @@ export const commands = {
 /** Events */
 export const events = {
 	composeEventDto: makeEvent<ComposeEventDto, ComposeEventDto>("compose-event-dto"),
+	reminderEventDto: makeEvent<ReminderEventDto, ReminderEventDto>("reminder-event-dto"),
 	syncEventDto: makeEvent<SyncEventDto_Serialize, SyncEventDto_Deserialize>("sync-event-dto"),
 	updateEventDto: makeEvent<UpdateEventDto, UpdateEventDto>("update-event-dto"),
 };
@@ -577,6 +712,224 @@ export type BodyModeDto = "html" | "text" | "empty";
 /**  Avis sur un corps non affiché (texte localisé par l'interface). */
 export type BodyNoticeDto = "too_complex" | "too_long" | "not_available";
 
+/**  Agenda de la liste des agendas. */
+export type CalendarDto = {
+	id: number,
+	name: string,
+	/**
+	 *  Couleur de l'agenda (validée par le domaine) et texte lisible
+	 *  dessus.
+	 */
+	color: LabelColorDto,
+	/**  Affiché (ses événements sont lus) ou masqué. */
+	visible: boolean,
+	/**  Agenda principal de son propriétaire, créé d'office. */
+	primary: boolean,
+	owner: CalendarOwnerDto,
+};
+
+/**
+ *  Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
+ *  échappés ; liens ouverts par `open_external`, qui les revalide.
+ */
+export type CalendarEventDto = CalendarEventDto_Serialize | CalendarEventDto_Deserialize;
+
+/**
+ *  Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
+ *  échappés ; liens ouverts par `open_external`, qui les revalide.
+ */
+export type CalendarEventDto_Deserialize = {
+	calendar: number,
+	uid: string,
+	title: string,
+	times: EventTimesDto,
+	location: string,
+	description: string,
+	conference: string,
+	/**  Adresse de l'événement (`URL`), vide sinon. */
+	url: string,
+	transparency: TransparencyDto,
+	/**
+	 *  Mail d'où l'événement a été créé (lien « Ouvrir le mail
+	 *  d'origine »).
+	 */
+	mail?: MailLinkDto | null,
+	/**  Rappels affichés de l'événement. */
+	reminders: ReminderDto[],
+	/**
+	 *  Se modifie et se supprime (événement, série). Sinon (occurrence
+	 *  modifiée reçue sans sa série), lecture seule.
+	 */
+	editable: boolean,
+	/**
+	 *  Clé de l'occurrence présentée (lue par `get_calendar_occurrence`) ;
+	 *  `None` : l'événement, ou toute la série.
+	 */
+	occurrence?: EventTimeDto | null,
+	repeat: RepeatDto_Deserialize,
+};
+
+/**
+ *  Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
+ *  échappés ; liens ouverts par `open_external`, qui les revalide.
+ */
+export type CalendarEventDto_Serialize = {
+	calendar: number,
+	uid: string,
+	title: string,
+	times: EventTimesDto,
+	location: string,
+	description: string,
+	conference: string,
+	/**  Adresse de l'événement (`URL`), vide sinon. */
+	url: string,
+	transparency: TransparencyDto,
+	/**
+	 *  Mail d'où l'événement a été créé (lien « Ouvrir le mail
+	 *  d'origine »).
+	 */
+	mail: MailLinkDto | null,
+	/**  Rappels affichés de l'événement. */
+	reminders: ReminderDto[],
+	/**
+	 *  Se modifie et se supprime (événement, série). Sinon (occurrence
+	 *  modifiée reçue sans sa série), lecture seule.
+	 */
+	editable: boolean,
+	/**
+	 *  Clé de l'occurrence présentée (lue par `get_calendar_occurrence`) ;
+	 *  `None` : l'événement, ou toute la série.
+	 */
+	occurrence: EventTimeDto | null,
+	repeat: RepeatDto_Serialize,
+};
+
+/**  Événement désigné par son agenda et son `UID`. */
+export type CalendarEventRefDto = {
+	calendar: number,
+	uid: string,
+};
+
+/**
+ *  Objet d'agenda impossible à développer (fuseau inconnu, série
+ *  refusée) : sans occurrence.
+ */
+export type CalendarObjectRefDto = {
+	calendar: number,
+	uid: string,
+	title: string,
+};
+
+/**
+ *  Occurrence d'un événement sur la période. Début et fin sont des
+ *  heures murales du fuseau demandé (`AAAA-MM-JJTHH:MM:SS`, fin exclue) ;
+ *  pour une journée entière, minuit du premier jour et minuit du
+ *  lendemain du dernier.
+ */
+export type CalendarOccurrenceDto = CalendarOccurrenceDto_Serialize | CalendarOccurrenceDto_Deserialize;
+
+/**
+ *  Occurrence d'un événement sur la période. Début et fin sont des
+ *  heures murales du fuseau demandé (`AAAA-MM-JJTHH:MM:SS`, fin exclue) ;
+ *  pour une journée entière, minuit du premier jour et minuit du
+ *  lendemain du dernier.
+ */
+export type CalendarOccurrenceDto_Deserialize = {
+	calendar: number,
+	uid: string,
+	/**  `None` : événement qui ne se répète pas. */
+	recurrence_id?: EventTimeDto | null,
+	/**  Texte brut, affiché échappé. */
+	title: string,
+	location: string,
+	start: string,
+	end: string,
+	all_day: boolean,
+	/**
+	 *  D'autres occurrences de la série sur la période ont été écartées
+	 *  par la borne du domaine.
+	 */
+	truncated: boolean,
+};
+
+/**
+ *  Occurrence d'un événement sur la période. Début et fin sont des
+ *  heures murales du fuseau demandé (`AAAA-MM-JJTHH:MM:SS`, fin exclue) ;
+ *  pour une journée entière, minuit du premier jour et minuit du
+ *  lendemain du dernier.
+ */
+export type CalendarOccurrenceDto_Serialize = {
+	calendar: number,
+	uid: string,
+	/**  `None` : événement qui ne se répète pas. */
+	recurrence_id: EventTimeDto | null,
+	/**  Texte brut, affiché échappé. */
+	title: string,
+	location: string,
+	start: string,
+	end: string,
+	all_day: boolean,
+	/**
+	 *  D'autres occurrences de la série sur la période ont été écartées
+	 *  par la borne du domaine.
+	 */
+	truncated: boolean,
+};
+
+/**
+ *  Propriétaire d'un agenda ; reçu de l'interface, le compte est
+ *  revalidé (il doit exister).
+ */
+export type CalendarOwnerDto = 
+/**  « Sur cet ordinateur » : hors compte. */
+{ kind: "this_computer" } | 
+/**  Un compte mail. */
+{ kind: "account"; account: number };
+
+/**  Occurrences d'une période des agendas affichés, par début, puis fin. */
+export type CalendarPeriodDto = CalendarPeriodDto_Serialize | CalendarPeriodDto_Deserialize;
+
+/**  Occurrences d'une période des agendas affichés, par début, puis fin. */
+export type CalendarPeriodDto_Deserialize = {
+	occurrences: CalendarOccurrenceDto_Deserialize[],
+	failed: CalendarObjectRefDto[],
+};
+
+/**  Occurrences d'une période des agendas affichés, par début, puis fin. */
+export type CalendarPeriodDto_Serialize = {
+	occurrences: CalendarOccurrenceDto_Serialize[],
+	failed: CalendarObjectRefDto[],
+};
+
+/**
+ *  Une page du planning : prochaines occurrences des agendas affichés,
+ *  dans l'ordre, et le curseur de la page suivante (`None` : planning
+ *  fini). Le curseur est rendu tel quel et revalidé par le domaine.
+ */
+export type CalendarPlanningDto = CalendarPlanningDto_Serialize | CalendarPlanningDto_Deserialize;
+
+/**
+ *  Une page du planning : prochaines occurrences des agendas affichés,
+ *  dans l'ordre, et le curseur de la page suivante (`None` : planning
+ *  fini). Le curseur est rendu tel quel et revalidé par le domaine.
+ */
+export type CalendarPlanningDto_Deserialize = {
+	occurrences: CalendarOccurrenceDto_Deserialize[],
+	failed: CalendarObjectRefDto[],
+	next?: string | null,
+};
+
+/**
+ *  Une page du planning : prochaines occurrences des agendas affichés,
+ *  dans l'ordre, et le curseur de la page suivante (`None` : planning
+ *  fini). Le curseur est rendu tel quel et revalidé par le domaine.
+ */
+export type CalendarPlanningDto_Serialize = {
+	occurrences: CalendarOccurrenceDto_Serialize[],
+	failed: CalendarObjectRefDto[],
+	next: string | null,
+};
+
 /**  Compte CardDAV relié (sans mot de passe). */
 export type CardDavAccountDto = {
 	server: string,
@@ -675,6 +1028,20 @@ export type CertificateProblemDto = {
 	name_mismatch: boolean,
 	/**  Une exception est possible (pas pour un certificat révoqué). */
 	can_trust: boolean,
+};
+
+/**  Date civile (sans fuseau), revalidée par le domaine. */
+export type CivilDateDto = {
+	year: number,
+	month: number,
+	day: number,
+};
+
+/**  Heure murale saisie (sans fuseau), revalidée par le domaine. */
+export type CivilDateTimeDto = {
+	date: CivilDateDto,
+	hour: number,
+	minute: number,
 };
 
 /**  Événement de la rédaction relayé à l'interface. */
@@ -1359,6 +1726,15 @@ export type DuplicateReasonDto = "same_name" | "same_phone" |
  */
 "same_gmail_address";
 
+/**  Portée d'une modification ou d'une suppression dans une série. */
+export type EditScopeDto = 
+/**  Cet événement. */
+"this" | 
+/**  Celui-ci et les suivants. */
+"following" | 
+/**  Tous les événements. */
+"all";
+
 /**  Point de connexion (consentement au clair, exception de certificat). */
 export type EndpointDto = {
 	host: string,
@@ -1624,8 +2000,114 @@ export type ErrorCodeDto =
 "card_dav_not_configured" | 
 /**  Une synchronisation du carnet est déjà en cours. */
 "card_dav_sync_busy" | 
+/**  Le propriétaire a déjà un agenda de ce nom. */
+"calendar_exists" | 
+/**  Un agenda principal ne se supprime pas. */
+"calendar_primary" | 
+/**  La fin d'un événement est avant son début. */
+"event_end_before_start" | 
+/**  Occurrence modifiée reçue sans sa série : lecture seule. */
+"event_series_read_only" | 
+/**  Une occurrence seule ne change pas d'agenda. */
+"event_occurrence_move" | 
 /**  Erreur interne (journalisée). */
 "internal";
+
+/**
+ *  Événement saisi dans le dialogue (ou la création rapide), revalidé par
+ *  le domaine.
+ */
+export type EventDraftDto = EventDraftDto_Serialize | EventDraftDto_Deserialize;
+
+/**
+ *  Événement saisi dans le dialogue (ou la création rapide), revalidé par
+ *  le domaine.
+ */
+export type EventDraftDto_Deserialize = {
+	title: string,
+	times: EventTimesInputDto,
+	location: string,
+	description: string,
+	/**  Lien de visioconférence (`http` ou `https`), vide sinon. */
+	conference: string,
+	transparency: TransparencyDto,
+	/**  Mail d'où l'événement est créé (pris à la création seulement). */
+	mail?: MailLinkDto | null,
+	repeat: RepeatInputDto,
+	/**  Rappels affichés ; remplacent ceux de l'événement modifié. */
+	reminders: ReminderDto[],
+};
+
+/**
+ *  Événement saisi dans le dialogue (ou la création rapide), revalidé par
+ *  le domaine.
+ */
+export type EventDraftDto_Serialize = {
+	title: string,
+	times: EventTimesInputDto,
+	location: string,
+	description: string,
+	/**  Lien de visioconférence (`http` ou `https`), vide sinon. */
+	conference: string,
+	transparency: TransparencyDto,
+	/**  Mail d'où l'événement est créé (pris à la création seulement). */
+	mail: MailLinkDto | null,
+	repeat: RepeatInputDto,
+	/**  Rappels affichés ; remplacent ceux de l'événement modifié. */
+	reminders: ReminderDto[],
+};
+
+/**  Préremplissage du dialogue d'un événement créé depuis un mail. */
+export type EventFromMailDto = EventFromMailDto_Serialize | EventFromMailDto_Deserialize;
+
+/**  Préremplissage du dialogue d'un événement créé depuis un mail. */
+export type EventFromMailDto_Deserialize = {
+	/**  Sujet sans ses préfixes de réponse ou de transfert. */
+	title: string,
+	/**  Début du texte cité, précédé de l'attribution reçue. */
+	description: string,
+	/**  Absent si le mail n'a pas de `Message-ID`. */
+	mail?: MailLinkDto | null,
+};
+
+/**  Préremplissage du dialogue d'un événement créé depuis un mail. */
+export type EventFromMailDto_Serialize = {
+	/**  Sujet sans ses préfixes de réponse ou de transfert. */
+	title: string,
+	/**  Début du texte cité, précédé de l'attribution reçue. */
+	description: string,
+	/**  Absent si le mail n'a pas de `Message-ID`. */
+	mail: MailLinkDto | null,
+};
+
+/**
+ *  Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
+ *  du début de la série : la clé d'une exception. Dates `AAAA-MM-JJ`,
+ *  heures `AAAA-MM-JJTHH:MM:SS`. Renvoyée telle quelle pour désigner
+ *  l'occurrence, et revalidée par le domaine.
+ */
+export type EventTimeDto = 
+/**  Journée entière. */
+{ kind: "date"; date: string } | 
+/**  Heure flottante (même heure murale partout). */
+{ kind: "floating"; local: string } | 
+/**  Heure UTC. */
+{ kind: "utc"; utc: string } | 
+/**  Heure murale d'un fuseau IANA. */
+{ kind: "zoned"; local: string; zone: string };
+
+/**
+ *  Début et fin d'un événement tels que le dialogue les présente : jours
+ *  compris (`AAAA-MM-JJ`) d'une journée entière, ou heures murales
+ *  (`AAAA-MM-JJTHH:MM:SS`) chacune dans son fuseau IANA.
+ */
+export type EventTimesDto = { kind: "all_day"; first: string; last: string } | { kind: "timed"; start: string; start_zone: string; end: string; end_zone: string };
+
+/**
+ *  Début et fin saisis d'un événement : jours compris d'une journée
+ *  entière, ou heures murales chacune dans son fuseau IANA.
+ */
+export type EventTimesInputDto = { kind: "all_day"; first: CivilDateDto; last: CivilDateDto } | { kind: "timed"; start: CivilDateTimeDto; start_zone: string; end: CivilDateTimeDto; end_zone: string };
 
 /**  Liste dépliée en destinataires (noms et adresses lus par le domaine). */
 export type ExpandedListDto = {
@@ -1741,7 +2223,35 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Adresse d'un serveur CardDAV. */
 "card_dav_server" | 
 /**  Carnet distant choisi (pas proposé par la recherche). */
-"card_dav_book";
+"card_dav_book" | 
+/**  Agenda (identifiant). */
+"calendar" | 
+/**  Nom d'un agenda. */
+"calendar_name" | 
+/**  Couleur d'un agenda. */
+"calendar_color" | 
+/**  Période de l'agenda demandée (dates, durée). */
+"period" | 
+/**  Fuseau horaire de l'utilisateur. */
+"time_zone" | 
+/**  Événement de l'agenda (UID). */
+"event" | 
+/**  Titre d'un événement. */
+"event_title" | 
+/**  Début et fin d'un événement. */
+"event_times" | 
+/**  Lieu d'un événement. */
+"event_location" | 
+/**  Description d'un événement. */
+"event_description" | 
+/**  Lien de visioconférence d'un événement. */
+"event_link" | 
+/**  Répétition d'un événement. */
+"event_repeat" | 
+/**  Rappels d'un événement. */
+"event_reminders" | 
+/**  Rappel dû désigné (occurrence, durée du report). */
+"reminder";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -1959,6 +2469,16 @@ export type LabelNameDto =
 export type LanguageDto = "system" | "fr" | "en";
 
 /**
+ *  Lien d'un événement vers son mail d'origine : le compte et le
+ *  `Message-ID` (sans chevrons), revalidés par le domaine. Jamais une
+ *  adresse : il ne sert qu'à rouvrir le mail dans Norelly.
+ */
+export type MailLinkDto = {
+	account: number,
+	message_id: string,
+};
+
+/**
  *  Message ouvert : métadonnées du rendu (le document lui-même est servi
  *  par `mailview://`).
  */
@@ -2000,6 +2520,15 @@ export type OAuthSignInStepDto =
 /**  Connexion obtenue : test des serveurs du fournisseur. */
 "signed_in";
 
+/**
+ *  Occurrence d'une série désignée par sa clé (`recurrence_id` d'une
+ *  occurrence lue), et la portée choisie.
+ */
+export type OccurrenceScopeDto = {
+	occurrence: EventTimeDto,
+	scope: EditScopeDto,
+};
+
 /**  Message de la file d'envoi. */
 export type OutboxItemDto = {
 	id: number,
@@ -2012,6 +2541,17 @@ export type OutboxItemDto = {
 
 /**  État d'un message de la file d'envoi. */
 export type OutboxStateDto = { state: "queued"; not_before: number } | { state: "sending" } | { state: "sent" } | { state: "failed"; failure: SendFailureDto };
+
+/**
+ *  Noms des agendas principaux, dans la langue de l'utilisateur
+ *  (ADR-011) ; revalidés par le domaine.
+ */
+export type PrimaryCalendarNamesDto = {
+	/**  « Sur cet ordinateur ». */
+	this_computer: string,
+	/**  Agenda principal d'un compte. */
+	account: string,
+};
 
 export type ProtocolDto = "imap" | "smtp";
 
@@ -2061,12 +2601,115 @@ export type RecipientSuggestionDto_Serialize = {
 	contact: number | null,
 };
 
+/**
+ *  Un rappel dû, à présenter : l'occurrence (agenda, `UID`, début) et
+ *  le titre de son événement (texte brut, affiché échappé).
+ */
+export type ReminderAlertDto = {
+	calendar: number,
+	uid: string,
+	/**
+	 *  Début de l'occurrence, heure UTC `AAAA-MM-JJTHH:MM:SS` : la clé du
+	 *  rappel, rendue telle quelle pour le reporter ou l'ignorer.
+	 */
+	occurrence: string,
+	/**
+	 *  Début de l'occurrence, heure murale du fuseau de l'utilisateur
+	 *  (`AAAA-MM-JJTHH:MM:SS`).
+	 */
+	start: string,
+	all_day: boolean,
+	title: string,
+};
+
+/**
+ *  Rappel d'un événement, revalidé par le domaine (au plus quatre
+ *  semaines avant ou après).
+ */
+export type ReminderDto = 
+/**
+ *  Décalage en secondes du début, ou de la fin si `from_end` :
+ *  négatif avant, positif après.
+ */
+{ kind: "relative"; seconds: number; from_end: boolean } | 
+/**  Instant fixé, heure UTC `AAAA-MM-JJTHH:MM:SS`. */
+{ kind: "absolute"; utc: string };
+
+/**
+ *  Rappels arrivés à échéance pendant que Norelly tourne (nouveaux, ou
+ *  fin d'un report) : les notifications à afficher, regroupées par le
+ *  domaine au-delà de quelques-unes ; l'interface les affiche et met sa
+ *  liste à jour.
+ */
+export type ReminderEventDto = {
+	notifications: ReminderNotificationDto[],
+};
+
+/**
+ *  Rappels présentés, les plus récents d'abord, et ceux comptés sans
+ *  être listés (au-delà de la borne du domaine).
+ */
+export type ReminderListDto = {
+	reminders: ReminderAlertDto[],
+	omitted: number,
+};
+
+/**
+ *  Une notification de rappels, décidée par le domaine : un rappel seul,
+ *  ou plusieurs regroupés (le premier et leur nombre). L'interface n'en
+ *  compose que le texte.
+ */
+export type ReminderNotificationDto = { kind: "single"; reminder: ReminderAlertDto } | { kind: "group"; first: ReminderAlertDto; count: number };
+
 /**  Brouillon du dossier « Brouillons » écrit par un autre client. */
 export type RemoteDraftDto = {
 	message: number,
 	subject: string,
 	date: number,
 };
+
+/**
+ *  Répétition d'un événement lu : aucune, simple, ou personnalisée (règle
+ *  que le choix simple ne sait pas dire, présentée au mieux et gardée
+ *  telle quelle).
+ */
+export type RepeatDto = RepeatDto_Serialize | RepeatDto_Deserialize;
+
+/**
+ *  Répétition d'un événement lu : aucune, simple, ou personnalisée (règle
+ *  que le choix simple ne sait pas dire, présentée au mieux et gardée
+ *  telle quelle).
+ */
+export type RepeatDto_Deserialize = { kind: "never" } | { kind: "simple"; repeat: SimpleRepeatDto } | { kind: "custom"; 
+/**  `None` : des dates ajoutées seulement, sans règle. */
+frequency?: RuleFrequencyDto | null; interval: number; end: RepeatEndDto };
+
+/**
+ *  Répétition d'un événement lu : aucune, simple, ou personnalisée (règle
+ *  que le choix simple ne sait pas dire, présentée au mieux et gardée
+ *  telle quelle).
+ */
+export type RepeatDto_Serialize = { kind: "never" } | { kind: "simple"; repeat: SimpleRepeatDto } | { kind: "custom"; 
+/**  `None` : des dates ajoutées seulement, sans règle. */
+frequency: RuleFrequencyDto | null; interval: number; end: RepeatEndDto };
+
+/**
+ *  Fin d'une répétition : jamais, à une date comprise (dans le fuseau du
+ *  début), après un nombre de fois.
+ */
+export type RepeatEndDto = { kind: "never" } | { kind: "on_date"; date: CivilDateDto } | { kind: "after"; count: number };
+
+/**  Fréquence d'une répétition simple. */
+export type RepeatFrequencyDto = "daily" | "weekly" | "monthly" | "yearly";
+
+/**
+ *  Répétition saisie : aucune, simple, ou celle de l'événement modifié
+ *  gardée telle quelle (aucune pour un nouvel événement).
+ */
+export type RepeatInputDto = { kind: "never" } | { kind: "simple"; repeat: SimpleRepeatDto } | { kind: "keep" };
+
+/**  Fréquence d'une règle personnalisée (`FREQ`), présentée au mieux. */
+export type RuleFrequencyDto = "secondly" | "minutely" | "hourly" | "daily" | "weekly" | "monthly" | "yearly";
 
 /**  Brouillon enregistré. */
 export type SavedDraftDto = {
@@ -2225,6 +2868,11 @@ export type SettingsDto_Deserialize = {
 	 *  « jamais ».
 	 */
 	mark_seen_delay_secs: number | null,
+	/**
+	 *  Rappel proposé pour un nouvel événement, en minutes avant son
+	 *  début (`null` : aucun). Obligatoire à l'enregistrement.
+	 */
+	default_reminder_minutes: number | null,
 };
 
 /**  Paramètres de l'application. */
@@ -2242,6 +2890,23 @@ export type SettingsDto_Serialize = {
 	 *  « jamais ».
 	 */
 	mark_seen_delay_secs: number | null,
+	/**
+	 *  Rappel proposé pour un nouvel événement, en minutes avant son
+	 *  début (`null` : aucun). Obligatoire à l'enregistrement.
+	 */
+	default_reminder_minutes: number | null,
+};
+
+/**
+ *  Répétition simple : toutes les `interval` périodes, les jours
+ *  `weekdays` d'une semaine (vide : le jour du début), jusqu'à `end`.
+ *  Revalidée par le domaine.
+ */
+export type SimpleRepeatDto = {
+	frequency: RepeatFrequencyDto,
+	interval: number,
+	weekdays: WeekdayDto[],
+	end: RepeatEndDto,
 };
 
 /**  Langue d'une page du site : celle de l'interface. */
@@ -2289,6 +2954,13 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
 /**  Connexion perdue : catégorie et détail technique brut éventuel. */
 { kind: "offline"; account: number; failure: FailureKindDto; detail: string | null };
 
+/**  Disponibilité pendant un événement. */
+export type TransparencyDto = 
+/**  Occupé. */
+"busy" | 
+/**  Libre : n'occupe pas le créneau. */
+"free";
+
 /**  Recherche de mises à jour. */
 export type UpdateCheckDto = "not_asked" | "enabled" | "disabled";
 
@@ -2327,6 +2999,9 @@ export type UpdateStatusDto_Serialize = {
 	 */
 	available: string | null,
 };
+
+/**  Jour de la semaine. */
+export type WeekdayDto = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

@@ -404,12 +404,17 @@ describe(`captures d'écran (${lang})`, () => {
       el.style.alignSelf = "start";
       el.scrollTop = 0;
     }, nav);
+    // Visible : dans le panneau, et non recouvert par le pied du panneau
+    // (« Contacts », « Ajouter un compte »…, collé en bas).
     const inView = () =>
       browser.execute(
         (el, t) => {
           const pane = el.getBoundingClientRect();
           const r = t.getBoundingClientRect();
-          return r.top >= pane.top && r.bottom <= pane.bottom - 60;
+          const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return (
+            r.top >= pane.top && r.bottom <= pane.bottom - 60 && under !== null && t.contains(under)
+          );
         },
         nav,
         folder,
@@ -988,6 +993,101 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
       timeout: 20000,
     });
     await capture("sender-domain-name");
+  });
+
+  it("agenda : semaine, un jour, le mois, le planning (à la souris)", async () => {
+    await $("nav")
+      .$(`button=${msg("sidebar_calendar")}`)
+      .click();
+    const grid = $(`[role="toolbar"][aria-label="${msg("calendar_toolbar")}"]`);
+    await grid.waitForDisplayed({ timeout: 20000 });
+    await $(`[aria-label="${msg("calendar_all_day_band")}"]`).waitForDisplayed();
+
+    // Un événement par « Nouvel événement » : le dialogue complet.
+    const event =
+      lang === "fr"
+        ? { title: "Réunion de l'association", place: "Salle des fêtes", quick: "Déjeuner" }
+        : { title: "Club meeting", place: "Village hall", quick: "Lunch" };
+    await $("nav")
+      .$(`button*=${msg("cmd_calendar_new_event")}`)
+      .click();
+    const eventDialog = $('[role="dialog"]');
+    await eventDialog.waitForDisplayed();
+    await eventDialog
+      .$(`input[placeholder="${msg("event_title_placeholder")}"]`)
+      .setValue(event.title);
+    await eventDialog
+      .$(`//label[span[normalize-space()="${msg("event_field_location")}"]]//input`)
+      .setValue(event.place);
+    await eventDialog
+      .$(`//label[span[normalize-space()="${msg("event_field_conference")}"]]//input`)
+      .setValue("https://visio.norelly.test/association");
+    await capture("calendar-event-dialog");
+    await eventDialog.$(`button=${msg("event_save")}`).click();
+    await eventDialog.waitForDisplayed({ reverse: true });
+    // Un autre d'un clic sur un créneau : la création rapide.
+    // Libellé du créneau sans le jour ni l'heure : son début.
+    // Créneau de la colonne d'aujourd'hui (celle qui porte la ligne de
+    // l'heure actuelle), cliqué en son milieu : vers midi.
+    const slot = msg("event_create_at", { day: "", time: "" }).split("  ")[0];
+    const now = msg("calendar_now", { time: "" }).trim();
+    await $(
+      `//ul[li[starts-with(@aria-label, "${now}")]]//button[starts-with(@aria-label, "${slot} ")]`,
+    ).click();
+    const quick = $('[role="dialog"]');
+    await quick.waitForDisplayed();
+    await quick.$(`input[placeholder="${msg("event_title_placeholder")}"]`).setValue(event.quick);
+    await browser.keys("Enter");
+    await quick.waitForDisplayed({ reverse: true });
+    await $(
+      `button[aria-label^="${msg("event_open", { event: event.quick })}"]`,
+    ).waitForDisplayed();
+    await capture("calendar-week");
+    await button(msg("calendar_view_day")).click();
+    await browser.waitUntil(
+      async () =>
+        (await $$(`ul[aria-label^="${msg("calendar_events_of", { day: "" })}"]`)).length === 1,
+      { timeout: 10000, timeoutMsg: "vue jour non affichée" },
+    );
+    await capture("calendar-day");
+    await button(msg("calendar_view_month")).click();
+    // Numéros des jours : en anglais, leur libellé (« Open … ») commence
+    // comme celui des événements (« Open the event: … »), écartés.
+    const monthDay = `main button[aria-label^="${msg("calendar_open_day", { day: "" })}"]:not([aria-label^="${msg("event_open", { event: "" })}"])`;
+    await browser.waitUntil(async () => (await $$(monthDay)).length === 42, {
+      timeout: 10000,
+      timeoutMsg: "vue mois non affichée",
+    });
+    await capture("calendar-month");
+    await button(msg("calendar_view_agenda")).click();
+    // Le planning liste le rendez-vous créé plus haut (aujourd'hui).
+    await browser.waitUntil(async () => (await $("main").getText()).includes(event.title), {
+      timeout: 10000,
+      timeoutMsg: "planning non affiché",
+    });
+    await capture("calendar-agenda");
+    // Recherche d'un événement : le champ de la barre, les résultats.
+    await $(`input[aria-label="${msg("calendar_search")}"]`).setValue(event.title.split(" ")[0]);
+    await $(`section[aria-label="${msg("calendar_search_results")}"] button`).waitForDisplayed({
+      timeout: 10000,
+    });
+    await capture("calendar-search");
+    await button(msg("calendar_search_close")).click();
+    await button(msg("calendar_view_week")).click();
+    // Création d'un agenda : nom, propriétaire, couleur.
+    await button(msg("calendar_new")).click();
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed();
+    await dialog
+      .$(`//label[span="${msg("calendar_field_name")}"]//input`)
+      .setValue(lang === "fr" ? "Sport" : "Sports");
+    await dialog.$(`input[type="radio"][aria-label="${msg("calendar_color_green")}"]`).click();
+    await capture("calendar-new");
+    await dialog.$(`button=${msg("common_cancel")}`).click();
+    await dialog.waitForDisplayed({ reverse: true });
+    await $("nav")
+      .$(`button=${msg("sidebar_mail")}`)
+      .click();
   });
 
   // En dernier : ouvrir ce menu ramène le focus en bas de la barre latérale,

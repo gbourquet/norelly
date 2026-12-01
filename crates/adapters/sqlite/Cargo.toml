@@ -40,5 +40,9 @@ harness = false
 name = "contacts"
 harness = false
 
+[[bench]]
+name = "calendar"
+harness = false
+
 [lints]
 workspace = true

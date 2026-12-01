@@ -29,6 +29,14 @@ norelly-smtp.workspace = true
 norelly-contacts-io.workspace = true
 # Synchronisation CardDAV de bout en bout (faux serveur HTTPS, SQLite).
 norelly-webdav.workspace = true
+# Banc de la lecture d'une période de l'agenda (SQLite et développement
+# réel des récurrences).
+norelly-calendar.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "calendar_period"
+harness = false
 
 [lints]
 workspace = true

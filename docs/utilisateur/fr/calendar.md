@@ -1,0 +1,273 @@
+# Consulter votre agenda
+
+[← Retour au sommaire](README.md)
+
+L'**agenda** montre vos rendez-vous dans la même fenêtre que vos messages.
+Il reste sur votre ordinateur. Vous y ajoutez vos rendez-vous, les
+consultez, les modifiez et les supprimez.
+
+## Ouvrir l'agenda
+
+En haut du panneau de gauche, deux boutons côte à côte : **Courrier** et
+**Agenda**. Cliquez sur **Agenda** : la semaine en cours s'affiche, sur
+toute la largeur de la fenêtre. Cliquez sur **Courrier** pour revenir à
+vos messages.
+
+![L'agenda : la semaine en cours, le mini-calendrier à gauche](captures/calendar-week.png)
+
+- Le jour d'aujourd'hui est repéré en haut de sa colonne, et une **ligne
+  rouge** marque l'heure qu'il est.
+- Les rendez-vous qui durent **toute la journée** (un anniversaire, des
+  congés) sont dans le bandeau **Journée entière**, au-dessus des heures.
+- Quand deux rendez-vous ont lieu en même temps, ils sont affichés **côte
+  à côte**.
+- Laissez la souris sur un rendez-vous pour lire son titre, ses heures et
+  son lieu en entier.
+
+## Changer de semaine ou de jour
+
+En haut de l'agenda :
+
+- les **flèches** passent à la semaine (ou au jour) précédente ou
+  suivante ;
+- **Aujourd'hui** revient à la période qui contient aujourd'hui ;
+- **Jour** affiche une seule journée, **Semaine** les sept jours,
+  **Mois** le mois entier, **Planning** la liste de vos prochains
+  rendez-vous.
+
+Norelly retient votre choix : l'agenda se rouvre dans le même affichage,
+même après avoir quitté Norelly.
+
+![Une journée de l'agenda](captures/calendar-day.png)
+
+## Voir le mois
+
+Cliquez sur **Mois** : le mois entier s'affiche, semaine par semaine. Les
+flèches passent au mois précédent ou suivant.
+
+![Le mois dans l'agenda](captures/calendar-month.png)
+
+- Chaque jour montre ses rendez-vous, avec leur heure ; les rendez-vous
+  sur plusieurs jours forment une barre de couleur.
+- Quand un jour a trop de rendez-vous pour tout montrer, cliquez sur
+  **+N autres** : la journée s'ouvre en entier.
+- Cliquez sur le numéro d'un jour pour afficher cette journée, sur un
+  rendez-vous pour ouvrir sa fiche.
+
+## Voir vos prochains rendez-vous
+
+Cliquez sur **Planning** : vos prochains rendez-vous s'affichent en
+liste, jour par jour, à partir d'aujourd'hui. Faites défiler la liste
+pour voir la suite, ou cliquez sur **Afficher la suite** en bas. Cliquez
+sur un rendez-vous pour ouvrir sa fiche.
+
+![Le planning de l'agenda](captures/calendar-agenda.png)
+## Ajouter un rendez-vous
+
+Deux façons de faire :
+
+- **Le plus rapide** : cliquez dans la grille, sur l'heure voulue (un
+  « + » et l'heure suivent la souris). Tapez le titre, puis appuyez sur
+  **Entrée** ou cliquez sur **Enregistrer**. Le rendez-vous dure une
+  heure. Pour un rendez-vous sur la journée entière, cliquez dans le
+  bandeau **Journée entière** du jour voulu.
+- **Avec tous les détails** : cliquez sur **Nouvel événement**, en haut à
+  gauche (ou sur **Plus d'options** dans l'ajout rapide).
+
+![Le dialogue d'un nouveau rendez-vous](captures/calendar-event-dialog.png)
+
+Dans ce dialogue, vous choisissez :
+
+- le **titre** et l'**agenda** où ranger le rendez-vous ;
+- le **début** et la **fin** : la date et l'heure. Cochez **Journée
+  entière** pour un anniversaire ou des congés : choisissez alors le
+  premier et le dernier jour. Quand vous changez le début, la fin suit ;
+- le **fuseau horaire**, celui de votre ordinateur au départ. Pour un
+  voyage qui change de fuseau, cochez **Autre fuseau pour la fin** ;
+- le **lieu**, le **lien de visio** (l'adresse de la réunion en ligne,
+  qui commence par `https://`) et une **description** ;
+- **Occupé** ou **Libre** : un rendez-vous « libre » ne vous rend pas
+  indisponible ;
+- **Répéter** : **Chaque jour**, **Chaque semaine** (le même jour),
+  **Chaque mois**, **Chaque année**, ou **Personnalisée…** pour choisir
+  vous-même (toutes les 2 semaines, le mardi et le jeudi, jusqu'à une
+  date ou un certain nombre de fois) ;
+- les **rappels** : un nouveau rendez-vous a déjà le rappel choisi dans
+  les paramètres (10 minutes avant, au départ). **Ajouter un rappel** en
+  ajoute un autre (1 heure avant, 1 jour avant…), la croix à côté d'un
+  rappel le retire.
+
+Cliquez sur **Enregistrer** : le rendez-vous apparaît dans l'agenda. Si
+quelque chose ne va pas (la fin est avant le début, par exemple), un
+message l'explique et rien de ce que vous avez saisi n'est perdu.
+
+## Créer un rendez-vous depuis un mail
+
+Un mail propose un rendez-vous ? Ouvrez le mail, cliquez sur **Plus…**
+puis sur **Créer un événement** (ou faites un clic droit sur la
+conversation dans la liste). L'agenda s'ouvre sur le dialogue d'un
+nouveau rendez-vous, déjà rempli :
+
+- le **titre** reprend le sujet du mail, sans les « Re : » ou « TR : » ;
+- la **description** cite le début du mail, avec son expéditeur et sa
+  date.
+
+Choisissez le jour et l'heure (Norelly ne les devine pas dans le texte),
+puis cliquez sur **Enregistrer**.
+
+Plus tard, la fiche du rendez-vous propose **Ouvrir le mail d'origine**
+pour relire le mail. Si le mail a été supprimé depuis, la fiche l'indique.
+
+## Ouvrir, modifier ou supprimer un rendez-vous
+
+Cliquez sur un rendez-vous, dans n'importe quel affichage : sa fiche
+s'ouvre, avec le jour, les heures, l'agenda, le lieu et la description.
+
+- **Rejoindre la visio** ouvre le lien de visio dans votre navigateur.
+- **Modifier** ouvre le dialogue pour changer ce que vous voulez, y
+  compris l'agenda.
+- **Supprimer** demande une confirmation avant de supprimer le
+  rendez-vous.
+
+### Un rendez-vous qui se répète
+
+Sa fiche dit comment il se répète (« Chaque semaine le mardi, 10 fois »,
+par exemple). Quand vous le modifiez ou le supprimez, Norelly vous
+demande ce qui est concerné :
+
+- **Cet événement** : seulement cette date ;
+- **Cet événement et les suivants** : cette date et toutes celles
+  d'après ;
+- **Tous les événements** : toutes les dates.
+
+**Annuler** ne change rien. Si vous avez changé la répétition ou
+l'agenda, seuls les deux derniers choix sont proposés, car le changement
+concerne toute la série.
+
+Une répétition créée dans une autre application, que les choix de la
+liste ne savent pas dire, est gardée telle quelle : le dialogue la
+résume sans la modifier.
+
+## Être prévenu avant un rendez-vous
+
+À l'heure d'un rappel, si Norelly est ouvert, une notification affiche le
+titre et l'heure du rendez-vous, et la fenêtre **Rappels** s'ouvre. Pour
+chaque rappel :
+
+- **Reporter** : choisissez dans la liste quand être prévenu à nouveau
+  (dans 5, 10 ou 15 minutes, dans une heure ou demain) ;
+- **Ignorer** : le rappel disparaît ;
+- un clic sur le titre ouvre le rendez-vous.
+
+**Tout ignorer** les fait tous disparaître. Le bouton **Rappels**, en haut
+de l'agenda, rouvre cette fenêtre à tout moment.
+
+Norelly ne vous prévient que lorsqu'il est ouvert. Les rappels passés
+pendant qu'il était fermé s'affichent tous ensemble à l'ouverture, dans
+la fenêtre **Rappels manqués**.
+
+Pour changer le rappel d'un nouveau rendez-vous, ou n'en mettre aucun :
+**Paramètres**, **Rappel d'un nouvel événement**.
+
+## Déplacer un rendez-vous ou changer sa durée à la souris
+
+Dans l'affichage **Jour** ou **Semaine** :
+
+- **Pour le déplacer**, cliquez sur le rendez-vous, gardez le bouton
+  enfoncé et faites-le glisser à une autre heure ou un autre jour. Un
+  aperçu montre les nouvelles heures. Relâchez : c'est enregistré, avec
+  la même durée.
+- **Pour changer l'heure de fin**, passez la souris sur le bas du
+  rendez-vous : un petit trait apparaît. Tirez ce bord vers le haut ou
+  vers le bas, puis relâchez.
+- Une journée entière se glisse de la même façon dans le bandeau du
+  haut, d'un jour à l'autre.
+
+Les heures se placent au quart d'heure près. Appuyez sur **Échap** avant
+de relâcher pour tout annuler. Pour un rendez-vous qui se répète, Norelly
+pose la même question que pour une modification ; **Annuler** le remet à
+sa place.
+
+Vous préférez ne pas glisser ? Ouvrez le rendez-vous, cliquez sur
+**Modifier** et changez le jour ou les heures dans le dialogue.
+
+## Aller à une date précise
+
+Le **mini-calendrier**, à gauche, montre un mois. Ses flèches changent de
+mois ; cliquez sur un jour pour l'afficher (dans le **Planning**, la liste
+part de ce jour). Les jours affichés à droite y
+sont surlignés.
+
+## Retrouver un rendez-vous
+
+1. Cliquez dans le champ **Rechercher un événement**, à droite de la
+   barre de l'agenda (au clavier : **/**).
+2. Tapez un mot du titre, du lieu ou de la description : le début du mot
+   suffit, sans vous soucier des accents ni des majuscules (« dent »
+   trouve « Dentiste »). Mettez plusieurs mots entre guillemets pour les
+   trouver à la suite.
+3. Les rendez-vous trouvés s'affichent à la place de l'agenda : ceux **à
+   venir** d'abord, du plus proche au plus lointain, puis ceux **passés**,
+   du plus récent au plus ancien. Chacun montre sa date, la couleur et le
+   nom de son agenda.
+4. Cliquez sur un rendez-vous : l'agenda s'ouvre sur son jour.
+
+Un rendez-vous qui se répète n'apparaît qu'une fois, à sa prochaine date
+(ou à sa dernière, s'il est terminé). Les agendas masqués ne sont pas
+fouillés. La croix du champ, ou **Échap**, ferme la recherche.
+
+![La recherche dans l'agenda](captures/calendar-search.png)
+
+## Vos agendas
+
+Sous le mini-calendrier, la liste **Agendas** montre vos agendas et leur
+couleur : chaque rendez-vous prend la couleur de son agenda. Ils sont
+rangés par endroit : **Sur cet ordinateur** d'abord, puis chacune de vos
+adresses.
+
+- **Sur cet ordinateur** existe toujours, même sans adresse électronique.
+- Chacune de vos adresses a aussi son agenda, créé quand vous l'ajoutez.
+
+### Afficher ou masquer un agenda
+
+Chaque agenda a une **case à sa couleur**. Décochez-la : ses rendez-vous
+disparaissent de l'affichage, sans être effacés. Cochez-la de nouveau
+pour les revoir.
+
+### Créer un agenda
+
+1. Cliquez sur **Nouvel agenda**, sous la liste.
+2. Donnez-lui un nom (par exemple « Sport » ou « Famille »).
+3. Dans **Rattaché à**, choisissez **Sur cet ordinateur** ou l'une de vos
+   adresses.
+4. Choisissez une couleur, puis cliquez sur **Créer l'agenda**.
+
+![Créer un agenda : nom, rattachement, couleur](captures/calendar-new.png)
+
+Deux agendas du même endroit ne peuvent pas porter le même nom.
+
+### Renommer, changer la couleur, supprimer
+
+Cliquez sur le bouton **⋯** à droite d'un agenda :
+
+- **Renommer…** ou **Changer la couleur…** ouvrent la fenêtre de
+  l'agenda ; cliquez sur **Enregistrer**.
+- **Supprimer…** vous demande de confirmer, en disant combien de
+  rendez-vous seront effacés avec l'agenda. Cette suppression est
+  définitive.
+
+L'agenda principal de cet ordinateur et celui de chaque adresse ne
+peuvent pas être supprimés : vous pouvez seulement les renommer, changer
+leur couleur ou les masquer.
+
+## Bon à savoir
+
+- Les heures sont celles de votre ordinateur : si vous voyagez et changez
+  le fuseau horaire de l'ordinateur, les rendez-vous s'affichent à l'heure
+  locale.
+- La semaine commence le lundi en français, et les heures s'écrivent sur
+  24 heures.
+- Si un rendez-vous ne peut pas être affiché, un bandeau le signale
+  au-dessus de l'agenda.
+- Au clavier, **Maj+C** ouvre un nouveau rendez-vous. Raccourcis : voir
+  l'[aide-mémoire](shortcuts.md#agenda).

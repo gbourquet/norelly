@@ -14,6 +14,14 @@ use crate::actions::{
 };
 use crate::address::EmailAddress;
 use crate::auth::{AuthError, AuthMechanism};
+use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar};
+use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
+use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
+use crate::calendar::object::CalendarObject;
+use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
+use crate::calendar::search::EventQuery;
+use crate::calendar::time::{DateTime, Instant, TimeZoneId};
+use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
 use crate::capabilities::ServerCapabilities;
 use crate::compose::ReplySource;
 use crate::compose::draft::{ComposeError, Draft, DraftSync, Recipient, RemoteCopy};
@@ -34,7 +42,7 @@ use crate::discovery::{
 };
 use crate::endpoint::{Host, Protocol, ServerEndpoint};
 use crate::fetch_policy::{BodyFetch, MimePart, PartPath};
-use crate::labels::{KeywordPermission, LabelRewrite, StoredLabel};
+use crate::labels::{KeywordPermission, LabelColor, LabelRewrite, StoredLabel};
 use crate::mailbox::{
     Correspondent, Flags, Keyword, ListedMailbox, MailboxId, MailboxName, MailboxRole, MessageMeta,
     ModSeq, RemoteMailbox, Uid,
@@ -1153,6 +1161,19 @@ pub trait MessageLocator: Send + Sync {
         &self,
         message: MessageId,
     ) -> impl Future<Output = Result<Option<MessageLocation>, StoreError>> + Send;
+
+    /// Message `message_id` (`Message-ID` sans chevrons) du compte
+    /// `account`, pour rouvrir un mail désigné durablement (lien d'un
+    /// événement vers son mail d'origine) : parmi les exemplaires visibles,
+    /// l'original que choisit [`crate::conversation::original_copy`] (le
+    /// premier remis par le serveur, pas le plus récent selon son en-tête
+    /// `Date`, que choisit l'expéditeur) ; `None` s'il n'y est plus. Le
+    /// passage du texte (`snippet`) reste vide.
+    fn find_message(
+        &self,
+        account: AccountId,
+        message_id: &str,
+    ) -> impl Future<Output = Result<Option<SearchHit>, StoreError>> + Send;
 }
 
 /// Téléchargement à la demande d'un corps (parties différées), par la
@@ -1812,6 +1833,264 @@ pub trait TextNormalizer: Send + Sync {
     /// accentuée devient la lettre de base suivie de ses accents
     /// combinants.
     fn nfd(&self, text: &str) -> String;
+}
+
+/// Fuseaux horaires (ADR-018) : conversion entre heure murale d'un fuseau
+/// IANA et instant, d'après une base des fuseaux que le domaine
+/// n'embarque pas. Calcul pur, synchrone.
+///
+/// La règle qui choisit l'instant d'une heure dans un trou ou en double
+/// reste dans le domaine ([`crate::calendar::zone::zoned_instant`]).
+pub trait TimeZones: Send + Sync {
+    /// Ce qu'est l'heure murale `local` dans le fuseau `zone` : unique,
+    /// dans un trou ou en double. Fuseau absent de la base : `UnknownZone`.
+    fn resolve(&self, zone: &TimeZoneId, local: DateTime)
+    -> Result<LocalResolution, TimeZoneError>;
+
+    /// Heure murale de l'instant `instant` dans le fuseau `zone`, avec le
+    /// décalage en vigueur. Fuseau absent de la base : `UnknownZone` ;
+    /// heure murale hors des années 1 à 9999 : `OutOfRange`.
+    fn to_local(&self, zone: &TimeZoneId, instant: Instant) -> Result<LocalTime, TimeZoneError>;
+}
+
+/// Calcul des occurrences d'un objet d'agenda sur une période (ADR-018,
+/// dérogation à l'ADR-008 : l'expansion des récurrences est confiée à un
+/// adaptateur). Calcul pur, synchrone.
+pub trait RecurrenceExpander: Send + Sync {
+    /// Occurrences de `object` qui recoupent `range`
+    /// ([`ExpansionRange::overlaps`]) : celles de la règle, des `RDATE` et
+    /// du début, moins les `EXDATE`, chaque occurrence modifiée à la place
+    /// de celle qu'elle remplace (à sa nouvelle date). Une date seule et
+    /// une heure flottante sont lues dans `floating_zone` ; une heure dans
+    /// un trou ou en double suit RFC 5545 (§ 3.3.5). Au plus `limit`
+    /// occurrences, dans l'ordre de leur début, troncature signalée
+    /// ([`Expansion::bounded`]) ; le calcul s'arrête à la fin de la
+    /// période, même pour une série sans fin.
+    fn expand(
+        &self,
+        object: &CalendarObject,
+        range: ExpansionRange,
+        limit: OccurrenceLimit,
+        floating_zone: &TimeZoneId,
+    ) -> Result<Expansion, ExpansionError>;
+}
+
+/// Lecture et écriture iCalendar (RFC 5545) : import d'un fichier,
+/// invitations, CalDAV (ADR-018). Calcul pur, synchrone.
+pub trait CalendarCodec: Send + Sync {
+    /// Objets d'agenda d'un fichier iCalendar : les VEVENT regroupés par
+    /// `UID`, les propriétés inconnues gardées en données opaques ; les
+    /// autres composants (tâches, journaux) ignorés ; un événement que le
+    /// domaine refuse est écarté et compté. Fichier de plus de
+    /// [`crate::calendar::codec::MAX_ICALENDAR_BYTES`] octets : `TooLarge`,
+    /// avant toute analyse ; plus de
+    /// [`crate::calendar::codec::MAX_ICALENDAR_EVENTS`] événements :
+    /// `TooManyEvents`.
+    fn decode(&self, bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError>;
+
+    /// Fichier iCalendar (un VCALENDAR) portant `objects`, propriétés
+    /// inconnues réécrites ; relu par [`Self::decode`], il rend les mêmes
+    /// objets.
+    fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError>;
+}
+
+/// Écriture d'agenda refusée, sans effet.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CalendarStoreError {
+    #[error("agenda inconnu")]
+    UnknownCalendar,
+    /// Le propriétaire a déjà un agenda principal.
+    #[error("agenda principal déjà présent")]
+    DuplicatePrimary,
+    /// Un agenda principal ne se supprime pas
+    /// ([`StoredCalendar::can_be_deleted`]).
+    #[error("agenda principal non supprimable")]
+    PrimaryCalendar,
+    /// Un objet de même `UID` est déjà dans l'agenda.
+    #[error("UID déjà présent dans l'agenda")]
+    DuplicateUid,
+    /// Aucun objet de ce `UID` dans l'agenda.
+    #[error("objet d'agenda inconnu")]
+    UnknownObject,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Écritures des agendas et de leurs objets (ADR-018). Une série est
+/// enregistrée comme règle et exceptions ; ses occurrences sont calculées
+/// à la lecture ([`RecurrenceExpander`]). Un objet est désigné par son
+/// `UID` dans son agenda. Supprimer un compte supprime ses agendas.
+pub trait CalendarStore: Send + Sync {
+    /// Enregistre un agenda, principal de son propriétaire si `primary`
+    /// (`DuplicatePrimary` s'il en a déjà un).
+    fn create_calendar(
+        &self,
+        calendar: &Calendar,
+        primary: bool,
+    ) -> impl Future<Output = Result<StoredCalendar, CalendarStoreError>> + Send;
+
+    fn rename_calendar(
+        &self,
+        id: CalendarId,
+        name: &CalendarName,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    fn set_calendar_color(
+        &self,
+        id: CalendarId,
+        color: LabelColor,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Affiche ou masque l'agenda.
+    fn set_calendar_visible(
+        &self,
+        id: CalendarId,
+        visible: bool,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Supprime l'agenda et ses objets ; renvoie le nombre d'objets
+    /// supprimés. Agenda principal : `PrimaryCalendar`.
+    fn delete_calendar(
+        &self,
+        id: CalendarId,
+    ) -> impl Future<Output = Result<usize, CalendarStoreError>> + Send;
+
+    /// Enregistre un nouvel objet dans l'agenda `calendar`
+    /// (`DuplicateUid` si son `UID` y est déjà).
+    fn create_object(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Remplace l'objet de même `UID` de l'agenda `calendar`, série,
+    /// occurrences modifiées et propriétés inconnues comprises
+    /// (`UnknownObject` s'il n'y est pas).
+    fn replace_object(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Supprime l'objet `uid` de l'agenda `calendar` ; `false` s'il n'y
+    /// était pas.
+    fn delete_object(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+    ) -> impl Future<Output = Result<bool, CalendarStoreError>> + Send;
+}
+
+/// Ligne de la liste des agendas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarSummary {
+    pub stored: StoredCalendar,
+    /// Nombre d'objets (événements et séries) de l'agenda.
+    pub objects: usize,
+}
+
+/// Objet d'agenda lu, avec son agenda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarEntry {
+    pub calendar: CalendarId,
+    pub object: CalendarObject,
+}
+
+/// Lectures d'écran de l'agenda (ADR-018, CQRS léger). Un agenda ou un
+/// objet illisible (base modifiée à la main) est écarté.
+pub trait CalendarQuery: Send + Sync {
+    /// Agendas : cet ordinateur d'abord, puis les comptes par identifiant ;
+    /// pour chacun, le principal d'abord, puis par ordre de création.
+    fn calendars(&self) -> impl Future<Output = Result<Vec<CalendarSummary>, StoreError>> + Send;
+
+    /// Objets des agendas affichés dont la plage possible
+    /// ([`CalendarObject::span`]) recoupe `range` : événements de la
+    /// période et séries qui peuvent y avoir une occurrence, dans un ordre
+    /// quelconque. Les occurrences sont calculées ensuite
+    /// ([`RecurrenceExpander`]) ; un objet rendu peut n'en avoir aucune.
+    fn objects_in(
+        &self,
+        range: ExpansionRange,
+    ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
+
+    /// Objet `uid` de l'agenda `calendar`, s'il y est.
+    fn object(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+    ) -> impl Future<Output = Result<Option<CalendarObject>, StoreError>> + Send;
+}
+
+/// Index plein texte des événements de l'agenda (ADR-003, ADR-018), tenu
+/// à jour dans la transaction de chaque écriture de [`CalendarStore`].
+pub trait CalendarSearchIndex: Send + Sync {
+    /// Objets des agendas affichés dont un même événement (principal ou
+    /// occurrence modifiée) contient tous les termes de `query` dans son
+    /// titre, son lieu ou sa description : accents et casse indifférents,
+    /// un mot cherché en préfixe (à partir de deux lettres), une phrase
+    /// comme une suite de mots. Les termes ne sont jamais interprétés
+    /// comme une syntaxe du moteur ; une requête vide ne trouve rien.
+    ///
+    /// Au plus `limit` objets (et au plus
+    /// [`crate::calendar::search::MAX_EVENT_SEARCH_MATCHES`]), choisis
+    /// d'après leur plage ([`CalendarObject::span`]) : ceux dont la plage
+    /// n'est pas finie à l'instant `now` d'abord, par début de plage
+    /// (ramené à `now`), puis les autres, par fin de plage décroissante.
+    fn search_events(
+        &self,
+        query: &EventQuery,
+        now: Instant,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
+}
+
+/// État des rappels de l'agenda (ADR-018) : rappels dus pas encore
+/// acquittés, un par occurrence (présentés, ou reportés), et instant du
+/// dernier passage du planificateur, d'où repartir pour retrouver au
+/// lancement les rappels manqués. Supprimer un agenda supprime ses
+/// rappels.
+pub trait ReminderStore: Send + Sync {
+    /// Instant du dernier passage ; `None` avant le premier.
+    fn reminder_watermark(
+        &self,
+    ) -> impl Future<Output = Result<Option<Instant>, StoreError>> + Send;
+
+    /// Enregistre les rappels `due` et fixe le dernier passage à `until`,
+    /// d'un seul tenant. Le rappel d'une occurrence déjà enregistrée la
+    /// remplace s'il est plus tardif (et lève son report) ; sinon il est
+    /// ignoré. Renvoie les rappels enregistrés, à signaler.
+    fn record_due_reminders(
+        &self,
+        due: &[DueReminder],
+        until: Instant,
+    ) -> impl Future<Output = Result<Vec<DueReminder>, StoreError>> + Send;
+
+    /// Rappels enregistrés, dans un ordre quelconque.
+    fn pending_reminders(
+        &self,
+    ) -> impl Future<Output = Result<Vec<PendingReminder>, StoreError>> + Send;
+
+    /// Reporte le rappel de l'occurrence `key` jusqu'à `until` ; `false`
+    /// s'il n'est pas enregistré.
+    fn snooze_reminder(
+        &self,
+        key: &ReminderKey,
+        until: Instant,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Acquitte (retire) le rappel de l'occurrence `key` ; `false` s'il
+    /// n'est pas enregistré.
+    fn dismiss_reminder(
+        &self,
+        key: &ReminderKey,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Retire les rappels dus avant `before`, reportés ou non ; renvoie
+    /// leur nombre.
+    fn forget_reminders_before(
+        &self,
+        before: Instant,
+    ) -> impl Future<Output = Result<usize, StoreError>> + Send;
 }
 
 /// Position dans la liste des contacts, triée par [`ContactDraft::sort_key`]

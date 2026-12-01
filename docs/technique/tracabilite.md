@@ -733,6 +733,387 @@ Décision : ADR-014 (à valider).
   trouvé depuis le nom du serveur, fiche reçue, contact envoyé,
   anniversaire d'une fiche du serveur gardé, déconnexion.
 
+## Agenda : vues semaine et jour, navigation, mini-calendrier
+
+Fiche : [agenda.md](../fonctionnel/agenda.md). Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Période affichée : jours entiers de minuit à minuit dans le fuseau de l'utilisateur, au moins un jour, au plus `MAX_EXPANSION_DAYS` ; minuit dans un trou suit RFC 5545 (§ 3.3.5) ; fuseau inconnu ou date hors bornes refusés (`PeriodError`) | `crates/domain/src/calendar/period.rs` (`local_days`) |
+| Occurrences de la période des agendas affichés, bornées par série et signalées (`truncated`), objets impossibles à développer à part (`failed`) | `crates/application/src/calendar.rs` (`ReadPeriod`) |
+| Agendas principaux créés d'office (cet ordinateur, chaque compte), nommés par l'interface dans sa langue, au démarrage et après l'ajout d'un compte ; sans effet s'ils existent | `crates/application/src/calendar.rs` (`EnsurePrimaryCalendars`), `app/src/lib/app.svelte.ts` (`ensurePrimaryCalendars`), `App.svelte` |
+| Commandes : dates (`Date::new`), fuseau IANA (`TimeZoneId::new`, puis `local_days`) et noms (`CalendarName::new`) revalidés ; heures rendues en heures murales du fuseau demandé (`JiffTimeZones::to_local`) ; refus en `invalid_input` sur `period`, `time_zone` ou `calendar_name` | `app/src-tauri/src/calendar.rs` (`list_calendars`, `ensure_primary_calendars`, `read_calendar_period`) |
+| Fuseau de l'utilisateur : celui du système, lu par la webview (`Intl.DateTimeFormat().resolvedOptions().timeZone`) et revalidé en Rust | `app/src/lib/calendar-format.ts` (`systemTimeZone`) |
+| Vues extensibles (`CALENDAR_VIEWS` : jours affichés, pas de navigation) ; semaine au premier jour de la langue (`firstDayOfWeek`) ; une réponse dépassée est ignorée | `app/src/lib/calendar.svelte.ts`, `app/src/lib/calendar-dates.ts` |
+| Chevauchements : un groupe d'événements qui se recoupent se partage la largeur, première colonne libre, extension sur les colonnes libres, durée minimale `MIN_EVENT_MINUTES` ; découpage aux minuits ; bandeau pour la journée entière et les événements d'au moins 24 h, barres sur des lignes distinctes | `app/src/lib/calendar-layout.ts` |
+| Heures au format de la langue (12 ou 24 h, `Intl`), titre de la période | `app/src/lib/calendar-format.ts` |
+| Bascule Courrier / Agenda, barre de l'agenda | `app/src/lib/visible-actions.ts` (`viewSwitchActions`, `calendarToolbar`), `Sidebar.svelte`, `CalendarView.svelte`, `MiniCalendar.svelte`, `CalendarList.svelte` |
+
+### Clés des messages
+
+`sidebar_mail`, `sidebar_calendar`, `sidebar_switch`, `calendar_*`, `cmd_mail*`, `cmd_calendar*`, `group_calendar`, `field_calendar`, `field_calendar_name`, `field_period`, `field_time_zone`, `key_left`, `key_right`.
+
+### Commandes
+
+`mail.open`, `calendar.open`, `calendar.today`, `calendar.previous`, `calendar.next`, `calendar.day`, `calendar.week`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/period.rs` (semaine, jour, période
+  vide, trop longue, fuseau inconnu, hors bornes).
+- Commandes contre SQLite réel (`app/src-tauri/src/calendar/tests.rs`) :
+  agendas principaux créés une fois, noms revalidés, semaine lue à Paris
+  puis à New York, journée entière, occurrence d'une série avec son
+  `RECURRENCE-ID`, entrées refusées.
+- Interface : `calendar-dates.test.ts`, `calendar-layout.test.ts`,
+  `calendar.test.ts`, `app-calendar.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` ; captures
+  `calendar-week` et `calendar-day`.
+
+## Agenda : vues mois et planning, vue retenue
+
+Fiche : [agenda.md](../fonctionnel/agenda.md). Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Planning par pages : fenêtres successives de `PLANNING_WINDOW_DAYS` jours ; une occurrence appartient à la fenêtre où elle commence (la première fenêtre de la première page prend aussi celles déjà commencées) ; ordre par `OccurrenceKey` (début, fin, agenda, `UID`, date dans la série) ; curseur = fenêtre + dernière clé rendue ; page de 1 à `MAX_PLANNING_PAGE` ; au plus `PLANNING_SCAN_DAYS` jours parcourus par page, une page vide sur toute cette durée termine le planning | `crates/domain/src/calendar/planning.rs` (`PlanningScan`, `PlanningCursor`, `PlanningPageSize`) |
+| Curseur rendu tel quel à l'interface et revalidé (longueur, date, instants, agenda, `UID`) ; refus en `invalid_input` sur `cursor` | `crates/domain/src/calendar/planning.rs` (`PlanningCursor::parse`), `app/src-tauri/src/calendar.rs` (`read_calendar_planning`) |
+| Lecture d'une page : chaque fenêtre lue comme une période (`ReadPeriod`, mêmes bornes), objet en échec signalé une fois | `crates/application/src/calendar.rs` (`ReadPlanning`) |
+| Vue mois : six semaines complètes ; barres pour la journée entière et les événements d'au moins 24 h, puis les autres par heure de début ; première ligne libre sur tous les jours ; un jour qui déborde réserve sa dernière ligne à « +N autres », qui compte ses événements cachés | `app/src/lib/calendar-month.ts` (`monthWeekLayout`), `CalendarMonth.svelte` |
+| Planning groupé par jour de début, un événement déjà commencé au premier jour ; suite au défilement ou par « Afficher la suite » | `app/src/lib/calendar-planning.ts` (`planningDays`), `app/src/lib/calendar.svelte.ts` (`loadMore`), `CalendarPlanning.svelte` |
+| Vue retenue d'un lancement à l'autre dans le stockage local de la webview (préférence d'affichage, sans décision de sécurité) ; valeur inconnue ou stockage indisponible : la semaine | `app/src/lib/calendar.svelte.ts` (`CALENDAR_VIEW_KEY`) |
+| Barre : précédent et suivant selon la vue (mois : un mois ; planning : une semaine), choix Jour, Semaine, Mois, Planning | `app/src/lib/visible-actions.ts` (`calendarToolbar`), `CalendarView.svelte` |
+
+### Clés des messages
+
+`calendar_previous_month`, `calendar_next_month`, `calendar_view_month`, `calendar_view_agenda`, `calendar_open_day`, `calendar_more`, `calendar_more_label`, `calendar_planning*`, `calendar_loading`, `cmd_calendar_month*`, `cmd_calendar_agenda*`.
+
+### Commandes
+
+`calendar.month` (`3`), `calendar.agenda` (`4`).
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/planning/tests.rs` (ordre des
+  clés, curseur relu et curseurs modifiés refusés, pages successives sans
+  perte ni doublon, reprise dans la fenêtre de la dernière occurrence,
+  fin après un an sans rien, fin des dates).
+- Cas d'usage : `crates/application/src/calendar/tests.rs`
+  (`read_planning_*`).
+- Commande contre SQLite réel (`app/src-tauri/src/calendar/tests.rs`) :
+  planning page par page, entrées refusées, planning vide.
+- Interface : `calendar-month.test.ts`, `calendar-planning.test.ts`,
+  `calendar-views.test.ts`, `app-calendar.test.ts`,
+  `visible-actions.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` ; captures
+  `calendar-month` et `calendar-agenda`.
+
+
+## Agenda : agendas par compte et sur cet ordinateur, en couleur
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Gérer ses agendas »).
+Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Un nom d'agenda n'appartient qu'à un agenda de son propriétaire, à la casse près (comme les listes de diffusion) ; deux propriétaires peuvent avoir le même nom (les principaux des comptes portent tous « Agenda ») | `crates/domain/src/calendar/agenda.rs` (`check_name_free`, `CalendarError::NameTaken`) |
+| Un agenda principal ne se supprime pas | `crates/domain/src/calendar/agenda.rs` (`StoredCalendar::can_be_deleted`), `crates/application/src/calendar.rs` (`ManageCalendar::delete`) ; le stockage le refuse aussi (`CalendarStoreError::PrimaryCalendar`) |
+| Nouvel agenda : affiché, pas principal, compte propriétaire existant, nom libre | `crates/application/src/calendar.rs` (`CreateCalendar`) |
+| Renommer (nom libre chez le propriétaire), couleur, afficher ou masquer, nombre d'événements avant suppression, suppression avec ses événements | `crates/application/src/calendar.rs` (`ManageCalendar`) |
+| Commandes : nom (`CalendarName::new`), couleur (`LabelColor::parse`), agenda (`CalendarId::new`) et compte (`AccountId::new`) revalidés ; refus en `calendar_exists` (`calendar_name`), `calendar_primary` (`calendar`), `not_found` (`calendar`, `account`), `invalid_input` (`calendar_name`, `calendar_color`) | `app/src-tauri/src/calendar.rs` (`create_calendar`, `rename_calendar`, `set_calendar_color`, `set_calendar_visible`, `calendar_event_count`, `delete_calendar`) |
+| Liste groupée par propriétaire (cet ordinateur, puis les comptes dans leur ordre), palette des couleurs (celles des agendas principaux), formulaire, comptage puis confirmation de suppression ; la liste et la période sont relues après chaque changement | `app/src/lib/calendar-manage.svelte.ts` (`groupCalendars`, `CALENDAR_COLORS`, `CalendarManager`) |
+| Éléments visibles : case à la couleur de l'agenda, menu « ⋯ » (sans « Supprimer… » pour un principal), bouton « Nouvel agenda » | `app/src/lib/visible-actions.ts` (`calendarListActions`), `CalendarList.svelte`, `CalendarDialog.svelte`, `DeleteCalendarDialog.svelte`, `app/src/lib/app.svelte.ts` (`openCalendarForm`, `openCalendarDeletion`) |
+
+### Clés des messages
+
+`calendar_new`, `calendar_show`, `calendar_menu`, `calendar_rename`, `calendar_recolor`, `calendar_delete*`, `calendar_dialog_*`, `calendar_field_*`, `calendar_color_*`, `calendar_create`, `calendar_save`, `calendar_saving`, `calendar_deleting`, `calendar_counting`, `cmd_calendar_new*`, `err_calendar_exists`, `err_calendar_primary`, `field_calendar_color`.
+
+### Commandes
+
+`calendar.new`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/agenda.rs` (nom libre chez le
+  propriétaire, à la casse près, renommage en soi-même).
+- Cas d'usage contre les faux (`crates/application/src/calendar/tests.rs`) :
+  création pour un compte ou cet ordinateur, nom pris, compte inconnu,
+  renommage, couleur, affichage, comptage et suppression, principal
+  épargné.
+- Commandes contre SQLite réel (`app/src-tauri/src/calendar/tests.rs`) :
+  création, renommage, couleur, masquage, entrées refusées, suppression
+  avec le nombre d'événements, principal refusé.
+- Interface : `calendar-manage.test.ts`, `CalendarList.test.ts`,
+  `app-calendar.test.ts`, `visible-actions.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (créer,
+  masquer, renommer, supprimer) ; capture `calendar-new`.
+
+## Agenda : créer, ouvrir, modifier, supprimer un événement
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement »,
+« Le dialogue d'un événement », « Ouvrir, modifier, supprimer un
+événement »). Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Lien de visio (`CONFERENCE`, RFC 7986), adresse (`URL`) et disponibilité (`TRANSP`) d'un événement : bornés (`MAX_EVENT_LINK_CHARS`), sans caractère de contrôle ; `UID` désignant un événement revalidé (`check_uid`) | `crates/domain/src/calendar/event.rs` |
+| Brouillon (`EventDraft`, `DraftTimes`) : titre et lieu sans blancs autour, description aux fins de ligne `\n`, lien de visio `http` ou `https` seulement (`ExternalLink`), journée entière du premier au dernier jour compris (`DTEND` exclu), fuseau `UTC` écrit en UTC ; création avec l'`UID` reçu et `SEQUENCE` 0 ; modification : même `UID`, `SEQUENCE` + 1, `URL` et propriétés inconnues gardées ; occurrence modifiée reçue sans sa série en lecture seule (`SeriesReadOnly`) ; heures présentées au dialogue (`draft_times` : UTC et flottant dans le fuseau de l'utilisateur, durée ramenée à une fin) | `crates/domain/src/calendar/edit.rs` |
+| Cas d'usage : créer, lire (`editable`), modifier dans le même agenda ou vers un autre (créé d'abord, puis retiré), supprimer ; une série se modifie et se supprime en entier, une occurrence reçue sans sa série est refusée sans effet | `crates/application/src/calendar/events.rs` |
+| `UID` d'un nouvel événement : 128 bits aléatoires du système (`getrandom`), tirés par la commande (le domaine ne tire pas d'aléa) | `app/src-tauri/src/calendar/events.rs` (`new_uid`) |
+| Commandes : agenda, `UID`, dates (`Date::new`), heures (`Time::new`), fuseaux (`TimeZoneId::new`, fuseau de l'utilisateur connu) revalidés, puis le domaine ; refus en codes (`event_end_before_start`, `event_series_read_only`, `invalid_input` sur `event_*`, `time_zone`, `calendar` ; `not_found` sur `event` ou `calendar`) | `app/src-tauri/src/calendar/events.rs` (`create_calendar_event`, `get_calendar_event`, `update_calendar_event`, `delete_calendar_event`) |
+| Lecture et écriture iCalendar de `CONFERENCE;VALUE=URI`, `URL`, `TRANSP` (le premier lien de visio ; les autres restent opaques ; `TRANSP` écrit pour « libre » seulement) ; stockage dans le JSON de l'événement, sans migration | `crates/adapters/calendar/src/codec.rs`, `convert.rs`, `crates/adapters/sqlite/src/calendar/record.rs` |
+| Création rapide (créneau à la demi-heure, une heure, titre seul, Entrée), dialogue (durée gardée quand le début change, fuseau de fin distinct), fiche ouverte d'un clic sur un événement dans les quatre vues (texte échappé, lien ouvert par `open_external`), suppression confirmée, relecture de la grille après enregistrement | `app/src/lib/event-editor.svelte.ts`, `EventQuickDialog.svelte`, `EventDialog.svelte`, `EventDetailsDialog.svelte`, `CalendarView.svelte` (`onSlot`, `onAllDaySlot`, `onOpen`), `CalendarMonth.svelte`, `CalendarPlanning.svelte` (`onOpen`) |
+| Bouton « Nouvel événement » à la place de « Nouveau message » | `app/src/lib/visible-actions.ts` (`calendarCreateAction`), `Sidebar.svelte` |
+
+### Clés des messages
+
+`event_*`, `cmd_calendar_new_event*`, `field_event*`, `err_event_end_before_start`, `err_event_series_read_only`.
+
+### Commandes
+
+`calendar.new-event` (`Maj+C`).
+
+### Vérifications et compléments
+
+- Domaine : `edit.rs` (création, journée entière, UTC et fuseaux
+  différents, refus, `SEQUENCE`, occurrence seule en lecture seule, heures du
+  dialogue, aller-retour), `event.rs` (`liens_controles`, `uid_designe`).
+- Contrats : série riche avec lien de visio, adresse et « libre »
+  (`calendar_store_contracts.rs`, faux et SQLite) ; aller-retour
+  iCalendar (`crates/adapters/calendar/tests/contracts.rs`,
+  `visio_adresse_et_disponibilite_lues_et_ecrites`).
+- Cas d'usage : `crates/application/src/calendar/events/tests.rs`.
+- Commandes contre SQLite réel (`app/src-tauri/src/calendar/events/tests.rs`) :
+  créer, lire, déplacer vers un autre agenda, lire dans la période,
+  supprimer ; entrées refusées ; occurrence seule en lecture seule.
+- Interface : `event-editor.test.ts`, `app-calendar.test.ts`,
+  `visible-actions.test.ts`, `errors.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (dialogue,
+  fiche, modification, suppression, création rapide) ; capture
+  `calendar-event-dialog`.
+
+## Agenda : rechercher un événement
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Rechercher un
+événement »). Décisions : ADR-003, ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Requête : mots (en préfixe) et phrases entre guillemets, termes sans lettre ni chiffre ignorés, bornée comme celle du courrier (`MAX_QUERY_CHARS`, `MAX_CLAUSES`) ; les opérateurs du courrier ne sont que du texte | `crates/domain/src/calendar/search.rs` (`EventQuery`) |
+| Ordre : à venir (en cours compris, `EventTiming`) par début croissant, puis passés par début décroissant, puis agenda et `UID` ; page de 1 à `MAX_EVENT_SEARCH_PAGE` ; curseur = instant de la première page + dernière clé rendue, revalidé ; au plus `MAX_EVENT_SEARCH_MATCHES` objets par recherche | `crates/domain/src/calendar/search.rs` (`EventSearchKey`, `EventSearchCursor`, `search_page`) |
+| Une série, un résultat : sa première occurrence à venir, sinon sa dernière passée, cherchées par périodes de `EVENT_SEARCH_WINDOW_DAYS` jours, au plus `EVENT_SEARCH_WINDOWS` de chaque côté ; objet impossible à développer signalé à la première page seulement | `crates/domain/src/calendar/search.rs` (`upcoming_windows`, `past_windows`), `crates/application/src/calendar/search.rs` (`SearchEvents`) |
+| Index plein texte des événements (titre, lieu, description), accents et casse indifférents, tenu à jour dans la transaction de chaque écriture ; termes jamais lus comme syntaxe FTS5 ; agendas affichés seulement ; recherche interrompue au-delà de `SEARCH_BUDGET` | `crates/adapters/sqlite/migrations/0031_agenda_search.sql`, `crates/adapters/sqlite/src/calendar/search.rs` (port `CalendarSearchIndex`) |
+| Commande : requête (`EventQuery::parse`), fuseau (`TimeZoneId::new`, fuseau connu) et curseur (`EventSearchCursor::parse`) revalidés ; refus en `invalid_input` sur `query`, `time_zone` ou `cursor` | `app/src-tauri/src/calendar/search.rs` (`search_calendar_events`) |
+| Champ toujours visible dans la barre de l'agenda ; « / » cherche dans la vue affichée (agenda ou courrier) ; résultats à la place de la vue, « à venir » puis « passés », couleur et nom de l'agenda ; clic : jour ouvert dans la vue jour ; Échap, croix ou champ vidé : recherche fermée | `app/src/lib/calendar-search.svelte.ts` (`CalendarSearchState`, `searchSections`), `app/src/lib/visible-actions.ts` (`calendarToolbar`), `app/src/lib/app.svelte.ts` (`search.open`), `CalendarView.svelte`, `CalendarSearchResults.svelte` |
+
+### Clés des messages
+
+`calendar_search*`, `cmd_search*`.
+
+### Commandes
+
+`search.open` (`/`) : dans l'agenda, place le curseur dans son champ de
+recherche.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/search/tests.rs` (analyse de la
+  requête et bornes, ordre, pages et curseur, curseurs modifiés refusés,
+  périodes parcourues et leurs bornes).
+- Contrat (`crates/test-support/src/calendar_search_contracts.rs`, faux
+  et SQLite) : champs cherchés, accents et casse, préfixe et phrase, tous
+  les termes dans un même événement, agenda masqué, syntaxe FTS5
+  neutralisée, ordre et borne, index tenu à jour (remplacement,
+  suppression, agenda supprimé) ; montée vers la version 31
+  (`upgrading_to_v31_indexes_existing_events`).
+- Cas d'usage : `crates/application/src/calendar/search/tests.rs` (série
+  à sa prochaine ou dernière occurrence, occurrence déplacée, en cours
+  d'abord, pages, échecs signalés une fois).
+- Commande contre SQLite réel (`app/src-tauri/src/calendar/search/tests.rs`).
+- Interface : `calendar-search.test.ts`, `app-calendar.test.ts`,
+  `visible-actions.test.ts`.
+- Banc : `crates/adapters/sqlite/benches/calendar.rs` (recherche sur
+  20 000 événements et 500 séries).
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` ; capture
+  `calendar-search`.
+
+## Agenda : créer un événement depuis un mail
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement depuis
+un mail »). Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Préremplissage : titre = sujet sans préfixes de réponse ou de transfert (`strip_reply_prefixes`, borné, une ligne) ; description = attribution reçue de l'interface puis citation `> ` du début du texte brut, bornée à `MAX_MAIL_QUOTE_CHARS` caractères, coupée entre deux mots et terminée par « … » ; aucune date lue dans le texte | `crates/domain/src/calendar/mail_link.rs` (`prefill_from_mail`) |
+| Lien vers le mail d'origine (`MailLink`) : compte et `Message-ID` sans chevrons, validé (`valid_message_id`) ; pris à la création seulement, gardé à la modification ; retiré avant un partage (`without_mail_links`, `Event::without_mail_link`) | `crates/domain/src/calendar/mail_link.rs`, `edit.rs` (`EventDraft::mail_link`, `new_event`), `event.rs` (`EventInput::mail_link`) |
+| Mail relu localement sans téléchargement (complet, sinon en-têtes : citation vide ; pas encore téléchargé : introuvable) | `crates/application/src/calendar/from_mail.rs` (`PrepareEventFromMail`) |
+| Mail retrouvé par compte et `Message-ID` : exemplaire visible (ni masqué ni marqué supprimé), hors corbeille et indésirables d'abord, le plus récent d'abord ; absent : `None` | `crates/domain/src/ports.rs` (`MessageLocator::find_message`), `crates/adapters/sqlite/src/search.rs` (`find_message`), faux `crates/test-support/src/mail_contracts.rs` |
+| Stockage du lien dans le JSON de l'événement (clé `mail`), relu et revalidé ; jamais par iCalendar : `X-NORELLY-MAIL` d'un fichier reçu écarté (ni lien ni propriété gardée), lien jamais écrit | `crates/adapters/sqlite/src/calendar/record.rs`, `crates/adapters/calendar/src/codec.rs` (`MAIL_LINK_PROPERTY`) |
+| Commandes : message (`MessageId::new`), lien (`AccountId::new`, `MailLink::new`) revalidés, attribution assainie (`server_text`) ; refus en `invalid_input` (`message`, `account`), `not_found` (`message`) ; mail disparu : `null`, sans erreur | `app/src-tauri/src/calendar/from_mail.rs` (`prepare_event_from_message`, `find_linked_mail`), `events.rs` (`EventDraftDto::mail`, `CalendarEventDto::mail`) |
+| Commande « Créer un événement » (dernier message de la conversation ouverte ou visée), dialogue prérempli à l'heure pleine qui suit ; fiche : « Ouvrir le mail d'origine » (courrier, dossier du mail, conversation ouverte) ou mail introuvable signalé | `app/src/lib/app.svelte.ts` (`calendar.from-message`, `openLinkedMail`), `app/src/lib/event-editor.svelte.ts` (`openOriginalMail`, `mailMissing`), `EventDetailsDialog.svelte` |
+| Éléments visibles : « Plus… » du mail ouvert, menu contextuel d'une conversation | `app/src/lib/visible-actions.ts` (`readerActions`, `menuActions`) |
+
+### Clés des messages
+
+`cmd_calendar_from_message*`, `event_from_mail_attribution`,
+`event_open_mail`, `event_mail_missing`.
+
+### Commandes
+
+`calendar.from-message` (sans raccourci : palette, « Plus… », clic droit).
+
+### Vérifications et compléments
+
+- Domaine : `mail_link.rs` (lien, titre, citation bornée, partage sans
+  lien), `edit.rs` (lien pris à la création, gardé à la modification).
+- Contrats : `find_message_contract` (faux et SQLite) ; série riche avec
+  lien (`calendar_store_contracts.rs`) ; exemple iCalendar avec
+  `X-NORELLY-MAIL` écarté et lien jamais écrit (`calendar_contracts.rs`),
+  `lien_vers_le_mail_ni_lu_ni_ecrit`
+  (`crates/adapters/calendar/tests/contracts.rs`).
+- Cas d'usage : `crates/application/src/calendar/from_mail/tests.rs`.
+- Commandes contre SQLite réel : `app/src-tauri/src/calendar/from_mail/tests.rs`.
+- Interface : `app-event-from-mail.test.ts`, `event-editor.test.ts`,
+  `visible-actions.test.ts`, `docs.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (« Plus… »
+  → « Créer un événement », « Ouvrir le mail d'origine », clic droit).
+- Les correspondants du mail ne deviennent pas des participants : le
+  modèle d'événement n'en a pas encore (epic des invitations).
+
+## Agenda : événements répétés dans l'interface
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Répéter un événement »,
+« Ouvrir, modifier, supprimer un événement »). Décision : ADR-018 (le
+domaine garde les règles d'édition des séries, l'expansion reste dans
+l'adaptateur).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Choix simple (`SimpleRepeat` : jour, semaine avec jours triés, mois, année ; intervalle ; fin jamais, le jour compris, après N fois) et sa règle (`SimpleRepeat::rule` : seul jour du début omis, `UNTIL` en date pour une journée entière, fin du jour flottante, ou 23:59:59 du fuseau du début en UTC ; refus `Repeat` : jours hors hebdomadaire, fin avant le début, bornes de `RecurrenceRule::new`) ; présentation d'une règle (`repeat_view` : simple, ou personnalisée si `BYxxx` autres que les jours d'une hebdomadaire, rang, fréquence sous le jour, `WKST` utile, `RDATE`) | `crates/domain/src/calendar/repeat.rs` |
+| Répétition du brouillon (`Repeat` : `Never`, `Simple`, `Keep`) : `Keep` ou choix identique garde la règle (fin réécrite si le début change de forme, `retimed_rule`), un autre choix la remplace, `Never` retire règle et dates | `crates/domain/src/calendar/edit.rs` (`apply`) |
+| Portées (`EditScope`) : « cet événement » (occurrence modifiée `RECURRENCE-ID` copiée de la série ou existante, `SEQUENCE` + 1 ; suppression : `EXDATE`, occurrence modifiée retirée) ; « celui-ci et les suivants » (ancienne série : `UNTIL` la veille d'une journée entière, une seconde avant sinon, en UTC pour un fuseau ; dates et occurrences modifiées à partir de la date retirées ; nouvelle série d'`UID` reçu, `COUNT` restant compté par le port d'expansion par fenêtres bornées, exceptions reprises si l'heure ne change pas ; depuis la première date : « tous ») ; « tous » (série décalée d'autant de jours que l'occurrence, exceptions gardées si le début ne change pas) ; clé revalidée (occurrence modifiée de l'objet, ou engendrée par la série : `NotAnOccurrence`) ; une occurrence seule ne change pas d'agenda (`OccurrenceMove`) | `crates/domain/src/calendar/series.rs` |
+| Cas d'usage : lire une occurrence (`ReadOccurrence`), la modifier (`UpdateOccurrence` : nouvelle série créée avant la coupe de l'ancienne), la supprimer (`DeleteOccurrence`) | `crates/application/src/calendar/events.rs` |
+| Commandes : clé d'occurrence relue strictement (`AAAA-MM-JJ`, `AAAA-MM-JJTHH:MM:SS`, fuseau), `UID` de la nouvelle série tiré par `getrandom` ; refus en codes (`event_occurrence_move`, `invalid_input` sur `event_repeat` ou `event`, `not_found` sur `event`) ; répétition dans `EventDraftDto` (`RepeatInputDto`) et `CalendarEventDto` (`RepeatDto`, `occurrence`) | `app/src-tauri/src/calendar/occurrences.rs` (`get_calendar_occurrence`, `update_calendar_occurrence`, `delete_calendar_occurrence`), `app/src-tauri/src/calendar/events.rs` |
+| Champ « Répéter » (choix simples libellés selon le jour du début, personnalisée, règle reçue résumée et gardée), résumé de la fiche, occurrence ouverte à sa date | `app/src/lib/repeat.ts`, `app/src/lib/event-editor.svelte.ts`, `EventDialog.svelte`, `EventDetailsDialog.svelte`, `App.svelte` (`onOpen`) |
+| Question de portée réutilisable (`ScopeQuestion.ask`, « cet événement » retiré si la répétition ou l'agenda changent) avant d'enregistrer ou de supprimer une occurrence | `app/src/lib/recurring-scope.svelte.ts`, `RecurringScopeDialog.svelte` |
+
+### Clés des messages
+
+`repeat_*`, `scope_*`, `event_field_repeat`, `field_event_repeat`, `err_event_occurrence_move`, `err_event_series_read_only`, `event_series_read_only`.
+
+### Vérifications et compléments
+
+- Domaine : `repeat.rs` (présentation simple ou personnalisée, règle
+  construite et relue, refus), `edit.rs` (répétition à la création et à
+  la modification, fin réécrite en journée entière), `series/tests.rs`
+  (chaque portée, première date, occurrence modifiée existante, `COUNT`
+  au-delà d'une fenêtre bornée, journée entière, flottant, clé inconnue,
+  occurrence seule).
+- Cas d'usage : `crates/application/src/calendar/events/tests.rs`
+  (occurrence lue, portées, déplacement, découpage refusé sans effet).
+- Commandes contre SQLite réel (`app/src-tauri/src/calendar/events/tests.rs`) :
+  série créée et relue, occurrence lue, modifiée, découpée, supprimée,
+  clés refusées ; `occurrences.rs` (lecture stricte des clés).
+- Interface : `repeat.test.ts`, `recurring-scope.test.ts`,
+  `event-editor.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (série
+  quotidienne, « cet événement », « les suivants », « tous »).
+
+## Agenda : rappels
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Rappels »). Décisions :
+ADR-018 (rappels seulement quand Norelly tourne, manqués présentés au
+lancement, regroupés), ADR-015 (notifications natives).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Rappel affiché : décalage du début ou de la fin, ou instant fixé ; au plus quatre semaines (`MAX_REMINDER_OFFSET_SECONDS`), dix par événement (`MAX_REMINDERS_PER_EVENT`, `EventError::TooManyReminders`) | `crates/domain/src/calendar/reminder.rs` (`Reminder`, `ReminderTrigger`), `event.rs` |
+| Échéances pour des occurrences fournies (séries comprises) : un rappel par occurrence, le plus tardif ; instant fixé ignoré pour chaque occurrence d'une série ; prochaine échéance ; période à développer élargie de quatre semaines | `reminder.rs` (`due_reminders`, `next_reminder`, `reminder_scan_range`) |
+| Rattrapage depuis le dernier passage, borné à une semaine, rien au premier lancement ni si l'horloge recule ; présentation des actifs, plus récents d'abord, au plus cinquante (`MAX_PRESENTED_REMINDERS`), un par occurrence ; report de 1 minute à une semaine ; prochain réveil au plus tard à un jour | `reminder.rs` (`catch_up_from`, `presented`, `SnoozeDelay`, `next_wake`) |
+| Brouillon : les rappels saisis remplacent ceux de l'événement modifié, les rappels non affichés restent opaques | `crates/domain/src/calendar/edit.rs` |
+| Rappel par défaut d'un nouvel événement (10 minutes, ou aucun), borné à quatre semaines, valeur par défaut si illisible en base | `crates/domain/src/settings.rs` (`default_reminder_minutes`), `crates/adapters/sqlite/src/preferences.rs` (`app.default_reminder`) |
+| `VALARM` `ACTION:DISPLAY` (déclencheur durée `RELATED=START`/`END` ou `VALUE=DATE-TIME`, texte et identifiants ignorés) lu dans le modèle dans la borne ; tout autre `VALARM` opaque ; écriture avec `DESCRIPTION` (le titre) | `crates/adapters/calendar/src/codec.rs` (`read_reminder`, `read_trigger`), `convert.rs` (`alarm_component`) |
+| Rappels dans le JSON de l'événement ; état des rappels dus (un par occurrence, report) et dernier passage | `crates/adapters/sqlite/src/calendar/record.rs`, `crates/adapters/sqlite/src/reminders.rs` (port `ReminderStore`), migration 32 |
+| Passage du planificateur (rappels dus enregistrés, reports échus signalés, plus anciens oubliés), prochain réveil, liste présentée (rappels d'un événement supprimé acquittés), report, ignorer, tout ignorer ; planificateur tokio : sommeil jusqu'au prochain réveil par tranches d'au plus une minute, réveillé à chaque changement d'événement ou d'agenda | `crates/application/src/calendar/reminders.rs` (`Reminders`, `ReminderControl`, `run_scheduler`) |
+| Commandes : fuseau, agenda, `UID`, début de l'occurrence (heure UTC) et durée du report revalidés ; rappels d'un brouillon revalidés (`invalid_input` sur `event_reminders`, `reminder`, `time_zone` ; `not_found` sur `reminder`) ; démarrage unique, rattrapage avant le planificateur ; événement `ReminderEventDto` | `app/src-tauri/src/calendar/reminders.rs` (`start_reminders`, `list_reminders`, `snooze_reminder`, `dismiss_reminder`, `dismiss_all_reminders`), `events.rs`, `state.rs` |
+| Regroupement des notifications : une par rappel jusqu'à trois, une seule au-delà (le premier et leur nombre), décidé par le domaine et transporté par `ReminderEventDto` | `crates/domain/src/calendar/reminder.rs` (`reminder_notifications`), `app/src-tauri/src/calendar/reminders.rs` (`event_dto`) |
+| Texte de chaque notification reçue composé par l'interface : titre et heure, ou nombre de rappels et titre du premier ; manqués présentés ensemble, sans notification | `app/src/lib/reminders.svelte.ts` (`notificationText`, `RemindersState`), `show_notification` (ADR-015) |
+| Champ « Rappels » du dialogue, rappels sur la fiche, réglage du rappel par défaut, panneau des rappels avec « Reporter », « Ignorer », « Tout ignorer » ; bouton « Rappels » de la barre | `app/src/lib/event-reminders.ts`, `event-editor.svelte.ts`, `EventReminders.svelte`, `EventDetailsDialog.svelte`, `SettingsDialog.svelte`, `RemindersDialog.svelte`, `app/src/lib/visible-actions.ts` (`calendarToolbar`), `CalendarView.svelte` |
+
+### Clés des messages
+
+`reminder_*`, `reminders_*`, `event_field_reminders`, `event_reminder*`, `settings_default_reminder*`, `cmd_calendar_reminders*`, `field_event_reminders`, `field_reminder`.
+
+### Commandes
+
+`calendar.reminders` (palette).
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/reminder/tests.rs` (bornes,
+  échéances, séries et occurrences modifiées, rattrapage, présentation,
+  report, réveil), `edit.rs` (`rappels_du_brouillon`), `settings.rs`.
+- Contrats : `crates/test-support/src/reminder_contracts.rs` (faux et
+  SQLite) ; série riche avec rappels (`calendar_store_contracts.rs`) ;
+  rappels de l'exemple iCalendar (`calendar_contracts.rs`) ;
+  `crates/adapters/calendar/tests/reminders.rs` (lus, opaques, borne,
+  aller-retour).
+- Cas d'usage et planificateur sur l'horloge virtuelle de tokio :
+  `crates/application/src/calendar/reminders/tests.rs`.
+- Commandes contre SQLite réel : `app/src-tauri/src/calendar/reminders/tests.rs`,
+  `events/tests.rs` (`reminders_are_saved_replaced_and_read_back`).
+- Interface : `event-reminders.test.ts`, `reminders.test.ts`,
+  `event-editor.test.ts`, `RemindersDialog.test.ts`,
+  `SettingsDialog.test.ts`, `settings.test.ts`, `visible-actions.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (rappel
+  ajouté, fiche, rappel retiré, panneau des rappels).
+
+## Agenda : déplacer et redimensionner un événement à la souris
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Déplacer ou changer la
+durée à la souris »). Décision : ADR-018 (aucune règle nouvelle côté
+Rust : l'écriture passe par la modification d'un événement ou d'une
+occurrence, revalidée par le domaine).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Point de la grille sous le pointeur (colonne du jour, la plus proche hors de la grille ; minutes bornées à la journée ; jour du bandeau) ; déplacement au quart d'heure (`SNAP_MINUTES`), début calé, durée gardée, passage de minuit ; fin tirée au quart d'heure, au moins `MIN_DURATION_MINUTES` après le début ; bandeau décalé par jour ; décalage du début et de la fin appliqué à la saisie de l'événement (journée entière : par jour), dans le fuseau de chaque borne | `app/src/lib/calendar-drag.ts` |
+| Glisser à la souris ou au stylet seulement (au doigt, la grille défile), au-delà de `DRAG_THRESHOLD` (en deçà : clic, la fiche s'ouvre) ; événement lu au début du glisser, en lecture seule : glisser arrêté ; Échap annule et le clic du relâcher est avalé ; relâché à sa place : rien n'est écrit ; relâché ailleurs : `formOf`, décalage, `draftOf`, puis `updateCalendarEvent`, ou question de portée (`ScopeQuestion.ask("edit")`, annulée : rien) et `updateCalendarOccurrence` ; refus : la grille revient en place, l'erreur est affichée ; grille relue après l'enregistrement | `app/src/lib/event-drag.svelte.ts` (`EventDrag`), `app/src/lib/app.svelte.ts` (`eventDrag`) |
+| Poignée du bord bas visible au survol (curseur `ns-resize`), événement d'origine pâli, fantôme avec les nouvelles heures (annoncé dans une zone `status`), Échap capturé pendant le glisser ; vues jour et semaine seulement (pas la vue mois) | `CalendarView.svelte` |
+
+### Clés des messages
+
+`calendar_drag_error`, `calendar_drag_read_only`, `calendar_drag_preview`, `calendar_resize_hint`.
+
+### Vérifications et compléments
+
+- Interface : `calendar-drag.test.ts` (quart d'heure, changement de jour,
+  minuit, durée minimale, bandeau, point sous le pointeur, décalage de la
+  saisie), `event-drag.test.ts` (seuil du clic, aperçu, doigt, Échap,
+  relâché en place, déplacé, redimensionné, journée entière, série et
+  question annulée, lecture seule, refus, événement introuvable).
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (Échap
+  pendant le glisser, déplacé d'une heure, bord bas tiré d'une heure,
+  clic qui ouvre toujours la fiche).
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

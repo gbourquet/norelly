@@ -3,9 +3,11 @@
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import { m } from "../lib/paraglide/messages.js";
   import { folderLabel, folderServerName } from "../lib/folder-label";
-  // Panneau de navigation : « Nouveau message », boîte de réception
-  // unifiée, comptes et leurs dossiers (chacun avec son menu d'actions),
-  // puis carnet, ajout de compte, paramètres et menu « Aide » en bas.
+  // Panneau de navigation : bascule Courrier / Agenda, « Nouveau
+  // message », boîte de réception unifiée, comptes et leurs dossiers
+  // (chacun avec son menu d'actions), puis carnet, ajout de compte,
+  // paramètres et menu « Aide » en bas. Dans l'agenda, le panneau de
+  // l'agenda (`calendarPane`) remplace le courrier.
   import InboxIcon from "@lucide/svelte/icons/inbox";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import SendIcon from "@lucide/svelte/icons/send";
@@ -30,7 +32,15 @@
   import type { CommandRegistry } from "../lib/commands/registry";
   import { RegistryWatch } from "../lib/commands/watch.svelte";
   import { describeCommand } from "../lib/commands/describe";
-  import { folderMenuActions, helpMenuActions, type VisibleAction } from "../lib/visible-actions";
+  import type { Snippet } from "svelte";
+  import {
+    folderMenuActions,
+    helpMenuActions,
+    viewSwitchActions,
+    viewSwitchPressed,
+    calendarCreateAction,
+    type VisibleAction,
+  } from "../lib/visible-actions";
   import CommandMenu from "./CommandMenu.svelte";
   import CommandContextMenu from "./CommandContextMenu.svelte";
 
@@ -62,6 +72,9 @@
     /** Le carnet d'adresses est affiché (aucun dossier n'est alors le
      * dossier courant). */
     contactsActive?: boolean;
+    /** L'agenda est affiché : `calendarPane` remplace le courrier. */
+    calendarActive?: boolean;
+    calendarPane?: Snippet;
   }
 
   let {
@@ -81,6 +94,8 @@
     onFolder,
     drag,
     contactsActive = false,
+    calendarActive = false,
+    calendarPane,
   }: Props = $props();
 
   /** Bouton de la souris enfoncé (ou doigt posé) sur un dossier : début
@@ -106,9 +121,13 @@
   }
 
   const write = $derived(describe("compose.new"));
+  const createEvent = calendarCreateAction();
+  const newEvent = $derived(describe(createEvent.command, createEvent.label?.()));
   const help = $derived(describe("help.shortcuts"));
   const settings = $derived(describe("settings.open", m.sidebar_settings()));
   const contacts = $derived(describe("contacts.open", m.sidebar_contacts()));
+  const switches = viewSwitchActions();
+  const shownView = $derived(calendarActive ? "calendar" : contactsActive ? "contacts" : "mail");
 
   /** Menu d'un compte : actions qui visent le compte sélectionné. */
   const accountActions: VisibleAction[] = [
@@ -169,211 +188,243 @@
       <span aria-hidden="true">?</span>
     </button>
   </header>
-  <button
-    class="btn btn-primary write"
-    type="button"
-    title={write?.tooltip}
-    disabled={!write?.enabled}
-    onclick={() => void registry.execute("compose.new", context)}
-  >
-    <SquarePenIcon size={16} aria-hidden="true" />
-    <span>{write?.label}</span>
-  </button>
+  <div class="switch" role="group" aria-label={m.sidebar_switch()}>
+    {#each switches as action (action.command)}
+      {@const d = describe(action.command, action.label?.())}
+      {@const pressed = viewSwitchPressed(action.command, shownView)}
+      <button
+        class="btn switch-button"
+        class:pressed
+        type="button"
+        title={d?.tooltip}
+        aria-pressed={pressed}
+        onclick={() => void registry.execute(action.command, context)}
+      >
+        <action.icon size={16} aria-hidden="true" />
+        <span>{d?.label}</span>
+      </button>
+    {/each}
+  </div>
 
-  {#if accounts.length === 0}
-    <p class="empty">{m.sidebar_no_account()}</p>
+  {#if calendarActive && calendarPane}
+    <button
+      class="btn btn-primary write"
+      type="button"
+      title={newEvent?.tooltip}
+      disabled={!newEvent?.enabled}
+      onclick={() => void registry.execute(createEvent.command, context)}
+    >
+      <createEvent.icon size={16} aria-hidden="true" />
+      <span>{newEvent?.label}</span>
+    </button>
+    {@render calendarPane()}
   {:else}
-    <ul class="folders" aria-label={m.sidebar_unified()}>
-      <li class:selected={unifiedSelected}>
-        <button
-          class="folder"
-          type="button"
-          aria-current={unifiedSelected ? "true" : undefined}
-          onclick={() => onScope({ kind: "unified", role: "inbox" }, null)}
-        >
-          <InboxIcon size={16} aria-hidden="true" />
-          <span class="label">{m.mailbox_unified_inbox()}</span>
-          {#if totalUnread > 0}<span class="unread">{totalUnread}</span>{/if}
-        </button>
-      </li>
-    </ul>
-    <ul class="accounts" aria-label={m.sidebar_accounts()}>
-      {#each accounts as account (account.id)}
-        <li>
-          <div
-            class="account"
-            class:current={account.id === selectedId}
-            class:drop-over={drag?.overRoot === account.id}
-            data-drop-account={account.id}
+    <button
+      class="btn btn-primary write"
+      type="button"
+      title={write?.tooltip}
+      disabled={!write?.enabled}
+      onclick={() => void registry.execute("compose.new", context)}
+    >
+      <SquarePenIcon size={16} aria-hidden="true" />
+      <span>{write?.label}</span>
+    </button>
+
+    {#if accounts.length === 0}
+      <p class="empty">{m.sidebar_no_account()}</p>
+    {:else}
+      <ul class="folders" aria-label={m.sidebar_unified()}>
+        <li class:selected={unifiedSelected}>
+          <button
+            class="folder"
+            type="button"
+            aria-current={unifiedSelected ? "true" : undefined}
+            onclick={() => onScope({ kind: "unified", role: "inbox" }, null)}
           >
-            <MailIcon size={16} aria-hidden="true" />
-            <span class="labels">
-              <span class="name">{account.display_name}</span>
-              <span class="address">{account.address}</span>
-            </span>
-            {#if offline[account.id]}
-              <span
-                class="offline"
-                title={m.sidebar_offline_reason({ reason: offline[account.id] ?? "" })}
-              >
-                <WifiOffIcon size={14} aria-label={m.common_offline()} />
-              </span>
-            {/if}
-            <CommandMenu
-              actions={accountActions.filter(
-                (a) =>
-                  a.command !==
-                  (account.oauth_provider === null
-                    ? "account.reconnect"
-                    : "account.change-password"),
-              )}
-              {registry}
-              {context}
-              label={m.sidebar_account_menu({ address: account.address })}
-              run={(id) => void registry.execute(id, onAccount(account.id))}
-              align="start"
-            >
-              {#snippet trigger({ props })}
-                <button
-                  {...props}
-                  class="btn btn-ghost icon"
-                  type="button"
-                  title={m.sidebar_account_menu({ address: account.address })}
-                  aria-label={m.sidebar_account_menu({ address: account.address })}
-                >
-                  <EllipsisIcon size={16} aria-hidden="true" />
-                </button>
-              {/snippet}
-            </CommandMenu>
-          </div>
-          {#if syncing[account.id]}
-            {@const progress = syncing[account.id]}
+            <InboxIcon size={16} aria-hidden="true" />
+            <span class="label">{m.mailbox_unified_inbox()}</span>
+            {#if totalUnread > 0}<span class="unread">{totalUnread}</span>{/if}
+          </button>
+        </li>
+      </ul>
+      <ul class="accounts" aria-label={m.sidebar_accounts()}>
+        {#each accounts as account (account.id)}
+          <li>
             <div
-              class="syncing"
-              role="status"
-              aria-label={m.sidebar_syncing_label({
-                address: account.address,
-                done: progress?.done ?? 0,
-                total: progress?.total ?? 0,
-              })}
-              title={m.sidebar_syncing_label({
-                address: account.address,
-                done: progress?.done ?? 0,
-                total: progress?.total ?? 0,
-              })}
+              class="account"
+              class:current={account.id === selectedId}
+              class:drop-over={drag?.overRoot === account.id}
+              data-drop-account={account.id}
             >
-              <LoaderIcon size={14} class="spin" aria-hidden="true" />
-              <span
-                >{m.sidebar_syncing({
+              <MailIcon size={16} aria-hidden="true" />
+              <span class="labels">
+                <span class="name">{account.display_name}</span>
+                <span class="address">{account.address}</span>
+              </span>
+              {#if offline[account.id]}
+                <span
+                  class="offline"
+                  title={m.sidebar_offline_reason({ reason: offline[account.id] ?? "" })}
+                >
+                  <WifiOffIcon size={14} aria-label={m.common_offline()} />
+                </span>
+              {/if}
+              <CommandMenu
+                actions={accountActions.filter(
+                  (a) =>
+                    a.command !==
+                    (account.oauth_provider === null
+                      ? "account.reconnect"
+                      : "account.change-password"),
+                )}
+                {registry}
+                {context}
+                label={m.sidebar_account_menu({ address: account.address })}
+                run={(id) => void registry.execute(id, onAccount(account.id))}
+                align="start"
+              >
+                {#snippet trigger({ props })}
+                  <button
+                    {...props}
+                    class="btn btn-ghost icon"
+                    type="button"
+                    title={m.sidebar_account_menu({ address: account.address })}
+                    aria-label={m.sidebar_account_menu({ address: account.address })}
+                  >
+                    <EllipsisIcon size={16} aria-hidden="true" />
+                  </button>
+                {/snippet}
+              </CommandMenu>
+            </div>
+            {#if syncing[account.id]}
+              {@const progress = syncing[account.id]}
+              <div
+                class="syncing"
+                role="status"
+                aria-label={m.sidebar_syncing_label({
+                  address: account.address,
                   done: progress?.done ?? 0,
                   total: progress?.total ?? 0,
-                })}</span
+                })}
+                title={m.sidebar_syncing_label({
+                  address: account.address,
+                  done: progress?.done ?? 0,
+                  total: progress?.total ?? 0,
+                })}
               >
-            </div>
-          {/if}
-          {#if reauth[account.id]}
-            <div class="reauth" role="status">
-              <span>{m.sidebar_reauth_hint()}</span>
-              <button
-                class="btn reconnect"
-                type="button"
-                title={m.sidebar_reauth_required({ address: account.address })}
-                onclick={() => void registry.execute("account.reconnect", onAccount(account.id))}
-              >
-                <LogInIcon size={14} aria-hidden="true" />
-                {m.sidebar_reconnect()}
-              </button>
-            </div>
-          {/if}
-          {#if appPassword[account.id]}
-            <div class="reauth" role="status">
-              <span>{m.sidebar_app_password_hint()}</span>
-              <button
-                class="btn reconnect"
-                type="button"
-                title={m.sidebar_app_password_required({ address: account.address })}
-                onclick={() =>
-                  void registry.execute("account.change-password", onAccount(account.id))}
-              >
-                <KeyRoundIcon size={14} aria-hidden="true" />
-                {m.sidebar_change_password()}
-              </button>
-            </div>
-          {/if}
-          <ul class="folders" aria-label={m.sidebar_folders_of({ address: account.address })}>
-            {#each folders[account.id] ?? [] as f (f.id)}
-              {@const Icon = icon(f.role)}
-              {@const current = !contactsActive && scope.kind === "mailbox" && scope.id === f.id}
-              {@const menu = folderMenuActions(f)}
-              {@const menuLabel = m.sidebar_folder_menu({ folder: folderLabel(f) })}
-              {@const menuContext = menu.length > 0 ? onFolder(account.id, f, false) : context}
-              <!-- Clic droit sur le dossier : mêmes entrées que son « ⋯ ». -->
-              <CommandContextMenu
-                actions={menu}
-                {registry}
-                context={menuContext}
-                label={menuLabel}
-                run={(id) => void registry.execute(id, onFolder(account.id, f, true))}
-                onOpenChange={(open) => open && drag?.contextMenu()}
-              >
-                {#snippet children({ props })}
-                  <li
-                    {...props}
-                    class:selected={current}
-                    class:has-menu={menu.length > 0}
-                    class:drop-over={drag?.over === f.id}
-                    class:dragged={dragged(f)}
-                  >
-                    <button
-                      class="folder"
-                      type="button"
-                      data-drop-folder={f.id}
-                      data-drop-account={account.id}
-                      disabled={!f.selectable}
-                      aria-current={current ? "true" : undefined}
-                      title={serverNameTitle(f)}
-                      style:padding-left="calc(var(--space-2) + {Math.min(f.indent, 6) * 12}px)"
-                      onpointerdown={(e) => press(e, account.id, f)}
-                      onclick={() => {
-                        // Clic qui termine un glisser : le dossier n'est pas affiché.
-                        if (drag?.suppressClick()) return;
-                        onScope({ kind: "mailbox", id: f.id }, account.id);
-                      }}
+                <LoaderIcon size={14} class="spin" aria-hidden="true" />
+                <span
+                  >{m.sidebar_syncing({
+                    done: progress?.done ?? 0,
+                    total: progress?.total ?? 0,
+                  })}</span
+                >
+              </div>
+            {/if}
+            {#if reauth[account.id]}
+              <div class="reauth" role="status">
+                <span>{m.sidebar_reauth_hint()}</span>
+                <button
+                  class="btn reconnect"
+                  type="button"
+                  title={m.sidebar_reauth_required({ address: account.address })}
+                  onclick={() => void registry.execute("account.reconnect", onAccount(account.id))}
+                >
+                  <LogInIcon size={14} aria-hidden="true" />
+                  {m.sidebar_reconnect()}
+                </button>
+              </div>
+            {/if}
+            {#if appPassword[account.id]}
+              <div class="reauth" role="status">
+                <span>{m.sidebar_app_password_hint()}</span>
+                <button
+                  class="btn reconnect"
+                  type="button"
+                  title={m.sidebar_app_password_required({ address: account.address })}
+                  onclick={() =>
+                    void registry.execute("account.change-password", onAccount(account.id))}
+                >
+                  <KeyRoundIcon size={14} aria-hidden="true" />
+                  {m.sidebar_change_password()}
+                </button>
+              </div>
+            {/if}
+            <ul class="folders" aria-label={m.sidebar_folders_of({ address: account.address })}>
+              {#each folders[account.id] ?? [] as f (f.id)}
+                {@const Icon = icon(f.role)}
+                {@const current = !contactsActive && scope.kind === "mailbox" && scope.id === f.id}
+                {@const menu = folderMenuActions(f)}
+                {@const menuLabel = m.sidebar_folder_menu({ folder: folderLabel(f) })}
+                {@const menuContext = menu.length > 0 ? onFolder(account.id, f, false) : context}
+                <!-- Clic droit sur le dossier : mêmes entrées que son « ⋯ ». -->
+                <CommandContextMenu
+                  actions={menu}
+                  {registry}
+                  context={menuContext}
+                  label={menuLabel}
+                  run={(id) => void registry.execute(id, onFolder(account.id, f, true))}
+                  onOpenChange={(open) => open && drag?.contextMenu()}
+                >
+                  {#snippet children({ props })}
+                    <li
+                      {...props}
+                      class:selected={current}
+                      class:has-menu={menu.length > 0}
+                      class:drop-over={drag?.over === f.id}
+                      class:dragged={dragged(f)}
                     >
-                      <Icon size={16} aria-hidden="true" />
-                      <span class="label">{folderLabel(f)}</span>
-                      {#if f.unread > 0}<span class="unread">{f.unread}</span>{/if}
-                    </button>
-                    {#if menu.length > 0}
-                      <CommandMenu
-                        actions={menu}
-                        {registry}
-                        context={menuContext}
-                        label={menuLabel}
-                        run={(id) => void registry.execute(id, onFolder(account.id, f, true))}
-                        align="start"
+                      <button
+                        class="folder"
+                        type="button"
+                        data-drop-folder={f.id}
+                        data-drop-account={account.id}
+                        disabled={!f.selectable}
+                        aria-current={current ? "true" : undefined}
+                        title={serverNameTitle(f)}
+                        style:padding-left="calc(var(--space-2) + {Math.min(f.indent, 6) * 12}px)"
+                        onpointerdown={(e) => press(e, account.id, f)}
+                        onclick={() => {
+                          // Clic qui termine un glisser : le dossier n'est pas affiché.
+                          if (drag?.suppressClick()) return;
+                          onScope({ kind: "mailbox", id: f.id }, account.id);
+                        }}
                       >
-                        {#snippet trigger({ props })}
-                          <button
-                            {...props}
-                            class="btn btn-ghost icon folder-menu"
-                            type="button"
-                            title={menuLabel}
-                            aria-label={menuLabel}
-                          >
-                            <EllipsisIcon size={16} aria-hidden="true" />
-                          </button>
-                        {/snippet}
-                      </CommandMenu>
-                    {/if}
-                  </li>
-                {/snippet}
-              </CommandContextMenu>
-            {/each}
-          </ul>
-        </li>
-      {/each}
-    </ul>
+                        <Icon size={16} aria-hidden="true" />
+                        <span class="label">{folderLabel(f)}</span>
+                        {#if f.unread > 0}<span class="unread">{f.unread}</span>{/if}
+                      </button>
+                      {#if menu.length > 0}
+                        <CommandMenu
+                          actions={menu}
+                          {registry}
+                          context={menuContext}
+                          label={menuLabel}
+                          run={(id) => void registry.execute(id, onFolder(account.id, f, true))}
+                          align="start"
+                        >
+                          {#snippet trigger({ props })}
+                            <button
+                              {...props}
+                              class="btn btn-ghost icon folder-menu"
+                              type="button"
+                              title={menuLabel}
+                              aria-label={menuLabel}
+                            >
+                              <EllipsisIcon size={16} aria-hidden="true" />
+                            </button>
+                          {/snippet}
+                        </CommandMenu>
+                      {/if}
+                    </li>
+                  {/snippet}
+                </CommandContextMenu>
+              {/each}
+            </ul>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
 
   <ul class="folders footer">
@@ -432,6 +483,40 @@
     gap: var(--space-2);
     min-height: 100%;
     padding: var(--space-3) var(--space-2) 0;
+  }
+
+  .switch {
+    display: flex;
+    margin: 0 var(--space-2);
+  }
+
+  .switch-button {
+    flex: 1 1 0;
+    justify-content: center;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: var(--space-1) var(--space-2);
+    border-radius: 0;
+  }
+
+  /* L'icône garde sa taille quand le libellé, en gras une fois choisi,
+     remplit le bouton. */
+  .switch-button :global(svg) {
+    flex: none;
+  }
+
+  .switch-button:first-child {
+    border-radius: var(--radius) 0 0 var(--radius);
+  }
+
+  .switch-button:last-child {
+    margin-left: calc(-1 * var(--border-width));
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+
+  .switch-button.pressed {
+    background: var(--color-selected);
+    font-weight: var(--font-weight-bold);
   }
 
   .write {

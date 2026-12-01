@@ -70,6 +70,31 @@ import {
   type CardDavBookDto,
   type CardDavReportDto,
   type CardDavStatusDto_Serialize,
+  type CalendarDto,
+  type CalendarOwnerDto,
+  type CalendarPeriodDto_Serialize,
+  type CalendarPlanningDto_Serialize,
+  type CivilDateDto,
+  type PrimaryCalendarNamesDto,
+  type CalendarEventDto_Serialize,
+  type CalendarEventRefDto,
+  type EventDraftDto,
+  type EventFromMailDto,
+  type MailLinkDto,
+  type EditScopeDto,
+  type EventTimeDto,
+  type RepeatDto_Serialize,
+  type RepeatEndDto,
+  type RepeatFrequencyDto,
+  type RepeatInputDto,
+  type RuleFrequencyDto,
+  type SimpleRepeatDto,
+  type WeekdayDto,
+  type ReminderDto,
+  type ReminderAlertDto,
+  type ReminderListDto,
+  type ReminderEventDto,
+  type ReminderNotificationDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -176,6 +201,31 @@ export type SearchPage = SearchPageDto_Serialize;
 export type Draft = DraftDto_Serialize;
 /** Compte CardDAV relié et dernière synchronisation du carnet. */
 export type CardDavStatus = CardDavStatusDto_Serialize;
+export type { CalendarDto, CalendarOwnerDto, CivilDateDto, PrimaryCalendarNamesDto };
+export type CalendarPeriod = CalendarPeriodDto_Serialize;
+export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
+export type CalendarPlanning = CalendarPlanningDto_Serialize;
+export type { EventFromMailDto, MailLinkDto };
+export type CalendarEventDto = CalendarEventDto_Serialize;
+export type RepeatDto = RepeatDto_Serialize;
+export type { CalendarEventRefDto, EventDraftDto };
+export type {
+  EditScopeDto,
+  EventTimeDto,
+  RepeatEndDto,
+  RepeatFrequencyDto,
+  RepeatInputDto,
+  RuleFrequencyDto,
+  SimpleRepeatDto,
+  WeekdayDto,
+};
+export type {
+  ReminderDto,
+  ReminderAlertDto,
+  ReminderListDto,
+  ReminderEventDto,
+  ReminderNotificationDto,
+};
 
 export { IpcFailure } from "../errors";
 
@@ -554,6 +604,156 @@ export const api = {
 
   /** Oublie le carnet distant (les contacts restent). */
   disconnectCarddav: (): Promise<null> => unwrap(commands.disconnectCarddav()),
+
+  /** Agendas (cet ordinateur, puis les comptes), lecture seule. */
+  listCalendars: (): Promise<CalendarDto[]> => unwrap(commands.listCalendars()),
+
+  /** Crée les agendas principaux qui manquent (noms dans la langue de
+   * l'utilisateur) ; renvoie le nombre d'agendas créés. */
+  ensurePrimaryCalendars: (names: PrimaryCalendarNamesDto): Promise<number> =>
+    unwrap(commands.ensurePrimaryCalendars(names)),
+
+  /** Occurrences des agendas affichés du jour `first` au jour `end`
+   * (exclu), dans le fuseau IANA `zone` de l'utilisateur. */
+  readCalendarPeriod: (
+    first: CivilDateDto,
+    end: CivilDateDto,
+    zone: string,
+  ): Promise<CalendarPeriod> => unwrap(commands.readCalendarPeriod(first, end, zone)),
+
+  /** Nouvel agenda de `owner`, affiché ; nom et couleur `#rrggbb`
+   * revalidés par Rust (nom libre chez ce propriétaire). */
+  createCalendar: (owner: CalendarOwnerDto, name: string, color: string): Promise<CalendarDto> =>
+    unwrap(commands.createCalendar(owner, name, color)),
+
+  renameCalendar: (id: number, name: string): Promise<void> =>
+    unwrap(commands.renameCalendar(id, name)).then(() => undefined),
+
+  setCalendarColor: (id: number, color: string): Promise<void> =>
+    unwrap(commands.setCalendarColor(id, color)).then(() => undefined),
+
+  /** Affiche ou masque un agenda. */
+  setCalendarVisible: (id: number, visible: boolean): Promise<void> =>
+    unwrap(commands.setCalendarVisible(id, visible)).then(() => undefined),
+
+  /** Nombre d'événements qu'effacerait la suppression de l'agenda. */
+  calendarEventCount: (id: number): Promise<number> => unwrap(commands.calendarEventCount(id)),
+
+  /** Supprime l'agenda et ses événements (pas un agenda principal) ;
+   * renvoie leur nombre. */
+  deleteCalendar: (id: number): Promise<number> => unwrap(commands.deleteCalendar(id)),
+
+  /** Une page du planning : au plus `limit` occurrences à partir du jour
+   * `from`, ou après le curseur `after` rendu par la page précédente,
+   * dans le fuseau IANA `zone` de l'utilisateur. */
+  readCalendarPlanning: (
+    from: CivilDateDto,
+    after: string | null,
+    zone: string,
+    limit: number,
+  ): Promise<CalendarPlanning> => unwrap(commands.readCalendarPlanning(from, after, zone, limit)),
+  /** Une page des événements des agendas affichés qui correspondent à
+   * `query` (titre, lieu, description) : une occurrence par événement ou
+   * série, à venir d'abord puis passés ; `after` : curseur de la page
+   * précédente (`null` : première page). */
+  searchCalendarEvents: (
+    query: string,
+    zone: string,
+    after: string | null,
+    limit: number,
+  ): Promise<CalendarPlanning> => unwrap(commands.searchCalendarEvents(query, zone, after, limit)),
+  /** Crée un événement dans l'agenda `calendar` (brouillon revalidé par
+   * Rust) ; renvoie son agenda et son UID. */
+  createCalendarEvent: (calendar: number, draft: EventDraftDto): Promise<CalendarEventRefDto> =>
+    unwrap(commands.createCalendarEvent(calendar, draft)),
+
+  /** Événement `uid` de l'agenda `calendar`, heures dans le fuseau IANA
+   * `zone` de l'utilisateur. */
+  getCalendarEvent: (calendar: number, uid: string, zone: string): Promise<CalendarEventDto> =>
+    unwrap(commands.getCalendarEvent(calendar, uid, zone)),
+
+  /** Modifie l'événement `uid` de l'agenda `calendar` et le range dans
+   * l'agenda `target`. */
+  updateCalendarEvent: (
+    calendar: number,
+    uid: string,
+    target: number,
+    draft: EventDraftDto,
+  ): Promise<CalendarEventRefDto> =>
+    unwrap(commands.updateCalendarEvent(calendar, uid, target, draft)),
+
+  /** Supprime l'événement `uid` de l'agenda `calendar`. */
+  deleteCalendarEvent: (calendar: number, uid: string): Promise<void> =>
+    unwrap(commands.deleteCalendarEvent(calendar, uid)).then(() => undefined),
+
+  /** Préremplissage d'un événement créé depuis le message `message` :
+   * titre, citation (précédée de `attribution`, dans la langue de
+   * l'interface) et lien vers le mail. */
+  prepareEventFromMessage: (message: number, attribution: string): Promise<EventFromMailDto> =>
+    unwrap(commands.prepareEventFromMessage(message, attribution)),
+
+  /** Conversation du mail d'origine d'un événement ; `null` s'il n'est
+   * plus là. */
+  findLinkedMail: (link: MailLinkDto): Promise<ConversationDto | null> =>
+    unwrap(commands.findLinkedMail(link)),
+  /** Occurrence `occurrence` (clé `recurrence_id` d'une occurrence lue) de
+   * l'événement `uid`, à sa date, heures dans le fuseau `zone`. */
+  getCalendarOccurrence: (
+    calendar: number,
+    uid: string,
+    occurrence: EventTimeDto,
+    zone: string,
+  ): Promise<CalendarEventDto> =>
+    unwrap(commands.getCalendarOccurrence(calendar, uid, occurrence, zone)),
+
+  /** Modifie l'occurrence `occurrence` de l'événement `uid`, seule, avec
+   * les suivantes ou toute la série (`scope`) ; heures saisies dans le
+   * fuseau `zone`. Renvoie l'événement modifié (la nouvelle série pour
+   * « celui-ci et les suivants »). */
+  updateCalendarOccurrence: (
+    calendar: number,
+    uid: string,
+    choice: { occurrence: EventTimeDto; scope: EditScopeDto },
+    target: number,
+    zone: string,
+    draft: EventDraftDto,
+  ): Promise<CalendarEventRefDto> =>
+    unwrap(commands.updateCalendarOccurrence(calendar, uid, choice, target, zone, draft)),
+
+  /** Supprime l'occurrence `occurrence` de l'événement `uid`, seule, avec
+   * les suivantes ou toute la série (`scope`). */
+  deleteCalendarOccurrence: (
+    calendar: number,
+    uid: string,
+    choice: { occurrence: EventTimeDto; scope: EditScopeDto },
+  ): Promise<void> =>
+    unwrap(commands.deleteCalendarOccurrence(calendar, uid, choice)).then(() => undefined),
+  /** Démarre les rappels dans le fuseau IANA `zone` (une fois ; ensuite
+   * le fuseau seul change) ; rend les rappels à présenter, manqués
+   * compris. */
+  startReminders: (zone: string): Promise<ReminderListDto> => unwrap(commands.startReminders(zone)),
+
+  /** Rappels à présenter, heures dans le fuseau IANA `zone`. */
+  listReminders: (zone: string): Promise<ReminderListDto> => unwrap(commands.listReminders(zone)),
+
+  /** Reporte de `minutes` minutes le rappel d'une occurrence. */
+  snoozeReminder: (alert: ReminderAlertDto, minutes: number): Promise<void> =>
+    unwrap(commands.snoozeReminder(alert.calendar, alert.uid, alert.occurrence, minutes)).then(
+      () => undefined,
+    ),
+
+  /** Ignore le rappel d'une occurrence. */
+  dismissReminder: (alert: ReminderAlertDto): Promise<void> =>
+    unwrap(commands.dismissReminder(alert.calendar, alert.uid, alert.occurrence)).then(
+      () => undefined,
+    ),
+
+  /** Ignore tous les rappels présentés (pas ceux reportés). */
+  dismissAllReminders: (): Promise<number> => unwrap(commands.dismissAllReminders()),
+
+  /** Rappels arrivés à échéance ; renvoie le retrait. */
+  onReminderEvent: async (listener: (event: ReminderEventDto) => void): Promise<() => void> =>
+    events.reminderEventDto.listen((e) => listener(e.payload)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

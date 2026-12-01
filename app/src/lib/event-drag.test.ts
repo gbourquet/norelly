@@ -27,6 +27,9 @@ const meeting: CalendarEventDto = {
   editable: true,
   occurrence: null,
   repeat: { kind: "never" },
+  organizer: null,
+  organizer_account: null,
+  attendees: [],
   reminders: [{ kind: "relative", seconds: -600, from_end: false }],
 };
 

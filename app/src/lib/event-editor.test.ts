@@ -32,6 +32,9 @@ const meeting: CalendarEventDto = {
   editable: true,
   occurrence: null,
   repeat: { kind: "never" },
+  organizer: null,
+  organizer_account: null,
+  attendees: [],
 };
 
 function setup(event: CalendarEventDto = meeting, defaultReminder: number | null = null) {

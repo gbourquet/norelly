@@ -92,7 +92,7 @@ fn draft(title: &str) -> EventDraftDto {
 }
 
 async fn create(t: &TestApp, calendar: u32, draft: EventDraftDto) -> CalendarEventRefDto {
-    create_calendar_event(t.state(), calendar, draft)
+    create_calendar_event(t.state(), calendar, draft, None)
         .await
         .unwrap_or_else(|e| panic!("{e:?}"))
 }
@@ -139,6 +139,9 @@ async fn an_event_is_created_read_updated_and_deleted() {
             editable: true,
             occurrence: None,
             repeat: RepeatDto::Never,
+            organizer: None,
+            organizer_account: None,
+            attendees: vec![],
         }
     );
 
@@ -149,7 +152,7 @@ async fn an_event_is_created_read_updated_and_deleted() {
     };
     change.conference = String::new();
     change.transparency = TransparencyDto::Busy;
-    let moved = update_calendar_event(t.state(), here, created.uid.clone(), account, change)
+    let moved = update_calendar_event(t.state(), here, created.uid.clone(), account, change, None)
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(
@@ -205,7 +208,7 @@ async fn an_event_is_created_read_updated_and_deleted() {
 async fn inputs_are_revalidated() {
     let t = test_app().await;
     let (here, _) = calendars(&t).await;
-    let refused = |draft: EventDraftDto| create_calendar_event(t.state(), here, draft);
+    let refused = |draft: EventDraftDto| create_calendar_event(t.state(), here, draft, None);
 
     let mut title = draft("x");
     title.title = "a\u{7}b".into();
@@ -280,11 +283,11 @@ async fn inputs_are_revalidated() {
         (ErrorCodeDto::InvalidInput, Some(FieldDto::EventTimes))
     );
     assert_eq!(
-        code(create_calendar_event(t.state(), 0, draft("x")).await),
+        code(create_calendar_event(t.state(), 0, draft("x"), None).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Calendar))
     );
     assert_eq!(
-        code(create_calendar_event(t.state(), 999, draft("x")).await),
+        code(create_calendar_event(t.state(), 999, draft("x"), None).await),
         (ErrorCodeDto::NotFound, Some(FieldDto::Calendar))
     );
     assert_eq!(
@@ -337,7 +340,7 @@ async fn an_orphan_occurrence_is_read_only() {
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert!(!event.editable);
     assert_eq!(
-        code(update_calendar_event(t.state(), here, "hebdo".into(), here, draft("x")).await),
+        code(update_calendar_event(t.state(), here, "hebdo".into(), here, draft("x"), None).await),
         (ErrorCodeDto::EventSeriesReadOnly, None)
     );
     assert_eq!(
@@ -441,7 +444,7 @@ async fn a_repeated_event_is_created_and_read_back() {
         },
     };
     assert_eq!(
-        code(create_calendar_event(t.state(), here, monthly).await),
+        code(create_calendar_event(t.state(), here, monthly, None).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::EventRepeat))
     );
     let bad_date = weekly_draft(
@@ -451,7 +454,7 @@ async fn a_repeated_event_is_created_and_read_back() {
         },
     );
     assert_eq!(
-        code(create_calendar_event(t.state(), here, bad_date).await),
+        code(create_calendar_event(t.state(), here, bad_date, None).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::EventRepeat))
     );
 }
@@ -623,7 +626,7 @@ async fn reminders_are_saved_replaced_and_read_back() {
     assert_eq!(read.reminders, with.reminders);
     let mut none = draft("Rappels");
     none.reminders = vec![];
-    update_calendar_event(t.state(), here, created.uid.clone(), here, none)
+    update_calendar_event(t.state(), here, created.uid.clone(), here, none, None)
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(
@@ -639,7 +642,7 @@ async fn reminders_are_saved_replaced_and_read_back() {
         from_end: false,
     }];
     assert_eq!(
-        code(create_calendar_event(t.state(), here, far).await),
+        code(create_calendar_event(t.state(), here, far, None).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::EventReminders))
     );
 }

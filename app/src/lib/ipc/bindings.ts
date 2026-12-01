@@ -440,7 +440,7 @@ export const commands = {
 	 *  Crée un événement dans l'agenda `calendar` d'après le brouillon ;
 	 *  renvoie son agenda et son `UID`, tiré au hasard.
 	 */
-	createCalendarEvent: (calendar: number, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar_event", { calendar, draft })),
+	createCalendarEvent: (calendar: number, draft: EventDraftDto_Deserialize, meeting: MeetingDto | null) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar_event", { calendar, draft, meeting })),
 	/**
 	 *  Événement `uid` de l'agenda `calendar`, heures UTC et flottantes
 	 *  rendues dans le fuseau IANA `zone` de l'utilisateur. Une série est lue
@@ -452,7 +452,7 @@ export const commands = {
 	 *  Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,
 	 *  et le range dans l'agenda `target` (le même ou un autre).
 	 */
-	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft })),
+	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto_Deserialize, meeting: MeetingDto | null) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft, meeting })),
 	/**  Supprime l'événement `uid` de l'agenda `calendar`. */
 	deleteCalendarEvent: (calendar: number, uid: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid })),
 	/**
@@ -712,6 +712,17 @@ export type AttachmentDto = {
 	can_open: boolean,
 };
 
+/**  Participant d'une réunion. */
+export type AttendeeDto = {
+	/**  Nom affiché ; vide : l'adresse seule. */
+	name: string,
+	address: string,
+	response: AttendeeResponseDto,
+};
+
+/**  Réponse d'un participant à une invitation. */
+export type AttendeeResponseDto = "needs_action" | "accepted" | "declined" | "tentative" | "delegated";
+
 /**  Rôle d'un participant. */
 export type AttendeeRoleDto = "chair" | "required" | "optional" | "non_participant";
 
@@ -775,6 +786,16 @@ export type CalendarEventDto_Deserialize = {
 	 */
 	occurrence?: EventTimeDto | null,
 	repeat: RepeatDto_Deserialize,
+	/**  Organisateur d'une réunion ; `None` : événement personnel. */
+	organizer?: RecipientDto | null,
+	/**
+	 *  Compte de l'utilisateur qui organise la réunion (adresse de
+	 *  l'organisateur) ; `None` : organisée par quelqu'un d'autre, ou
+	 *  événement personnel.
+	 */
+	organizer_account?: number | null,
+	/**  Participants d'une réunion, avec leur réponse. */
+	attendees: AttendeeDto[],
 };
 
 /**
@@ -810,6 +831,16 @@ export type CalendarEventDto_Serialize = {
 	 */
 	occurrence: EventTimeDto | null,
 	repeat: RepeatDto_Serialize,
+	/**  Organisateur d'une réunion ; `None` : événement personnel. */
+	organizer: RecipientDto | null,
+	/**
+	 *  Compte de l'utilisateur qui organise la réunion (adresse de
+	 *  l'organisateur) ; `None` : organisée par quelqu'un d'autre, ou
+	 *  événement personnel.
+	 */
+	organizer_account: number | null,
+	/**  Participants d'une réunion, avec leur réponse. */
+	attendees: AttendeeDto[],
 };
 
 /**  Événement désigné par son agenda et son `UID`. */
@@ -2028,6 +2059,11 @@ export type ErrorCodeDto =
 "event_series_read_only" | 
 /**  Une occurrence seule ne change pas d'agenda. */
 "event_occurrence_move" | 
+/**
+ *  Réunion organisée par quelqu'un d'autre (ou par un autre compte) :
+ *  ses participants ne se modifient pas ici.
+ */
+"event_not_organizer" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -2587,6 +2623,21 @@ export type LanguageDto = "system" | "fr" | "en";
 export type MailLinkDto = {
 	account: number,
 	message_id: string,
+};
+
+/**
+ *  Réunion saisie dans le dialogue d'un événement : le compte qui
+ *  organise et envoie les invitations, les invités (revalidés par le
+ *  domaine), et l'invitation écrite par l'interface dans la langue de
+ *  l'utilisateur (ADR-011) : sujet et texte lisible par les clients qui
+ *  ne comprennent pas les invitations.
+ */
+export type MeetingDto = {
+	account: number,
+	/**  Invités ; vide : l'événement n'est plus une réunion. */
+	attendees: RecipientDto[],
+	subject: string,
+	text: string,
 };
 
 /**

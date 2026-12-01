@@ -240,6 +240,9 @@ pub enum ErrorCodeDto {
     EventSeriesReadOnly,
     /// Une occurrence seule ne change pas d'agenda.
     EventOccurrenceMove,
+    /// Réunion organisée par quelqu'un d'autre (ou par un autre compte) :
+    /// ses participants ne se modifient pas ici.
+    EventNotOrganizer,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -2965,6 +2968,48 @@ pub struct CalendarEventDto {
     /// `None` : l'événement, ou toute la série.
     pub occurrence: Option<EventTimeDto>,
     pub repeat: RepeatDto,
+    /// Organisateur d'une réunion ; `None` : événement personnel.
+    pub organizer: Option<RecipientDto>,
+    /// Compte de l'utilisateur qui organise la réunion (adresse de
+    /// l'organisateur) ; `None` : organisée par quelqu'un d'autre, ou
+    /// événement personnel.
+    pub organizer_account: Option<u32>,
+    /// Participants d'une réunion, avec leur réponse.
+    pub attendees: Vec<AttendeeDto>,
+}
+
+/// Réponse d'un participant à une invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AttendeeResponseDto {
+    NeedsAction,
+    Accepted,
+    Declined,
+    Tentative,
+    Delegated,
+}
+
+/// Participant d'une réunion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AttendeeDto {
+    /// Nom affiché ; vide : l'adresse seule.
+    pub name: String,
+    pub address: String,
+    pub response: AttendeeResponseDto,
+}
+
+/// Réunion saisie dans le dialogue d'un événement : le compte qui
+/// organise et envoie les invitations, les invités (revalidés par le
+/// domaine), et l'invitation écrite par l'interface dans la langue de
+/// l'utilisateur (ADR-011) : sujet et texte lisible par les clients qui
+/// ne comprennent pas les invitations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct MeetingDto {
+    pub account: u32,
+    /// Invités ; vide : l'événement n'est plus une réunion.
+    pub attendees: Vec<RecipientDto>,
+    pub subject: String,
+    pub text: String,
 }
 
 /// Événement désigné par son agenda et son `UID`.

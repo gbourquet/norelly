@@ -83,6 +83,9 @@ const linkedEvent: CalendarEventDto = {
   editable: true,
   occurrence: null,
   repeat: { kind: "never" },
+  organizer: null,
+  organizer_account: null,
+  attendees: [],
 };
 
 const { app, calendar, eventEditor, mail, registerAppCommands, registry } =

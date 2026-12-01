@@ -232,6 +232,7 @@ describe("traduction des erreurs IPC", () => {
       event_end_before_start: true,
       event_series_read_only: true,
       event_occurrence_move: true,
+      event_not_organizer: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {

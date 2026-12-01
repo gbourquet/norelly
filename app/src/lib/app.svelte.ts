@@ -32,6 +32,7 @@ import { CalendarState } from "./calendar.svelte";
 import { CalendarSearchState } from "./calendar-search.svelte";
 import { CalendarManager } from "./calendar-manage.svelte";
 import { EventEditorState } from "./event-editor.svelte";
+import { defaultSender } from "./meeting";
 import { RemindersState } from "./reminders.svelte";
 import { EventDrag } from "./event-drag.svelte";
 import { systemTimeZone } from "./calendar-format";
@@ -603,6 +604,13 @@ export const eventEditor = new EventEditorState(api, {
   defaultReminder: () => settings.current?.default_reminder_minutes ?? null,
   onSaved: () => calendar.load(),
   openMail: (link) => openLinkedMail(link),
+  // Réunions : invitations envoyées par le compte de l'agenda (sinon le
+  // premier compte), dans la langue de l'interface.
+  meeting: {
+    api,
+    defaultSender: (id) => defaultSender(id, calendar.calendars, app.accounts),
+    locale: () => activeLocale(),
+  },
 });
 
 /** Déplacer et redimensionner un événement à la souris dans les vues jour

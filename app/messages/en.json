@@ -1255,5 +1255,16 @@
   "invitation_response_declined": "declined",
   "invitation_response_tentative": "maybe",
   "invitation_response_delegated": "delegated",
-  "calendar_pending_invitation": "{title} (invitation waiting for your answer)"
+  "calendar_pending_invitation": "{title} (invitation waiting for your answer)",
+  "imip_subject": "Invitation: {title} ({when})",
+  "imip_untitled": "Meeting",
+  "imip_when_zone": "{when} ({zone})",
+  "imip_location": "Location: {location}",
+  "imip_conference": "Video call: {url}",
+  "event_field_attendees": "Guests",
+  "event_field_sender": "Send invitations from",
+  "event_invitations_note": "Each new guest will receive an email invitation when you save.",
+  "event_no_sender": "Add an email account to invite guests.",
+  "event_organized_by": "Meeting organized by {organizer}: its guests can't be changed here.",
+  "err_event_not_organizer": "This meeting is organized by someone else: its guests can't be changed."
 }

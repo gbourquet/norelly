@@ -79,6 +79,9 @@ import {
   type CalendarEventDto_Serialize,
   type CalendarEventRefDto,
   type EventDraftDto,
+  type MeetingDto,
+  type AttendeeDto,
+  type AttendeeResponseDto,
   type EventFromMailDto,
   type InvitationDto_Serialize,
   type MailLinkDto,
@@ -213,6 +216,7 @@ export type InvitationParticipant = Invitation["attendees"][number];
 export type CalendarEventDto = CalendarEventDto_Serialize;
 export type RepeatDto = RepeatDto_Serialize;
 export type { CalendarEventRefDto, EventDraftDto };
+export type { AttendeeDto, AttendeeResponseDto, MeetingDto };
 export type {
   EditScopeDto,
   EventTimeDto,
@@ -667,9 +671,13 @@ export const api = {
     limit: number,
   ): Promise<CalendarPlanning> => unwrap(commands.searchCalendarEvents(query, zone, after, limit)),
   /** Crée un événement dans l'agenda `calendar` (brouillon revalidé par
-   * Rust) ; renvoie son agenda et son UID. */
-  createCalendarEvent: (calendar: number, draft: EventDraftDto): Promise<CalendarEventRefDto> =>
-    unwrap(commands.createCalendarEvent(calendar, draft)),
+   * Rust) ; renvoie son agenda et son UID. Réunion `meeting` : ses
+   * invités reçoivent l'invitation, envoyée par la file du compte. */
+  createCalendarEvent: (
+    calendar: number,
+    draft: EventDraftDto,
+    meeting: MeetingDto | null = null,
+  ): Promise<CalendarEventRefDto> => unwrap(commands.createCalendarEvent(calendar, draft, meeting)),
 
   /** Événement `uid` de l'agenda `calendar`, heures dans le fuseau IANA
    * `zone` de l'utilisateur. */
@@ -677,14 +685,16 @@ export const api = {
     unwrap(commands.getCalendarEvent(calendar, uid, zone)),
 
   /** Modifie l'événement `uid` de l'agenda `calendar` et le range dans
-   * l'agenda `target`. */
+   * l'agenda `target`. Réunion `meeting` : ses invités ajoutés reçoivent
+   * l'invitation ; absente, organisateur et participants restent. */
   updateCalendarEvent: (
     calendar: number,
     uid: string,
     target: number,
     draft: EventDraftDto,
+    meeting: MeetingDto | null = null,
   ): Promise<CalendarEventRefDto> =>
-    unwrap(commands.updateCalendarEvent(calendar, uid, target, draft)),
+    unwrap(commands.updateCalendarEvent(calendar, uid, target, draft, meeting)),
 
   /** Supprime l'événement `uid` de l'agenda `calendar`. */
   deleteCalendarEvent: (calendar: number, uid: string): Promise<void> =>

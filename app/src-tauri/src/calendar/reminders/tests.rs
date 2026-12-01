@@ -171,7 +171,7 @@ async fn rappels_manques_presentes_au_demarrage_puis_reportes_ou_ignores() {
         .unwrap_or_else(|e| panic!("{e}"));
     // Commence dans moins de dix minutes : son rappel est passé.
     for title in ["Point budget", "Visite"] {
-        create_calendar_event(t.state(), calendar, draft(title, 9 * 60, vec![before(10)]))
+        create_calendar_event(t.state(), calendar, draft(title, 9 * 60, vec![before(10)]), None)
             .await
             .unwrap_or_else(|e| panic!("{e:?}"));
     }
@@ -179,7 +179,7 @@ async fn rappels_manques_presentes_au_demarrage_puis_reportes_ou_ignores() {
     create_calendar_event(
         t.state(),
         calendar,
-        draft("Plus tard", 3 * 3600, vec![before(10)]),
+        draft("Plus tard", 3 * 3600, vec![before(10)]), None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -286,13 +286,13 @@ async fn entrees_revalidees() {
     // Rappels d'un brouillon : bornés et revalidés.
     assert_eq!(
         code(
-            create_calendar_event(t.state(), calendar, draft("x", 3600, vec![before(5); 11])).await
+            create_calendar_event(t.state(), calendar, draft("x", 3600, vec![before(5); 11]), None).await
         ),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::EventReminders))
     );
     assert_eq!(
         code(
-            create_calendar_event(t.state(), calendar, draft("x", 3600, vec![before(5); 101]))
+            create_calendar_event(t.state(), calendar, draft("x", 3600, vec![before(5); 101]), None)
                 .await
         ),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::EventReminders))

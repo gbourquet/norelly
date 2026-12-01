@@ -2,7 +2,8 @@
   // Dialogue complet d'un événement : titre, agenda, journée entière,
   // début et fin avec leur fuseau, répétition (choix simple ou
   // personnalisée ; une règle reçue d'ailleurs est gardée), lieu, lien de
-  // visio, description, occupé ou libre. Création ou modification ; Rust
+  // visio, description, occupé ou libre, participants d'une réunion et
+  // compte qui envoie les invitations. Création ou modification ; Rust
   // revalide tout.
   import { m } from "../lib/paraglide/messages.js";
   import Modal from "./Modal.svelte";
@@ -16,6 +17,7 @@
     type RepeatPreset,
   } from "../lib/repeat";
   import EventReminders from "./EventReminders.svelte";
+  import RecipientInput from "./RecipientInput.svelte";
 
   interface Props {
     editor: EventEditorState;
@@ -91,6 +93,46 @@
         {/each}
       </select>
     </label>
+
+    {#if editor.canInvite && accounts.length > 0}
+      <div class="meeting">
+        <RecipientInput
+          label={m.event_field_attendees()}
+          recipients={form.attendees}
+          suggestions={editor.attendeeSuggestions}
+          onAdd={(raw) => editor.addAttendee(raw)}
+          onRemove={(i) => editor.removeAttendee(i)}
+          onQuery={(text) => void editor.queryAttendees(text)}
+        />
+        {#if form.attendees.length > 0}
+          <label class="field">
+            <span>{m.event_field_sender()}</span>
+            <select
+              class="input"
+              value={editor.sender}
+              disabled={editor.senderLocked}
+              onchange={(e) => (form.sender = Number(e.currentTarget.value))}
+            >
+              {#each accounts as account (account.id)}
+                <option value={account.id}>{account.address}</option>
+              {/each}
+            </select>
+          </label>
+          <p class="note">{m.event_invitations_note()}</p>
+        {/if}
+      </div>
+    {:else if editor.organizerName !== null}
+      <div class="meeting">
+        <p class="note">{m.event_organized_by({ organizer: editor.organizerName })}</p>
+        {#if form.attendees.length > 0}
+          <ul class="attendees" aria-label={m.event_field_attendees()}>
+            {#each form.attendees as attendee (attendee.address)}
+              <li title={attendee.address}>{attendee.name || attendee.address}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
 
     <label class="check">
       <input type="checkbox" bind:checked={form.allDay} />
@@ -453,6 +495,27 @@
   .error {
     margin: 0;
     color: var(--color-danger);
+  }
+
+  .meeting {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .attendees {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .attendees li {
+    padding: var(--space-1) var(--space-2);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius);
   }
 
   .actions {

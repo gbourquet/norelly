@@ -350,6 +350,8 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_event_series_read_only();
     case "event_occurrence_move":
       return m.err_event_occurrence_move();
+    case "event_not_organizer":
+      return m.err_event_not_organizer();
     case "internal":
       return m.err_internal();
   }

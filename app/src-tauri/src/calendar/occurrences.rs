@@ -228,6 +228,7 @@ pub async fn get_calendar_occurrence(
         Some(&key),
         &zone,
     )
+    .await
 }
 
 /// Modifie l'occurrence choisie de l'événement `uid` de l'agenda

@@ -15,6 +15,7 @@ use norelly_domain::calendar::edit::DraftTimes;
 use norelly_domain::calendar::imip::{ItipMail, itip_recipients};
 use norelly_domain::calendar::itip::Method;
 use norelly_domain::calendar::proposal::{ProposalError, propose_new_time};
+use norelly_domain::calendar::reply::ReplyComment;
 use norelly_domain::compose::draft::Recipient;
 use norelly_domain::ports::{
     AccountRepository, AccountStoreError, CalendarCodec, CalendarQuery, CalendarStore,
@@ -105,7 +106,9 @@ where
             .account_object(item.account, item.invitation.uid())
             .await?
             .ok_or(ProposalFailure::NotInCalendar)?;
-        let proposal = propose_new_time(&entry.object, &draft.times, draft.comment, self.zones)?;
+        let comment =
+            ReplyComment::new(draft.comment).map_err(|_| ProposalError::InvalidComment)?;
+        let proposal = propose_new_time(&entry.object, &draft.times, &comment, self.zones)?;
         let name = self
             .accounts
             .get(item.account)

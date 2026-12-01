@@ -28,6 +28,7 @@ use super::itip::{
 };
 use super::object::CalendarObject;
 use super::repeat::retimed_rule;
+use super::reply::ReplyComment;
 use super::time::TimeZoneId;
 use crate::address::EmailAddress;
 use crate::ports::TimeZones;
@@ -61,6 +62,10 @@ pub enum ProposalError {
     /// L'horaire proposé est celui de l'invitation.
     #[error("horaire inchangé")]
     SameTime,
+    /// Commentaire trop long ou avec un caractère de contrôle
+    /// ([`super::reply::ReplyComment`]).
+    #[error("commentaire invalide")]
+    InvalidComment,
     /// La règle de la série ne peut suivre le nouveau début.
     #[error("répétition impossible à décaler")]
     Repeat,
@@ -80,13 +85,13 @@ pub struct CounterProposal {
     pub marked: CalendarObject,
 }
 
-/// Proposition de l'horaire `times`, avec le commentaire `comment`
-/// (blancs autour retirés ; vide, sans commentaire), pour l'invitation
-/// reçue `current` (voir les règles du module).
+/// Proposition de l'horaire `times`, avec le commentaire validé `comment`
+/// (vide, sans commentaire), pour l'invitation reçue `current` (voir les
+/// règles du module).
 pub fn propose_new_time(
     current: &CalendarObject,
     times: &DraftTimes,
-    comment: &str,
+    comment: &ReplyComment,
     zones: &impl TimeZones,
 ) -> Result<CounterProposal, ProposalError> {
     let main = main_event(current).ok_or(ProposalError::NotInvited)?;
@@ -128,7 +133,7 @@ pub fn propose_new_time(
     }
     proposed.end = Some(EventEnd::At(end.clone()));
     proposed.attendees = vec![own.clone()];
-    comment.trim().clone_into(&mut proposed.comment);
+    comment.as_str().clone_into(&mut proposed.comment);
     let event = Event::new(proposed, zones)?;
     // Une occurrence reçue seule garde son RECURRENCE-ID.
     let counter = if event.input().recurrence_id.is_some() {

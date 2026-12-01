@@ -6,9 +6,14 @@ use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
 use crate::calendar::event::{EventEnd, EventInput};
 use crate::calendar::itip::{Attendee, ItipMessage, Organizer, PartStat};
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
+use crate::calendar::reply::ReplyComment;
 use crate::calendar::time::{DateTime, TimeZoneId};
 use crate::mailbox::Correspondent;
 use crate::sender_auth::SenderAuth;
+
+fn comment(raw: &str) -> ReplyComment {
+    ReplyComment::new(raw).unwrap()
+}
 
 fn address(raw: &str) -> EmailAddress {
     EmailAddress::parse(raw).unwrap()
@@ -67,7 +72,7 @@ fn sent(object: &CalendarObject) -> Option<SentCounter> {
 #[test]
 fn proposition_au_nouvel_horaire_avec_le_seul_participant_utilisateur() {
     let current = received(meeting());
-    let proposal = propose_new_time(&current, &timed(5, 14, 15), "", &ZoneTable).unwrap();
+    let proposal = propose_new_time(&current, &timed(5, 14, 15), &comment(""), &ZoneTable).unwrap();
 
     let event = main_event(&proposal.counter).unwrap().input();
     assert_eq!(event.uid, "revue@example.com");
@@ -92,7 +97,7 @@ fn proposition_au_nouvel_horaire_avec_le_seul_participant_utilisateur() {
 #[test]
 fn proposition_gardee_sur_l_invitation() {
     let current = received(meeting());
-    let proposal = propose_new_time(&current, &timed(5, 14, 15), "", &ZoneTable).unwrap();
+    let proposal = propose_new_time(&current, &timed(5, 14, 15), &comment(""), &ZoneTable).unwrap();
 
     assert_eq!(
         sent(&proposal.marked),
@@ -116,7 +121,7 @@ fn proposition_gardee_sur_l_invitation() {
 #[test]
 fn nouvelle_proposition_remplace_la_precedente_meme_refusee() {
     let current = received(meeting());
-    let first = propose_new_time(&current, &timed(5, 14, 15), "", &ZoneTable).unwrap();
+    let first = propose_new_time(&current, &timed(5, 14, 15), &comment(""), &ZoneTable).unwrap();
     let declined = declined(
         &first.marked,
         &decline(meeting()),
@@ -124,7 +129,7 @@ fn nouvelle_proposition_remplace_la_precedente_meme_refusee() {
         SenderAuth::Unknown,
     )
     .unwrap();
-    let second = propose_new_time(&declined, &timed(6, 9, 10), "", &ZoneTable).unwrap();
+    let second = propose_new_time(&declined, &timed(6, 9, 10), &comment(""), &ZoneTable).unwrap();
     let again = sent(&second.marked).unwrap();
     assert_eq!(again.start, at(wall(day(2025, 6, 6), 9, 0)));
     assert!(!again.declined);
@@ -139,7 +144,7 @@ fn journee_entiere_proposee() {
             first: day(2025, 6, 5),
             last: day(2025, 6, 5),
         },
-        "",
+        &comment(""),
         &ZoneTable,
     )
     .unwrap();
@@ -159,7 +164,7 @@ fn commentaire_de_l_utilisateur_a_la_place_de_celui_de_l_organisateur() {
     let with = propose_new_time(
         &current,
         &timed(5, 14, 15),
-        "  Jeudi m'irait mieux.\nMerci  ",
+        &comment("  Jeudi m'irait mieux.\nMerci  "),
         &ZoneTable,
     )
     .unwrap();
@@ -167,18 +172,12 @@ fn commentaire_de_l_utilisateur_a_la_place_de_celui_de_l_organisateur() {
         main_event(&with.counter).unwrap().input().comment,
         "Jeudi m'irait mieux.\nMerci"
     );
-    let without = propose_new_time(&current, &timed(5, 14, 15), " ", &ZoneTable).unwrap();
+    let without = propose_new_time(&current, &timed(5, 14, 15), &comment(" "), &ZoneTable).unwrap();
     assert_eq!(main_event(&without.counter).unwrap().input().comment, "");
     // L'événement de l'agenda garde le commentaire de l'organisateur.
     assert_eq!(
         main_event(&with.marked).unwrap().input().comment,
         "Ordre du jour joint"
-    );
-    assert_eq!(
-        propose_new_time(&current, &timed(5, 14, 15), "a\u{0}b", &ZoneTable).err(),
-        Some(ProposalError::Event(EventError::InvalidCharacter(
-            crate::calendar::event::EventField::Comment
-        )))
     );
 }
 
@@ -186,7 +185,13 @@ fn commentaire_de_l_utilisateur_a_la_place_de_celui_de_l_organisateur() {
 fn serie_proposee_en_entier_regle_gardee() {
     let mut input = meeting();
     input.rule = Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Weekly)).unwrap());
-    let proposal = propose_new_time(&received(input), &timed(3, 14, 15), "", &ZoneTable).unwrap();
+    let proposal = propose_new_time(
+        &received(input),
+        &timed(3, 14, 15),
+        &comment(""),
+        &ZoneTable,
+    )
+    .unwrap();
     let event = main_event(&proposal.counter).unwrap().input();
     assert_eq!(event.start, at(wall(day(2025, 6, 3), 14, 0)));
     assert!(event.rule.is_some());
@@ -196,7 +201,7 @@ fn serie_proposee_en_entier_regle_gardee() {
 fn meme_horaire_refuse() {
     let current = received(meeting());
     assert_eq!(
-        propose_new_time(&current, &timed(2, 10, 11), "", &ZoneTable).err(),
+        propose_new_time(&current, &timed(2, 10, 11), &comment(""), &ZoneTable).err(),
         Some(ProposalError::SameTime)
     );
 }
@@ -205,7 +210,7 @@ fn meme_horaire_refuse() {
 fn fin_avant_le_debut_refusee() {
     let current = received(meeting());
     assert_eq!(
-        propose_new_time(&current, &timed(5, 15, 14), "", &ZoneTable).err(),
+        propose_new_time(&current, &timed(5, 15, 14), &comment(""), &ZoneTable).err(),
         Some(ProposalError::Event(EventError::EndBeforeStart))
     );
 }
@@ -215,7 +220,7 @@ fn proposition_reservee_a_un_participant_d_une_invitation_recue() {
     // Événement de l'utilisateur, pas une invitation reçue.
     let own = CalendarObject::single(Event::new(meeting(), &ZoneTable).unwrap()).unwrap();
     assert_eq!(
-        propose_new_time(&own, &timed(5, 14, 15), "", &ZoneTable).err(),
+        propose_new_time(&own, &timed(5, 14, 15), &comment(""), &ZoneTable).err(),
         Some(ProposalError::NotInvited)
     );
     // Invité sans figurer parmi les participants (liste de diffusion).
@@ -226,14 +231,20 @@ fn proposition_reservee_a_un_participant_d_une_invitation_recue() {
     )
     .unwrap();
     assert_eq!(
-        propose_new_time(&anonymous, &timed(5, 14, 15), "", &ZoneTable).err(),
+        propose_new_time(&anonymous, &timed(5, 14, 15), &comment(""), &ZoneTable).err(),
         Some(ProposalError::NotAttendee)
     );
     // Sans organisateur.
     let mut input = meeting();
     input.organizer = None;
     assert_eq!(
-        propose_new_time(&received(input), &timed(5, 14, 15), "", &ZoneTable).err(),
+        propose_new_time(
+            &received(input),
+            &timed(5, 14, 15),
+            &comment(""),
+            &ZoneTable
+        )
+        .err(),
         Some(ProposalError::NoOrganizer)
     );
 }
@@ -250,7 +261,7 @@ fn l_organisateur_ne_se_propose_pas_d_horaire() {
         propose_new_time(
             &CalendarObject::single(event).unwrap(),
             &timed(5, 14, 15),
-            "",
+            &comment(""),
             &ZoneTable
         )
         .err(),
@@ -263,7 +274,13 @@ fn reunion_annulee_sans_proposition() {
     let mut input = meeting();
     input.status = Some(crate::calendar::itip::EventStatus::Cancelled);
     assert_eq!(
-        propose_new_time(&received(input), &timed(5, 14, 15), "", &ZoneTable).err(),
+        propose_new_time(
+            &received(input),
+            &timed(5, 14, 15),
+            &comment(""),
+            &ZoneTable
+        )
+        .err(),
         Some(ProposalError::Cancelled)
     );
 }
@@ -306,9 +323,14 @@ fn alice() -> Vec<Correspondent> {
 }
 
 fn proposed() -> CalendarObject {
-    propose_new_time(&received(meeting()), &timed(5, 14, 15), "", &ZoneTable)
-        .unwrap()
-        .marked
+    propose_new_time(
+        &received(meeting()),
+        &timed(5, 14, 15),
+        &comment(""),
+        &ZoneTable,
+    )
+    .unwrap()
+    .marked
 }
 
 #[test]

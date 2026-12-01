@@ -662,7 +662,8 @@ impl World {
                 ),
                 end_zone: paris_zone(),
             },
-            "",
+            &norelly_domain::calendar::reply::ReplyComment::new("")
+                .unwrap_or_else(|e| panic!("{e}")),
             &FakeTimeZones,
         )
         .unwrap_or_else(|e| panic!("{e}"));
@@ -779,6 +780,17 @@ impl World {
         message: MessageId,
         times: &DraftTimes,
     ) -> Result<SentProposal, ProposalFailure> {
+        self.propose_counter_saying(outbox, message, times, "Jeudi m'irait mieux.")
+            .await
+    }
+
+    async fn propose_counter_saying(
+        &self,
+        outbox: &InMemoryComposeStore,
+        message: MessageId,
+        times: &DraftTimes,
+        comment: &str,
+    ) -> Result<SentProposal, ProposalFailure> {
         ProposeNewTime {
             invitations: &self.mail,
             accounts: &self.accounts,
@@ -794,7 +806,7 @@ impl World {
             message,
             &CounterDraft {
                 times: times.clone(),
-                comment: "Jeudi m'irait mieux.",
+                comment,
                 subject: "Nouvel horaire proposé : Revue de projet",
                 text: "Bob propose jeudi 5 juin, 14:00.",
             },
@@ -909,4 +921,28 @@ async fn proposition_refusee_par_le_domaine_sans_envoi() {
             .is_empty()
     );
     assert_eq!(world.counter_declined().await, None);
+}
+
+#[tokio::test]
+async fn commentaire_invalide_refuse_sans_envoi() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    world.invite(1).await;
+    let message = world.message_id(1).await;
+    world.apply().await;
+    let outbox = InMemoryComposeStore::default();
+    assert_eq!(
+        world
+            .propose_counter_saying(&outbox, message, &june(5, 14, 15), "a\u{1b}[31mb")
+            .await
+            .err(),
+        Some(ProposalFailure::Proposal(ProposalError::InvalidComment))
+    );
+    assert!(
+        outbox
+            .outbox(world.account)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty()
+    );
 }

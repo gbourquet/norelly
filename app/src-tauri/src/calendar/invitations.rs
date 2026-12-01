@@ -526,6 +526,9 @@ fn proposal_failure(e: ProposalFailure) -> IpcError {
         ProposalFailure::NotFound => IpcError::not_found(FieldDto::Message),
         ProposalFailure::NotInCalendar => IpcError::not_found(FieldDto::Event),
         ProposalFailure::Proposal(ProposalError::Event(e)) => event_error(e),
+        ProposalFailure::Proposal(ProposalError::InvalidComment) => {
+            IpcError::invalid(FieldDto::InvitationComment)
+        }
         ProposalFailure::Proposal(ProposalError::SameTime | ProposalError::Repeat) => {
             IpcError::invalid(FieldDto::EventTimes)
         }

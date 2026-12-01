@@ -382,6 +382,9 @@ describe("agenda", () => {
       "calendar.month",
       "calendar.agenda",
     ]);
+    // Les rappels (à venir, manqués) : un bouton libellé dans la barre.
+    expect(bar.reminders.command).toBe("calendar.reminders");
+    expect(bar.reminders.label?.()).toBe("Rappels");
   });
 
   it("barre de l'agenda : un champ visible pour chercher un événement", () => {

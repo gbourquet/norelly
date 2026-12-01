@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SettingsDto } from "./ipc/api";
 import {
   SettingsState,
+  defaultReminderChoices,
   markSeenChoices,
   markSeenDelayMs,
   type SettingsApi,
@@ -15,6 +16,7 @@ const defaults: SettingsDto = {
   notification_privacy: false,
   attachment_threshold: 2 * 1024 * 1024,
   mark_seen_delay_secs: 5,
+  default_reminder_minutes: 10,
 };
 
 function fakeApi(initial = defaults) {
@@ -77,5 +79,11 @@ describe("paramètres", () => {
     expect(markSeenChoices(5)).toEqual([0, 2, 5, 10, 30, null]);
     expect(markSeenChoices(null)).toEqual([0, 2, 5, 10, 30, null]);
     expect(markSeenChoices(12)).toEqual([0, 2, 5, 10, 12, 30, null]);
+  });
+
+  it("rappel d'un nouvel événement : choix courants, « aucun » en dernier", () => {
+    expect(defaultReminderChoices(10)).toEqual([0, 5, 10, 15, 30, 60, 120, 1440, null]);
+    expect(defaultReminderChoices(null)).toEqual([0, 5, 10, 15, 30, 60, 120, 1440, null]);
+    expect(defaultReminderChoices(45)).toEqual([0, 5, 10, 15, 30, 45, 60, 120, 1440, null]);
   });
 });

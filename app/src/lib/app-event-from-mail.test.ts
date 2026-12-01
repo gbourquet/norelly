@@ -79,6 +79,7 @@ const linkedEvent: CalendarEventDto = {
   url: "",
   transparency: "busy",
   mail: { account: 1, message_id: "dej.1@example.com" },
+  reminders: [],
   editable: true,
   occurrence: null,
   repeat: { kind: "never" },

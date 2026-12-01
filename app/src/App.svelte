@@ -59,6 +59,7 @@
   import EventDialog from "./components/EventDialog.svelte";
   import EventDetailsDialog from "./components/EventDetailsDialog.svelte";
   import RecurringScopeDialog from "./components/RecurringScopeDialog.svelte";
+  import RemindersDialog from "./components/RemindersDialog.svelte";
   import { systemTimeZone } from "./lib/calendar-format";
   import BookUserIcon from "@lucide/svelte/icons/book-user";
   import { notificationText } from "./lib/notifications";
@@ -71,6 +72,7 @@
     calendarManager,
     calendarSearch,
     eventEditor,
+    reminders,
     carddav,
     compose,
     contactDeletion,
@@ -108,6 +110,7 @@
     let unlisten: (() => void) | null = null;
     let unlistenCompose: (() => void) | null = null;
     let unlistenUpdate: (() => void) | null = null;
+    let unlistenReminders: (() => void) | null = null;
     let disposed = false;
     void settings.load();
     void updates.load().catch(() => undefined);
@@ -154,6 +157,12 @@
         const offUpdate = await api.onUpdateEvent((event) => updates.handle(event));
         if (disposed) offUpdate();
         else unlistenUpdate = offUpdate;
+        // Rappels de l'agenda : écoutés avant le démarrage, pour n'en
+        // manquer aucun ; les rappels manqués s'affichent ensemble.
+        const offReminders = await api.onReminderEvent((event) => void reminders.onDue(event));
+        if (disposed) offReminders();
+        else unlistenReminders = offReminders;
+        void reminders.start();
       } catch {
         // Hors de Tauri (tests) : pas d'événements.
       }
@@ -163,6 +172,7 @@
       unlisten?.();
       unlistenCompose?.();
       unlistenUpdate?.();
+      unlistenReminders?.();
       unregister();
     };
   });
@@ -465,6 +475,7 @@
     onSlot={(day, minutes) => eventEditor.quickCreate(day, minutes)}
     onAllDaySlot={(day) => eventEditor.quickCreateAllDay(day)}
     onOpen={(o) => void eventEditor.show(o.calendar, o.uid, o.recurrence_id)}
+    reminderCount={reminders.alerts.length}
   />
 {/snippet}
 
@@ -1018,6 +1029,14 @@
   zone={systemTimeZone()}
 />
 <RecurringScopeDialog question={eventEditor.scope} />
+<RemindersDialog
+  {reminders}
+  locale={calendar.locale}
+  onOpenEvent={(alert) => {
+    reminders.close();
+    void eventEditor.show(alert.calendar, alert.uid);
+  }}
+/>
 <ChangePasswordDialog
   open={app.dialog === "change-password"}
   {api}

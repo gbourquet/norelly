@@ -90,6 +90,10 @@ import {
   type RuleFrequencyDto,
   type SimpleRepeatDto,
   type WeekdayDto,
+  type ReminderDto,
+  type ReminderAlertDto,
+  type ReminderListDto,
+  type ReminderEventDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -214,6 +218,7 @@ export type {
   SimpleRepeatDto,
   WeekdayDto,
 };
+export type { ReminderDto, ReminderAlertDto, ReminderListDto, ReminderEventDto };
 
 export { IpcFailure } from "../errors";
 
@@ -716,6 +721,32 @@ export const api = {
     choice: { occurrence: EventTimeDto; scope: EditScopeDto },
   ): Promise<void> =>
     unwrap(commands.deleteCalendarOccurrence(calendar, uid, choice)).then(() => undefined),
+  /** Démarre les rappels dans le fuseau IANA `zone` (une fois ; ensuite
+   * le fuseau seul change) ; rend les rappels à présenter, manqués
+   * compris. */
+  startReminders: (zone: string): Promise<ReminderListDto> => unwrap(commands.startReminders(zone)),
+
+  /** Rappels à présenter, heures dans le fuseau IANA `zone`. */
+  listReminders: (zone: string): Promise<ReminderListDto> => unwrap(commands.listReminders(zone)),
+
+  /** Reporte de `minutes` minutes le rappel d'une occurrence. */
+  snoozeReminder: (alert: ReminderAlertDto, minutes: number): Promise<void> =>
+    unwrap(commands.snoozeReminder(alert.calendar, alert.uid, alert.occurrence, minutes)).then(
+      () => undefined,
+    ),
+
+  /** Ignore le rappel d'une occurrence. */
+  dismissReminder: (alert: ReminderAlertDto): Promise<void> =>
+    unwrap(commands.dismissReminder(alert.calendar, alert.uid, alert.occurrence)).then(
+      () => undefined,
+    ),
+
+  /** Ignore tous les rappels présentés (pas ceux reportés). */
+  dismissAllReminders: (): Promise<number> => unwrap(commands.dismissAllReminders()),
+
+  /** Rappels arrivés à échéance ; renvoie le retrait. */
+  onReminderEvent: async (listener: (event: ReminderEventDto) => void): Promise<() => void> =>
+    events.reminderEventDto.listen((e) => listener(e.payload)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

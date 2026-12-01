@@ -32,6 +32,7 @@ import { CalendarState } from "./calendar.svelte";
 import { CalendarSearchState } from "./calendar-search.svelte";
 import { CalendarManager } from "./calendar-manage.svelte";
 import { EventEditorState } from "./event-editor.svelte";
+import { RemindersState } from "./reminders.svelte";
 import { systemTimeZone } from "./calendar-format";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
@@ -597,6 +598,8 @@ export const eventEditor = new EventEditorState(api, {
   zone: systemTimeZone,
   defaultCalendar: () =>
     (calendar.calendars.find((c) => c.visible) ?? calendar.calendars[0])?.id ?? null,
+  // Rappel par défaut des réglages (lus au lancement).
+  defaultReminder: () => settings.current?.default_reminder_minutes ?? null,
   onSaved: () => calendar.load(),
   openMail: (link) => openLinkedMail(link),
 });
@@ -652,6 +655,12 @@ async function createEventFromMessage(): Promise<void> {
     mail: prefill.mail,
   });
 }
+/** Rappels de l'agenda : manqués présentés au lancement, rappels à
+ * échéance notifiés, report et acquittement. */
+export const reminders = new RemindersState(api, {
+  zone: systemTimeZone,
+  locale: () => activeLocale(),
+});
 
 /** Étiquettes de chaque compte, relues avec ses dossiers. */
 export const labels = new LabelsState(api);
@@ -1114,6 +1123,13 @@ export function registerAppCommands(): () => void {
       shortcut: "Ctrl+2",
       keywords: words(m.cmd_calendar_keywords()),
       run: () => app.showCalendar(),
+    }),
+    registry.register({
+      id: "calendar.reminders",
+      title: m.cmd_calendar_reminders(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_reminders_keywords()),
+      run: () => reminders.show(),
     }),
     registry.register({
       id: "calendar.new",

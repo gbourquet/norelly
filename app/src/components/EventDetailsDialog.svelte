@@ -16,11 +16,13 @@
   import MapPinIcon from "@lucide/svelte/icons/map-pin";
   import ClockIcon from "@lucide/svelte/icons/clock";
   import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import BellIcon from "@lucide/svelte/icons/bell";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import MailIcon from "@lucide/svelte/icons/mail";
   import type { CalendarDto } from "../lib/ipc/api";
   import { eventWhen, type EventEditorState } from "../lib/event-editor.svelte";
+  import { reminderLabel } from "../lib/event-reminders";
 
   interface Props {
     editor: EventEditorState;
@@ -148,6 +150,20 @@
           {m.event_availability_value({
             value: event.transparency === "free" ? m.event_free() : m.event_busy(),
           })}
+        </dd>
+      </div>
+      <div class="line">
+        <dt><BellIcon size={16} aria-label={m.event_field_reminders()} /></dt>
+        <dd>
+          {#if event.reminders.length === 0}
+            {m.event_reminders_none()}
+          {:else}
+            {m.event_reminders_value({
+              list: event.reminders
+                .map((r) => reminderLabel(r, event.times.kind === "all_day"))
+                .join(", "),
+            })}
+          {/if}
         </dd>
       </div>
     </dl>

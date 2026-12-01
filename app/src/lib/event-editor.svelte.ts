@@ -16,7 +16,15 @@
 // `draftOf` pour déplacer ou redimensionner un événement lu sans ouvrir
 // le dialogue, `scope.ask("edit")` pour la portée d'une occurrence.
 
-import type { Api, CalendarEventDto, EventDraftDto, EventTimeDto, MailLinkDto } from "./ipc/api";
+import type {
+  Api,
+  CalendarEventDto,
+  EventDraftDto,
+  EventTimeDto,
+  MailLinkDto,
+  ReminderDto,
+} from "./ipc/api";
+import { MAX_REMINDERS, defaultReminders, nextReminder, reminderOfKey } from "./event-reminders";
 import { addDays, daysBetween, parseIsoDate } from "./calendar-dates";
 import { errorText } from "./errors";
 import { formatDay, formatTime } from "./calendar-format";
@@ -68,6 +76,8 @@ export interface EventForm {
   /** Mail d'où l'événement est créé ; gardé par Rust à la modification. */
   mail: MailLinkDto | null;
   repeat: RepeatForm;
+  /** Rappels (au plus dix, revalidés par Rust). */
+  reminders: ReminderDto[];
 }
 
 export interface EventEditorOptions {
@@ -75,6 +85,9 @@ export interface EventEditorOptions {
   zone: () => string;
   /** Agenda proposé pour un nouvel événement. */
   defaultCalendar: () => number | null;
+  /** Rappel proposé pour un nouvel événement à l'heure (minutes avant
+   * son début, réglages) ; `null` ou absent : aucun. */
+  defaultReminder?: () => number | null;
   /** Après un enregistrement ou une suppression : relire la grille. */
   onSaved: () => Promise<void> | void;
   /** Rouvre le mail d'origine dans le courrier ; faux s'il n'est plus là. */
@@ -129,6 +142,7 @@ function emptyForm(): EventForm {
     transparency: "busy",
     mail: null,
     repeat: emptyRepeat(),
+    reminders: [],
   };
 }
 
@@ -147,6 +161,7 @@ export function formOf(event: CalendarEventDto): EventForm {
       event.repeat,
       times.kind === "all_day" ? times.first : times.start.slice(0, 10),
     ),
+    reminders: event.reminders.map((r) => ({ ...r })),
   };
   if (times.kind === "all_day") {
     return {
@@ -206,6 +221,7 @@ export function draftOf(form: EventForm, userZone: string): EventDraftDto {
     transparency: form.transparency,
     mail: form.mail,
     repeat: repeatInputOf(form.repeat),
+    reminders: form.reminders.map((r) => ({ ...r })),
   };
 }
 
@@ -326,13 +342,17 @@ export class EventEditorState {
 
   #start(prefill: Partial<EventForm> = {}): void {
     const zone = this.#options.zone();
-    this.form = {
+    const form: EventForm = {
       ...emptyForm(),
       calendar: this.#options.defaultCalendar(),
       zone,
       endZone: zone,
       ...prefill,
     };
+    if (prefill.reminders === undefined) {
+      form.reminders = defaultReminders(this.#options.defaultReminder?.() ?? null, form.allDay);
+    }
+    this.form = form;
     this.event = null;
     this.editing = null;
     this.confirmingDelete = false;
@@ -410,6 +430,26 @@ export class EventEditorState {
     const end = shifted(date, minutes + duration);
     form.endDate = end.date;
     form.endTime = end.time;
+  }
+
+  /** Ajoute le premier rappel proposé pas encore pris (au plus dix). */
+  addReminder(): void {
+    const next = nextReminder(this.form.allDay, this.form.reminders);
+    if (next !== null && this.form.reminders.length < MAX_REMINDERS) {
+      this.form.reminders.push(next);
+    }
+  }
+
+  /** Remplace le rappel `index` par celui de la clé de choix `key`. */
+  setReminder(index: number, key: string): void {
+    const reminder = reminderOfKey(key);
+    if (reminder !== null && index >= 0 && index < this.form.reminders.length) {
+      this.form.reminders[index] = reminder;
+    }
+  }
+
+  removeReminder(index: number): void {
+    this.form.reminders.splice(index, 1);
   }
 
   /** Ouvre la fiche de l'événement `uid` de l'agenda `calendar` ; pour un

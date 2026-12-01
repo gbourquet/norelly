@@ -28,12 +28,13 @@ const meeting: CalendarEventDto = {
   url: "",
   transparency: "busy",
   mail: null,
+  reminders: [{ kind: "relative", seconds: -600, from_end: false }],
   editable: true,
   occurrence: null,
   repeat: { kind: "never" },
 };
 
-function setup(event: CalendarEventDto = meeting) {
+function setup(event: CalendarEventDto = meeting, defaultReminder: number | null = null) {
   const api = {
     createCalendarEvent: vi.fn<
       (calendar: number, draft: EventDraftDto) => Promise<{ calendar: number; uid: string }>
@@ -58,6 +59,7 @@ function setup(event: CalendarEventDto = meeting) {
   const editor = new EventEditorState(api, {
     zone: () => "Europe/Paris",
     defaultCalendar: () => 1,
+    defaultReminder: () => defaultReminder,
     onSaved: saved,
   });
   return { api, editor, saved };
@@ -89,6 +91,7 @@ describe("création rapide", () => {
       transparency: "busy",
       mail: null,
       repeat: { kind: "never" },
+      reminders: [],
     });
     expect(saved).toHaveBeenCalledTimes(1);
     expect(editor.mode).toBe("closed");
@@ -197,6 +200,7 @@ describe("dialogue", () => {
       transparency: "free",
       mail: null,
       repeat: { kind: "never" },
+      reminders: [],
     });
   });
 
@@ -472,5 +476,74 @@ describe("événements répétés", () => {
     editor.scope.cancel();
     await Promise.resolve();
     expect(api.deleteCalendarOccurrence).not.toHaveBeenCalled();
+  });
+});
+
+describe("rappels", () => {
+  const before = (minutes: number) => ({
+    kind: "relative" as const,
+    seconds: -minutes * 60,
+    from_end: false,
+  });
+
+  it("un nouvel événement à l'heure reçoit le rappel par défaut", async () => {
+    const { api, editor } = setup(meeting, 10);
+    editor.quickCreate("2026-12-02", 600);
+    expect(editor.form.reminders).toEqual([before(10)]);
+    editor.newEvent("2026-12-02", 600);
+    expect(editor.form.reminders).toEqual([before(10)]);
+    editor.form.title = "Café";
+    await editor.save();
+    expect(api.createCalendarEvent).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ reminders: [before(10)] }),
+    );
+  });
+
+  it("pas de rappel par défaut pour une journée entière, ni sans réglage", () => {
+    const { editor } = setup(meeting, 10);
+    editor.quickCreateAllDay("2026-12-24");
+    expect(editor.form.reminders).toEqual([]);
+    const none = setup(meeting, null).editor;
+    none.newEvent("2026-12-02", 600);
+    expect(none.form.reminders).toEqual([]);
+    // Pré-rempli (création depuis un mail) : les rappels donnés priment.
+    const prefilled = setup(meeting, 10).editor;
+    prefilled.newEvent("2026-12-02", 600, { reminders: [before(60)] });
+    expect(prefilled.form.reminders).toEqual([before(60)]);
+  });
+
+  it("ajouter, changer, retirer un rappel", () => {
+    const { editor } = setup(meeting, null);
+    editor.newEvent("2026-12-02", 600);
+    editor.addReminder();
+    expect(editor.form.reminders).toEqual([{ kind: "relative", seconds: 0, from_end: false }]);
+    editor.addReminder();
+    expect(editor.form.reminders).toHaveLength(2);
+    editor.setReminder(0, "r:-3600:0");
+    expect(editor.form.reminders[0]).toEqual(before(60));
+    editor.setReminder(0, "illisible");
+    expect(editor.form.reminders[0]).toEqual(before(60));
+    editor.removeReminder(1);
+    expect(editor.form.reminders).toEqual([before(60)]);
+    for (let i = 0; i < 20; i++) editor.addReminder();
+    expect(editor.form.reminders).toHaveLength(10);
+  });
+
+  it("la modification reprend les rappels lus et les renvoie", async () => {
+    const { api, editor } = setup();
+    await editor.show(2, "abc@norelly");
+    editor.edit();
+    expect(editor.form.reminders).toEqual([before(10)]);
+    editor.removeReminder(0);
+    await editor.save();
+    expect(api.updateCalendarEvent).toHaveBeenCalledWith(
+      2,
+      "abc@norelly",
+      2,
+      expect.objectContaining({ reminders: [] }),
+    );
+    // La fiche lue n'est pas modifiée par la saisie.
+    expect(meeting.reminders).toEqual([before(10)]);
   });
 });

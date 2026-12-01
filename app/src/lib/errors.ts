@@ -155,6 +155,10 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_event_link();
     case "event_repeat":
       return m.field_event_repeat();
+    case "event_reminders":
+      return m.field_event_reminders();
+    case "reminder":
+      return m.field_reminder();
     case null:
       return "?";
   }

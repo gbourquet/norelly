@@ -15,6 +15,7 @@
     weekdayName,
     type RepeatPreset,
   } from "../lib/repeat";
+  import EventReminders from "./EventReminders.svelte";
 
   interface Props {
     editor: EventEditorState;
@@ -313,6 +314,8 @@
         </label>
       </div>
     </fieldset>
+
+    <EventReminders {editor} />
 
     {#if editor.error !== null}
       <p class="error" role="alert">{editor.error}</p>

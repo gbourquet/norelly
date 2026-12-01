@@ -46,9 +46,20 @@
     onAllDaySlot?: (day: string) => void;
     /** Clic sur un événement. */
     onOpen?: (occurrence: CalendarOccurrence) => void;
+    /** Rappels en attente, affichés sur le bouton « Rappels ». */
+    reminderCount?: number;
   }
 
-  let { calendar, search, registry, context, onSlot, onAllDaySlot, onOpen }: Props = $props();
+  let {
+    calendar,
+    search,
+    registry,
+    context,
+    onSlot,
+    onAllDaySlot,
+    onOpen,
+    reminderCount = 0,
+  }: Props = $props();
 
   let searchInput: HTMLInputElement | null = $state(null);
 
@@ -307,6 +318,20 @@
         </button>
       {/if}
     </div>
+    {#if bar.reminders}
+      {@const d = describe(bar.reminders.command, bar.reminders.label?.())}
+      <button
+        class="btn"
+        type="button"
+        title={d?.tooltip}
+        onclick={() => void registry.execute(bar.reminders.command, context)}
+      >
+        <bar.reminders.icon size={16} aria-hidden="true" />
+        <span
+          >{reminderCount > 0 ? m.reminders_button_count({ count: reminderCount }) : d?.label}</span
+        >
+      </button>
+    {/if}
   </div>
 
   {#if calendar.error !== null}

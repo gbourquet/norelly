@@ -16,8 +16,10 @@
 //!
 //! L'occurrence désignée par l'interface est revalidée par le port
 //! [`RecurrenceExpander`] : une occurrence modifiée de l'objet, ou une
-//! occurrence que la série engendre.
+//! occurrence que la série engendre. Ces calculs tiennent dans le budget
+//! d'un passage ([`super::cost`]) : au-delà, la série est en lecture seule.
 
+use super::cost::{ExpansionBudget, expansion_cost};
 use super::edit::{DraftTimes, EventDraft, EventEditError, apply, draft_times};
 use super::event::{Event, EventEnd, EventError, EventTime};
 use super::expansion::{ExpansionRange, OccurrenceLimit};
@@ -383,6 +385,9 @@ fn checked_key(
     let at = moment(&key, zones)?;
     let range = ExpansionRange::new(at, at.checked_add(1).ok_or(EventError::OutOfRange)?)
         .map_err(|_| EventEditError::NotAnOccurrence)?;
+    if ExpansionBudget::default().select(&[expansion_cost(current, range)]) != [true] {
+        return Err(EventEditError::SeriesReadOnly);
+    }
     let expansion = expander
         .expand(current, range, OccurrenceLimit::MAX, &TimeZoneId::utc())
         .map_err(|_| EventEditError::NotAnOccurrence)?;
@@ -402,7 +407,8 @@ fn checked_key(
 
 /// Occurrences de la règle de `master` qui commencent avant `at`, dates
 /// retirées comprises (`COUNT` les compte, RFC 5545 § 3.8.5.3), dates
-/// ajoutées non comprises ; comptées par fenêtres bornées.
+/// ajoutées non comprises ; comptées par fenêtres bornées, dans le budget
+/// d'un passage.
 fn count_before(
     master: &Event,
     at: Instant,
@@ -415,6 +421,7 @@ fn count_before(
     let bare = object(Some(Event::new(input, zones)?), Vec::new())?;
     let mut cursor = moment(master.start(), zones)?;
     let mut count: u32 = 0;
+    let mut budget = ExpansionBudget::default();
     for _ in 0..MAX_COUNT_WINDOWS {
         if cursor >= at {
             return Ok(count);
@@ -423,6 +430,9 @@ fn count_before(
             .checked_add(COUNT_WINDOW_DAYS * SECONDS_PER_DAY)
             .map_or(at, |end| end.min(at));
         let range = ExpansionRange::new(cursor, end).map_err(|_| EventEditError::SeriesReadOnly)?;
+        if budget.select(&[expansion_cost(&bare, range)]) != [true] {
+            return Err(EventEditError::SeriesReadOnly);
+        }
         let expansion = expander
             .expand(&bare, range, OccurrenceLimit::MAX, &TimeZoneId::utc())
             .map_err(|_| EventEditError::SeriesReadOnly)?;

@@ -594,3 +594,70 @@ fn une_occurrence_seule_ne_change_pas_d_agenda() {
     assert!(check_target(EditScope::Following, false).is_ok());
     assert!(check_target(EditScope::All, false).is_ok());
 }
+
+/// Calcul d'essai qui ne doit pas être demandé.
+struct Forbidden;
+
+impl RecurrenceExpander for Forbidden {
+    fn expand(
+        &self,
+        _object: &CalendarObject,
+        _range: ExpansionRange,
+        _limit: OccurrenceLimit,
+        _floating_zone: &TimeZoneId,
+    ) -> Result<Expansion, ExpansionError> {
+        panic!("calcul demandé au-delà du budget")
+    }
+}
+
+#[test]
+fn serie_au_cout_non_borne_en_lecture_seule_sans_calcul() {
+    // Chaque seconde de 61 en 61, filtrée à 10:00:00 : un coût que le
+    // domaine ne borne pas.
+    let mut input = EventInput::new("serie@norelly", tuesday(0, 10));
+    input.end = Some(EventEnd::At(tuesday(0, 11)));
+    let mut rule = RecurrenceRuleInput::new(Frequency::Secondly);
+    rule.interval = 61;
+    rule.by_hour = vec![10];
+    rule.by_minute = vec![0];
+    rule.by_second = vec![0];
+    input.rule = Some(RecurrenceRule::new(rule).unwrap());
+    let object = CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap();
+    let key = tuesday(2, 10);
+    assert_eq!(
+        shown_occurrence(&object, &key, &ZoneTable, &Forbidden),
+        Err(EventEditError::SeriesReadOnly)
+    );
+    assert_eq!(
+        delete_occurrence(
+            &object,
+            choice(&key, EditScope::This),
+            &ZoneTable,
+            &Forbidden
+        ),
+        Err(EventEditError::SeriesReadOnly)
+    );
+}
+
+#[test]
+fn decoupage_d_une_serie_comptee_borne_par_le_budget() {
+    // Chaque mardi, dix mille fois depuis 1800 : compter les occurrences
+    // avant le découpage parcourt deux siècles, au-delà du budget.
+    let mut input = EventInput::new("serie@norelly", paris(wall(day(1800, 1, 7), 10, 0)));
+    input.end = Some(EventEnd::Duration(
+        crate::calendar::event::EventDuration::new(0, 3600).unwrap(),
+    ));
+    let mut rule = RecurrenceRuleInput::new(Frequency::Weekly);
+    rule.end = RecurrenceEnd::Count(10_000);
+    input.rule = Some(RecurrenceRule::new(rule).unwrap());
+    let object = CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap();
+    assert_eq!(
+        edit(
+            &object,
+            &tuesday(2, 10),
+            EditScope::Following,
+            draft("Point", 2, 14, 15),
+        ),
+        Err(EventEditError::SeriesReadOnly)
+    );
+}

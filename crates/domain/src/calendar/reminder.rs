@@ -359,7 +359,10 @@ pub enum ReminderNotification<T> {
 pub fn reminder_notifications<T>(fresh: Vec<T>) -> Vec<ReminderNotification<T>> {
     let count = fresh.len();
     if count <= MAX_SEPARATE_NOTIFICATIONS {
-        return fresh.into_iter().map(ReminderNotification::Single).collect();
+        return fresh
+            .into_iter()
+            .map(ReminderNotification::Single)
+            .collect();
     }
     fresh
         .into_iter()

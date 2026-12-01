@@ -217,7 +217,7 @@ toutes, comme dans Gmail ou Outlook.
   (celui de l'ordinateur par défaut), et au besoin un autre fuseau pour la
   fin (un vol, par exemple) ; le **lieu** ; le **lien de visio** ; la
   **description** ; la **disponibilité**, **occupé** (par défaut) ou
-  **libre** ; la **répétition**.
+  **libre** ; la **répétition** ; les **rappels**.
 - Changer le début déplace la fin d'autant : la durée est gardée.
 - Une journée entière va du premier au dernier jour choisis, compris.
 - Un titre vide est accepté (« (Sans titre) » s'affiche).
@@ -244,6 +244,38 @@ toutes, comme dans Gmail ou Outlook.
 - Une répétition refusée (fin avant le début, intervalle ou nombre de
   fois hors limites) est expliquée dans le dialogue, sans rien perdre de
   la saisie.
+
+### Rappels
+
+- Un événement peut avoir plusieurs rappels (jusqu'à dix) : au début,
+  quelques minutes, heures ou jours avant ; pour une journée entière, le
+  jour même, la veille ou quelques jours avant, à 9 h. Dans le dialogue,
+  **Ajouter un rappel** en ajoute un, une liste le règle, une croix le
+  retire.
+- Un nouvel événement reçoit le **rappel par défaut** choisi dans les
+  paramètres (10 minutes avant, au départ ; « Aucun rappel » possible).
+  Une journée entière n'en reçoit pas d'office.
+- La fiche d'un événement liste ses rappels.
+- À l'heure dite, si Norelly est ouvert, une **notification** du système
+  affiche le titre de l'événement et son heure, rien d'autre, et le
+  panneau des **rappels** s'ouvre. Plusieurs rappels en même temps ne
+  donnent qu'une notification au-delà de trois.
+- Dans le panneau, chaque rappel propose **Reporter** (5, 10 ou
+  15 minutes, une heure, un jour) et **Ignorer** ; **Tout ignorer** les
+  ignore tous ; un clic sur le titre ouvre l'événement. Un rappel reporté
+  revient à la fin du report.
+- Norelly ne tourne pas en arrière-plan : les rappels passés pendant qu'il
+  était fermé sont présentés **ensemble**, au lancement, dans le panneau
+  des **rappels manqués**, sans notification. Seuls ceux de la dernière
+  semaine sont présentés ; au-delà de cinquante, les plus anciens sont
+  seulement comptés.
+- Le bouton **Rappels** de la barre de l'agenda ouvre le panneau à tout
+  moment ; il indique combien de rappels attendent.
+- Les événements d'un agenda masqué ne sonnent pas. Un événement
+  supprimé n'a plus de rappel.
+- Un rappel venu d'un autre agenda (fichier, invitation) est gardé : les
+  rappels qui affichent un message sont modifiables, les autres (courriel,
+  son) restent tels quels.
 
 ### Ouvrir, modifier, supprimer un événement
 
@@ -341,10 +373,16 @@ toutes, comme dans Gmail ou Outlook.
   période demandée s'affiche.
 - Le passage à l'heure d'été ou d'hiver ne décale pas les jours : une
   journée commence toujours à minuit, heure de l'ordinateur.
+- Au tout premier lancement, aucun rappel n'est présenté comme manqué.
+- L'ordinateur sort de veille : les rappels passés pendant la veille
+  sonnent dans la minute.
+- Un rappel ignoré ailleurs (autre fenêtre) puis reporté : un message
+  l'explique, la liste se met à jour.
 
 ## Hors périmètre (pour l'instant)
 
-- Rappels ; déplacer ou redimensionner un événement à la souris ;
+- Rappels quand Norelly est fermé ; déplacer ou redimensionner un
+  événement à la souris ;
   inviter des personnes (les correspondants d'un mail ne deviennent pas
   encore des participants de l'événement créé depuis ce mail) ; lire une
   date dans le texte d'un mail ; chercher un événement par ses

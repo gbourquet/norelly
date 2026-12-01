@@ -1033,6 +1033,56 @@ l'adaptateur).
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (série
   quotidienne, « cet événement », « les suivants », « tous »).
 
+## Agenda : rappels
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Rappels »). Décisions :
+ADR-018 (rappels seulement quand Norelly tourne, manqués présentés au
+lancement, regroupés), ADR-015 (notifications natives).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Rappel affiché : décalage du début ou de la fin, ou instant fixé ; au plus quatre semaines (`MAX_REMINDER_OFFSET_SECONDS`), dix par événement (`MAX_REMINDERS_PER_EVENT`, `EventError::TooManyReminders`) | `crates/domain/src/calendar/reminder.rs` (`Reminder`, `ReminderTrigger`), `event.rs` |
+| Échéances pour des occurrences fournies (séries comprises) : un rappel par occurrence, le plus tardif ; instant fixé ignoré pour chaque occurrence d'une série ; prochaine échéance ; période à développer élargie de quatre semaines | `reminder.rs` (`due_reminders`, `next_reminder`, `reminder_scan_range`) |
+| Rattrapage depuis le dernier passage, borné à une semaine, rien au premier lancement ni si l'horloge recule ; présentation des actifs, plus récents d'abord, au plus cinquante (`MAX_PRESENTED_REMINDERS`), un par occurrence ; report de 1 minute à une semaine ; prochain réveil au plus tard à un jour | `reminder.rs` (`catch_up_from`, `presented`, `SnoozeDelay`, `next_wake`) |
+| Brouillon : les rappels saisis remplacent ceux de l'événement modifié, les rappels non affichés restent opaques | `crates/domain/src/calendar/edit.rs` |
+| Rappel par défaut d'un nouvel événement (10 minutes, ou aucun), borné à quatre semaines, valeur par défaut si illisible en base | `crates/domain/src/settings.rs` (`default_reminder_minutes`), `crates/adapters/sqlite/src/preferences.rs` (`app.default_reminder`) |
+| `VALARM` `ACTION:DISPLAY` (déclencheur durée `RELATED=START`/`END` ou `VALUE=DATE-TIME`, texte et identifiants ignorés) lu dans le modèle dans la borne ; tout autre `VALARM` opaque ; écriture avec `DESCRIPTION` (le titre) | `crates/adapters/calendar/src/codec.rs` (`read_reminder`, `read_trigger`), `convert.rs` (`alarm_component`) |
+| Rappels dans le JSON de l'événement ; état des rappels dus (un par occurrence, report) et dernier passage | `crates/adapters/sqlite/src/calendar/record.rs`, `crates/adapters/sqlite/src/reminders.rs` (port `ReminderStore`), migration 32 |
+| Passage du planificateur (rappels dus enregistrés, reports échus signalés, plus anciens oubliés), prochain réveil, liste présentée (rappels d'un événement supprimé acquittés), report, ignorer, tout ignorer ; planificateur tokio : sommeil jusqu'au prochain réveil par tranches d'au plus une minute, réveillé à chaque changement d'événement ou d'agenda | `crates/application/src/calendar/reminders.rs` (`Reminders`, `ReminderControl`, `run_scheduler`) |
+| Commandes : fuseau, agenda, `UID`, début de l'occurrence (heure UTC) et durée du report revalidés ; rappels d'un brouillon revalidés (`invalid_input` sur `event_reminders`, `reminder`, `time_zone` ; `not_found` sur `reminder`) ; démarrage unique, rattrapage avant le planificateur ; événement `ReminderEventDto` | `app/src-tauri/src/calendar/reminders.rs` (`start_reminders`, `list_reminders`, `snooze_reminder`, `dismiss_reminder`, `dismiss_all_reminders`), `events.rs`, `state.rs` |
+| Texte de la notification composé par l'interface : titre et heure seulement ; une seule notification au-delà de trois rappels ; manqués présentés ensemble, sans notification | `app/src/lib/reminders.svelte.ts` (`notificationTexts`, `RemindersState`), `show_notification` (ADR-015) |
+| Champ « Rappels » du dialogue, rappels sur la fiche, réglage du rappel par défaut, panneau des rappels avec « Reporter », « Ignorer », « Tout ignorer » ; bouton « Rappels » de la barre | `app/src/lib/event-reminders.ts`, `event-editor.svelte.ts`, `EventReminders.svelte`, `EventDetailsDialog.svelte`, `SettingsDialog.svelte`, `RemindersDialog.svelte`, `app/src/lib/visible-actions.ts` (`calendarToolbar`), `CalendarView.svelte` |
+
+### Clés des messages
+
+`reminder_*`, `reminders_*`, `event_field_reminders`, `event_reminder*`, `settings_default_reminder*`, `cmd_calendar_reminders*`, `field_event_reminders`, `field_reminder`.
+
+### Commandes
+
+`calendar.reminders` (palette).
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/reminder/tests.rs` (bornes,
+  échéances, séries et occurrences modifiées, rattrapage, présentation,
+  report, réveil), `edit.rs` (`rappels_du_brouillon`), `settings.rs`.
+- Contrats : `crates/test-support/src/reminder_contracts.rs` (faux et
+  SQLite) ; série riche avec rappels (`calendar_store_contracts.rs`) ;
+  rappels de l'exemple iCalendar (`calendar_contracts.rs`) ;
+  `crates/adapters/calendar/tests/reminders.rs` (lus, opaques, borne,
+  aller-retour).
+- Cas d'usage et planificateur sur l'horloge virtuelle de tokio :
+  `crates/application/src/calendar/reminders/tests.rs`.
+- Commandes contre SQLite réel : `app/src-tauri/src/calendar/reminders/tests.rs`,
+  `events/tests.rs` (`reminders_are_saved_replaced_and_read_back`).
+- Interface : `event-reminders.test.ts`, `reminders.test.ts`,
+  `event-editor.test.ts`, `RemindersDialog.test.ts`,
+  `SettingsDialog.test.ts`, `settings.test.ts`, `visible-actions.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (rappel
+  ajouté, fiche, rappel retiré, panneau des rappels).
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

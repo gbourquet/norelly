@@ -89,7 +89,11 @@ Dans ce dialogue, vous choisissez :
 - **Répéter** : **Chaque jour**, **Chaque semaine** (le même jour),
   **Chaque mois**, **Chaque année**, ou **Personnalisée…** pour choisir
   vous-même (toutes les 2 semaines, le mardi et le jeudi, jusqu'à une
-  date ou un certain nombre de fois).
+  date ou un certain nombre de fois) ;
+- les **rappels** : un nouveau rendez-vous a déjà le rappel choisi dans
+  les paramètres (10 minutes avant, au départ). **Ajouter un rappel** en
+  ajoute un autre (1 heure avant, 1 jour avant…), la croix à côté d'un
+  rappel le retire.
 
 Cliquez sur **Enregistrer** : le rendez-vous apparaît dans l'agenda. Si
 quelque chose ne va pas (la fin est avant le début, par exemple), un
@@ -141,6 +145,27 @@ concerne toute la série.
 Une répétition créée dans une autre application, que les choix de la
 liste ne savent pas dire, est gardée telle quelle : le dialogue la
 résume sans la modifier.
+
+## Être prévenu avant un rendez-vous
+
+À l'heure d'un rappel, si Norelly est ouvert, une notification affiche le
+titre et l'heure du rendez-vous, et la fenêtre **Rappels** s'ouvre. Pour
+chaque rappel :
+
+- **Reporter** : choisissez dans la liste quand être prévenu à nouveau
+  (dans 5, 10 ou 15 minutes, dans une heure ou demain) ;
+- **Ignorer** : le rappel disparaît ;
+- un clic sur le titre ouvre le rendez-vous.
+
+**Tout ignorer** les fait tous disparaître. Le bouton **Rappels**, en haut
+de l'agenda, rouvre cette fenêtre à tout moment.
+
+Norelly ne vous prévient que lorsqu'il est ouvert. Les rappels passés
+pendant qu'il était fermé s'affichent tous ensemble à l'ouverture, dans
+la fenêtre **Rappels manqués**.
+
+Pour changer le rappel d'un nouveau rendez-vous, ou n'en mettre aucun :
+**Paramètres**, **Rappel d'un nouvel événement**.
 
 ## Aller à une date précise
 

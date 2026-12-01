@@ -85,7 +85,11 @@ In this dialog, you choose:
   unavailable;
 - **Repeat**: **Every day**, **Every week** (on the same day), **Every
   month**, **Every year**, or **Custom…** to choose yourself (every 2
-  weeks, on Tuesday and Thursday, until a date or a number of times).
+  weeks, on Tuesday and Thursday, until a date or a number of times);
+- the **reminders**: a new appointment already has the reminder chosen in
+  the settings (10 minutes before, to begin with). **Add a reminder** adds
+  another one (1 hour before, 1 day before…), the cross next to a
+  reminder removes it.
 
 Click **Save**: the appointment appears in the calendar. If something is
 wrong (the end is before the start, for example), a message explains it
@@ -135,6 +139,27 @@ applies to the whole series.
 A repetition created in another application, which the choices of the
 list cannot express, is kept as is: the dialog sums it up without
 changing it.
+
+## Being reminded before an appointment
+
+When a reminder is due and Norelly is open, a notification shows the
+title and time of the appointment, and the **Reminders** window opens.
+For each reminder:
+
+- **Snooze**: choose from the list when to be reminded again (in 5, 10 or
+  15 minutes, in an hour or tomorrow);
+- **Dismiss**: the reminder goes away;
+- clicking the title opens the appointment.
+
+**Dismiss all** clears them all. The **Reminders** button, at the top of
+the calendar, opens this window again at any time.
+
+Norelly only reminds you while it is open. Reminders that went off while
+it was closed all appear together when it opens, in the **Missed
+reminders** window.
+
+To change the reminder of a new appointment, or have none: **Settings**,
+**Reminder for a new event**.
 
 ## Going to a given date
 

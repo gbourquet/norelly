@@ -306,6 +306,104 @@ fn occurrence_modifiee_d_une_serie_rebasee() {
     );
 }
 
+/// Les valeurs de `from` à `to`.
+fn every<T: TryFrom<i32>>(from: i32, to: i32) -> Vec<T> {
+    (from..=to).filter_map(|v| T::try_from(v).ok()).collect()
+}
+
+#[test]
+fn mensuelle_et_annuelle_denses_rebasees_rapides() {
+    // Chaque jour de l'année de 0 h à 12 h depuis l'an 1 : près de la
+    // borne du domaine par période, le calcul ne part pas du début.
+    let yearly = series(
+        EventTime::Utc(wall(date(1, 1, 1), 0, 0)),
+        |r| {
+            r.by_year_day = every(1, 366);
+            r.by_hour = every(0, 12);
+        },
+        Frequency::Yearly,
+    );
+    let day = range(utc(date(2026, 12, 1), 0, 0), utc(date(2026, 12, 2), 0, 0));
+    let clock = Clock::now();
+    let found = CalcardExpander
+        .expand(&yearly, day, OccurrenceLimit::MAX, &zone("UTC"))
+        .unwrap();
+    assert!(clock.elapsed().as_secs() < 2, "{:?}", clock.elapsed());
+    let hours: Vec<Instant> = (0..=12).map(|h| utc(date(2026, 12, 1), h, 0)).collect();
+    assert_eq!(
+        found
+            .occurrences
+            .iter()
+            .map(|o| o.start)
+            .collect::<Vec<_>>(),
+        hours
+    );
+
+    // Chaque jour du mois, toutes les dix minutes, depuis 1900 ; le début
+    // est un 31.
+    let monthly = series(
+        EventTime::Floating(wall(date(1900, 1, 31), 18, 0)),
+        |r| {
+            r.by_month_day = every(1, 31);
+            r.by_hour = every(0, 23);
+            r.by_minute = (0..60).step_by(10).collect();
+        },
+        Frequency::Monthly,
+    );
+    let hour = range(utc(date(2026, 2, 28), 9, 0), utc(date(2026, 2, 28), 10, 0));
+    let clock = Clock::now();
+    let found = starts(&monthly, hour, 100);
+    assert!(clock.elapsed().as_secs() < 2, "{:?}", clock.elapsed());
+    let tens: Vec<Instant> = (0..6).map(|n| utc(date(2026, 2, 28), 9, n * 10)).collect();
+    assert_eq!(found, tens);
+}
+
+#[test]
+fn jours_du_debut_gardes_par_le_rebasage() {
+    // Le 31 de chaque mois depuis 1990 : les mois courts restent sautés.
+    let monthly = series(
+        EventTime::Floating(wall(date(1990, 1, 31), 18, 0)),
+        |_| {},
+        Frequency::Monthly,
+    );
+    let year = range(utc(date(2025, 1, 1), 0, 0), utc(date(2025, 12, 31), 0, 0));
+    let months: Vec<u8> = starts(&monthly, year, 20)
+        .iter()
+        .map(|s| s.to_utc().date().month())
+        .collect();
+    assert_eq!(months, vec![1, 3, 5, 7, 8, 10]);
+
+    // Le 29 février depuis 1904, tous les trois ans : seulement les années
+    // bissextiles de la règle (2036, pas 2028).
+    let leap = series(
+        EventTime::Date(date(1904, 2, 29)),
+        |r| r.interval = 3,
+        Frequency::Yearly,
+    );
+    let year = |y| range(utc(date(y - 1, 6, 1), 0, 0), utc(date(y, 6, 1), 0, 0));
+    assert!(starts(&leap, year(2028), 20).is_empty());
+    assert_eq!(
+        starts(&leap, year(2036), 20),
+        vec![utc(date(2036, 2, 28), 23, 0)]
+    );
+
+    // Le 2e mardi de chaque trimestre depuis 1995 (janvier, avril…).
+    let quarterly = series(
+        paris_at(date(1995, 1, 10), 14, 0),
+        |r| {
+            r.interval = 3;
+            r.by_day = vec![WeekdayNum::nth(2, Weekday::Tuesday)];
+        },
+        Frequency::Monthly,
+    );
+    let year = range(utc(date(2026, 1, 1), 0, 0), utc(date(2027, 1, 1), 0, 0));
+    let days: Vec<(u8, u8)> = starts(&quarterly, year, 20)
+        .iter()
+        .map(|s| (s.to_utc().date().month(), s.to_utc().date().day()))
+        .collect();
+    assert_eq!(days, vec![(1, 13), (4, 14), (7, 14), (10, 13)]);
+}
+
 #[test]
 fn fuseau_d_outlook_ramene_a_iana() {
     let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Microsoft Corporation//Outlook 16.0 MIMEDIR//EN\r\n\

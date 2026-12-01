@@ -326,3 +326,140 @@ describe("mises à jour et annulations reçues", () => {
     await expect(card.$("button=Retirer de l'agenda")).not.toBeExisting();
   });
 });
+
+// Proposition d'un autre horaire reçue par l'organisateur (le compte de
+// test) : sa réunion entre dans l'agenda (invitation qu'il s'est envoyée),
+// Carol puis Bob proposent un autre horaire. La carte montre l'horaire
+// proposé, l'horaire actuel et le mot du participant ; « Refuser » prévient
+// Carol (DECLINECOUNTER), « Accepter la proposition » déplace la réunion et
+// prévient tous les participants (REQUEST), vérifiés dans Mailpit.
+const PROPOSED = "Atelier propositions horaire";
+
+/** Message iTIP `method` sur la réunion du compte, dans trois jours de
+ * `start` h à `start` + 1 h (UTC), envoyé par `from`, avec le mot
+ * `comment` s'il n'est pas vide. */
+function proposalMail(id, method, from, subject, start, comment) {
+  const attendees =
+    method === "REQUEST"
+      ? `ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@norelly.test
+ATTENDEE;CN=Carol;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:carol@norelly.test`
+      : `ATTENDEE;PARTSTAT=TENTATIVE:mailto:${from}`;
+  return `From: ${from}
+To: ${address}
+Subject: ${subject}
+Date: Mon, 2 Nov 2026 08:00:00 +0000
+Message-ID: <${id}@norelly.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=utf-8
+
+${subject}
+--alt
+Content-Type: text/calendar; charset=utf-8; method=${method}
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Norelly//e2e//FR
+METHOD:${method}
+BEGIN:VEVENT
+UID:propositions@norelly.test
+DTSTAMP:${icalUtc(0, 8)}
+DTSTART:${icalUtc(3, start)}
+DTEND:${icalUtc(3, start + 1)}
+SUMMARY:${PROPOSED}
+${comment ? `COMMENT:${comment}\n` : ""}ORGANIZER:mailto:${address}
+${attendees}
+END:VEVENT
+END:VCALENDAR
+--alt--
+`;
+}
+
+async function waitForProposal(check, message, timeout = 60000) {
+  await browser.waitUntil(check, { timeout, interval: 500, timeoutMsg: message });
+}
+
+/** Ouvre le mail de sujet `subject` et rend sa carte. */
+async function openProposal(subject) {
+  await $("nav").$("button*=Boîte de réception unifiée").click();
+  const row = $(`span=${subject}`);
+  await row.waitForDisplayed({ timeout: 90000 });
+  await row.click();
+  const card = $(`section[aria-label="Invitation : ${PROPOSED}"]`);
+  await card.waitForDisplayed({ timeout: 30000 });
+  return card;
+}
+
+describe("proposition d'un autre horaire reçue", () => {
+  before(async () => {
+    await appendMessages([
+      proposalMail("prop-request", "REQUEST", address, `Invitation : ${PROPOSED}`, 9, ""),
+      proposalMail(
+        "prop-carol",
+        "COUNTER",
+        "carol@norelly.test",
+        "Carol propose un horaire",
+        15,
+        "",
+      ),
+      proposalMail(
+        "prop-bob",
+        "COUNTER",
+        "bob@norelly.test",
+        "Bob propose un horaire",
+        14,
+        "Plutôt l'après-midi, si possible",
+      ),
+    ]);
+    await addTestAccount();
+  });
+
+  after(async () => {
+    await removeTestAccount();
+  });
+
+  it("refuse la proposition de Carol : elle est prévenue", async () => {
+    const card = await openProposal("Carol propose un horaire");
+    await expect(card).toHaveText(expect.stringContaining("Horaire proposé"));
+    await expect(card).toHaveText(expect.stringContaining("Horaire actuel"));
+    await expect(card.$('[role="alert"]')).not.toBeExisting();
+    await card.$("button=Refuser").click();
+    await expect(card).toHaveText(expect.stringContaining("Proposition refusée"), {
+      wait: 30000,
+    });
+    await expect(card.$("button=Refuser")).not.toBeExisting();
+    await waitForProposal(
+      async () =>
+        (await mailpitMessages()).some((m) => m.Subject === `Proposition refusée : ${PROPOSED}`),
+      "refus absent de Mailpit",
+    );
+    const sent = (await mailpitMessages()).find(
+      (m) => m.Subject === `Proposition refusée : ${PROPOSED}`,
+    );
+    expect(sent.To.map((t) => t.Address)).toEqual(["carol@norelly.test"]);
+    const message = await mailpitMessage(sent.ID);
+    expect(message.Text).toContain(PROPOSED);
+  });
+
+  it("accepte la proposition de Bob : la réunion est déplacée, tous prévenus", async () => {
+    const card = await openProposal("Bob propose un horaire");
+    await expect(card).toHaveText(expect.stringContaining("Plutôt l'après-midi, si possible"));
+    await card.$("button=Accepter la proposition").click();
+    await expect(card).toHaveText(expect.stringContaining("Proposition acceptée"), {
+      wait: 30000,
+    });
+    await waitForProposal(
+      async () => (await mailpitMessages()).some((m) => m.Subject === `Mis à jour : ${PROPOSED}`),
+      "mise à jour absente de Mailpit",
+    );
+    const sent = (await mailpitMessages()).find((m) => m.Subject === `Mis à jour : ${PROPOSED}`);
+    expect(sent.To.map((t) => t.Address).sort()).toEqual([
+      "bob@norelly.test",
+      "carol@norelly.test",
+    ]);
+    const message = await mailpitMessage(sent.ID);
+    expect(message.Text).toContain(PROPOSED);
+  });
+});

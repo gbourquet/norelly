@@ -82,6 +82,7 @@ async fn first_sync(gmail: bool) -> Outcome {
         blobs: &blobs,
         policy: FetchPolicy::default(),
         text: Arc::new(MimeTextExtractor),
+        invitations: None,
     }
     .sync_all(&mut session, ext, |_, _| {})
     .await

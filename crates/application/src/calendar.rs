@@ -12,6 +12,7 @@
 
 pub mod events;
 pub mod from_mail;
+pub mod invitations;
 pub mod reminders;
 pub mod search;
 

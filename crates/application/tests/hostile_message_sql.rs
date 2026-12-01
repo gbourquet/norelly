@@ -148,6 +148,7 @@ async fn trapped_messages_cannot_alter_the_database() -> Result<(), Box<dyn std:
         blobs: &*l.blobs,
         policy: FetchPolicy::default(),
         text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+        invitations: None,
     };
     for _ in 0..2 {
         let mut session = imap.session()?;
@@ -1202,6 +1203,7 @@ async fn trapped_keywords_cannot_alter_the_database() -> Result<(), Box<dyn std:
         blobs: &*l.blobs,
         policy: FetchPolicy::default(),
         text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+        invitations: None,
     };
     let mut session = imap.session()?;
     let ext = session.enable_sync_extensions().await?;
@@ -1731,6 +1733,7 @@ async fn trapped_message_to_event_cannot_alter_the_database()
         blobs: &*l.blobs,
         policy: FetchPolicy::default(),
         text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+        invitations: None,
     };
     let mut session = imap.session()?;
     let ext = session.enable_sync_extensions().await?;

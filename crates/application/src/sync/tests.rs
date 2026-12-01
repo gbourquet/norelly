@@ -56,6 +56,10 @@ impl World {
             blobs: &self.blobs,
             policy: self.policy,
             text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+            invitations: Some(crate::calendar::invitations::InvitationReader {
+                parts: std::sync::Arc::new(norelly_render::calendar_part::MimeCalendarExtractor),
+                codec: std::sync::Arc::new(norelly_calendar::ICalendarCodec),
+            }),
         }
     }
 
@@ -320,6 +324,47 @@ async fn downloaded_bodies_are_searchable() -> Result<(), SyncFailure> {
     assert_eq!(
         found,
         [("Message 1".to_owned(), "Corps du message 1.".to_owned())]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn invitations_received_are_linked_to_their_message() -> Result<(), SyncFailure> {
+    use norelly_domain::calendar::itip::Method;
+    use norelly_domain::ports::InvitationStore;
+    use norelly_test_support::calendar_contracts::SAMPLE_INVITATION;
+    let w = World::new();
+    let invitation = format!(
+        "From: Alice <alice@example.com>\r\nSubject: Invitation\r\n\
+         Message-ID: <inv@example.com>\r\nMIME-Version: 1.0\r\n\
+         Content-Type: text/calendar; charset=UTF-8; method=REQUEST\r\n\r\n\
+         {SAMPLE_INVITATION}"
+    );
+    w.imap
+        .append("INBOX", invitation.as_bytes(), seen(), 1_700_000_000)
+        .unwrap_or_else(|| panic!("boîte"));
+    w.append("INBOX", 2, seen());
+    w.sync().await?;
+    let found: Vec<(Option<String>, Method, String)> = w
+        .store
+        .unapplied_invitations(account(), 10)
+        .await?
+        .into_iter()
+        .map(|i| {
+            (
+                i.message_id,
+                i.invitation.method(),
+                i.invitation.uid().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            Some("inv@example.com".to_owned()),
+            Method::Request,
+            "revue@norelly.test".to_owned()
+        )]
     );
     Ok(())
 }

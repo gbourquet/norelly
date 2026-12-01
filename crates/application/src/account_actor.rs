@@ -29,20 +29,22 @@ use norelly_domain::connection::{ConnectionError, TimeoutStage};
 use norelly_domain::fetch_policy::{BodyFetch, FetchPolicy};
 use norelly_domain::mailbox::{MailboxName, MailboxRole, RemoteMailbox, Uid, relocation_confirmed};
 use norelly_domain::ports::{
-    BlobStore, ConnectRequest, FetchedBody, IdleOutcome, LabelStore, MailStore, PendingOpStore,
-    RemoteMailboxConnector, RemoteMailboxSession, SearchTextExtractor, StoredMailbox,
+    BlobStore, ConnectRequest, FetchedBody, IdleOutcome, InvitationStore, LabelStore, MailStore,
+    PendingOpStore, RemoteMailboxConnector, RemoteMailboxSession, SearchTextExtractor,
+    StoredMailbox,
 };
 use norelly_domain::sync::{Backoff, IDLE_RENEWAL_SECS, SelectRequest, SyncExtensions};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::actions::{ReplayActions, ReplayFailure};
+use crate::calendar::invitations::InvitationReader;
 use crate::folders::{FolderChange, FolderFailure};
 use crate::labels::ReplayRewrites;
 use crate::sync::{SyncAccount, SyncEvent, SyncFailure, SyncStep};
 
 /// Réglages de l'acteur.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ActorConfig {
     /// Durée maximale d'un IDLE avant renouvellement.
     pub idle_renewal: Duration,
@@ -51,6 +53,8 @@ pub struct ActorConfig {
     /// Attente entre deux tentatives de connexion.
     pub backoff: Backoff,
     pub policy: FetchPolicy,
+    /// Lecture des invitations des corps téléchargés ; `None` : aucune.
+    pub invitations: Option<InvitationReader>,
 }
 
 impl Default for ActorConfig {
@@ -60,6 +64,7 @@ impl Default for ActorConfig {
             full_sync_every: Duration::from_secs(10 * 60),
             backoff: Backoff::default(),
             policy: FetchPolicy::default(),
+            invitations: None,
         }
     }
 }
@@ -458,7 +463,7 @@ impl LiveRefresh {
 impl<C, M, B> Shared<C, M, B>
 where
     C: RemoteMailboxConnector,
-    M: MailStore + PendingOpStore + LabelStore,
+    M: MailStore + PendingOpStore + LabelStore + InvitationStore,
     B: BlobStore,
 {
     fn emit(&self, event: SyncEvent) {
@@ -514,6 +519,7 @@ where
             blobs: &self.blobs,
             policy: self.config.policy,
             text: Arc::clone(&self.text),
+            invitations: self.config.invitations.clone(),
         }
     }
 
@@ -1147,7 +1153,7 @@ pub fn spawn<C, M, B>(
 where
     C: RemoteMailboxConnector + 'static,
     C::Session: 'static,
-    M: MailStore + PendingOpStore + LabelStore + 'static,
+    M: MailStore + PendingOpStore + LabelStore + InvitationStore + 'static,
     B: BlobStore + 'static,
 {
     let (events, _) = broadcast::channel(256);

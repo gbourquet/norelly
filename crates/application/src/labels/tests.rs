@@ -90,6 +90,7 @@ impl World {
             blobs: &self.blobs,
             policy: FetchPolicy::default(),
             text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+            invitations: None,
         };
         self.boxes = use_case
             .sync_all(&mut self.session, self.ext, |_, _| {})

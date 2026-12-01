@@ -71,6 +71,7 @@ impl World {
             blobs: &self.blobs,
             policy: FetchPolicy::default(),
             text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+            invitations: None,
         };
         self.boxes = use_case
             .sync_all(&mut self.session, self.ext, |_, _| {})
@@ -577,6 +578,7 @@ async fn pending_actions_keep_their_effect_while_the_sync_shows_headers() {
         blobs: &w.blobs,
         policy: FetchPolicy::default(),
         text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+        invitations: None,
     };
     let store = &w.store;
     let mut shown = Vec::new();

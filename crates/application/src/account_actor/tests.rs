@@ -39,6 +39,7 @@ fn config() -> ActorConfig {
         full_sync_every: Duration::from_secs(3600),
         backoff: Backoff::new(20, 200),
         policy: FetchPolicy::default(),
+        invitations: None,
     }
 }
 

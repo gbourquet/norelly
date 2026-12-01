@@ -137,6 +137,7 @@ impl World {
             blobs: &self.blobs,
             policy: FetchPolicy::default(),
             text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+            invitations: None,
         }
         .sync_all(&mut session, ext, |_, _| {})
         .await

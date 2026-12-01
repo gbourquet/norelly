@@ -76,11 +76,13 @@
             class="result"
             type="button"
             title={titleOf(o)}
-            aria-label={m.calendar_search_result({
-              event: titleOf(o),
-              when: when(o),
-              calendar: owner?.name ?? "",
-            })}
+            aria-label={owner === null
+              ? m.calendar_search_result_no_calendar({ event: titleOf(o), when: when(o) })
+              : m.calendar_search_result({
+                  event: titleOf(o),
+                  when: when(o),
+                  calendar: owner.name,
+                })}
             onclick={() => onPick(o)}
           >
             <span class="when">{when(o)}</span>

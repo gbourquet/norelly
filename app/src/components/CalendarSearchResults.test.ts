@@ -142,6 +142,7 @@ describe("résultats de la recherche dans l'agenda", () => {
       ]),
     ]);
     const result = screen.getByTitle("(Sans titre)");
+    expect(result).toHaveAccessibleName("(Sans titre), jeu. 3 déc. 2026 9:00 : ouvrir la journée");
     expect(result).toHaveTextContent("(Sans titre)");
     expect(result.querySelector(".owner")).toBeNull();
     expect(result.querySelector(".place")).toBeNull();

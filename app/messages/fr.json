@@ -1019,6 +1019,7 @@
   "calendar_search_upcoming": "À venir",
   "calendar_search_past": "Passés",
   "calendar_search_result": "{event}, {when}, {calendar} : ouvrir la journée",
+  "calendar_search_result_no_calendar": "{event}, {when} : ouvrir la journée",
   "calendar_loading": "Chargement…",
   "calendar_continues": "suite",
   "calendar_failed": "{count} événement(s) n'ont pas pu être affichés (fuseau horaire inconnu ou répétition illisible).",

@@ -1019,6 +1019,7 @@
   "calendar_search_upcoming": "Upcoming",
   "calendar_search_past": "Past",
   "calendar_search_result": "{event}, {when}, {calendar}: open the day",
+  "calendar_search_result_no_calendar": "{event}, {when}: open the day",
   "calendar_loading": "Loading…",
   "calendar_continues": "continued",
   "calendar_failed": "{count} event(s) could not be shown (unknown time zone or unreadable repetition).",

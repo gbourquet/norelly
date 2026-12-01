@@ -219,3 +219,110 @@ describe("organiser une réunion", () => {
     expect(raw).toContain('filename="invite.ics"');
   });
 });
+
+// Mises à jour et annulations reçues :
+// - l'organisateur déplace la réunion et change de salle : la carte du
+//   nouveau mail est marquée « Mise à jour », dit ce qui a changé avec la
+//   valeur précédente, et l'agenda est déjà à jour ;
+// - l'organisateur annule une autre réunion : la carte dit qu'elle est
+//   marquée annulée et propose « Retirer de l'agenda » ; un clic l'enlève.
+const MOVED = "Comité de suivi invitations";
+const CANCELLED = "Atelier annulé invitations";
+
+/** Message iTIP de méthode `method`, version `sequence`, de 9 h + `shift`
+ * à 10 h + `shift` (UTC, après-demain), d'Alice, organisatrice. */
+function followUp(id, uid, title, method, sequence, shift, location) {
+  const organizer = "alice@norelly.test";
+  return `From: Alice Martin <${organizer}>
+To: ${address}
+Subject: ${method === "CANCEL" ? "Annulé" : "Invitation"} : ${title} (${sequence})
+Date: Mon, 2 Nov 2026 08:0${sequence}:00 +0000
+Message-ID: <${id}@norelly.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=utf-8
+
+${title}.
+--alt
+Content-Type: text/calendar; charset=utf-8; method=${method}
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Norelly//e2e//FR
+METHOD:${method}
+BEGIN:VEVENT
+UID:${uid}@norelly.test
+SEQUENCE:${sequence}
+DTSTAMP:${icalUtc(0, 6 + sequence)}
+DTSTART:${icalUtc(3, 9 + shift)}
+DTEND:${icalUtc(3, 10 + shift)}
+SUMMARY:${title}
+LOCATION:${location}
+${method === "CANCEL" ? "STATUS:CANCELLED\n" : ""}ORGANIZER;CN=Alice Martin:mailto:${organizer}
+ATTENDEE;CN=Alice Martin;ROLE=CHAIR;PARTSTAT=ACCEPTED:mailto:${organizer}
+ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${address}
+END:VEVENT
+END:VCALENDAR
+--alt--
+`;
+}
+
+/** Ouvre le mail de sujet `subject` et rend sa carte (titre `title`). */
+async function openFollowUp(subject, title) {
+  await $("nav").$("button*=Boîte de réception unifiée").click();
+  const row = $(`span=${subject}`);
+  await row.waitForDisplayed({ timeout: 90000 });
+  await row.click();
+  const card = $(`section[aria-label="Invitation : ${title}"]`);
+  await card.waitForDisplayed({ timeout: 30000 });
+  return card;
+}
+
+describe("mises à jour et annulations reçues", () => {
+  before(async () => {
+    await appendMessages([
+      followUp("suivi-0", "suivi", MOVED, "REQUEST", 0, 0, "Salle Jaune"),
+      followUp("suivi-1", "suivi", MOVED, "REQUEST", 1, 2, "Salle Bleue"),
+      followUp("atelier-0", "atelier", CANCELLED, "REQUEST", 0, 4, "Salle Verte"),
+      followUp("atelier-1", "atelier", CANCELLED, "CANCEL", 1, 4, "Salle Verte"),
+    ]);
+    await addTestAccount();
+  });
+
+  after(async () => {
+    await removeTestAccount();
+  });
+
+  it("montre ce qui a changé et applique la mise à jour", async () => {
+    const card = await openFollowUp(`Invitation : ${MOVED} (1)`, MOVED);
+    await expect(card).toHaveText(expect.stringContaining("Mise à jour"), { wait: 30000 });
+    await expect(card).toHaveText(expect.stringContaining("Horaire modifié (avant :"));
+    await expect(card).toHaveText(expect.stringContaining("Lieu modifié (avant : Salle Jaune)"));
+    await expect(card).toHaveText(expect.stringContaining("Votre agenda est à jour."));
+    // L'invitation d'origine est dépassée.
+    const old = await openFollowUp(`Invitation : ${MOVED} (0)`, MOVED);
+    await expect(old).toHaveText(
+      expect.stringContaining(
+        "Une version plus récente de cet événement est déjà dans votre agenda.",
+      ),
+      { wait: 30000 },
+    );
+  });
+
+  it("propose de retirer la réunion annulée, et la retire", async () => {
+    const card = await openFollowUp(`Annulé : ${CANCELLED} (1)`, CANCELLED);
+    await expect(card).toHaveText(expect.stringContaining("Marqué annulé dans votre agenda."), {
+      wait: 30000,
+    });
+    const remove = card.$("button=Retirer de l'agenda");
+    await expect(remove).toBeDisplayed();
+    await remove.click();
+    await expect(card).toHaveText(
+      expect.stringContaining("Cet événement n'est pas dans votre agenda."),
+      { wait: 30000 },
+    );
+    await expect(card.$("button=Retirer de l'agenda")).not.toBeExisting();
+  });
+});

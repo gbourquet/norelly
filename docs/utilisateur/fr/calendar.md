@@ -135,6 +135,23 @@ Si la carte commence par un **avertissement**, méfiez-vous : le mail n'a
 pas été envoyé par l'organisateur de la réunion, ou son expéditeur est
 falsifié. Vérifiez auprès de l'organisateur avant de donner suite.
 
+### Réunion déplacée ou annulée
+
+Quand l'organisateur déplace ou modifie la réunion, son nouveau mail
+porte une carte marquée **Mise à jour** qui dit ce qui a changé (par
+exemple « Horaire modifié (avant : …) »). Votre agenda est déjà à jour :
+vous n'avez rien à faire. Si l'horaire change, répondez de nouveau.
+
+Quand la réunion est annulée, elle reste dans votre agenda, marquée
+annulée. Cliquez sur **Retirer de l'agenda** dans la carte pour l'en
+enlever.
+
+Si vous aviez retiré la réunion de votre agenda, la carte d'une mise à
+jour propose **Ajouter à l'agenda**.
+
+Seuls les mails de l'organisateur de la réunion changent votre agenda ;
+un mail plus ancien que la version de votre agenda ne la remplace pas.
+
 ## Inviter des personnes à une réunion
 
 Dans la fenêtre d'un rendez-vous, tapez un nom ou une adresse dans

@@ -105,6 +105,46 @@ organisateur sans l'être. Norelly le signale clairement.
 - Sans compte mail, on ne peut pas inviter : la fenêtre le dit.
 - Une réunion reçue d'un autre organisateur montre ses participants en
   lecture seule, avec la mention de son organisateur.
+### Mises à jour et annulations
+
+Quand l'organisateur déplace, modifie ou annule une réunion, il envoie un
+nouveau message ; l'agenda suit, comme dans Gmail ou Outlook.
+
+- **Mise à jour.** Si la réunion est déjà dans l'agenda (reçue, acceptée
+  ou importée), elle y est mise à jour dès réception du message, sans
+  geste de l'utilisateur. Sa carte porte la mention **Mise à jour** et
+  liste ce qui a changé, avec la valeur précédente : « Horaire modifié
+  (avant : …) », « Lieu modifié (avant : …) », « Titre modifié »,
+  « Répétition modifiée », « Description modifiée », « Lien de visio
+  modifié » ; puis « Votre agenda est à jour ».
+- Après un changement important (horaire, en général), l'organisateur
+  attend une nouvelle réponse : la réunion redevient « en attente de
+  réponse ». Après un changement mineur, la réponse déjà donnée est
+  gardée. Les rappels choisis par l'utilisateur sont gardés.
+- Si l'utilisateur avait retiré la réunion de son agenda, une mise à jour
+  ne l'y remet pas d'office : la carte dit « Cet événement n'est pas dans
+  votre agenda » et propose le bouton **Ajouter à l'agenda**.
+- **Annulation.** La réunion reste dans l'agenda, marquée annulée (elle
+  n'occupe plus le créneau : elle ne crée plus de conflit). La carte dit
+  « Marqué annulé dans votre agenda » et propose le bouton **Retirer de
+  l'agenda**, qui la supprime.
+- **Une seule occurrence.** Pour une réunion répétée, une mise à jour ou
+  une annulation peut ne concerner qu'une date : seule cette date change,
+  ou est retirée, le reste de la série est gardé.
+- **Ordre des messages.** Un message plus ancien que la version déjà dans
+  l'agenda (reçu en retard, ou rouvert plus tard) ne la remplace jamais :
+  sa carte dit « Une version plus récente de cet événement est déjà dans
+  votre agenda » et ne propose rien.
+- **Seul l'organisateur.** Une mise à jour ou une annulation n'est
+  appliquée que si elle vient de l'organisateur de la réunion déjà dans
+  l'agenda. Sinon (autre expéditeur, expéditeur falsifié, autre
+  organisateur annoncé), la carte montre ce qui changerait mais dit « Ces
+  changements n'ont pas été appliqués à votre agenda : ce message ne vient
+  pas de l'organisateur de l'événement », et ne propose pas de retirer la
+  réunion.
+- Si l'agenda a changé entre l'affichage de la carte et le clic sur un
+  bouton, l'action est refusée avec un message, et la carte est à jour à
+  la prochaine ouverture.
 
 ## Cas limites
 
@@ -116,12 +156,15 @@ organisateur sans l'être. Norelly le signale clairement.
   entrent dans l'agenda dès qu'il existe.
 - Un message transféré qui contient une invitation n'est pas une
   invitation : seul le message reçu directement compte.
+- Une réunion répétée dont une seule date est déplacée : la carte compare
+  cette date à la série et montre son horaire d'origine.
+- Une annulation qui ne précise pas la date de la réunion est traitée
+  comme un mail ordinaire.
 
 ## Hors périmètre (pour l'instant)
 
 - Répondre (accepter, peut-être, refuser) ; une invitation refusée
   disparaît alors de l'agenda.
-- Appliquer une mise à jour ou une annulation reçue.
 - Proposer un autre horaire, ou traiter une proposition reçue.
 - Suivre les réponses des participants ; envoyer une modification ou
   une annulation aux participants déjà invités, ou à celui qu'on retire.

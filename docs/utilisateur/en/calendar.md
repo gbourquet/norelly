@@ -130,6 +130,22 @@ If the card starts with a **warning**, be careful: the email was not sent
 by the organizer of the meeting, or its sender is forged. Check with the
 organizer before going any further.
 
+### A meeting moved or cancelled
+
+When the organizer moves or changes the meeting, their new email has a
+card marked **Updated** that says what changed (for example "Time
+changed (was: …)"). Your calendar is already up to date: there is
+nothing to do. If the time changes, answer again.
+
+When the meeting is cancelled, it stays in your calendar, marked as
+cancelled. Click **Remove from calendar** in the card to take it out.
+
+If you had removed the meeting from your calendar, the card of an update
+offers **Add to calendar**.
+
+Only emails from the meeting's organizer change your calendar; an email
+older than the version in your calendar does not replace it.
+
 ## Inviting people to a meeting
 
 In an appointment's window, type a name or an address in **Guests**:

@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use norelly_domain::account::AccountId;
 use norelly_domain::calendar::codec::{
     CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
 };
@@ -21,6 +22,7 @@ use norelly_domain::calendar::event::{
 use norelly_domain::calendar::expansion::{
     Expansion, ExpansionError, ExpansionRange, Occurrence, OccurrenceLimit, OccurrenceSource,
 };
+use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
@@ -999,7 +1001,8 @@ impl CalendarCodec for FakeCalendarCodec {
 }
 
 /// Fichier d'exemple du contrat : une série hebdomadaire à Paris avec une
-/// exception, une occurrence modifiée, une propriété inconnue et un rappel
+/// exception, une occurrence modifiée, un lien vers son mail d'origine
+/// (`X-NORELLY-MAIL`), une propriété inconnue et un rappel
 /// (gardés opaques), un événement d'une journée et un VTODO ignoré.
 pub const SAMPLE_ICALENDAR: &str = "BEGIN:VCALENDAR\r\n\
 VERSION:2.0\r\n\
@@ -1014,6 +1017,7 @@ LOCATION:Salle 2\r\n\
 DESCRIPTION:Ordre du jour :\\nbudget\r\n\
 RRULE:FREQ=WEEKLY;COUNT=6;BYDAY=MO,WE\r\n\
 EXDATE;TZID=Europe/Paris:20250604T100000\r\n\
+X-NORELLY-MAIL:7/origine.1@mail.example\r\n\
 X-NORELLY-TEST:valeur\r\n\
 BEGIN:VALARM\r\n\
 ACTION:DISPLAY\r\n\
@@ -1069,6 +1073,13 @@ pub fn sample_calendar() -> DecodedCalendar {
         Frequency::Weekly,
     ));
     series.exdates = vec![paris_at(date(2025, 6, 4), 10, 0)];
+    series.mail_link = Some(
+        MailLink::new(
+            AccountId::new(7).unwrap_or_else(|_| panic!("compte")),
+            "origine.1@mail.example",
+        )
+        .unwrap_or_else(|_| panic!("lien")),
+    );
     series.extra = OpaqueProperties::new(SAMPLE_OPAQUE.to_owned())
         .unwrap_or_else(|_| panic!("propriétés opaques"));
 

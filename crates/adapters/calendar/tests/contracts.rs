@@ -6,11 +6,13 @@
 use std::time::Instant as Clock;
 
 use norelly_calendar::{CalcardExpander, ICalendarCodec, JiffTimeZones};
+use norelly_domain::account::AccountId;
 use norelly_domain::calendar::codec::CalendarCodecError;
 use norelly_domain::calendar::event::{Event, EventEnd, EventInput, EventTime, Transparency};
 use norelly_domain::calendar::expansion::{
     ExpansionRange, MAX_OCCURRENCES_PER_SERIES, OccurrenceLimit, OccurrenceSource,
 };
+use norelly_domain::calendar::mail_link::without_mail_links;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
@@ -478,4 +480,45 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
     assert_eq!(input.transparency, Transparency::Busy);
     let text = String::from_utf8(ICalendarCodec.encode(&decoded.objects).unwrap()).unwrap();
     assert!(!text.contains("TRANSP"), "{text}");
+}
+
+#[test]
+fn lien_vers_le_mail_lu_et_ecrit_retire_au_partage() {
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//test//FR\r\n\
+BEGIN:VEVENT\r\nUID:mail@norelly.test\r\nDTSTART:20250602T100000Z\r\n\
+X-NORELLY-MAIL:3/a\\,b\\;c@mail.example\r\nX-AUTRE:1\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n";
+    let decoded = ICalendarCodec.decode(ics.as_bytes()).unwrap();
+    let input = decoded.objects[0].master().unwrap().input();
+    let link = input.mail_link.clone().unwrap();
+    assert_eq!(link.account(), AccountId::new(3).unwrap());
+    assert_eq!(link.message_id(), "a,b;c@mail.example");
+    assert_eq!(input.extra.as_str(), "X-AUTRE:1\r\n");
+
+    let written = ICalendarCodec.encode(&decoded.objects).unwrap();
+    let text = String::from_utf8(written.clone()).unwrap();
+    assert!(text.contains("X-NORELLY-MAIL:3/"), "{text}");
+    assert_eq!(
+        ICalendarCodec.decode(&written).unwrap().objects,
+        decoded.objects
+    );
+
+    // Partage (export, invitation) : ni compte ni Message-ID.
+    let shared: Vec<_> = decoded.objects.iter().map(without_mail_links).collect();
+    let text = String::from_utf8(ICalendarCodec.encode(&shared).unwrap()).unwrap();
+    assert!(!text.contains("X-NORELLY-MAIL"), "{text}");
+    assert!(!text.contains("mail.example"), "{text}");
+
+    // Lien illisible : écarté, l'événement reste.
+    for bad in [
+        "X-NORELLY-MAIL:abc",
+        "X-NORELLY-MAIL:0/a@b",
+        "X-NORELLY-MAIL:3/a b",
+    ] {
+        let ics = ics.replace("X-NORELLY-MAIL:3/a\\,b\\;c@mail.example", bad);
+        let decoded = ICalendarCodec.decode(ics.as_bytes()).unwrap();
+        let input = decoded.objects[0].master().unwrap().input();
+        assert_eq!(input.mail_link, None, "{bad}");
+        assert_eq!(input.extra.as_str(), "X-AUTRE:1\r\n", "{bad}");
+    }
 }

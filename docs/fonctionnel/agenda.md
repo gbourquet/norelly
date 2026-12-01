@@ -10,9 +10,10 @@ d'une période à l'autre et revenir à aujourd'hui ; sauter à une date
 précise. Les heures sont celles de l'endroit où l'on se trouve, et
 l'agenda se lit sans connaître aucun raccourci.
 
-L'agenda reste **sur l'ordinateur**. Cette première version affiche les
-événements déjà présents ; leur création, la gestion des agendas et les
-vues mois et planning viendront ensuite.
+L'agenda reste **sur l'ordinateur**. On y range ses rendez-vous dans
+plusieurs agendas (travail, famille, sport…), chacun de sa couleur, qu'on
+crée, renomme, colore, masque ou supprime à la souris depuis la liste des
+agendas.
 
 ## Comportement attendu
 
@@ -39,9 +40,37 @@ vues mois et planning viendront ensuite.
 - Les noms de ces agendas sont écrits dans la langue de l'interface au
   moment de leur création.
 - Chaque agenda a sa couleur ; ses événements s'affichent de cette
-  couleur. La liste des agendas, dans le panneau de gauche, montre la
-  couleur, le nom et, pour un agenda de compte, l'adresse du compte. Un
-  agenda masqué y est signalé et ses événements ne sont pas affichés.
+  couleur.
+
+### Gérer ses agendas
+
+- La liste **Agendas**, dans le panneau de gauche sous le mini-calendrier,
+  range les agendas par propriétaire : **Sur cet ordinateur** d'abord,
+  puis chaque compte sous son adresse ; l'agenda principal en tête de son
+  groupe.
+- Chaque agenda a une **case à sa couleur** : cochée, ses événements sont
+  affichés ; décochée, ils disparaissent de la grille aussitôt (l'agenda et
+  ses événements restent enregistrés). Le choix est gardé d'une fois sur
+  l'autre.
+- Un bouton **Nouvel agenda**, sous la liste, ouvre une fenêtre : le nom,
+  le propriétaire (**Sur cet ordinateur** ou l'un des comptes) et la
+  couleur, à choisir parmi une palette lisible en thème clair comme en
+  thème sombre. Le nouvel agenda est affiché. La même action existe dans
+  la palette de commandes.
+- Chaque agenda a un menu **⋯** : **Renommer…** et **Changer la
+  couleur…** ouvrent la même fenêtre, sans le choix du propriétaire ;
+  **Supprimer…** demande confirmation en disant combien d'événements
+  disparaîtront avec l'agenda (« Cet agenda ne contient aucun
+  événement. », « Ses 12 événements seront supprimés eux aussi. »).
+- Un agenda **principal** (celui de cet ordinateur, celui de chaque
+  compte) se renomme et se colore, mais ne se supprime pas : son menu ne
+  propose pas **Supprimer…**.
+- Un propriétaire n'a pas deux agendas du même nom, majuscules comprises
+  (« Sport » et « sport » sont le même nom) : la fenêtre le dit et reste
+  ouverte. Deux propriétaires différents peuvent avoir chacun un agenda
+  du même nom.
+- Un nom ne peut pas être vide ; il est enregistré sans les espaces du
+  début et de la fin.
 
 ### Semaine et jour
 
@@ -111,7 +140,10 @@ vues mois et planning viendront ensuite.
 ## Cas limites
 
 - Sans aucun compte, l'agenda s'ouvre avec l'agenda « Sur cet
-  ordinateur ».
+  ordinateur », et un nouvel agenda ne peut être rattaché qu'à cet
+  ordinateur.
+- Un compte supprimé pendant qu'on crée un agenda pour lui : la création
+  est refusée et la fenêtre l'explique.
 - Une période change pendant une lecture lente : seule la dernière
   période demandée s'affiche.
 - Le passage à l'heure d'été ou d'hiver ne décale pas les jours : une
@@ -120,6 +152,7 @@ vues mois et planning viendront ensuite.
 ## Hors périmètre (pour l'instant)
 
 - Créer, modifier ou supprimer un événement ; inviter des personnes.
-- Créer, renommer, colorer, masquer ou supprimer un agenda.
+- Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
+  agendas.
 - Vues mois et planning ; tâches.
 - Synchronisation avec un serveur d'agenda.

@@ -43,11 +43,43 @@ highlighted in it.
 ## Your calendars
 
 Below the mini calendar, the **Calendars** list shows your calendars and
-their colour: each appointment takes the colour of its calendar.
+their colour: each appointment takes the colour of its calendar. They are
+grouped by place: **On this computer** first, then each of your
+addresses.
 
 - **On this computer** always exists, even without an email address.
 - Each of your addresses also has its own calendar, created when you add
   it.
+
+### Showing or hiding a calendar
+
+Each calendar has a **box in its colour**. Untick it: its appointments
+disappear from view, without being deleted. Tick it again to see them
+back.
+
+### Creating a calendar
+
+1. Click **New calendar**, below the list.
+2. Give it a name (for example "Sports" or "Family").
+3. In **Belongs to**, choose **On this computer** or one of your
+   addresses.
+4. Choose a colour, then click **Create calendar**.
+
+![Creating a calendar: name, place, colour](captures/calendar-new.png)
+
+Two calendars in the same place cannot have the same name.
+
+### Renaming, changing the colour, deleting
+
+Click the **⋯** button to the right of a calendar:
+
+- **Rename…** or **Change color…** open the calendar window; click
+  **Save**.
+- **Delete…** asks you to confirm, and tells you how many appointments
+  will be deleted with the calendar. This cannot be undone.
+
+The main calendar of this computer and the one of each address cannot be
+deleted: you can only rename them, change their colour or hide them.
 
 ## Good to know
 

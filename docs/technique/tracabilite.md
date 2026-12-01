@@ -772,6 +772,47 @@ Fiche : [agenda.md](../fonctionnel/agenda.md). Décision : ADR-018.
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` ; captures
   `calendar-week` et `calendar-day`.
 
+## Agenda : agendas par compte et sur cet ordinateur, en couleur
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Gérer ses agendas »).
+Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Un nom d'agenda n'appartient qu'à un agenda de son propriétaire, à la casse près (comme les listes de diffusion) ; deux propriétaires peuvent avoir le même nom (les principaux des comptes portent tous « Agenda ») | `crates/domain/src/calendar/agenda.rs` (`check_name_free`, `CalendarError::NameTaken`) |
+| Un agenda principal ne se supprime pas | `crates/domain/src/calendar/agenda.rs` (`StoredCalendar::can_be_deleted`), `crates/application/src/calendar.rs` (`ManageCalendar::delete`) ; le stockage le refuse aussi (`CalendarStoreError::PrimaryCalendar`) |
+| Nouvel agenda : affiché, pas principal, compte propriétaire existant, nom libre | `crates/application/src/calendar.rs` (`CreateCalendar`) |
+| Renommer (nom libre chez le propriétaire), couleur, afficher ou masquer, nombre d'événements avant suppression, suppression avec ses événements | `crates/application/src/calendar.rs` (`ManageCalendar`) |
+| Commandes : nom (`CalendarName::new`), couleur (`LabelColor::parse`), agenda (`CalendarId::new`) et compte (`AccountId::new`) revalidés ; refus en `calendar_exists` (`calendar_name`), `calendar_primary` (`calendar`), `not_found` (`calendar`, `account`), `invalid_input` (`calendar_name`, `calendar_color`) | `app/src-tauri/src/calendar.rs` (`create_calendar`, `rename_calendar`, `set_calendar_color`, `set_calendar_visible`, `calendar_event_count`, `delete_calendar`) |
+| Liste groupée par propriétaire (cet ordinateur, puis les comptes dans leur ordre), palette des couleurs (celles des agendas principaux), formulaire, comptage puis confirmation de suppression ; la liste et la période sont relues après chaque changement | `app/src/lib/calendar-manage.svelte.ts` (`groupCalendars`, `CALENDAR_COLORS`, `CalendarManager`) |
+| Éléments visibles : case à la couleur de l'agenda, menu « ⋯ » (sans « Supprimer… » pour un principal), bouton « Nouvel agenda » | `app/src/lib/visible-actions.ts` (`calendarListActions`), `CalendarList.svelte`, `CalendarDialog.svelte`, `DeleteCalendarDialog.svelte`, `app/src/lib/app.svelte.ts` (`openCalendarForm`, `openCalendarDeletion`) |
+
+### Clés des messages
+
+`calendar_new`, `calendar_show`, `calendar_menu`, `calendar_rename`, `calendar_recolor`, `calendar_delete*`, `calendar_dialog_*`, `calendar_field_*`, `calendar_color_*`, `calendar_create`, `calendar_save`, `calendar_saving`, `calendar_deleting`, `calendar_counting`, `cmd_calendar_new*`, `err_calendar_exists`, `err_calendar_primary`, `field_calendar_color`.
+
+### Commandes
+
+`calendar.new`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/agenda.rs` (nom libre chez le
+  propriétaire, à la casse près, renommage en soi-même).
+- Cas d'usage contre les faux (`crates/application/src/calendar/tests.rs`) :
+  création pour un compte ou cet ordinateur, nom pris, compte inconnu,
+  renommage, couleur, affichage, comptage et suppression, principal
+  épargné.
+- Commandes contre SQLite réel (`app/src-tauri/src/calendar/tests.rs`) :
+  création, renommage, couleur, masquage, entrées refusées, suppression
+  avec le nombre d'événements, principal refusé.
+- Interface : `calendar-manage.test.ts`, `CalendarList.test.ts`,
+  `app-calendar.test.ts`, `visible-actions.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (créer,
+  masquer, renommer, supprimer) ; capture `calendar-new`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

@@ -44,10 +44,44 @@ sont surlignés.
 ## Vos agendas
 
 Sous le mini-calendrier, la liste **Agendas** montre vos agendas et leur
-couleur : chaque rendez-vous prend la couleur de son agenda.
+couleur : chaque rendez-vous prend la couleur de son agenda. Ils sont
+rangés par endroit : **Sur cet ordinateur** d'abord, puis chacune de vos
+adresses.
 
 - **Sur cet ordinateur** existe toujours, même sans adresse électronique.
 - Chacune de vos adresses a aussi son agenda, créé quand vous l'ajoutez.
+
+### Afficher ou masquer un agenda
+
+Chaque agenda a une **case à sa couleur**. Décochez-la : ses rendez-vous
+disparaissent de l'affichage, sans être effacés. Cochez-la de nouveau
+pour les revoir.
+
+### Créer un agenda
+
+1. Cliquez sur **Nouvel agenda**, sous la liste.
+2. Donnez-lui un nom (par exemple « Sport » ou « Famille »).
+3. Dans **Rattaché à**, choisissez **Sur cet ordinateur** ou l'une de vos
+   adresses.
+4. Choisissez une couleur, puis cliquez sur **Créer l'agenda**.
+
+![Créer un agenda : nom, rattachement, couleur](captures/calendar-new.png)
+
+Deux agendas du même endroit ne peuvent pas porter le même nom.
+
+### Renommer, changer la couleur, supprimer
+
+Cliquez sur le bouton **⋯** à droite d'un agenda :
+
+- **Renommer…** ou **Changer la couleur…** ouvrent la fenêtre de
+  l'agenda ; cliquez sur **Enregistrer**.
+- **Supprimer…** vous demande de confirmer, en disant combien de
+  rendez-vous seront effacés avec l'agenda. Cette suppression est
+  définitive.
+
+L'agenda principal de cet ordinateur et celui de chaque adresse ne
+peuvent pas être supprimés : vous pouvez seulement les renommer, changer
+leur couleur ou les masquer.
 
 ## Bon à savoir
 

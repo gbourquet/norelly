@@ -263,14 +263,16 @@ async fn a_corrupted_calendar_is_skipped() -> Result<(), CalendarStoreError> {
 async fn an_event_at_every_domain_bound_is_read_back() -> Result<(), CalendarStoreError> {
     use norelly_domain::address::EmailAddress;
     use norelly_domain::calendar::event::{
-        Event, EventEnd, EventInput, EventTime, MAX_EVENT_COMMENT_CHARS, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_EXCEPTIONS,
-        MAX_EVENT_LINK_CHARS, MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, Transparency,
+        Event, EventEnd, EventInput, EventTime, MAX_EVENT_COMMENT_CHARS,
+        MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_EXCEPTIONS, MAX_EVENT_LINK_CHARS,
+        MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, Transparency,
     };
     use norelly_domain::calendar::itip::{
         Attendee, AttendeeRole, EventStatus, MAX_ATTENDEES, MAX_PARTICIPANT_NAME_CHARS,
         MAX_PARTICIPANT_PARAMS_BYTES, Organizer, PartStat, ParticipantParams, ReceivedInvitation,
     };
     use norelly_domain::calendar::mail_link::MailLink;
+    use norelly_domain::calendar::proposal::SentCounter;
     use norelly_domain::calendar::recurrence::{
         Frequency, MAX_RECURRENCE_INTERVAL, MAX_RULE_PART_VALUES, RecurrenceEnd, RecurrenceRule,
         RecurrenceRuleInput, WeekdayNum,
@@ -368,9 +370,13 @@ async fn an_event_at_every_domain_bound_is_read_back() -> Result<(), CalendarSto
             params: params(),
         })
         .collect();
-    input.invitation = Some(ReceivedInvitation {
-        invited_as: Some(longest(MAX_ATTENDEES - 1)),
+    let mut invitation = ReceivedInvitation::new(Some(longest(MAX_ATTENDEES - 1)));
+    invitation.counter = Some(SentCounter {
+        start: zoned(first),
+        end: zoned(last),
+        declined: true,
     });
+    input.invitation = Some(invitation);
     let event = Event::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
 
     let encoded = record::encode(&event)?;

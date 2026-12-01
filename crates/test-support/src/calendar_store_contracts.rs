@@ -380,9 +380,13 @@ pub fn rich_series() -> CalendarObject {
     guest.params = ParticipantParams::new("ATTENDEE;X-NUM-GUESTS=0:\r\n".to_owned())
         .unwrap_or_else(|e| panic!("{e}"));
     master.attendees = vec![chair, guest];
-    master.invitation = Some(ReceivedInvitation {
-        invited_as: Some(address("bob@example.org")),
+    let mut invitation = ReceivedInvitation::new(Some(address("bob@example.org")));
+    invitation.counter = Some(norelly_domain::calendar::proposal::SentCounter {
+        start: paris(date(2025, 6, 5), 14, 0),
+        end: paris(date(2025, 6, 5), 15, 0),
+        declined: true,
     });
+    master.invitation = Some(invitation);
     master.mail_link = Some(
         MailLink::new(
             AccountId::new(7).unwrap_or_else(|e| panic!("compte : {e}")),

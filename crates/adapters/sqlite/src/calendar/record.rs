@@ -21,6 +21,7 @@ use norelly_domain::calendar::itip::{
     MAX_PARTICIPANT_PARAMS_BYTES, Organizer, PartStat, ParticipantParams, ReceivedInvitation,
 };
 use norelly_domain::calendar::mail_link::MailLink;
+use norelly_domain::calendar::proposal::SentCounter;
 use norelly_domain::calendar::recurrence::{
     Frequency, MAX_RULE_PART_VALUES, RecurrenceEnd, RecurrenceRule, RecurrenceRuleError,
     RecurrenceRuleInput, WeekdayNum,
@@ -57,7 +58,8 @@ const PARTICIPANT_BYTES: usize = 64
 /// par champ : textes, lien vers un mail, début, fin, `UNTIL`,
 /// `RECURRENCE-ID` et dates d'exception, parties de la règle (16 octets
 /// par valeur), rappels, organisateur, participants et adresse
-/// d'invitation, plus 1 Kio de clés et de nombres.
+/// d'invitation (avec l'horaire proposé), plus 1 Kio de clés et de
+/// nombres.
 pub(super) const WORST_EVENT_BYTES: usize = 1024
     + json_text(MAX_EVENT_TITLE_CHARS)
     + json_text(MAX_EVENT_LOCATION_CHARS)
@@ -65,7 +67,7 @@ pub(super) const WORST_EVENT_BYTES: usize = 1024
     + 2 * json_text(MAX_EVENT_LINK_CHARS)
     + 24
     + json_text(MAX_MESSAGE_ID_LEN)
-    + (4 + 2 * MAX_EVENT_EXCEPTIONS) * TIME_BYTES
+    + (6 + 2 * MAX_EVENT_EXCEPTIONS) * TIME_BYTES
     + 9 * MAX_RULE_PART_VALUES * 16
     + MAX_REMINDERS_PER_EVENT * 48
     + (1 + MAX_ATTENDEES) * PARTICIPANT_BYTES
@@ -367,6 +369,36 @@ struct EventRecord {
 struct InvitationRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     invited_as: Option<String>,
+    /// Dernier autre horaire proposé à l'organisateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counter: Option<CounterRecord>,
+}
+
+/// Autre horaire proposé : début, fin, refusé par l'organisateur.
+#[derive(Debug, Serialize, Deserialize)]
+struct CounterRecord {
+    start: TimeRecord,
+    end: TimeRecord,
+    #[serde(default, skip_serializing_if = "is_false")]
+    declined: bool,
+}
+
+impl CounterRecord {
+    fn of(counter: &SentCounter) -> Self {
+        Self {
+            start: TimeRecord::of(&counter.start),
+            end: TimeRecord::of(&counter.end),
+            declined: counter.declined,
+        }
+    }
+
+    fn into_counter(self) -> Result<SentCounter, Defect> {
+        Ok(SentCounter {
+            start: self.start.into_time()?,
+            end: self.end.into_time()?,
+            declined: self.declined,
+        })
+    }
 }
 
 /// Organisateur ou participant : adresse, nom, rôle et réponse (codes
@@ -549,6 +581,7 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
             .collect(),
         invitation: input.invitation.as_ref().map(|i| InvitationRecord {
             invited_as: i.invited_as.as_ref().map(ToString::to_string),
+            counter: i.counter.as_ref().map(CounterRecord::of),
         }),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("événement d'agenda : {e}")))
@@ -626,6 +659,7 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defe
                     .invited_as
                     .map(|raw| EmailAddress::parse(&raw).map_err(|_| Defect::Participant))
                     .transpose()?,
+                counter: own.counter.map(CounterRecord::into_counter).transpose()?,
             })
         })
         .transpose()?;

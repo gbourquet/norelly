@@ -318,6 +318,12 @@ en le complétant (`plan_import`).
   nettoyés des caractères de contrôle et de mise en forme invisibles ou
   bidirectionnels (`clean_single_line`, `clean_multi_line`) ; un
   événement saisi qui en contient est refusé (`Event::new`).
+- Exemplaires d'un même `Message-ID` : le premier remis par le serveur
+  (date de remise, que l'expéditeur ne choisit pas) l'emporte, dans une
+  conversation (`shown_copies`) comme pour le lien d'un événement vers son
+  mail d'origine (`original_copy`), où que l'original soit rangé, même à
+  la corbeille : un message forgé qui reprend ce `Message-ID` avec un
+  en-tête `Date` récent ne prend pas sa place.
 - Bornes partout : profondeur MIME, nombre de parties, tailles, nombre de
   clauses, de destinataires, de pièces jointes, d'opérations en attente,
   durée d'une recherche (2 s).

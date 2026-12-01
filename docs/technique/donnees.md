@@ -174,8 +174,9 @@ en tête et à chaque table.
   (clé `mail` du JSON, absente sinon : sans migration) est le compte et le
   `Message-ID`, qui survivent au déplacement du mail et à la
   resynchronisation ; il se résout à l'ouverture
-  (`MessageLocator::find_message` : exemplaire visible, hors corbeille
-  d'abord), par un parcours des messages du compte (pas d'index sur
+  (`MessageLocator::find_message` : exemplaire visible le premier remis
+  par le serveur, `original_copy`, hors corbeille d'abord à date de
+  remise égale), par un parcours des messages du compte (pas d'index sur
   `messages.message_id`, acceptable pour un clic).
 - Recherche dans l'agenda (`crates/adapters/sqlite/src/calendar/search.rs`,
   port `CalendarSearchIndex`) : un texte par événement (principal ou

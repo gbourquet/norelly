@@ -58,6 +58,7 @@
   import EventQuickDialog from "./components/EventQuickDialog.svelte";
   import EventDialog from "./components/EventDialog.svelte";
   import EventDetailsDialog from "./components/EventDetailsDialog.svelte";
+  import RecurringScopeDialog from "./components/RecurringScopeDialog.svelte";
   import { systemTimeZone } from "./lib/calendar-format";
   import BookUserIcon from "@lucide/svelte/icons/book-user";
   import { notificationText } from "./lib/notifications";
@@ -463,7 +464,7 @@
     context={app.context()}
     onSlot={(day, minutes) => eventEditor.quickCreate(day, minutes)}
     onAllDaySlot={(day) => eventEditor.quickCreateAllDay(day)}
-    onOpen={(o) => void eventEditor.show(o.calendar, o.uid)}
+    onOpen={(o) => void eventEditor.show(o.calendar, o.uid, o.recurrence_id)}
   />
 {/snippet}
 
@@ -1008,6 +1009,7 @@
   calendars={calendar.calendars}
   accounts={app.accounts}
   zone={systemTimeZone()}
+  locale={calendar.locale}
 />
 <EventDetailsDialog
   editor={eventEditor}
@@ -1015,6 +1017,7 @@
   locale={calendar.locale}
   zone={systemTimeZone()}
 />
+<RecurringScopeDialog question={eventEditor.scope} />
 <ChangePasswordDialog
   open={app.dialog === "change-password"}
   {api}

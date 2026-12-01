@@ -44,6 +44,14 @@ function setup(event: CalendarEventDto = meeting) {
       uid,
     })),
     deleteCalendarEvent: vi.fn(async () => undefined),
+    getCalendarOccurrence: vi.fn(async () => event),
+    updateCalendarOccurrence: vi.fn(
+      async (_calendar: number, uid: string, _choice: unknown, target: number) => ({
+        calendar: target,
+        uid,
+      }),
+    ),
+    deleteCalendarOccurrence: vi.fn(async () => undefined),
     openExternal: vi.fn(async () => undefined),
   } satisfies EventEditorApi;
   const saved = vi.fn(async () => undefined);
@@ -80,7 +88,7 @@ describe("création rapide", () => {
       conference: "",
       transparency: "busy",
       mail: null,
-      repeat: { kind: "keep" },
+      repeat: { kind: "never" },
     });
     expect(saved).toHaveBeenCalledTimes(1);
     expect(editor.mode).toBe("closed");
@@ -188,7 +196,7 @@ describe("dialogue", () => {
       conference: "https://visio.example/x",
       transparency: "free",
       mail: null,
-      repeat: { kind: "keep" },
+      repeat: { kind: "never" },
     });
   });
 
@@ -286,7 +294,7 @@ describe("fiche d'un événement", () => {
     expect(editor.mode).toBe("closed");
   });
 
-  it("une série reste en lecture seule", async () => {
+  it("une occurrence reçue sans sa série reste en lecture seule", async () => {
     const { editor } = setup({ ...meeting, editable: false });
     await editor.show(2, "abc@norelly");
     expect(editor.canEdit).toBe(false);
@@ -346,5 +354,123 @@ describe("textes de la fiche", () => {
     expect(zones).toContain("UTC");
     expect(zones).toContain("Mars/Olympus");
     expect(new Set(zones).size).toBe(zones.length);
+  });
+});
+
+describe("événements répétés", () => {
+  const key = { kind: "zoned", local: "2026-12-09T09:30:00", zone: "Europe/Paris" } as const;
+  const weekly: CalendarEventDto = {
+    ...meeting,
+    times: {
+      kind: "timed",
+      start: "2026-12-09T09:30:00",
+      start_zone: "Europe/Paris",
+      end: "2026-12-09T11:00:00",
+      end_zone: "Europe/Paris",
+    },
+    occurrence: key,
+    repeat: {
+      kind: "simple",
+      repeat: { frequency: "weekly", interval: 1, weekdays: [], end: { kind: "never" } },
+    },
+  };
+
+  it("un nouvel événement répété envoie sa répétition", async () => {
+    const { api, editor } = setup();
+    editor.newEvent("2026-12-02", 0);
+    editor.setRepeatPreset("weekly");
+    await editor.save();
+    expect(api.createCalendarEvent.mock.calls[0]?.[1].repeat).toEqual({
+      kind: "simple",
+      repeat: { frequency: "weekly", interval: 1, weekdays: [], end: { kind: "never" } },
+    });
+  });
+
+  it("une occurrence s'ouvre à sa date ; sa répétition se relit", async () => {
+    const { api, editor } = setup(weekly);
+    await editor.show(2, "abc@norelly", key);
+    expect(api.getCalendarOccurrence).toHaveBeenCalledWith(2, "abc@norelly", key, "Europe/Paris");
+    expect(api.getCalendarEvent).not.toHaveBeenCalled();
+    editor.edit();
+    expect(editor.form.repeat.preset).toBe("weekly");
+    expect(editor.form.startDate).toBe("2026-12-09");
+  });
+
+  it("modifier une occurrence demande la portée, puis l'envoie", async () => {
+    const { api, editor, saved } = setup(weekly);
+    await editor.show(2, "abc@norelly", key);
+    editor.edit();
+    editor.form.title = "Exception";
+    const saving = editor.save();
+    expect(editor.scope.open).toBe(true);
+    expect(editor.scope.action).toBe("edit");
+    expect(editor.scope.choices).toEqual(["this", "following", "all"]);
+    editor.scope.confirm();
+    expect(await saving).toBe(true);
+    expect(api.updateCalendarOccurrence).toHaveBeenCalledWith(
+      2,
+      "abc@norelly",
+      { occurrence: key, scope: "this" },
+      2,
+      "Europe/Paris",
+      expect.objectContaining({ title: "Exception", repeat: expect.anything() }),
+    );
+    expect(api.updateCalendarEvent).not.toHaveBeenCalled();
+    expect(saved).toHaveBeenCalledTimes(1);
+  });
+
+  it("portée annulée : rien n'est envoyé, le dialogue reste ouvert", async () => {
+    const { api, editor } = setup(weekly);
+    await editor.show(2, "abc@norelly", key);
+    editor.edit();
+    const saving = editor.save();
+    editor.scope.cancel();
+    expect(await saving).toBe(false);
+    expect(api.updateCalendarOccurrence).not.toHaveBeenCalled();
+    expect(editor.mode).toBe("edit");
+  });
+
+  it("répétition ou agenda changés : « cet événement » n'est pas proposé", async () => {
+    const { editor } = setup(weekly);
+    await editor.show(2, "abc@norelly", key);
+    editor.edit();
+    editor.setRepeatPreset("daily");
+    void editor.save();
+    expect(editor.scope.choices).toEqual(["following", "all"]);
+    editor.scope.cancel();
+    editor.setRepeatPreset("weekly");
+    editor.form.calendar = 5;
+    void editor.save();
+    expect(editor.scope.choices).toEqual(["following", "all"]);
+    editor.scope.cancel();
+  });
+
+  it("supprimer une occurrence demande la portée", async () => {
+    const { api, editor, saved } = setup(weekly);
+    await editor.show(2, "abc@norelly", key);
+    const removing = editor.remove();
+    expect(editor.scope.open).toBe(true);
+    expect(editor.scope.action).toBe("delete");
+    editor.scope.choice = "following";
+    editor.scope.confirm();
+    expect(await removing).toBe(true);
+    expect(api.deleteCalendarOccurrence).toHaveBeenCalledWith(2, "abc@norelly", {
+      occurrence: key,
+      scope: "following",
+    });
+    expect(api.deleteCalendarEvent).not.toHaveBeenCalled();
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(editor.mode).toBe("closed");
+  });
+
+  it("le bouton Supprimer d'une occurrence pose directement la question", async () => {
+    const { api, editor } = setup(weekly);
+    await editor.show(2, "abc@norelly", key);
+    editor.askDelete();
+    expect(editor.confirmingDelete).toBe(false);
+    expect(editor.scope.open).toBe(true);
+    editor.scope.cancel();
+    await Promise.resolve();
+    expect(api.deleteCalendarOccurrence).not.toHaveBeenCalled();
   });
 });

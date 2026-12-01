@@ -1,11 +1,20 @@
 <script lang="ts">
   // Dialogue complet d'un événement : titre, agenda, journée entière,
-  // début et fin avec leur fuseau, lieu, lien de visio, description,
-  // occupé ou libre. Création ou modification ; Rust revalide tout.
+  // début et fin avec leur fuseau, répétition (choix simple ou
+  // personnalisée ; une règle reçue d'ailleurs est gardée), lieu, lien de
+  // visio, description, occupé ou libre. Création ou modification ; Rust
+  // revalide tout.
   import { m } from "../lib/paraglide/messages.js";
   import Modal from "./Modal.svelte";
   import type { AccountDto, CalendarDto } from "../lib/ipc/api";
   import { timeZoneChoices, type EventEditorState } from "../lib/event-editor.svelte";
+  import {
+    WEEKDAYS,
+    presetLabel,
+    repeatSummary,
+    weekdayName,
+    type RepeatPreset,
+  } from "../lib/repeat";
 
   interface Props {
     editor: EventEditorState;
@@ -13,11 +22,16 @@
     accounts: AccountDto[];
     /** Fuseau de l'utilisateur. */
     zone: string;
+    /** Langue des libellés de la répétition. */
+    locale: string;
   }
 
-  let { editor, calendars, accounts, zone }: Props = $props();
+  let { editor, calendars, accounts, zone, locale }: Props = $props();
+
+  const SIMPLE_PRESETS = ["daily", "weekly", "monthly", "yearly"] as const;
 
   const form = $derived(editor.form);
+  const repeat = $derived(editor.form.repeat);
   const zones = $derived(timeZoneChoices([zone, form.zone, form.endZone]));
   /** Un fuseau distinct pour la fin (vol, train de nuit). */
   let otherEndZone = $state(false);
@@ -164,6 +178,107 @@
     {/if}
 
     <label class="field">
+      <span>{m.event_field_repeat()}</span>
+      <select
+        class="input"
+        value={repeat.preset}
+        onchange={(e) => editor.setRepeatPreset(e.currentTarget.value as RepeatPreset)}
+      >
+        {#if repeat.kept !== null}
+          <option value="kept">{repeatSummary(repeat.kept, form.startDate, locale)}</option>
+        {/if}
+        <option value="never">{m.repeat_never()}</option>
+        {#each SIMPLE_PRESETS as preset (preset)}
+          <option value={preset}>{presetLabel(preset, form.startDate, locale)}</option>
+        {/each}
+        <option value="custom">{m.repeat_custom()}</option>
+      </select>
+    </label>
+    {#if repeat.preset === "kept"}
+      <p class="note">{m.repeat_kept()}</p>
+    {:else if repeat.preset === "custom"}
+      <div class="custom">
+        <div class="row">
+          <label class="field interval">
+            <span>{m.repeat_interval()}</span>
+            <input
+              class="input"
+              type="number"
+              min="1"
+              max="1000"
+              step="1"
+              required
+              bind:value={repeat.interval}
+            />
+          </label>
+          <label class="field">
+            <span>{m.repeat_unit()}</span>
+            <select class="input" bind:value={repeat.frequency}>
+              <option value="daily">{m.repeat_unit_days()}</option>
+              <option value="weekly">{m.repeat_unit_weeks()}</option>
+              <option value="monthly">{m.repeat_unit_months()}</option>
+              <option value="yearly">{m.repeat_unit_years()}</option>
+            </select>
+          </label>
+        </div>
+        {#if repeat.frequency === "weekly"}
+          <fieldset>
+            <legend>{m.repeat_on_days()}</legend>
+            <div class="days">
+              {#each WEEKDAYS as day (day)}
+                <label class="day" title={weekdayName(day, locale, "long")}>
+                  <input type="checkbox" value={day} bind:group={repeat.weekdays} />
+                  <span>{weekdayName(day, locale, "short")}</span>
+                </label>
+              {/each}
+            </div>
+          </fieldset>
+        {/if}
+        <fieldset>
+          <legend>{m.repeat_ends()}</legend>
+          <div class="ends">
+            <label class="check">
+              <input type="radio" name="repeat-end" value="never" bind:group={repeat.end} />
+              <span>{m.repeat_end_never()}</span>
+            </label>
+            <div class="row">
+              <label class="check">
+                <input type="radio" name="repeat-end" value="on_date" bind:group={repeat.end} />
+                <span>{m.repeat_end_on()}</span>
+              </label>
+              <input
+                class="input end-input"
+                type="date"
+                aria-label={m.repeat_end_on_date()}
+                bind:value={repeat.until}
+                disabled={repeat.end !== "on_date"}
+                required={repeat.end === "on_date"}
+              />
+            </div>
+            <div class="row">
+              <label class="check">
+                <input type="radio" name="repeat-end" value="after" bind:group={repeat.end} />
+                <span>{m.repeat_end_after()}</span>
+              </label>
+              <input
+                class="input count"
+                type="number"
+                min="1"
+                max="10000"
+                step="1"
+                aria-label={m.repeat_end_count()}
+                bind:value={repeat.count}
+                disabled={repeat.end !== "after"}
+                required={repeat.end === "after"}
+              />
+              <span>{m.repeat_times()}</span>
+            </div>
+          </div>
+        </fieldset>
+      </div>
+    {/if}
+
+    <label class="field">
       <span>{m.event_field_location()}</span>
       <input class="input" type="text" bind:value={form.location} maxlength={1000} />
     </label>
@@ -272,6 +387,64 @@
   .description {
     resize: vertical;
     font: inherit;
+  }
+
+  .note {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
+  .custom {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius);
+  }
+
+  .custom .row {
+    align-items: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .interval {
+    flex: 0 0 7em;
+  }
+
+  .days {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+
+  .day {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius);
+    cursor: pointer;
+  }
+
+  .ends {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .ends .check {
+    flex: 0 0 6em;
+  }
+
+  .ends .row .end-input {
+    flex: 0 1 12em;
+  }
+
+  .ends .row .count {
+    flex: 0 0 6em;
   }
 
   .error {

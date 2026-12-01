@@ -1,23 +1,35 @@
 // Événement de l'agenda (runes Svelte 5) : création rapide depuis un
 // créneau, fiche de lecture, dialogue complet (titre, agenda, début et fin
-// avec fuseau, journée entière, lieu, description, lien de visio, occupé
-// ou libre), suppression confirmée. Présentation seulement : le
-// brouillon est envoyé tel quel à Rust, qui le revalide par le domaine et
-// décide (série en lecture seule, lien de visio accepté) ; le lien de
-// visio s'ouvre par `open_external`, qui le revalide (ADR-018).
+// avec fuseau, journée entière, répétition, lieu, description, lien de
+// visio, occupé ou libre), suppression confirmée. Une occurrence d'un
+// événement répété s'ouvre à sa date ; la modifier ou la supprimer pose
+// d'abord la question « cet événement / celui-ci et les suivants / tous
+// les événements » (`scope`). Présentation seulement : le brouillon est
+// envoyé tel quel à Rust, qui le revalide par le domaine et décide
+// (découpage de la série, lien de visio accepté) ; le lien de visio
+// s'ouvre par `open_external`, qui le revalide (ADR-018).
 //
 // Points d'extension : un champ du formulaire (`EventForm`) et du
-// brouillon (`draftOf`) par propriété ajoutée (répétition, rappels) ;
+// brouillon (`draftOf`) par propriété ajoutée (rappels) ;
 // `newEvent(…, prefill)` pour créer depuis un mail (le lien vers le mail
 // d'origine passe par `mail`, la fiche le rouvre par `openMail`) ; `formOf` puis
 // `draftOf` pour déplacer ou redimensionner un événement lu sans ouvrir
-// le dialogue.
+// le dialogue, `scope.ask("edit")` pour la portée d'une occurrence.
 
-import type { Api, CalendarEventDto, EventDraftDto, MailLinkDto } from "./ipc/api";
+import type { Api, CalendarEventDto, EventDraftDto, EventTimeDto, MailLinkDto } from "./ipc/api";
 import { addDays, daysBetween, parseIsoDate } from "./calendar-dates";
 import { errorText } from "./errors";
 import { formatDay, formatTime } from "./calendar-format";
 import { m } from "./paraglide/messages.js";
+import { ScopeQuestion, type EditScope } from "./recurring-scope.svelte";
+import {
+  emptyRepeat,
+  repeatFormOf,
+  repeatInputOf,
+  withPreset,
+  type RepeatForm,
+  type RepeatPreset,
+} from "./repeat";
 
 export type EventEditorApi = Pick<
   Api,
@@ -25,6 +37,9 @@ export type EventEditorApi = Pick<
   | "getCalendarEvent"
   | "updateCalendarEvent"
   | "deleteCalendarEvent"
+  | "getCalendarOccurrence"
+  | "updateCalendarOccurrence"
+  | "deleteCalendarOccurrence"
   | "openExternal"
 >;
 
@@ -52,6 +67,7 @@ export interface EventForm {
   transparency: "busy" | "free";
   /** Mail d'où l'événement est créé ; gardé par Rust à la modification. */
   mail: MailLinkDto | null;
+  repeat: RepeatForm;
 }
 
 export interface EventEditorOptions {
@@ -112,11 +128,13 @@ function emptyForm(): EventForm {
     conference: "",
     transparency: "busy",
     mail: null,
+    repeat: emptyRepeat(),
   };
 }
 
 /** Saisie d'un événement lu (fiche → dialogue). */
 export function formOf(event: CalendarEventDto): EventForm {
+  const times = event.times;
   const base = {
     title: event.title,
     calendar: event.calendar,
@@ -125,8 +143,11 @@ export function formOf(event: CalendarEventDto): EventForm {
     conference: event.conference,
     transparency: event.transparency,
     mail: event.mail ?? null,
+    repeat: repeatFormOf(
+      event.repeat,
+      times.kind === "all_day" ? times.first : times.start.slice(0, 10),
+    ),
   };
-  const times = event.times;
   if (times.kind === "all_day") {
     return {
       ...base,
@@ -184,7 +205,7 @@ export function draftOf(form: EventForm, userZone: string): EventDraftDto {
     conference: form.conference,
     transparency: form.transparency,
     mail: form.mail,
-    repeat: { kind: "keep" },
+    repeat: repeatInputOf(form.repeat),
   };
 }
 
@@ -274,15 +295,33 @@ export class EventEditorState {
   error = $state<string | null>(null);
   /** Le mail d'origine de la fiche n'a pas été retrouvé (supprimé). */
   mailMissing = $state(false);
+  /** Question « cet événement / celui-ci et les suivants / tous » posée
+   * avant de modifier ou supprimer une occurrence. */
+  readonly scope = new ScopeQuestion();
+  /** Répétition saisie à l'ouverture du dialogue (pour savoir si elle a
+   * changé). */
+  #openedRepeat = "";
 
   constructor(api: EventEditorApi, options: EventEditorOptions) {
     this.#api = api;
     this.#options = options;
   }
 
-  /** L'événement de la fiche se modifie et se supprime (pas une série). */
+  /** L'événement de la fiche se modifie et se supprime (pas une
+   * occurrence reçue sans sa série). */
   get canEdit(): boolean {
     return this.event?.editable === true;
+  }
+
+  /** Occurrence d'un événement répété ouverte dans la fiche : sa clé. */
+  get occurrence(): EventTimeDto | null {
+    const event = this.event;
+    return event !== null && event.repeat.kind !== "never" ? event.occurrence : null;
+  }
+
+  /** Choisit la répétition dans la liste « Répéter ». */
+  setRepeatPreset(preset: RepeatPreset): void {
+    this.form.repeat = withPreset(this.form.repeat, preset, this.form.startDate);
   }
 
   #start(prefill: Partial<EventForm> = {}): void {
@@ -373,13 +412,19 @@ export class EventEditorState {
     form.endTime = end.time;
   }
 
-  /** Ouvre la fiche de l'événement `uid` de l'agenda `calendar`. */
-  async show(calendar: number, uid: string): Promise<void> {
+  /** Ouvre la fiche de l'événement `uid` de l'agenda `calendar` ; pour un
+   * événement répété, l'occurrence de clé `occurrence` (son
+   * `recurrence_id`), à sa date. */
+  async show(calendar: number, uid: string, occurrence: EventTimeDto | null = null): Promise<void> {
     this.error = null;
     this.confirmingDelete = false;
     this.mailMissing = false;
+    const zone = this.#options.zone();
     try {
-      this.event = await this.#api.getCalendarEvent(calendar, uid, this.#options.zone());
+      this.event =
+        occurrence === null
+          ? await this.#api.getCalendarEvent(calendar, uid, zone)
+          : await this.#api.getCalendarOccurrence(calendar, uid, occurrence, zone);
       this.mode = "details";
     } catch (e) {
       // La fiche s'ouvre sur l'erreur seule (événement supprimé ailleurs).
@@ -389,7 +434,7 @@ export class EventEditorState {
     }
   }
 
-  /** De la fiche au dialogue, valeurs lues. Série : rien. */
+  /** De la fiche au dialogue, valeurs lues. Lecture seule : rien. */
   edit(): void {
     const event = this.event;
     if (event === null || !event.editable) return;
@@ -398,22 +443,42 @@ export class EventEditorState {
       this.form.zone = this.#options.zone();
       this.form.endZone = this.form.zone;
     }
+    this.#openedRepeat = JSON.stringify(repeatInputOf(this.form.repeat));
     this.editing = { calendar: event.calendar, uid: event.uid };
     this.confirmingDelete = false;
     this.error = null;
     this.mode = "edit";
   }
 
+  /** Bouton Supprimer de la fiche : confirmation, ou pour une occurrence
+   * la question de portée (qui vaut confirmation). */
   askDelete(): void {
-    if (this.canEdit) this.confirmingDelete = true;
+    if (!this.canEdit) return;
+    if (this.occurrence !== null) void this.remove();
+    else this.confirmingDelete = true;
   }
 
   cancelDelete(): void {
     this.confirmingDelete = false;
   }
 
+  /** Portées proposées pour enregistrer l'occurrence : sans « cet
+   * événement » si la répétition ou l'agenda changent (toute la série). */
+  #editScopes(target: number): EditScope[] {
+    const editing = this.editing;
+    let repeat = "";
+    try {
+      repeat = JSON.stringify(repeatInputOf(this.form.repeat));
+    } catch {
+      // Date de fin illisible : la répétition a changé.
+    }
+    const whole = repeat !== this.#openedRepeat || editing?.calendar !== target;
+    return whole ? ["following", "all"] : ["this", "following", "all"];
+  }
+
   /** Enregistre la création ou la modification ; ferme et relit la
-   * grille si Rust l'accepte, sinon garde la saisie et affiche le refus. */
+   * grille si Rust l'accepte, sinon garde la saisie et affiche le refus.
+   * Une occurrence demande d'abord la portée (annulée : rien). */
   async save(): Promise<boolean> {
     if (this.busy) return false;
     const calendar = this.form.calendar;
@@ -428,11 +493,26 @@ export class EventEditorState {
       this.error = m.event_invalid_date();
       return false;
     }
+    const editing = this.editing;
+    const occurrence = editing === null ? null : this.occurrence;
+    let scope: EditScope | null = null;
+    if (occurrence !== null) {
+      scope = await this.scope.ask("edit", this.#editScopes(calendar));
+      if (scope === null) return false;
+    }
     this.busy = true;
     this.error = null;
     try {
-      const editing = this.editing;
       if (editing === null) await this.#api.createCalendarEvent(calendar, draft);
+      else if (occurrence !== null && scope !== null)
+        await this.#api.updateCalendarOccurrence(
+          editing.calendar,
+          editing.uid,
+          { occurrence, scope },
+          calendar,
+          this.#options.zone(),
+          draft,
+        );
       else await this.#api.updateCalendarEvent(editing.calendar, editing.uid, calendar, draft);
       this.close();
       await this.#options.onSaved();
@@ -445,14 +525,26 @@ export class EventEditorState {
     }
   }
 
-  /** Supprime l'événement de la fiche, après confirmation. */
+  /** Supprime l'événement de la fiche, après confirmation ; une
+   * occurrence, après la question de portée (annulée : rien). */
   async remove(): Promise<boolean> {
     const event = this.event;
     if (event === null || !event.editable || this.busy) return false;
+    const occurrence = this.occurrence;
+    let scope: EditScope | null = null;
+    if (occurrence !== null) {
+      scope = await this.scope.ask("delete");
+      if (scope === null) return false;
+    }
     this.busy = true;
     this.error = null;
     try {
-      await this.#api.deleteCalendarEvent(event.calendar, event.uid);
+      if (occurrence !== null && scope !== null)
+        await this.#api.deleteCalendarOccurrence(event.calendar, event.uid, {
+          occurrence,
+          scope,
+        });
+      else await this.#api.deleteCalendarEvent(event.calendar, event.uid);
       this.close();
       await this.#options.onSaved();
       return true;

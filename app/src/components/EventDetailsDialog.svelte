@@ -4,8 +4,12 @@
   // (confirmation). Tout le texte est affiché échappé ; les liens
   // s'ouvrent dans le navigateur par Rust, qui les revalide. Un événement
   // créé depuis un mail propose de rouvrir ce mail dans le courrier (ou dit
-  // qu'il n'est plus là). Un événement répété reste en lecture seule.
+  // qu'il n'est plus là). Un événement répété dit sa répétition
+  // (« Chaque semaine le mardi, 10 fois ») ; le supprimer pose la question
+  // de portée. Une occurrence reçue sans sa série reste en lecture seule.
   import { m } from "../lib/paraglide/messages.js";
+  import RepeatIcon from "@lucide/svelte/icons/repeat";
+  import { repeatSummary } from "../lib/repeat";
   import Modal from "./Modal.svelte";
   import VideoIcon from "@lucide/svelte/icons/video";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
@@ -32,6 +36,12 @@
   const calendar = $derived(
     event === null ? null : (calendars.find((c) => c.id === event.calendar) ?? null),
   );
+  const repeatText = $derived.by(() => {
+    if (event === null) return "";
+    const times = event.times;
+    const start = times.kind === "all_day" ? times.first : times.start.slice(0, 10);
+    return repeatSummary(event.repeat, start, locale);
+  });
   const otherZone = $derived.by(() => {
     const times = event?.times;
     if (times?.kind !== "timed") return null;
@@ -58,6 +68,12 @@
             >{/if}
         </dd>
       </div>
+      {#if repeatText !== ""}
+        <div class="line">
+          <dt><RepeatIcon size={16} aria-label={m.event_field_repeat()} /></dt>
+          <dd>{repeatText}</dd>
+        </div>
+      {/if}
       {#if calendar !== null}
         <div class="line">
           <dt>

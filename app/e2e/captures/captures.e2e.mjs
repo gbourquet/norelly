@@ -1051,12 +1051,13 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     );
     await capture("calendar-day");
     await button(msg("calendar_view_month")).click();
-    await browser.waitUntil(
-      async () =>
-        (await $$(`main button[aria-label^="${msg("calendar_open_day", { day: "" })}"]`)).length ===
-        42,
-      { timeout: 10000, timeoutMsg: "vue mois non affichée" },
-    );
+    // Numéros des jours : en anglais, leur libellé (« Open … ») commence
+    // comme celui des événements (« Open the event: … »), écartés.
+    const monthDay = `main button[aria-label^="${msg("calendar_open_day", { day: "" })}"]:not([aria-label^="${msg("event_open", { event: "" })}"])`;
+    await browser.waitUntil(async () => (await $$(monthDay)).length === 42, {
+      timeout: 10000,
+      timeoutMsg: "vue mois non affichée",
+    });
     await capture("calendar-month");
     await button(msg("calendar_view_agenda")).click();
     // Le planning liste le rendez-vous créé plus haut (aujourd'hui).

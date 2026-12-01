@@ -174,18 +174,23 @@
     return calendar.calendarOf(o.calendar)?.color ?? null;
   }
 
-  function timedLabel(o: CalendarOccurrence): string {
-    const range = m.calendar_event_range({
-      start: formatTime(o.start, locale),
-      end: formatTime(o.end, locale),
-    });
-    const parts = [titleOf(o), range];
-    if (o.start.slice(0, 10) !== o.end.slice(0, 10)) {
-      parts[1] = m.calendar_event_day_range({
-        start: `${formatDay(o.start.slice(0, 10), locale, { day: "numeric", month: "long" })} ${formatTime(o.start, locale)}`,
-        end: `${formatDay(o.end.slice(0, 10), locale, { day: "numeric", month: "long" })} ${formatTime(o.end, locale)}`,
+  /** Horaire d'un événement : heures, précédées des jours s'il change
+   * de jour. */
+  function timedRange(o: CalendarOccurrence): string {
+    if (o.start.slice(0, 10) === o.end.slice(0, 10)) {
+      return m.calendar_event_range({
+        start: formatTime(o.start, locale),
+        end: formatTime(o.end, locale),
       });
     }
+    return m.calendar_event_day_range({
+      start: `${formatDay(o.start.slice(0, 10), locale, { day: "numeric", month: "long" })} ${formatTime(o.start, locale)}`,
+      end: `${formatDay(o.end.slice(0, 10), locale, { day: "numeric", month: "long" })} ${formatTime(o.end, locale)}`,
+    });
+  }
+
+  function timedLabel(o: CalendarOccurrence): string {
+    const parts = [titleOf(o), timedRange(o)];
     if (o.location.trim() !== "") parts.push(o.location);
     return parts.join(", ");
   }
@@ -203,7 +208,7 @@
         }),
       );
     } else if (!o.all_day) {
-      parts.push(timedLabel(o));
+      parts.push(timedRange(o));
     } else {
       parts.push(m.calendar_all_day());
     }
@@ -243,10 +248,10 @@
     return `2000-01-01T${h}:${mi}:00`;
   }
 
-  let scroller: HTMLDivElement | undefined = $state();
+  let scroller: HTMLDivElement | null = $state(null);
   /** Colonnes des jours et bandeau, pour lire le point sous le pointeur. */
   const dayColumnEls: HTMLElement[] = $state([]);
-  let bandEl: HTMLElement | undefined = $state();
+  let bandEl: HTMLElement | null = $state(null);
   /** Bouton enfoncé sur un événement, jusqu'au relâcher. */
   let pressing = false;
 
@@ -254,7 +259,7 @@
    * colonnes, jour seul dans le bandeau. */
   function gridPoint(e: PointerEvent, mode: EventDragMode): GridPoint | null {
     if (mode === "band") {
-      if (bandEl === undefined) return null;
+      if (bandEl === null) return null;
       const day = bandDayAt(e.clientX, bandEl.getBoundingClientRect(), days);
       return day === null ? null : { day, minutes: 0 };
     }
@@ -356,7 +361,7 @@
   // planning) : défilée vers l'heure actuelle, ou le début de journée.
   $effect(() => {
     const grid = scroller;
-    if (grid === undefined) return;
+    if (grid === null) return;
     untrack(() => {
       const minutes = calendar.showsToday ? Math.max(calendar.nowMinutes - 60, 0) : FIRST_HOUR * 60;
       grid.scrollTop = (minutes / MINUTES_PER_DAY) * grid.scrollHeight;

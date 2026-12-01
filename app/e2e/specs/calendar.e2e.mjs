@@ -24,9 +24,34 @@
 //   résultat ouvre son jour ;
 // - raccourcis en accélérateurs : « 2 » revient à la semaine, Ctrl+1 au
 //   courrier ;
-// - « Courrier » revient aux dossiers.
+// - « Courrier » revient aux dossiers ;
+// - « Plus… » → « Créer un événement » sur un mail ouvert : dialogue
+//   prérempli (sujet sans « Re : », citation), puis « Ouvrir le mail
+//   d'origine » dans la fiche revient au courrier sur ce mail ; même
+//   commande au clic droit sur la conversation.
 import { $, $$, browser, expect } from "@wdio/globals";
-import { addTestAccount, removeTestAccount } from "./helpers.mjs";
+import {
+  address,
+  addTestAccount,
+  appendMessages,
+  barAction,
+  openContextMenu,
+  removeTestAccount,
+} from "./helpers.mjs";
+
+const LUNCH = "Déjeuner de l'équipe agenda";
+
+/** Mail qui propose un rendez-vous, à transformer en événement. */
+const lunchMail = `From: Inès Moreau <ines@norelly.test>
+To: ${address}
+Subject: Re: TR: ${LUNCH}
+Date: Mon, 2 Nov 2026 08:00:00 +0000
+Message-ID: <agenda-dejeuner@norelly.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+On se retrouve jeudi midi à la cantine ?
+`;
 
 /** Bouton visible dont le libellé (texte ou `aria-label`) est `name`. */
 const button = (name) =>
@@ -46,6 +71,7 @@ async function waitFor(check, message, timeout = 20000) {
 
 describe("agenda", () => {
   before(async () => {
+    await appendMessages([lunchMail]);
     await addTestAccount();
   });
 
@@ -315,5 +341,58 @@ describe("agenda", () => {
     await $("nav").$("button=Courrier").click();
     await waitFor(async () => !(await toolbar().isExisting()), "courrier affiché à la souris");
     await expect($("nav").$("button*=Boîte de réception unifiée")).toBeDisplayed();
+  });
+
+  it("crée un événement depuis un mail (« Plus… »), puis rouvre le mail", async () => {
+    await $("nav").$("button*=Boîte de réception unifiée").click();
+    const row = $(`span=Re: TR: ${LUNCH}`);
+    await row.waitForDisplayed({ timeout: 90000 });
+    await row.click();
+    const reader = $('article[aria-label="Conversation"]');
+    await expect(reader.$(`h1=Re: TR: ${LUNCH}`)).toBeDisplayed({ wait: 30000 });
+    await expect(reader).toHaveText(expect.stringContaining("jeudi midi"), { wait: 30000 });
+
+    await barAction(reader.$('[role="toolbar"]'), "Créer un événement");
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed({ timeout: 10000 });
+    await expect(toolbar()).toBeDisplayed();
+    // Titre : le sujet sans « Re : » ni « TR : » ; description : la citation.
+    await expect(dialog.$('input[placeholder="Ajouter un titre"]')).toHaveValue(LUNCH);
+    const description = dialog.$('//label[span[normalize-space()="Description"]]//textarea');
+    await expect(description).toHaveValue(expect.stringContaining("Inès Moreau"));
+    await expect(description).toHaveValue(
+      expect.stringContaining("> On se retrouve jeudi midi à la cantine ?"),
+    );
+    await dialog.$("button=Enregistrer").click();
+    await dialog.waitForDisplayed({ reverse: true });
+
+    const event = $(`button[aria-label^="Ouvrir l'événement : ${LUNCH}"]`);
+    await event.waitForDisplayed({ timeout: 10000 });
+    await event.click();
+    const details = $('[role="dialog"]');
+    await details.waitForDisplayed();
+    await details.$("button=Ouvrir le mail d'origine").click();
+    await details.waitForDisplayed({ reverse: true });
+    await waitFor(async () => !(await toolbar().isExisting()), "courrier affiché");
+    await expect(reader.$(`h1=Re: TR: ${LUNCH}`)).toBeDisplayed({ wait: 30000 });
+
+    // La même commande au clic droit sur la conversation ; Annuler ne crée
+    // rien.
+    await openContextMenu($(`//*[@role="option"][.//*[normalize-space()="Re: TR: ${LUNCH}"]]`));
+    await $(
+      `//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Créer un événement"]]`,
+    ).click();
+    const again = $('[role="dialog"]');
+    await again.waitForDisplayed({ timeout: 10000 });
+    await expect(again.$('input[placeholder="Ajouter un titre"]')).toHaveValue(LUNCH);
+    await again.$("button=Annuler").click();
+    await again.waitForDisplayed({ reverse: true });
+
+    // Nettoyage : l'événement créé est supprimé.
+    await event.click();
+    await $('[role="dialog"]').$("button*=Supprimer").click();
+    await $('[role="dialog"]').$("button=Oui, supprimer").click();
+    await event.waitForExist({ reverse: true, timeout: 10000 });
+    await $("nav").$("button=Courrier").click();
   });
 });

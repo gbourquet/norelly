@@ -92,6 +92,7 @@ fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
             TransparencyDto::Busy => Transparency::Busy,
             TransparencyDto::Free => Transparency::Free,
         },
+        mail_link: None,
     })
 }
 

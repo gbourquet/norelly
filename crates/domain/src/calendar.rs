@@ -7,6 +7,7 @@
 //! - [`recurrence`] : règle de récurrence validée (`RRULE`) ;
 //! - [`object`] : un événement, ou une série et ses occurrences modifiées ;
 //! - [`edit`] : saisie d'un événement simple (création, modification) ;
+//! - [`mail_link`] : événement créé depuis un mail, lien vers ce mail ;
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
@@ -25,6 +26,7 @@ pub mod codec;
 pub mod edit;
 pub mod event;
 pub mod expansion;
+pub mod mail_link;
 pub mod object;
 pub mod period;
 pub mod planning;

@@ -13,6 +13,7 @@
 //! lecture seule ([`EventEditError::SeriesReadOnly`]), sans rien changer.
 
 use super::event::{Event, EventEnd, EventError, EventInput, EventTime, Transparency};
+use super::mail_link::MailLink;
 use super::object::CalendarObject;
 use super::time::{Date, DateTime, SECONDS_PER_DAY, TimeZoneId};
 use crate::ports::TimeZones;
@@ -43,6 +44,9 @@ pub struct EventDraft {
     /// Lien de visioconférence (`http` ou `https`) ; vide s'il n'y en a pas.
     pub conference: String,
     pub transparency: Transparency,
+    /// Mail d'où l'événement est créé ; pris à la création seulement (une
+    /// modification garde le lien de l'événement).
+    pub mail_link: Option<MailLink>,
 }
 
 impl EventDraft {
@@ -57,6 +61,7 @@ impl EventDraft {
             description: String::new(),
             conference: String::new(),
             transparency: Transparency::Busy,
+            mail_link: None,
         }
     }
 }
@@ -85,7 +90,7 @@ pub fn editable_event(object: &CalendarObject) -> Result<&Event, EventEditError>
 }
 
 /// Nouvel événement `uid` (tiré par l'appelant, unique) d'après le
-/// brouillon : `SEQUENCE` 0.
+/// brouillon : `SEQUENCE` 0, lien vers le mail d'origine s'il y en a un.
 pub fn new_event(
     uid: &str,
     draft: EventDraft,
@@ -93,13 +98,14 @@ pub fn new_event(
 ) -> Result<CalendarObject, EventEditError> {
     let (start, _) = draft_bounds(&draft.times)?;
     let mut input = EventInput::new(uid, start);
+    input.mail_link = draft.mail_link.clone();
     apply(&mut input, draft)?;
     single(input, zones)
 }
 
 /// Événement simple `current` modifié d'après le brouillon : même `UID`,
-/// `SEQUENCE` incrémentée, adresse (`URL`) et propriétés inconnues
-/// gardées. Série : `SeriesReadOnly`.
+/// `SEQUENCE` incrémentée, adresse (`URL`), lien vers le mail d'origine
+/// et propriétés inconnues gardés. Série : `SeriesReadOnly`.
 pub fn edited_event(
     current: &CalendarObject,
     draft: EventDraft,
@@ -450,6 +456,19 @@ mod tests {
         input.rule =
             Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Weekly)).unwrap());
         CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn lien_vers_le_mail_pris_a_la_creation_garde_a_la_modification() {
+        let link = MailLink::new(crate::account::AccountId::new(2).unwrap(), "m1@x").unwrap();
+        let mut from_mail = draft();
+        from_mail.mail_link = Some(link.clone());
+        let object = new_event("m", from_mail, &ZoneTable).unwrap();
+        assert_eq!(master(&object).mail_link, Some(link.clone()));
+        // Le dialogue de modification ne change pas le lien.
+        let edited = edited_event(&object, draft(), &ZoneTable).unwrap();
+        assert_eq!(master(&edited).mail_link, Some(link));
+        assert_eq!(master(&created()).mail_link, None);
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! propriétés qu'il ne connaît pas, en données opaques réécrites telles
 //! quelles.
 
+use super::mail_link::MailLink;
 use super::recurrence::{RecurrenceEnd, RecurrenceRule};
 use super::time::{Date, DateTime, Instant, TimeZoneId};
 use super::zone::{TimeZoneError, zoned_instant};
@@ -250,6 +251,8 @@ pub struct EventInput {
     pub exdates: Vec<EventTime>,
     /// Occurrence de la série remplacée par cet événement.
     pub recurrence_id: Option<EventTime>,
+    /// Mail d'où l'événement a été créé, à rouvrir depuis sa fiche.
+    pub mail_link: Option<MailLink>,
     pub extra: OpaqueProperties,
 }
 
@@ -273,6 +276,7 @@ impl EventInput {
             rdates: Vec::new(),
             exdates: Vec::new(),
             recurrence_id: None,
+            mail_link: None,
             extra: OpaqueProperties::default(),
         }
     }
@@ -390,6 +394,15 @@ impl Event {
     #[must_use]
     pub fn into_input(self) -> EventInput {
         self.0
+    }
+
+    /// Le même événement sans lien vers un mail (toujours valide : le lien
+    /// n'entre dans aucune règle).
+    #[must_use]
+    pub fn without_mail_link(&self) -> Self {
+        let mut input = self.0.clone();
+        input.mail_link = None;
+        Self(input)
     }
 
     #[must_use]

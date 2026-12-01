@@ -10,10 +10,15 @@
 use std::fmt;
 
 use norelly_domain::account::AccountId;
+use norelly_domain::address::{EmailAddress, MAX_ADDRESS_LEN};
 use norelly_domain::calendar::event::{
     Event, EventDuration, EventEnd, EventError, EventInput, EventTime, MAX_EVENT_DESCRIPTION_CHARS,
     MAX_EVENT_EXCEPTIONS, MAX_EVENT_LINK_CHARS, MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS,
     OpaqueProperties, Transparency,
+};
+use norelly_domain::calendar::itip::{
+    Attendee, AttendeeRole, EventStatus, MAX_ATTENDEES, MAX_PARTICIPANT_NAME_CHARS,
+    MAX_PARTICIPANT_PARAMS_BYTES, Organizer, PartStat, ParticipantParams, ReceivedInvitation,
 };
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::recurrence::{
@@ -41,10 +46,18 @@ const fn json_text(chars: usize) -> usize {
 /// compris).
 const TIME_BYTES: usize = 64 + json_text(MAX_TIME_ZONE_ID_LEN);
 
+/// Octets au plus du JSON d'un organisateur ou d'un participant : adresse,
+/// nom, paramètres inconnus, plus 64 octets de clés et de nombres.
+const PARTICIPANT_BYTES: usize = 64
+    + json_text(MAX_ADDRESS_LEN)
+    + json_text(MAX_PARTICIPANT_NAME_CHARS)
+    + json_text(MAX_PARTICIPANT_PARAMS_BYTES);
+
 /// Octets au plus du JSON d'un événement que le domaine accepte, champ
 /// par champ : textes, lien vers un mail, début, fin, `UNTIL`,
 /// `RECURRENCE-ID` et dates d'exception, parties de la règle (16 octets
-/// par valeur), rappels, plus 1 Kio de clés et de nombres.
+/// par valeur), rappels, organisateur, participants et adresse
+/// d'invitation, plus 1 Kio de clés et de nombres.
 pub(super) const WORST_EVENT_BYTES: usize = 1024
     + json_text(MAX_EVENT_TITLE_CHARS)
     + json_text(MAX_EVENT_LOCATION_CHARS)
@@ -54,7 +67,9 @@ pub(super) const WORST_EVENT_BYTES: usize = 1024
     + json_text(MAX_MESSAGE_ID_LEN)
     + (4 + 2 * MAX_EVENT_EXCEPTIONS) * TIME_BYTES
     + 9 * MAX_RULE_PART_VALUES * 16
-    + MAX_REMINDERS_PER_EVENT * 48;
+    + MAX_REMINDERS_PER_EVENT * 48
+    + (1 + MAX_ATTENDEES) * PARTICIPANT_BYTES
+    + json_text(MAX_ADDRESS_LEN);
 
 /// Taille maximale relue de la colonne `data` (environ 3 Mo) : le double
 /// de [`WORST_EVENT_BYTES`], marge pour les champs à venir. Au-delà, la
@@ -69,6 +84,7 @@ pub(super) enum Defect {
     Json,
     Time,
     MailLink,
+    Participant,
     Rule(RecurrenceRuleError),
     Event(EventError),
 }
@@ -80,6 +96,7 @@ impl fmt::Display for Defect {
             Self::Json => f.write_str("JSON illisible"),
             Self::Time => f.write_str("date, fuseau ou jour hors bornes"),
             Self::MailLink => f.write_str("lien vers un mail invalide"),
+            Self::Participant => f.write_str("organisateur ou participant invalide"),
             // Refus du domaine : une nature, jamais une valeur.
             Self::Rule(e) => write!(f, "règle refusée : {e}"),
             Self::Event(e) => write!(f, "événement refusé : {e}"),
@@ -326,6 +343,101 @@ struct EventRecord {
     mail: Option<(i64, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reminders: Vec<ReminderRecord>,
+    /// Statut (`STATUS`) : `TENTATIVE`, `CONFIRMED` ou `CANCELLED`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    organizer: Option<ParticipantRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attendees: Vec<ParticipantRecord>,
+    /// Invitation reçue : adresse de l'utilisateur parmi les participants
+    /// (`Some(None)` : invité sans y figurer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invitation: Option<Option<String>>,
+}
+
+/// Organisateur ou participant : adresse, nom, rôle et réponse (codes
+/// iCalendar), attente de réponse, paramètres inconnus ; les champs vides
+/// ne sont pas écrits (rôle et réponse absents : valeurs par défaut).
+#[derive(Debug, Serialize, Deserialize)]
+struct ParticipantRecord {
+    address: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partstat: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    rsvp: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    params: String,
+}
+
+impl ParticipantRecord {
+    fn of_organizer(organizer: &Organizer) -> Self {
+        Self {
+            address: organizer.address.to_string(),
+            name: organizer.name.clone(),
+            role: None,
+            partstat: None,
+            rsvp: false,
+            params: organizer.params.as_str().to_owned(),
+        }
+    }
+
+    fn of_attendee(attendee: &Attendee) -> Self {
+        Self {
+            address: attendee.address.to_string(),
+            name: attendee.name.clone(),
+            role: (attendee.role != AttendeeRole::default())
+                .then(|| attendee.role.as_str().to_owned()),
+            partstat: (attendee.partstat != PartStat::default())
+                .then(|| attendee.partstat.as_str().to_owned()),
+            rsvp: attendee.rsvp,
+            params: attendee.params.as_str().to_owned(),
+        }
+    }
+
+    fn parts(self) -> Result<(EmailAddress, String, ParticipantParams), Defect> {
+        Ok((
+            EmailAddress::parse(&self.address).map_err(|_| Defect::Participant)?,
+            self.name,
+            ParticipantParams::new(self.params).map_err(Defect::Event)?,
+        ))
+    }
+
+    fn into_organizer(self) -> Result<Organizer, Defect> {
+        let (address, name, params) = self.parts()?;
+        Ok(Organizer {
+            address,
+            name,
+            params,
+        })
+    }
+
+    fn into_attendee(self) -> Result<Attendee, Defect> {
+        let role = self
+            .role
+            .as_deref()
+            .map(AttendeeRole::parse)
+            .unwrap_or_default();
+        let partstat = self
+            .partstat
+            .as_deref()
+            .map(PartStat::parse)
+            .unwrap_or_default();
+        let rsvp = self.rsvp;
+        let (address, name, params) = self.parts()?;
+        Ok(Attendee {
+            address,
+            name,
+            role,
+            partstat,
+            rsvp,
+            params,
+        })
+    }
 }
 
 /// Déclencheur d'un rappel affiché : décalage en secondes du début ou de
@@ -410,6 +522,20 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
             .as_ref()
             .map(|link| (link.account().get(), link.message_id().to_owned())),
         reminders: input.reminders.iter().map(ReminderRecord::of).collect(),
+        status: input.status.map(|status| status.as_str().to_owned()),
+        organizer: input
+            .organizer
+            .as_ref()
+            .map(ParticipantRecord::of_organizer),
+        attendees: input
+            .attendees
+            .iter()
+            .map(ParticipantRecord::of_attendee)
+            .collect(),
+        invitation: input
+            .invitation
+            .as_ref()
+            .map(|i| i.invited_as.as_ref().map(ToString::to_string)),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("événement d'agenda : {e}")))
 }
@@ -460,6 +586,29 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defe
         .into_iter()
         .map(ReminderRecord::into_reminder)
         .collect::<Result<_, _>>()?;
+    input.status = record
+        .status
+        .map(|code| EventStatus::parse(&code).ok_or(Defect::Participant))
+        .transpose()?;
+    input.organizer = record
+        .organizer
+        .map(ParticipantRecord::into_organizer)
+        .transpose()?;
+    input.attendees = record
+        .attendees
+        .into_iter()
+        .map(ParticipantRecord::into_attendee)
+        .collect::<Result<_, _>>()?;
+    input.invitation = record
+        .invitation
+        .map(|own| {
+            Ok(ReceivedInvitation {
+                invited_as: own
+                    .map(|raw| EmailAddress::parse(&raw).map_err(|_| Defect::Participant))
+                    .transpose()?,
+            })
+        })
+        .transpose()?;
     input.extra = OpaqueProperties::new(extra).map_err(Defect::Event)?;
     Event::from_stored(input).map_err(Defect::Event)
 }

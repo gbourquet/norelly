@@ -36,7 +36,7 @@ pub const MAX_ATTENDEES: usize = 500;
 pub const MAX_PARTICIPANT_NAME_CHARS: usize = 256;
 /// Taille maximale des paramètres inconnus d'un organisateur ou d'un
 /// participant, en octets.
-pub const MAX_PARTICIPANT_PARAMS_BYTES: usize = 4096;
+pub const MAX_PARTICIPANT_PARAMS_BYTES: usize = 1024;
 /// Taille maximale de la partie iCalendar d'une invitation reçue, en
 /// octets : au-delà, le message est traité comme un mail ordinaire.
 pub const MAX_INVITATION_BYTES: usize = 1 << 20;

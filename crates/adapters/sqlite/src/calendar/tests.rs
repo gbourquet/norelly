@@ -261,9 +261,14 @@ async fn a_corrupted_calendar_is_skipped() -> Result<(), CalendarStoreError> {
 /// et il est relu tel quel.
 #[tokio::test]
 async fn an_event_at_every_domain_bound_is_read_back() -> Result<(), CalendarStoreError> {
+    use norelly_domain::address::EmailAddress;
     use norelly_domain::calendar::event::{
         Event, EventEnd, EventInput, EventTime, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_EXCEPTIONS,
         MAX_EVENT_LINK_CHARS, MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, Transparency,
+    };
+    use norelly_domain::calendar::itip::{
+        Attendee, AttendeeRole, EventStatus, MAX_ATTENDEES, MAX_PARTICIPANT_NAME_CHARS,
+        MAX_PARTICIPANT_PARAMS_BYTES, Organizer, PartStat, ParticipantParams, ReceivedInvitation,
     };
     use norelly_domain::calendar::mail_link::MailLink;
     use norelly_domain::calendar::recurrence::{
@@ -329,6 +334,41 @@ async fn an_event_at_every_domain_bound_is_read_back() -> Result<(), CalendarSto
             .unwrap_or_else(|e| panic!("{e}"));
         MAX_REMINDERS_PER_EVENT
     ];
+    // Participants au maximum : adresse la plus longue, nom et paramètres
+    // inconnus au maximum, en caractères coûteux en JSON.
+    let longest = |i: usize| {
+        let local = format!("{i:0>64}");
+        let domain = format!(
+            "{}.{}.{}.fr",
+            "a".repeat(63),
+            "b".repeat(63),
+            "c".repeat(57)
+        );
+        EmailAddress::parse(&format!("{local}@{domain}")).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let params = || {
+        ParticipantParams::new("\"".repeat(MAX_PARTICIPANT_PARAMS_BYTES))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    input.status = Some(EventStatus::Cancelled);
+    input.organizer = Some(Organizer {
+        address: longest(0),
+        name: text(MAX_PARTICIPANT_NAME_CHARS),
+        params: params(),
+    });
+    input.attendees = (0..MAX_ATTENDEES)
+        .map(|i| Attendee {
+            address: longest(i),
+            name: text(MAX_PARTICIPANT_NAME_CHARS),
+            role: AttendeeRole::NonParticipant,
+            partstat: PartStat::Delegated,
+            rsvp: true,
+            params: params(),
+        })
+        .collect();
+    input.invitation = Some(ReceivedInvitation {
+        invited_as: Some(longest(MAX_ATTENDEES - 1)),
+    });
     let event = Event::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
 
     let encoded = record::encode(&event)?;

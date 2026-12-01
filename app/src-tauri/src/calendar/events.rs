@@ -129,7 +129,8 @@ fn event_error(e: EventError) -> IpcError {
         EventError::TooManyReminders => IpcError::invalid(FieldDto::EventReminders),
         EventError::TooLong(field) | EventError::InvalidCharacter(field) => {
             IpcError::invalid(match field {
-                EventField::Uid => FieldDto::Event,
+                // Les participants ne se saisissent pas : seulement reçus.
+                EventField::Uid | EventField::ParticipantName => FieldDto::Event,
                 EventField::Title => FieldDto::EventTitle,
                 EventField::Location => FieldDto::EventLocation,
                 EventField::Description => FieldDto::EventDescription,

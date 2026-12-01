@@ -17,6 +17,7 @@
 //! il se remplace et se supprime normalement.
 
 mod record;
+mod search;
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};

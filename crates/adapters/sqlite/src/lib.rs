@@ -101,6 +101,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0028_carddav_book_full.sql")),
         M::up(include_str!("../migrations/0029_gmail_message_id.sql")),
         M::up(include_str!("../migrations/0030_agenda.sql")),
+        M::up(include_str!("../migrations/0031_agenda_search.sql")),
     ])
 }
 
@@ -796,7 +797,63 @@ mod tests {
          VALUES (1, 1, 'v30@norelly', 0, 3600, 0); \
          INSERT INTO calendar_events (object_id, position, data) \
          VALUES (1, 0, '{\"start\":{\"u\":0}}');",
+        // v31 : un événement titré, indexé par les déclencheurs.
+        "INSERT INTO calendar_objects (id, calendar_id, uid, span_start, span_end, long_span) \
+         VALUES (2, 1, 'v31@norelly', 0, 3600, 0); \
+         INSERT INTO calendar_events (object_id, position, data) \
+         VALUES (2, 0, '{\"start\":{\"u\":0},\"title\":\"V31\"}');",
     ];
+
+    /// Montée vers la version 31 : les événements déjà présents sont
+    /// indexés pour la recherche ; un JSON illisible l'est vide.
+    #[test]
+    fn upgrading_to_v31_indexes_existing_events() -> Result<(), StoreError> {
+        let mut conn = Connection::open_in_memory().map_err(store_error)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(store_error)?;
+        let m = migrations(&nfc());
+        for (version, fixture) in FIXTURES.iter().enumerate().take(30) {
+            m.to_version(&mut conn, version + 1)
+                .map_err(|e| StoreError(e.to_string()))?;
+            conn.execute_batch(fixture).map_err(store_error)?;
+        }
+        conn.execute_batch(
+            "INSERT INTO calendar_objects (id, calendar_id, uid, span_start, span_end, long_span) \
+             VALUES (7, 1, 'avant@norelly', 0, 3600, 0); \
+             INSERT INTO calendar_events (object_id, position, data) VALUES \
+             (7, 0, '{\"start\":{\"u\":0},\"title\":\"Réunion\",\"location\":\"Salle\"}'), \
+             (7, 1, 'illisible');",
+        )
+        .map_err(store_error)?;
+        m.to_version(&mut conn, 31)
+            .map_err(|e| StoreError(e.to_string()))?;
+        let found = |term: &str| -> Result<Vec<(i64, i64)>, StoreError> {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT t.object_id, t.position FROM calendar_search \
+                     JOIN calendar_texts t ON t.id = calendar_search.rowid \
+                     WHERE calendar_search MATCH ?1 ORDER BY t.object_id, t.position",
+                )
+                .map_err(store_error)?;
+            let rows = stmt
+                .query_map([term], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(store_error)?;
+            rows.collect::<Result<_, _>>().map_err(store_error)
+        };
+        assert_eq!(found("reunion")?, vec![(7, 0)]);
+        assert_eq!(found("salle")?, vec![(7, 0)]);
+        let texts: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM calendar_texts WHERE object_id = 7",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(store_error)?;
+        assert_eq!(texts, 2, "un texte par événement, même illisible");
+        conn.execute_batch(FIXTURES[30]).map_err(store_error)?;
+        assert_eq!(found("v31")?, vec![(2, 0)]);
+        Ok(())
+    }
 
     /// Montée vers la version 24 : les fiches existantes ne sont pas
     /// datées ; une écriture date la fiche ; supprimer un contact

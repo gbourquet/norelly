@@ -136,6 +136,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::calendar_event_count,
             calendar::delete_calendar,
             calendar::read_calendar_planning,
+            calendar::search::search_calendar_events,
             calendar::events::create_calendar_event,
             calendar::events::get_calendar_event,
             calendar::events::update_calendar_event,

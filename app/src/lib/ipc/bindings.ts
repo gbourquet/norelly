@@ -428,6 +428,15 @@ export const commands = {
 	 */
 	readCalendarPlanning: (from: CivilDateDto, after: string | null, zone: string, limit: number) => typedError<CalendarPlanningDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_planning", { from, after, zone, limit })),
 	/**
+	 *  Une page des événements des agendas affichés qui correspondent à
+	 *  `query` (titre, lieu, description) : au plus `limit` résultats (ramené
+	 *  de 1 à 100), une occurrence par événement ou série (la prochaine, ou la
+	 *  dernière si tout est passé), à venir d'abord puis passés ; après le
+	 *  curseur `after` rendu par la page précédente. Heures rendues dans le
+	 *  fuseau IANA `zone` de l'utilisateur.
+	 */
+	searchCalendarEvents: (query: string, zone: string, after: string | null, limit: number) => typedError<CalendarPlanningDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("search_calendar_events", { query, zone, after, limit })),
+	/**
 	 *  Crée un événement dans l'agenda `calendar` d'après le brouillon ;
 	 *  renvoie son agenda et son `UID`, tiré au hasard.
 	 */

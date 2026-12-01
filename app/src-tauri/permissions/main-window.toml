@@ -101,6 +101,7 @@ permissions = [
   "allow-calendar-event-count",
   "allow-delete-calendar",
   "allow-read-calendar-planning",
+  "allow-search-calendar-events",
   "allow-create-calendar-event",
   "allow-get-calendar-event",
   "allow-update-calendar-event",

@@ -13,6 +13,7 @@
 //! (ADR-011).
 
 pub mod events;
+pub mod search;
 
 use norelly_application::calendar::{
     CalendarFailure, CreateCalendar, EnsurePrimaryCalendars, ManageCalendar, Period,

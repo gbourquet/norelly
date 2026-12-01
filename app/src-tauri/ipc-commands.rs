@@ -99,6 +99,7 @@ const APP_COMMANDS: &[&str] = &[
     "calendar_event_count",
     "delete_calendar",
     "read_calendar_planning",
+    "search_calendar_events",
     "create_calendar_event",
     "get_calendar_event",
     "update_calendar_event",

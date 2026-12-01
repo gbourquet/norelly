@@ -1008,8 +1008,8 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     await button(msg("calendar_view_month")).click();
     await browser.waitUntil(
       async () =>
-        (await $$(`main button[aria-label^="${msg("calendar_open_day", { day: "" })}"]`))
-          .length === 42,
+        (await $$(`main button[aria-label^="${msg("calendar_open_day", { day: "" })}"]`)).length ===
+        42,
       { timeout: 10000, timeoutMsg: "vue mois non affichée" },
     );
     await capture("calendar-month");

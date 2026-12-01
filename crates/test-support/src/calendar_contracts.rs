@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use norelly_domain::account::AccountId;
+use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::codec::{
     CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
 };
@@ -22,7 +23,6 @@ use norelly_domain::calendar::event::{
 use norelly_domain::calendar::expansion::{
     Expansion, ExpansionError, ExpansionRange, Occurrence, OccurrenceLimit, OccurrenceSource,
 };
-use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::itip::{
     Attendee, AttendeeRole, EventStatus, Method, Organizer, PartStat, ReceivedInvitation,
     without_local_marks,

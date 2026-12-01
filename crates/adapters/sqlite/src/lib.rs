@@ -23,6 +23,7 @@ pub mod contact_dismissals;
 pub mod contact_lists;
 pub mod contacts;
 pub mod conversations;
+pub mod invitations;
 pub mod labels;
 pub mod mail;
 pub mod preferences;
@@ -105,6 +106,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0030_agenda.sql")),
         M::up(include_str!("../migrations/0031_agenda_search.sql")),
         M::up(include_str!("../migrations/0032_rappels.sql")),
+        M::up(include_str!("../migrations/0033_invitations.sql")),
     ])
 }
 
@@ -809,6 +811,9 @@ mod tests {
         "INSERT INTO calendar_reminders (calendar_id, uid, occurrence_start, fire_at) \
          VALUES (1, 'v30@norelly', 0, -600); \
          INSERT INTO calendar_reminder_mark (id, last_run) VALUES (1, 31);",
+        // v33 : une invitation reçue, portée par le premier message.
+        "INSERT INTO message_invitations (message_id, method, uid, icalendar) \
+         VALUES (1, 'REQUEST', 'v33@norelly', X'424547494E');",
     ];
 
     /// Montée vers la version 31 : les événements déjà présents sont

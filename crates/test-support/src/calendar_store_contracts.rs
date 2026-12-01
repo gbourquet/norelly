@@ -6,17 +6,16 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use norelly_domain::account::AccountId;
+use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{
     Calendar, CalendarId, CalendarName, CalendarOwner, StoredCalendar,
 };
 use norelly_domain::calendar::event::{
     Event, EventDuration, EventEnd, EventInput, EventTime, OpaqueProperties, Transparency,
 };
-use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::expansion::ExpansionRange;
 use norelly_domain::calendar::itip::{
-    Attendee, AttendeeRole, EventStatus, Organizer, PartStat, ParticipantParams,
-    ReceivedInvitation,
+    Attendee, AttendeeRole, EventStatus, Organizer, PartStat, ParticipantParams, ReceivedInvitation,
 };
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::CalendarObject;
@@ -367,8 +366,9 @@ pub fn rich_series() -> CalendarObject {
     master.status = Some(EventStatus::Tentative);
     let mut organizer = Organizer::new(address("alice@example.com"));
     organizer.name = "Alice « A » Martin".to_owned();
-    organizer.params = ParticipantParams::new("ORGANIZER;SENT-BY=\"mailto:b@example.com\":\r\n".to_owned())
-        .unwrap_or_else(|e| panic!("{e}"));
+    organizer.params =
+        ParticipantParams::new("ORGANIZER;SENT-BY=\"mailto:b@example.com\":\r\n".to_owned())
+            .unwrap_or_else(|e| panic!("{e}"));
     master.organizer = Some(organizer);
     let mut chair = Attendee::new(address("alice@example.com"));
     chair.role = AttendeeRole::Chair;

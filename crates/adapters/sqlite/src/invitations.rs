@@ -1,0 +1,181 @@
+//! Invitations reçues par mail, liées à leur message
+//! ([`InvitationStore`], table `message_invitations`).
+//!
+//! Une invitation est relue avec le message qui la porte (compte,
+//! expéditeur, authentification, `Message-ID`) ; une ligne illisible
+//! (base modifiée à la main) est écartée, signalée dans le journal sans
+//! son contenu.
+
+use norelly_domain::account::AccountId;
+use norelly_domain::calendar::itip::{Method, RawInvitation};
+use norelly_domain::mailbox::{Correspondent, MailboxId, Uid};
+use norelly_domain::ports::{InvitationStore, MessageId, MessageInvitation, StoreError};
+use norelly_domain::sender_auth::SenderAuth;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::mail::SqliteMailStore;
+use crate::store_error;
+
+/// Invitation du message `?1`, avec son message.
+const BY_MESSAGE: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_address, \
+     m.sender_auth, m.message_id, i.method, i.uid, i.icalendar \
+     FROM message_invitations i \
+     JOIN messages m ON m.id = i.message_id \
+     JOIN mailboxes b ON b.id = m.mailbox_id \
+     WHERE i.message_id = ?1";
+
+/// Invitations à appliquer du compte `?1`, au plus `?2`, dans l'ordre des
+/// messages.
+const UNAPPLIED: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_address, \
+     m.sender_auth, m.message_id, i.method, i.uid, i.icalendar \
+     FROM message_invitations i \
+     JOIN messages m ON m.id = i.message_id \
+     JOIN mailboxes b ON b.id = m.mailbox_id \
+     WHERE i.applied = 0 AND b.account_id = ?1 \
+     ORDER BY i.message_id LIMIT ?2";
+
+type InvitationRow = (
+    i64,
+    i64,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    Vec<u8>,
+);
+
+fn row_of(r: &Row<'_>) -> rusqlite::Result<InvitationRow> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get(7)?,
+        r.get(8)?,
+    ))
+}
+
+/// Invitation relue, revalidée par le domaine ; `None` (journalisé) si
+/// la ligne est illisible.
+fn invitation_of(row: InvitationRow) -> Option<MessageInvitation> {
+    let (message, account, from_name, from_address, auth, message_id, method, uid, icalendar) = row;
+    let invitation =
+        Method::parse(&method).and_then(|method| RawInvitation::new(method, &uid, icalendar).ok());
+    let (Some(id), Ok(account), Some(invitation)) =
+        (MessageId::new(message), AccountId::new(account), invitation)
+    else {
+        tracing::warn!(message, "invitation illisible écartée");
+        return None;
+    };
+    Some(MessageInvitation {
+        message: id,
+        account,
+        from: if from_name.is_empty() && from_address.is_empty() {
+            Vec::new()
+        } else {
+            vec![Correspondent::new(&from_name, &from_address)]
+        },
+        sender_auth: SenderAuth::from_code(&auth).unwrap_or_default(),
+        message_id,
+        invitation,
+    })
+}
+
+fn record(
+    c: &Connection,
+    mailbox: MailboxId,
+    uid: Uid,
+    invitation: &RawInvitation,
+) -> Result<bool, StoreError> {
+    let message: Option<i64> = c
+        .query_row(
+            "SELECT id FROM messages WHERE mailbox_id = ?1 AND uid = ?2",
+            params![mailbox.get(), i64::from(uid.get())],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(store_error)?;
+    let Some(message) = message else {
+        return Ok(false);
+    };
+    c.execute(
+        "INSERT INTO message_invitations (message_id, method, uid, icalendar, applied) \
+         VALUES (?1, ?2, ?3, ?4, 0) \
+         ON CONFLICT (message_id) DO UPDATE SET method = excluded.method, \
+         uid = excluded.uid, icalendar = excluded.icalendar, applied = 0",
+        params![
+            message,
+            invitation.method().as_str(),
+            invitation.uid(),
+            invitation.icalendar()
+        ],
+    )
+    .map_err(store_error)?;
+    Ok(true)
+}
+
+impl InvitationStore for SqliteMailStore {
+    async fn record_invitation(
+        &self,
+        mailbox: MailboxId,
+        uid: Uid,
+        invitation: &RawInvitation,
+    ) -> Result<bool, StoreError> {
+        let invitation = invitation.clone();
+        self.db()
+            .run(move |c| record(c, mailbox, uid, &invitation))
+            .await
+    }
+
+    async fn message_invitation(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<MessageInvitation>, StoreError> {
+        let row = self
+            .db()
+            .read(move |c| {
+                c.query_row(BY_MESSAGE, params![message.get()], row_of)
+                    .optional()
+                    .map_err(store_error)
+            })
+            .await?;
+        Ok(row.and_then(invitation_of))
+    }
+
+    async fn unapplied_invitations(
+        &self,
+        account: AccountId,
+        limit: usize,
+    ) -> Result<Vec<MessageInvitation>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = self
+            .db()
+            .read(move |c| {
+                let mut stmt = c.prepare_cached(UNAPPLIED).map_err(store_error)?;
+                let rows = stmt
+                    .query_map(params![account.get(), limit], row_of)
+                    .map_err(store_error)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(store_error)
+            })
+            .await?;
+        Ok(rows.into_iter().filter_map(invitation_of).collect())
+    }
+
+    async fn mark_invitation_applied(&self, message: MessageId) -> Result<(), StoreError> {
+        self.db()
+            .run(move |c| {
+                c.execute(
+                    "UPDATE message_invitations SET applied = 1 WHERE message_id = ?1",
+                    params![message.get()],
+                )
+                .map(|_| ())
+                .map_err(store_error)
+            })
+            .await
+    }
+}

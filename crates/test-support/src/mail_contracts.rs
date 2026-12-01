@@ -41,7 +41,10 @@ use norelly_domain::actions::{
     FolderRef, LocalEffect, LocalMessage, MAX_ACTION_TARGETS, Member, OpKind, PendingOp,
     QueueChange, local_effect, revert_effect,
 };
+use norelly_domain::calendar::itip::{Method, RawInvitation};
+use norelly_domain::ports::{InvitationStore, MessageInvitation};
 use norelly_domain::ports::{LabelRewriteId, LabelStore, PendingOpId, PendingOpStore};
+use norelly_domain::sender_auth::SenderAuth;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -673,7 +676,7 @@ pub async fn gmail_body_reuse_contract<S>(
     other: AccountId,
 ) -> Result<(), StoreError>
 where
-    S: MailStore + norelly_domain::ports::SearchIndex,
+    S: MailStore + norelly_domain::ports::SearchIndex + InvitationStore,
 {
     let boxes = store
         .replace_mailboxes(
@@ -758,6 +761,9 @@ where
     store
         .set_body(all, uid(1), &body, Some("zygomatique et compagnie"))
         .await?;
+    let invitation = RawInvitation::new(Method::Request, "inv-42", b"ICS 42".to_vec())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(store.record_invitation(all, uid(1), &invitation).await?);
 
     // Corps du même message, même compte, même taille : recopié, avec son
     // texte cherchable ; les drapeaux restent ceux du dossier.
@@ -789,6 +795,14 @@ where
         [10],
         "texte cherchable recopié"
     );
+    // L'invitation portée par le message est recopiée, à appliquer.
+    let copied = store
+        .unapplied_invitations(account, 10)
+        .await?
+        .into_iter()
+        .filter(|i| i.invitation == invitation)
+        .count();
+    assert_eq!(copied, 2, "invitation recopiée avec le corps");
     assert!(
         hits.items.iter().all(|h| !h.flags.seen),
         "drapeaux du dossier gardés"
@@ -862,6 +876,8 @@ struct MemMessage {
     /// Texte du message, pour la recherche (vide tant que le corps n'est
     /// pas téléchargé).
     text: String,
+    /// Invitation portée par le message, et si elle est appliquée.
+    invitation: Option<(RawInvitation, bool)>,
 }
 
 impl MemMessage {
@@ -1060,6 +1076,7 @@ impl MailStore for InMemoryMailStore {
                     hidden: false,
                     pending_op: None,
                     text: String::new(),
+                    invitation: None,
                 },
             );
         }
@@ -1159,9 +1176,9 @@ impl InMemoryMailStore {
                         provisional: m.pending_op.is_some(),
                     })
                 })
-                .map(|m| (m.stored.body.clone(), m.text.clone()))
+                .map(|m| (m.stored.body.clone(), m.text.clone(), m.invitation.clone()))
         });
-        let Some((body, text)) = found else {
+        let Some((body, text, invitation)) = found else {
             return Ok(false);
         };
         if let Some(m) = s
@@ -1171,6 +1188,7 @@ impl InMemoryMailStore {
         {
             m.stored.body = body;
             m.text = text;
+            m.invitation = invitation;
         }
         Ok(true)
     }
@@ -1184,6 +1202,241 @@ impl InMemoryMailStore {
             .and_then(|msgs| msgs.get(&target))
             .map(|m| m.stored.body.clone())
     }
+}
+
+impl MemState {
+    fn account_of(&self, mailbox: MailboxId) -> Option<AccountId> {
+        self.mailboxes
+            .iter()
+            .find(|(_, m, _)| m.id == mailbox)
+            .map(|(a, _, _)| *a)
+    }
+
+    /// Invitations portées par les messages, avec leur état.
+    fn invitations(&self) -> Vec<(MessageInvitation, bool)> {
+        let mut out: Vec<(MessageInvitation, bool)> = self
+            .messages
+            .iter()
+            .flat_map(|(mailbox, msgs)| msgs.values().map(move |m| (*mailbox, m)))
+            .filter_map(|(mailbox, m)| {
+                let (invitation, applied) = m.invitation.clone()?;
+                let headers = &m.stored.meta.headers;
+                Some((
+                    MessageInvitation {
+                        message: m.id,
+                        account: self.account_of(mailbox)?,
+                        from: headers.from.clone(),
+                        sender_auth: headers.sender_auth,
+                        message_id: headers.message_id.clone(),
+                        invitation,
+                    },
+                    applied,
+                ))
+            })
+            .collect();
+        out.sort_by_key(|(i, _)| i.message);
+        out
+    }
+}
+
+impl InvitationStore for InMemoryMailStore {
+    async fn record_invitation(
+        &self,
+        mailbox: MailboxId,
+        target: Uid,
+        invitation: &RawInvitation,
+    ) -> Result<bool, StoreError> {
+        let mut s = lock(&self.state);
+        let Some(m) = s
+            .messages
+            .get_mut(&mailbox)
+            .and_then(|msgs| msgs.get_mut(&target))
+        else {
+            return Ok(false);
+        };
+        m.invitation = Some((invitation.clone(), false));
+        Ok(true)
+    }
+
+    async fn message_invitation(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<MessageInvitation>, StoreError> {
+        Ok(lock(&self.state)
+            .invitations()
+            .into_iter()
+            .map(|(i, _)| i)
+            .find(|i| i.message == message))
+    }
+
+    async fn unapplied_invitations(
+        &self,
+        account: AccountId,
+        limit: usize,
+    ) -> Result<Vec<MessageInvitation>, StoreError> {
+        Ok(lock(&self.state)
+            .invitations()
+            .into_iter()
+            .filter(|(i, applied)| i.account == account && !applied)
+            .map(|(i, _)| i)
+            .take(limit)
+            .collect())
+    }
+
+    async fn mark_invitation_applied(&self, message: MessageId) -> Result<(), StoreError> {
+        let mut s = lock(&self.state);
+        for m in s.messages.values_mut().flat_map(BTreeMap::values_mut) {
+            if m.id == message
+                && let Some((_, applied)) = m.invitation.as_mut()
+            {
+                *applied = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Contrat de [`InvitationStore`] pour le compte `account` (qui doit
+/// exister et n'avoir aucune boîte) ; `other` : un second compte, pour
+/// vérifier l'isolation.
+pub async fn invitation_store_contract<S>(
+    store: &S,
+    account: AccountId,
+    other: AccountId,
+) -> Result<(), StoreError>
+where
+    S: MailStore + InvitationStore,
+{
+    let inbox = store
+        .replace_mailboxes(account, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+        .await?[0]
+        .id;
+    let other_inbox = store
+        .replace_mailboxes(other, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+        .await?[0]
+        .id;
+    let batch = |news: Vec<StoredMessage>, removed: Vec<Uid>| SyncBatch {
+        reset: false,
+        removed,
+        flag_changes: vec![],
+        new: news,
+        state: state(7, 10, 4),
+    };
+    store
+        .apply_sync(
+            inbox,
+            &batch(
+                (1..=3)
+                    .map(|n| sample_message(n, 1_000 + i64::from(n), false))
+                    .collect(),
+                vec![],
+            ),
+        )
+        .await?;
+    store
+        .apply_sync(
+            other_inbox,
+            &batch(vec![sample_message(1, 1_000, false)], vec![]),
+        )
+        .await?;
+    let raw = |uid_text: &str, method| {
+        RawInvitation::new(method, uid_text, format!("ICS {uid_text}").into_bytes())
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+
+    assert!(
+        store
+            .record_invitation(inbox, uid(1), &raw("a", Method::Request))
+            .await?
+    );
+    assert!(
+        !store
+            .record_invitation(inbox, uid(99), &raw("x", Method::Request))
+            .await?
+    );
+    let pending = store.unapplied_invitations(account, 10).await?;
+    assert_eq!(pending.len(), 1, "invitation enregistrée");
+    let first = pending[0].clone();
+    assert_eq!(first.account, account);
+    assert_eq!(first.invitation, raw("a", Method::Request));
+    assert_eq!(first.from, sample_message(1, 0, false).meta.headers.from);
+    assert_eq!(first.message_id.as_deref(), Some("m1@example.com"));
+    assert_eq!(first.sender_auth, SenderAuth::Unknown);
+    assert_eq!(
+        store.message_invitation(first.message).await?,
+        Some(first.clone())
+    );
+
+    // Ordre des messages ; borne ; isolation des comptes.
+    assert!(
+        store
+            .record_invitation(inbox, uid(2), &raw("b", Method::Cancel))
+            .await?
+    );
+    assert!(
+        store
+            .record_invitation(other_inbox, uid(1), &raw("c", Method::Request))
+            .await?
+    );
+    let pending = store.unapplied_invitations(account, 10).await?;
+    assert_eq!(
+        pending
+            .iter()
+            .map(|i| i.invitation.uid())
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(store.unapplied_invitations(account, 1).await?.len(), 1);
+    let theirs = store.unapplied_invitations(other, 10).await?;
+    assert_eq!(
+        theirs
+            .iter()
+            .map(|i| (i.account, i.invitation.uid()))
+            .collect::<Vec<_>>(),
+        [(other, "c")]
+    );
+    let second = pending[1].message;
+
+    // Appliquée : n'est plus à appliquer, reste lisible ; remplacée : à
+    // appliquer de nouveau.
+    store.mark_invitation_applied(first.message).await?;
+    assert_eq!(
+        store
+            .unapplied_invitations(account, 10)
+            .await?
+            .iter()
+            .map(|i| i.invitation.uid())
+            .collect::<Vec<_>>(),
+        ["b"]
+    );
+    assert!(store.message_invitation(first.message).await?.is_some());
+    assert!(
+        store
+            .record_invitation(inbox, uid(1), &raw("a2", Method::Request))
+            .await?
+    );
+    assert_eq!(
+        store
+            .unapplied_invitations(account, 10)
+            .await?
+            .iter()
+            .map(|i| i.invitation.uid())
+            .collect::<Vec<_>>(),
+        ["a2", "b"]
+    );
+
+    // Supprimée avec son message ; message sans invitation.
+    store
+        .apply_sync(inbox, &batch(vec![], vec![uid(2)]))
+        .await?;
+    assert_eq!(store.message_invitation(second).await?, None);
+    let third = store
+        .unapplied_invitations(account, 10)
+        .await?
+        .iter()
+        .all(|i| i.invitation.uid() != "b");
+    assert!(third, "invitation d'un message supprimé");
+    Ok(())
 }
 
 impl FolderTreeQuery for InMemoryMailStore {
@@ -2350,5 +2603,14 @@ mod tests {
             AccountId::new(2).map_err(|e| StoreError(e.to_string()))?,
         );
         gmail_body_reuse_contract(&InMemoryMailStore::default(), a, b).await
+    }
+
+    #[tokio::test]
+    async fn in_memory_mail_store_passes_invitation_contract() -> Result<(), StoreError> {
+        let (a, b) = (
+            AccountId::new(1).map_err(|e| StoreError(e.to_string()))?,
+            AccountId::new(2).map_err(|e| StoreError(e.to_string()))?,
+        );
+        invitation_store_contract(&InMemoryMailStore::default(), a, b).await
     }
 }

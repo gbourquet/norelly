@@ -2030,6 +2030,16 @@ pub trait CalendarQuery: Send + Sync {
         calendar: CalendarId,
         uid: &str,
     ) -> impl Future<Output = Result<Option<CalendarObject>, StoreError>> + Send;
+
+    /// Objet `uid` dans les agendas du compte `account`, affichés ou
+    /// masqués (l'événement d'une invitation reçue par ce compte) : celui
+    /// de l'agenda principal d'abord, sinon du premier agenda créé ;
+    /// `None` s'il n'y est pas.
+    fn account_object(
+        &self,
+        account: AccountId,
+        uid: &str,
+    ) -> impl Future<Output = Result<Option<CalendarEntry>, StoreError>> + Send;
 }
 
 /// Index plein texte des événements de l'agenda (ADR-003, ADR-018), tenu

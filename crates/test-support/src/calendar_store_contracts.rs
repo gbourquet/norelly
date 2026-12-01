@@ -12,7 +12,12 @@ use norelly_domain::calendar::agenda::{
 use norelly_domain::calendar::event::{
     Event, EventDuration, EventEnd, EventInput, EventTime, OpaqueProperties, Transparency,
 };
+use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::expansion::ExpansionRange;
+use norelly_domain::calendar::itip::{
+    Attendee, AttendeeRole, EventStatus, Organizer, PartStat, ParticipantParams,
+    ReceivedInvitation,
+};
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
@@ -205,6 +210,29 @@ impl CalendarStore for InMemoryCalendarStore {
 }
 
 impl CalendarQuery for InMemoryCalendarStore {
+    async fn account_object(
+        &self,
+        account: AccountId,
+        uid: &str,
+    ) -> Result<Option<CalendarEntry>, StoreError> {
+        let state = self.state();
+        let mut calendars: Vec<&StoredCalendar> = state
+            .calendars
+            .iter()
+            .filter(|stored| stored.calendar.owner == CalendarOwner::Account(account))
+            .collect();
+        calendars.sort_by_key(|stored| list_order(stored));
+        Ok(calendars.into_iter().find_map(|stored| {
+            state
+                .objects
+                .get(&(stored.id, uid.to_owned()))
+                .map(|object| CalendarEntry {
+                    calendar: stored.id,
+                    object: object.clone(),
+                })
+        }))
+    }
+
     async fn calendars(&self) -> Result<Vec<CalendarSummary>, StoreError> {
         let state = self.state();
         let mut listed: Vec<CalendarSummary> = state
@@ -335,6 +363,26 @@ pub fn rich_series() -> CalendarObject {
     master.conference = "https://visio.example/salle-2".to_owned();
     master.url = "https://agenda.example/riche".to_owned();
     master.transparency = Transparency::Free;
+    let address = |raw: &str| EmailAddress::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+    master.status = Some(EventStatus::Tentative);
+    let mut organizer = Organizer::new(address("alice@example.com"));
+    organizer.name = "Alice « A » Martin".to_owned();
+    organizer.params = ParticipantParams::new("ORGANIZER;SENT-BY=\"mailto:b@example.com\":\r\n".to_owned())
+        .unwrap_or_else(|e| panic!("{e}"));
+    master.organizer = Some(organizer);
+    let mut chair = Attendee::new(address("alice@example.com"));
+    chair.role = AttendeeRole::Chair;
+    chair.partstat = PartStat::Accepted;
+    let mut guest = Attendee::new(address("Bob@Example.org"));
+    guest.name = "Bob".to_owned();
+    guest.role = AttendeeRole::Optional;
+    guest.rsvp = true;
+    guest.params = ParticipantParams::new("ATTENDEE;X-NUM-GUESTS=0:\r\n".to_owned())
+        .unwrap_or_else(|e| panic!("{e}"));
+    master.attendees = vec![chair, guest];
+    master.invitation = Some(ReceivedInvitation {
+        invited_as: Some(address("bob@example.org")),
+    });
     master.mail_link = Some(
         MailLink::new(
             AccountId::new(7).unwrap_or_else(|e| panic!("compte : {e}")),
@@ -591,6 +639,31 @@ where
     }
     assert_eq!(store.object(local.id, rich.uid()).await?, None);
     assert_eq!(store.object(work.id, "absent@norelly.test").await?, None);
+
+    // Objet d'un UID dans les agendas d'un compte, même masqués ; le
+    // principal d'abord.
+    let in_work = Some(CalendarEntry {
+        calendar: work.id,
+        object: rich.clone(),
+    });
+    assert_eq!(store.account_object(account, rich.uid()).await?, in_work);
+    store.set_calendar_visible(work.id, false).await?;
+    assert_eq!(store.account_object(account, rich.uid()).await?, in_work);
+    store.set_calendar_visible(work.id, true).await?;
+    assert_eq!(store.account_object(other, rich.uid()).await?, None);
+    assert_eq!(
+        store.account_object(account, "absent@norelly.test").await?,
+        None
+    );
+    store.create_object(main.id, &rich).await?;
+    assert_eq!(
+        store.account_object(account, rich.uid()).await?,
+        Some(CalendarEntry {
+            calendar: main.id,
+            object: rich.clone(),
+        })
+    );
+    assert!(store.delete_object(main.id, rich.uid()).await?);
     assert_eq!(
         store.create_object(work.id, &rich).await,
         Err(CalendarStoreError::DuplicateUid)

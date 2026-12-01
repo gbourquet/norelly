@@ -9,6 +9,7 @@
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
+//! - [`planning`] : prochaines occurrences, lues par pages (curseur) ;
 //! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur).
 //!
 //! Le domaine ne lit jamais l'horloge ni la base des fuseaux : l'instant
@@ -23,6 +24,7 @@ pub mod event;
 pub mod expansion;
 pub mod object;
 pub mod period;
+pub mod planning;
 pub mod recurrence;
 pub mod time;
 pub mod zone;

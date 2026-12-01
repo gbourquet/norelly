@@ -27,6 +27,7 @@
 
 pub mod actions_contracts;
 pub mod calendar_contracts;
+pub mod calendar_search_contracts;
 pub mod calendar_store_contracts;
 pub mod carddav_contracts;
 pub mod carddav_server;

@@ -18,6 +18,7 @@ use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
 use crate::calendar::object::CalendarObject;
+use crate::calendar::search::EventQuery;
 use crate::calendar::time::{DateTime, Instant, TimeZoneId};
 use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
 use crate::capabilities::ServerCapabilities;
@@ -2004,6 +2005,29 @@ pub trait CalendarQuery: Send + Sync {
         calendar: CalendarId,
         uid: &str,
     ) -> impl Future<Output = Result<Option<CalendarObject>, StoreError>> + Send;
+}
+
+/// Index plein texte des événements de l'agenda (ADR-003, ADR-018), tenu
+/// à jour dans la transaction de chaque écriture de [`CalendarStore`].
+pub trait CalendarSearchIndex: Send + Sync {
+    /// Objets des agendas affichés dont un même événement (principal ou
+    /// occurrence modifiée) contient tous les termes de `query` dans son
+    /// titre, son lieu ou sa description : accents et casse indifférents,
+    /// un mot cherché en préfixe (à partir de deux lettres), une phrase
+    /// comme une suite de mots. Les termes ne sont jamais interprétés
+    /// comme une syntaxe du moteur ; une requête vide ne trouve rien.
+    ///
+    /// Au plus `limit` objets (et au plus
+    /// [`crate::calendar::search::MAX_EVENT_SEARCH_MATCHES`]), choisis
+    /// d'après leur plage ([`CalendarObject::span`]) : ceux dont la plage
+    /// n'est pas finie à l'instant `now` d'abord, par début de plage
+    /// (ramené à `now`), puis les autres, par fin de plage décroissante.
+    fn search_events(
+        &self,
+        query: &EventQuery,
+        now: Instant,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
 }
 
 /// Position dans la liste des contacts, triée par [`ContactDraft::sort_key`]

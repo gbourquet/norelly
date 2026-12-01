@@ -48,6 +48,21 @@ impl InMemoryCalendarStore {
     fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Objets des agendas affichés (recherche du faux,
+    /// [`crate::calendar_search_contracts`]).
+    pub(crate) fn visible_entries(&self) -> Vec<CalendarEntry> {
+        let state = self.state();
+        state
+            .objects
+            .iter()
+            .filter(|((calendar, _), _)| state.is_visible(*calendar))
+            .map(|((calendar, _), object)| CalendarEntry {
+                calendar: *calendar,
+                object: object.clone(),
+            })
+            .collect()
+    }
 }
 
 impl FakeState {

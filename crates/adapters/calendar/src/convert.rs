@@ -13,7 +13,6 @@ use calcard_next::icalendar::{
     ICalendarValue, ICalendarValueType, ICalendarWeekday, Uri,
 };
 use norelly_domain::calendar::event::{EventDuration, EventInput, EventTime, Transparency};
-use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
@@ -210,19 +209,9 @@ fn until_value(until: &EventTime) -> PartialDateTime {
     }
 }
 
-/// Propriété du lien vers le mail d'origine, propre à Norelly : elle
-/// garde le lien d'un aller-retour par iCalendar ; un partage le retire
-/// d'abord ([`norelly_domain::calendar::mail_link::without_mail_links`]).
-pub(crate) const MAIL_LINK_PROPERTY: &str = "X-NORELLY-MAIL";
-
-/// Valeur de [`MAIL_LINK_PROPERTY`] : `<compte>/<Message-ID>` (le compte
-/// est un nombre, la première barre sépare donc toujours les deux).
-pub(crate) fn mail_link_value(link: &MailLink) -> String {
-    format!("{}/{}", link.account().get(), link.message_id())
-}
-
 /// Propriétés d'un VEVENT pour l'événement `input` (sans ses propriétés
-/// inconnues) ; textes compris si `with_text`.
+/// inconnues) ; textes compris si `with_text`. Le lien vers le mail
+/// d'origine n'est jamais écrit : il reste sur ce poste.
 pub(crate) fn event_entries(input: &EventInput, with_text: bool) -> Vec<ICalendarEntry> {
     let mut entries = vec![
         ICalendarEntry::new(ICalendarProperty::Uid).with_value(input.uid.clone()),
@@ -280,12 +269,6 @@ pub(crate) fn event_entries(input: &EventInput, with_text: bool) -> Vec<ICalenda
             entries.push(
                 ICalendarEntry::new(ICalendarProperty::Url)
                     .with_value(Uri::Location(input.url.clone())),
-            );
-        }
-        if let Some(link) = &input.mail_link {
-            entries.push(
-                ICalendarEntry::new(ICalendarProperty::Other(MAIL_LINK_PROPERTY.to_owned()))
-                    .with_value(mail_link_value(link)),
             );
         }
         // Occupé est la valeur par défaut (RFC 5545 § 3.8.2.7).

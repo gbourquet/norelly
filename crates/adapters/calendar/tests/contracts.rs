@@ -12,7 +12,7 @@ use norelly_domain::calendar::event::{Event, EventEnd, EventInput, EventTime, Tr
 use norelly_domain::calendar::expansion::{
     ExpansionRange, MAX_OCCURRENCES_PER_SERIES, OccurrenceLimit, OccurrenceSource,
 };
-use norelly_domain::calendar::mail_link::without_mail_links;
+use norelly_domain::calendar::mail_link::{MailLink, without_mail_links};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
@@ -483,42 +483,42 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
 }
 
 #[test]
-fn lien_vers_le_mail_lu_et_ecrit_retire_au_partage() {
+fn lien_vers_le_mail_ni_lu_ni_ecrit() {
+    // Un fichier reçu ne relie jamais un événement à un mail du poste : le
+    // lien n'entre que par la création depuis un mail (stockage local).
     let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//test//FR\r\n\
 BEGIN:VEVENT\r\nUID:mail@norelly.test\r\nDTSTART:20250602T100000Z\r\n\
-X-NORELLY-MAIL:3/a\\,b\\;c@mail.example\r\nX-AUTRE:1\r\n\
+X-NORELLY-MAIL:1/victime@banque.example\r\nX-AUTRE:1\r\n\
+x-norelly-mail:2/autre@banque.example\r\n\
 END:VEVENT\r\nEND:VCALENDAR\r\n";
     let decoded = ICalendarCodec.decode(ics.as_bytes()).unwrap();
+    assert_eq!(decoded.skipped, 0);
     let input = decoded.objects[0].master().unwrap().input();
-    let link = input.mail_link.clone().unwrap();
-    assert_eq!(link.account(), AccountId::new(3).unwrap());
-    assert_eq!(link.message_id(), "a,b;c@mail.example");
+    assert_eq!(input.mail_link, None);
     assert_eq!(input.extra.as_str(), "X-AUTRE:1\r\n");
 
-    let written = ICalendarCodec.encode(&decoded.objects).unwrap();
+    // Le lien reste sur ce poste : ni compte ni Message-ID dans un fichier
+    // écrit, même sans l'avoir retiré d'abord.
+    let mut linked = input.clone();
+    linked.mail_link =
+        Some(MailLink::new(AccountId::new(3).unwrap(), "a,b;c@mail.example").unwrap());
+    let linked = CalendarObject::single(Event::new(linked, &JiffTimeZones).unwrap()).unwrap();
+    let written = ICalendarCodec
+        .encode(std::slice::from_ref(&linked))
+        .unwrap();
     let text = String::from_utf8(written.clone()).unwrap();
-    assert!(text.contains("X-NORELLY-MAIL:3/"), "{text}");
+    assert!(!text.contains("X-NORELLY-MAIL"), "{text}");
+    assert!(!text.contains("mail.example"), "{text}");
     assert_eq!(
         ICalendarCodec.decode(&written).unwrap().objects,
         decoded.objects
     );
 
-    // Partage (export, invitation) : ni compte ni Message-ID.
-    let shared: Vec<_> = decoded.objects.iter().map(without_mail_links).collect();
-    let text = String::from_utf8(ICalendarCodec.encode(&shared).unwrap()).unwrap();
-    assert!(!text.contains("X-NORELLY-MAIL"), "{text}");
-    assert!(!text.contains("mail.example"), "{text}");
-
-    // Lien illisible : écarté, l'événement reste.
-    for bad in [
-        "X-NORELLY-MAIL:abc",
-        "X-NORELLY-MAIL:0/a@b",
-        "X-NORELLY-MAIL:3/a b",
-    ] {
-        let ics = ics.replace("X-NORELLY-MAIL:3/a\\,b\\;c@mail.example", bad);
-        let decoded = ICalendarCodec.decode(ics.as_bytes()).unwrap();
-        let input = decoded.objects[0].master().unwrap().input();
-        assert_eq!(input.mail_link, None, "{bad}");
-        assert_eq!(input.extra.as_str(), "X-AUTRE:1\r\n", "{bad}");
-    }
+    // Partage (export, invitation) : lien retiré d'abord, même fichier.
+    assert_eq!(
+        ICalendarCodec
+            .encode(&[without_mail_links(&linked)])
+            .unwrap(),
+        written
+    );
 }

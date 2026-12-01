@@ -22,7 +22,7 @@ use norelly_domain::calendar::event::{
 use norelly_domain::calendar::expansion::{
     Expansion, ExpansionError, ExpansionRange, Occurrence, OccurrenceLimit, OccurrenceSource,
 };
-use norelly_domain::calendar::mail_link::MailLink;
+use norelly_domain::calendar::mail_link::{MailLink, without_mail_links};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
@@ -996,14 +996,19 @@ impl CalendarCodec for FakeCalendarCodec {
         }
         let mut exported = self.exported.lock().unwrap_or_else(PoisonError::into_inner);
         let bytes = format!("agenda factice n° {}", exported.len()).into_bytes();
-        exported.push((bytes.clone(), objects.to_vec()));
+        // Comme l'adaptateur, le faux n'écrit pas les liens vers un mail.
+        exported.push((
+            bytes.clone(),
+            objects.iter().map(without_mail_links).collect(),
+        ));
         Ok(bytes)
     }
 }
 
 /// Fichier d'exemple du contrat : une série hebdomadaire à Paris avec une
-/// exception, une occurrence modifiée, un lien vers son mail d'origine
-/// (`X-NORELLY-MAIL`), un rappel affiché (lu dans le modèle), une
+/// exception, une occurrence modifiée, un lien vers un mail
+/// (`X-NORELLY-MAIL`, écarté : le lien n'entre jamais par un fichier), un
+/// rappel affiché (lu dans le modèle), une
 /// propriété inconnue et un rappel sonore (gardés opaques), un événement
 /// d'une journée et un VTODO ignoré.
 pub const SAMPLE_ICALENDAR: &str = "BEGIN:VCALENDAR\r\n\
@@ -1078,13 +1083,6 @@ pub fn sample_calendar() -> DecodedCalendar {
         Frequency::Weekly,
     ));
     series.exdates = vec![paris_at(date(2025, 6, 4), 10, 0)];
-    series.mail_link = Some(
-        MailLink::new(
-            AccountId::new(7).unwrap_or_else(|_| panic!("compte")),
-            "origine.1@mail.example",
-        )
-        .unwrap_or_else(|_| panic!("lien")),
-    );
     series.reminders = vec![Reminder::before_start(15).unwrap_or_else(|_| panic!("rappel"))];
     series.extra = OpaqueProperties::new(SAMPLE_OPAQUE.to_owned())
         .unwrap_or_else(|_| panic!("propriétés opaques"));
@@ -1111,7 +1109,8 @@ pub fn sample_calendar() -> DecodedCalendar {
 
 /// Contrat de la lecture et de l'écriture iCalendar : `sample` se lit en
 /// `expected` ; contenu inconnu, vide ou trop gros refusé ; un fichier
-/// écrit se relit en les mêmes objets ; trop d'événements refusés.
+/// écrit se relit en les mêmes objets, sans leur lien vers un mail ; trop
+/// d'événements refusés.
 pub fn calendar_codec_contract(
     codec: &impl CalendarCodec,
     sample: &[u8],
@@ -1134,6 +1133,28 @@ pub fn calendar_codec_contract(
         codec.decode(&written),
         Ok(DecodedCalendar {
             objects: expected.objects.clone(),
+            skipped: 0,
+        })
+    );
+
+    // Le lien vers un mail reste sur ce poste : il ne sort ni n'entre par
+    // un fichier.
+    let mut linked = EventInput::new("lien@norelly.test", EventTime::Date(date(2025, 1, 1)));
+    linked.mail_link = Some(
+        MailLink::new(
+            AccountId::new(7).unwrap_or_else(|_| panic!("compte")),
+            "origine.1@mail.example",
+        )
+        .unwrap_or_else(|_| panic!("lien")),
+    );
+    let linked = object(Some(event(linked)), vec![]);
+    let written = codec
+        .encode(std::slice::from_ref(&linked))
+        .unwrap_or_else(|e| panic!("écriture refusée : {e}"));
+    assert_eq!(
+        codec.decode(&written),
+        Ok(DecodedCalendar {
+            objects: vec![without_mail_links(&linked)],
             skipped: 0,
         })
     );

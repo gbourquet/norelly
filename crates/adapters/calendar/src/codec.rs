@@ -10,7 +10,6 @@ use calcard_next::icalendar::{
     ICalendarTransparency, ICalendarValue,
 };
 use calcard_next::{Entry, Parser};
-use norelly_domain::account::AccountId;
 use norelly_domain::calendar::codec::{
     CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
 };
@@ -20,7 +19,6 @@ use norelly_domain::calendar::event::{
     MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, MAX_EVENT_UID_CHARS, OpaqueProperties,
     Transparency, clean_multi_line, clean_single_line,
 };
-use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::{CalendarObject, MAX_OVERRIDES};
 use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
 use norelly_domain::calendar::reminder::{
@@ -30,12 +28,22 @@ use norelly_domain::calendar::time::Instant;
 
 use crate::JiffTimeZones;
 use crate::convert::{
-    MAIL_LINK_PROPERTY, alarm_component, event_entries, normalize_until, read_duration, read_rule,
-    read_time,
+    alarm_component, event_entries, normalize_until, read_duration, read_rule, read_time,
 };
 
 /// Identifiant du produit écrit dans `PRODID`.
 const PRODUCT_ID: &str = "-//Norelly//Norelly//FR";
+
+/// Propriété propre à Norelly, autrefois porteuse du lien vers le mail
+/// d'origine. Ce lien ne passe jamais par un fichier (il désignerait un
+/// mail du poste choisi par l'expéditeur) : la propriété est écartée à la
+/// lecture, sans être gardée parmi les propriétés inconnues.
+const MAIL_LINK_PROPERTY: &str = "X-NORELLY-MAIL";
+
+/// `name` est [`MAIL_LINK_PROPERTY`].
+fn is_mail_link(name: &ICalendarProperty) -> bool {
+    matches!(name, ICalendarProperty::Other(name) if name.eq_ignore_ascii_case(MAIL_LINK_PROPERTY))
+}
 
 // ---------------------------------------------------------------------
 // Lecture
@@ -157,14 +165,6 @@ impl Grouped {
     }
 }
 
-/// Lien vers le mail d'origine écrit par [`crate::convert::mail_link_value`]
-/// (`<compte>/<Message-ID>`), revalidé par le domaine.
-fn read_mail_link(value: &str) -> Option<MailLink> {
-    let (account, message_id) = value.split_once('/')?;
-    let account = AccountId::new(account.parse().ok()?).ok()?;
-    MailLink::new(account, message_id).ok()
-}
-
 /// Texte d'une propriété (valeurs jointes par une virgule).
 fn text_of(entry: &ICalendarEntry) -> String {
     entry
@@ -193,7 +193,6 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut rdates = Vec::new();
     let mut exdates = Vec::new();
     let mut recurrence_id = None;
-    let mut mail_link = None;
     let mut reminders = Vec::new();
     let mut extra = String::new();
 
@@ -262,12 +261,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
             ICalendarProperty::RecurrenceId if recurrence_id.is_none() => {
                 recurrence_id = Some(read_time(first?, tz_id, resolver)?);
             }
-            // Lien illisible : écarté, l'événement reste.
-            ICalendarProperty::Other(name) if name.eq_ignore_ascii_case(MAIL_LINK_PROPERTY) => {
-                if mail_link.is_none() {
-                    mail_link = read_mail_link(&text_of(entry));
-                }
-            }
+            name if is_mail_link(name) => {}
             _ => entry.write_to(&mut extra).ok()?,
         }
     }
@@ -310,7 +304,6 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     input.rdates = rdates;
     input.exdates = exdates;
     input.recurrence_id = recurrence_id;
-    input.mail_link = mail_link;
     input.reminders = reminders;
     input.extra = OpaqueProperties::new(extra).ok()?;
     Some(input)

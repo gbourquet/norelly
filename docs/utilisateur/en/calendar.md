@@ -49,13 +49,14 @@ the previous or next month.
   several days form a coloured bar.
 - When a day has too many appointments to show them all, click
   **+N more**: the whole day opens.
-- Click the number of a day to show that day.
+- Click the number of a day to show that day, or an appointment to open
+  its details.
 
 ## Seeing your upcoming appointments
 
 Click **Schedule**: your upcoming appointments are listed day by day,
 starting today. Scroll down the list to see more, or click **Show more**
-at the bottom.
+at the bottom. Click an appointment to open its details.
 
 ![The schedule of the calendar](captures/calendar-agenda.png)
 ## Adding an appointment
@@ -115,8 +116,8 @@ say so.
 
 ## Opening, changing or deleting an appointment
 
-Click an appointment: its details open, with the day, the times, the
-calendar, the location and the description.
+Click an appointment, in any view: its details open, with the day, the
+times, the calendar, the location and the description.
 
 - **Join video call** opens the video call link in your browser.
 - **Edit** opens the dialog to change whatever you want, including the

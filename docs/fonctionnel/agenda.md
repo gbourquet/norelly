@@ -110,7 +110,8 @@ toutes, comme dans Gmail ou Outlook.
 - Quand un jour ne peut pas tout montrer, sa dernière ligne indique
   **« +N autres »** ; un clic dessus ouvre ce jour dans l'affichage
   **Jour**. Le nombre de lignes suit la taille de la fenêtre.
-- Un clic sur le numéro d'un jour ouvre ce jour dans l'affichage **Jour**.
+- Un clic sur le numéro d'un jour ouvre ce jour dans l'affichage **Jour** ;
+  un clic sur un événement ouvre sa **fiche**.
 
 ### Planning
 
@@ -123,6 +124,7 @@ toutes, comme dans Gmail ou Outlook.
   les jours qui ont des événements sont listés.
 - Un événement déjà commencé (un congé en cours) figure au premier jour
   de la liste.
+- Un clic sur un événement ouvre sa **fiche**.
 - La suite se charge d'elle-même en faisant défiler la liste, ou par le
   bouton **Afficher la suite** en bas.
 - Le titre dit d'où part la liste (« À partir du 1er décembre 2026 ») ; les
@@ -284,7 +286,9 @@ toutes, comme dans Gmail ou Outlook.
 
 ### Ouvrir, modifier, supprimer un événement
 
-- Un clic sur un événement ouvre sa **fiche** : titre, jour et heures (le
+- Un clic sur un événement, dans tous les affichages (jour, semaine,
+  mois, planning), ouvre sa **fiche** ; pour un événement répété, celle de
+  l'occurrence cliquée. La fiche donne le titre, le jour et les heures (le
   fuseau est indiqué s'il diffère de celui de l'ordinateur), agenda, lieu,
   disponibilité, description.
 - Le texte de l'événement (titre, lieu, description) est toujours affiché

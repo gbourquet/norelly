@@ -51,13 +51,15 @@ flèches passent au mois précédent ou suivant.
   sur plusieurs jours forment une barre de couleur.
 - Quand un jour a trop de rendez-vous pour tout montrer, cliquez sur
   **+N autres** : la journée s'ouvre en entier.
-- Cliquez sur le numéro d'un jour pour afficher cette journée.
+- Cliquez sur le numéro d'un jour pour afficher cette journée, sur un
+  rendez-vous pour ouvrir sa fiche.
 
 ## Voir vos prochains rendez-vous
 
 Cliquez sur **Planning** : vos prochains rendez-vous s'affichent en
 liste, jour par jour, à partir d'aujourd'hui. Faites défiler la liste
-pour voir la suite, ou cliquez sur **Afficher la suite** en bas.
+pour voir la suite, ou cliquez sur **Afficher la suite** en bas. Cliquez
+sur un rendez-vous pour ouvrir sa fiche.
 
 ![Le planning de l'agenda](captures/calendar-agenda.png)
 ## Ajouter un rendez-vous
@@ -118,8 +120,8 @@ pour relire le mail. Si le mail a été supprimé depuis, la fiche l'indique.
 
 ## Ouvrir, modifier ou supprimer un rendez-vous
 
-Cliquez sur un rendez-vous : sa fiche s'ouvre, avec le jour, les heures,
-l'agenda, le lieu et la description.
+Cliquez sur un rendez-vous, dans n'importe quel affichage : sa fiche
+s'ouvre, avec le jour, les heures, l'agenda, le lieu et la description.
 
 - **Rejoindre la visio** ouvre le lien de visio dans votre navigateur.
 - **Modifier** ouvre le dialogue pour changer ce que vous voulez, y

@@ -10,6 +10,7 @@
 //! par le budget du passage, se fait hors du runtime async
 //! ([`off_runtime`]).
 
+pub mod counter;
 pub mod events;
 pub mod from_mail;
 pub mod imip;

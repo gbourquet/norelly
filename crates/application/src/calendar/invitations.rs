@@ -27,6 +27,7 @@ use std::time::Duration;
 use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{CalendarId, CalendarOwner};
+use norelly_domain::calendar::counter::ReceivedCounter;
 use norelly_domain::calendar::event::Event;
 use norelly_domain::calendar::expansion::{ExpansionRange, OccurrenceLimit, OccurrenceSource};
 use norelly_domain::calendar::itip::updates::{
@@ -42,10 +43,11 @@ use norelly_domain::calendar::time::{SECONDS_PER_DAY, TimeZoneId};
 use norelly_domain::fetch_policy::MimePart;
 use norelly_domain::ports::{
     AccountRepository, CalendarCodec, CalendarEntry, CalendarPartExtractor, CalendarQuery,
-    CalendarStore, CalendarStoreError, FetchedBody, InvitationStore, MessageId, MessageInvitation,
-    RecurrenceExpander, StoreError,
+    CalendarStore, CalendarStoreError, CounterDecisionStore, FetchedBody, InvitationStore,
+    MessageId, MessageInvitation, RecurrenceExpander, StoreError,
 };
 
+use super::counter::{CounterFailure, load_counter};
 use super::{CalendarFailure, ReadPeriod, off_runtime};
 
 /// Délai maximal de la lecture de l'invitation d'un corps (message
@@ -123,7 +125,7 @@ pub async fn read_invitation(
 }
 
 /// Relit l'invitation hors du runtime async.
-async fn decode_off_runtime(
+pub(crate) async fn decode_off_runtime(
     codec: &Arc<dyn CalendarCodec>,
     raw: &RawInvitation,
 ) -> Result<Option<ItipMessage>, StoreError> {
@@ -310,6 +312,18 @@ pub struct InvitationCard {
     /// L'invitation au regard de l'agenda : version, changements depuis
     /// la précédente, action proposée.
     pub review: InvitationReview,
+    /// Proposition d'un autre horaire reçue par l'organisateur, d'un
+    /// participant connu (méthode `COUNTER`) ; l'horaire proposé est
+    /// `slot`.
+    pub counter: Option<CounterView>,
+}
+
+/// Proposition d'horaire d'une carte, avec l'horaire actuel de la réunion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CounterView {
+    pub counter: ReceivedCounter,
+    /// Créneau actuel de la réunion ; `None` s'il n'a pu être calculé.
+    pub current: Option<Slot>,
 }
 
 /// Cas d'usage : carte de l'invitation portée par un message.
@@ -330,7 +344,7 @@ impl<I, A, Q, X> fmt::Debug for ReadMessageInvitation<'_, I, A, Q, X> {
 
 impl<I, A, Q, X> ReadMessageInvitation<'_, I, A, Q, X>
 where
-    I: InvitationStore,
+    I: InvitationStore + CounterDecisionStore,
     A: AccountRepository,
     Q: CalendarQuery,
     X: RecurrenceExpander + Clone + 'static,
@@ -385,6 +399,7 @@ where
             Some(slot) => self.conflicts(itip.uid(), slot, floating_zone).await?,
             None => Vec::new(),
         };
+        let counter = self.counter(message, floating_zone).await?;
         Ok(Some(InvitationCard {
             account: item.account,
             message: itip,
@@ -394,6 +409,36 @@ where
             slot,
             conflicts,
             review,
+            counter,
+        }))
+    }
+
+    /// Proposition d'horaire du message, d'un participant connu d'une
+    /// réunion que le compte organise, avec l'horaire actuel de celle-ci.
+    async fn counter(
+        &self,
+        message: MessageId,
+        floating_zone: &TimeZoneId,
+    ) -> Result<Option<CounterView>, CalendarFailure> {
+        let loaded = load_counter(
+            self.invitations,
+            self.accounts,
+            self.query,
+            &self.codec,
+            message,
+        )
+        .await
+        .map_err(|e| match e {
+            CounterFailure::Store(e) => CalendarFailure::Store(e),
+            other => CalendarFailure::Store(StoreError(other.to_string()).into()),
+        })?;
+        let Some(Ok(loaded)) = loaded else {
+            return Ok(None);
+        };
+        let current = self.first_slot(&loaded.meeting.object, floating_zone).await?;
+        Ok(Some(CounterView {
+            counter: loaded.counter,
+            current,
         }))
     }
 

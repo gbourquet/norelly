@@ -444,6 +444,17 @@ impl Event {
         Self(input)
     }
 
+    /// Le même événement sans ses marques propres au poste (lien vers un
+    /// mail, invitation reçue) : toujours valide, elles n'entrent dans
+    /// aucune autre règle.
+    #[must_use]
+    pub fn without_local_marks(&self) -> Self {
+        let mut input = self.0.clone();
+        input.mail_link = None;
+        input.invitation = None;
+        Self(input)
+    }
+
     #[must_use]
     pub fn uid(&self) -> &str {
         &self.0.uid

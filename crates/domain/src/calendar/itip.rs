@@ -540,17 +540,13 @@ fn received_object(
 /// invitation reçue), tel qu'il se partage (export, message iTIP).
 #[must_use]
 pub fn without_local_marks(object: &CalendarObject) -> CalendarObject {
-    let strip = |event: &Event| {
-        let mut input = event.input().clone();
-        input.mail_link = None;
-        input.invitation = None;
-        input
-    };
-    let rebuild =
-        |event: &Event| Event::from_stored(strip(event)).unwrap_or_else(|_| event.clone());
     CalendarObject::new(
-        object.master().map(rebuild),
-        object.overrides().iter().map(rebuild).collect(),
+        object.master().map(Event::without_local_marks),
+        object
+            .overrides()
+            .iter()
+            .map(Event::without_local_marks)
+            .collect(),
     )
     .unwrap_or_else(|_| object.clone())
 }

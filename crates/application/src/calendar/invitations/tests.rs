@@ -6,7 +6,7 @@ use norelly_domain::labels::LabelColor;
 use norelly_domain::mailbox::{Correspondent, MailboxId, MailboxRole, Uid};
 use norelly_domain::ports::{AccountRepository, MailStore, StoredMessage, SyncBatch};
 use norelly_test_support::calendar_contracts::{
-    FakeCalendarCodec, FakeRecurrenceExpander, SAMPLE_INVITATION, sample_invitation,
+    FakeCalendarCodec, FakeRecurrenceExpander, FakeTimeZones, SAMPLE_INVITATION, sample_invitation,
 };
 use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris, single_event};
 use norelly_test_support::contracts::{InMemoryAccountRepository, sample_account};
@@ -243,8 +243,9 @@ async fn carte_de_l_invitation_d_un_message() {
         30,
     )));
     busy.title = "Dentiste".to_owned();
-    let busy = CalendarObject::single(Event::from_stored(busy).unwrap_or_else(|e| panic!("{e}")))
-        .unwrap_or_else(|e| panic!("{e}"));
+    let busy =
+        CalendarObject::single(Event::new(busy, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}")))
+            .unwrap_or_else(|e| panic!("{e}"));
     world
         .calendars
         .create_object(other, &busy)

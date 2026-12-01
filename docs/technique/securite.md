@@ -350,6 +350,17 @@ en le complétant (`plan_import`).
   (`abandon_rewrite`) ; charges d'injection dans les mots-clés, la couleur,
   `PERMANENTFLAGS`, la recherche et les réécritures couvertes par
   `hostile_message_sql.rs`.
+- Agenda, iCalendar reçu (ADR-018, `crates/adapters/calendar/src/codec.rs`) :
+  une propriété à valeur unique d'un VEVENT (RFC 5545 § 3.6.1 : `UID`,
+  `DTSTART`, `DTEND` ou `DURATION`, `RRULE`, `RECURRENCE-ID`, `SUMMARY`,
+  `DTSTAMP`…) en double est écartée, seule la première compte ; un
+  composant imbriqué autre que `VALARM`, `PARTICIPANT`, `VLOCATION`,
+  `VRESOURCE` est écarté ; l'écriture refait ce tri sur les propriétés
+  inconnues gardées, pour ne jamais republier un objet ambigu (autre
+  `UID`, autre début, règle démesurée). Le lien vers le mail d'origine
+  ne vit que dans SQLite : `X-NORELLY-MAIL` est écarté à la lecture
+  (un fichier ne relie jamais un événement à un mail du poste) et jamais
+  écrit. Invariants rejoués par le fuzzing (`ical_parse.rs`).
 - Suppression d'un dossier : refusée s'il a un sous-dossier, d'après la
   liste du compte puis un `LIST "<parent><délim>%"` relu juste avant
   `DELETE`, où tout nom illisible ou refusé compte

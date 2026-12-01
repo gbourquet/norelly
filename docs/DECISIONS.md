@@ -1339,7 +1339,10 @@ est majoritairement écrit par Claude et relu par le mainteneur.
   - Les entrées iCalendar (fichier, invitation, serveur) sont hostiles :
     taille lue bornée avant l'analyse, nombre de composants et
     d'occurrences bornés, texte toujours affiché échappé. Le nouvel
-    adaptateur est un fichier sensible (revue de sécurité).
+    adaptateur est un fichier sensible (revue de sécurité). Le codec ne
+    garde ni propriété à valeur unique en double ni composant imbriqué
+    hors `VALARM` (et RFC 9073) dans un VEVENT, et ne lit ni n'écrit le
+    lien vers le mail d'origine, propre au poste.
   - Le domaine reçoit les fuseaux par un port : les tests du domaine
     utilisent le faux de `test-support`, avec des fuseaux à changement
     d'heure écrits à la main.

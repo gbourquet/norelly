@@ -960,7 +960,7 @@ un mail »). Décision : ADR-018.
 | Lien vers le mail d'origine (`MailLink`) : compte et `Message-ID` sans chevrons, validé (`valid_message_id`) ; pris à la création seulement, gardé à la modification ; retiré avant un partage (`without_mail_links`, `Event::without_mail_link`) | `crates/domain/src/calendar/mail_link.rs`, `edit.rs` (`EventDraft::mail_link`, `new_event`), `event.rs` (`EventInput::mail_link`) |
 | Mail relu localement sans téléchargement (complet, sinon en-têtes : citation vide ; pas encore téléchargé : introuvable) | `crates/application/src/calendar/from_mail.rs` (`PrepareEventFromMail`) |
 | Mail retrouvé par compte et `Message-ID` : exemplaire visible (ni masqué ni marqué supprimé), hors corbeille et indésirables d'abord, le plus récent d'abord ; absent : `None` | `crates/domain/src/ports.rs` (`MessageLocator::find_message`), `crates/adapters/sqlite/src/search.rs` (`find_message`), faux `crates/test-support/src/mail_contracts.rs` |
-| Stockage du lien dans le JSON de l'événement (clé `mail`), relu et revalidé ; iCalendar : `X-NORELLY-MAIL:<compte>/<Message-ID>` pour l'aller-retour, valeur illisible écartée | `crates/adapters/sqlite/src/calendar/record.rs`, `crates/adapters/calendar/src/codec.rs`, `convert.rs` (`MAIL_LINK_PROPERTY`) |
+| Stockage du lien dans le JSON de l'événement (clé `mail`), relu et revalidé ; jamais par iCalendar : `X-NORELLY-MAIL` d'un fichier reçu écarté (ni lien ni propriété gardée), lien jamais écrit | `crates/adapters/sqlite/src/calendar/record.rs`, `crates/adapters/calendar/src/codec.rs` (`MAIL_LINK_PROPERTY`) |
 | Commandes : message (`MessageId::new`), lien (`AccountId::new`, `MailLink::new`) revalidés, attribution assainie (`server_text`) ; refus en `invalid_input` (`message`, `account`), `not_found` (`message`) ; mail disparu : `null`, sans erreur | `app/src-tauri/src/calendar/from_mail.rs` (`prepare_event_from_message`, `find_linked_mail`), `events.rs` (`EventDraftDto::mail`, `CalendarEventDto::mail`) |
 | Commande « Créer un événement » (dernier message de la conversation ouverte ou visée), dialogue prérempli à l'heure pleine qui suit ; fiche : « Ouvrir le mail d'origine » (courrier, dossier du mail, conversation ouverte) ou mail introuvable signalé | `app/src/lib/app.svelte.ts` (`calendar.from-message`, `openLinkedMail`), `app/src/lib/event-editor.svelte.ts` (`openOriginalMail`, `mailMissing`), `EventDetailsDialog.svelte` |
 | Éléments visibles : « Plus… » du mail ouvert, menu contextuel d'une conversation | `app/src/lib/visible-actions.ts` (`readerActions`, `menuActions`) |
@@ -980,8 +980,8 @@ un mail »). Décision : ADR-018.
   lien), `edit.rs` (lien pris à la création, gardé à la modification).
 - Contrats : `find_message_contract` (faux et SQLite) ; série riche avec
   lien (`calendar_store_contracts.rs`) ; exemple iCalendar avec
-  `X-NORELLY-MAIL` (`calendar_contracts.rs`) et
-  `lien_vers_le_mail_lu_et_ecrit_retire_au_partage`
+  `X-NORELLY-MAIL` écarté et lien jamais écrit (`calendar_contracts.rs`),
+  `lien_vers_le_mail_ni_lu_ni_ecrit`
   (`crates/adapters/calendar/tests/contracts.rs`).
 - Cas d'usage : `crates/application/src/calendar/from_mail/tests.rs`.
 - Commandes contre SQLite réel : `app/src-tauri/src/calendar/from_mail/tests.rs`.

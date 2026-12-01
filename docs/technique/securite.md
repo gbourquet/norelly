@@ -317,7 +317,12 @@ en le complétant (`plan_import`).
 - Agenda : textes d'un événement reçus (fichier, serveur, mail cité)
   nettoyés des caractères de contrôle et de mise en forme invisibles ou
   bidirectionnels (`clean_single_line`, `clean_multi_line`) ; un
-  événement saisi qui en contient est refusé (`Event::new`).
+  événement saisi qui en contient est refusé (`Event::new`), de même un
+  nom d'agenda (`CalendarName`). Seule exception : un liant U+200C ou
+  U+200D placé entre deux caractères visibles (émojis composés, persan,
+  écritures indiennes) est gardé ; il ne change pas le sens d'écriture.
+  Le courrier garde la règle stricte (`is_format_char`). L'`UID` reçu
+  n'est jamais réécrit : refusé par `check_uid`, l'événement est écarté.
 - Exemplaires d'un même `Message-ID` : le premier remis par le serveur
   (date de remise, que l'expéditeur ne choisit pas) l'emporte, dans une
   conversation (`shown_copies`) comme pour le lien d'un événement vers son

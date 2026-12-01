@@ -1,8 +1,8 @@
 //! Agenda (ADR-018) : un nom, une couleur, un état affiché ou masqué ;
 //! rattaché à un compte mail ou « Sur cet ordinateur » (hors compte).
 
+use super::event::has_hidden_format;
 use crate::account::AccountId;
-use crate::connection::is_format_char;
 use crate::labels::LabelColor;
 
 /// Longueur maximale du nom d'un agenda, en caractères.
@@ -23,7 +23,8 @@ pub enum CalendarError {
 }
 
 /// Nom d'un agenda : sans blanc de début ni de fin, non vide, sans
-/// caractère de contrôle ni de mise en forme, au plus
+/// caractère de contrôle ni de mise en forme (hormis un liant entre deux
+/// caractères visibles, comme dans les textes d'événement), au plus
 /// [`MAX_CALENDAR_NAME_CHARS`] caractères.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CalendarName(String);
@@ -37,7 +38,7 @@ impl CalendarName {
         if name.chars().count() > MAX_CALENDAR_NAME_CHARS {
             return Err(CalendarError::TooLong);
         }
-        if name.chars().any(|c| c.is_control() || is_format_char(c)) {
+        if name.chars().any(char::is_control) || has_hidden_format(name) {
             return Err(CalendarError::InvalidCharacter);
         }
         Ok(Self(name.to_owned()))
@@ -201,6 +202,20 @@ mod tests {
             CalendarName::new("Travail\u{202E}"),
             Err(CalendarError::InvalidCharacter)
         );
+        assert_eq!(
+            CalendarName::new("Travail\u{200D}"),
+            Err(CalendarError::InvalidCharacter)
+        );
+    }
+
+    #[test]
+    fn nom_avec_liants_accepte() {
+        for name in [
+            "Famille \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        ] {
+            assert_eq!(CalendarName::new(name).unwrap().as_str(), name);
+        }
     }
 
     fn stored(id: i64, owner: CalendarOwner, primary: bool) -> StoredCalendar {

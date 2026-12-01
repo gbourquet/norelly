@@ -300,7 +300,8 @@ impl Event {
     ///   caractère de contrôle, description sans autre que saut de ligne
     ///   et tabulation ; liens (visioconférence, adresse) sans caractère
     ///   de contrôle ; aucun texte avec un caractère de mise en forme
-    ///   invisible ou bidirectionnel ; longueurs bornées ;
+    ///   invisible ou bidirectionnel, hormis un liant (U+200C, U+200D)
+    ///   entre deux caractères visibles ; longueurs bornées ;
     /// - fin de la même forme que le début (journée entière, flottante,
     ///   UTC ou fuseau), pas avant lui ; une journée entière finit au plus
     ///   tôt le lendemain, sa durée est en jours ;
@@ -458,7 +459,8 @@ pub fn check_uid(uid: &str) -> Result<(), EventError> {
 
 /// Texte borné à `max_chars` caractères, sans caractère de contrôle (sauf
 /// saut de ligne et tabulation si `multi_line`) ni caractère de mise en
-/// forme invisible ou bidirectionnel (U+202E retourne le texte affiché).
+/// forme invisible ou bidirectionnel (U+202E retourne le texte affiché),
+/// hormis un liant entre deux caractères visibles ([`hidden_format`]).
 fn check_text(
     field: EventField,
     text: &str,
@@ -468,14 +470,70 @@ fn check_text(
     if text.chars().count() > max_chars {
         return Err(EventError::TooLong(field));
     }
-    let allowed = |c: char| {
-        (!c.is_control() || (multi_line && matches!(c, '\n' | '\t'))) && !is_format_char(c)
-    };
-    if text.chars().all(allowed) {
+    let allowed = |c: char| !c.is_control() || (multi_line && matches!(c, '\n' | '\t'));
+    if text.chars().all(allowed) && !has_hidden_format(text) {
         Ok(())
     } else {
         Err(EventError::InvalidCharacter(field))
     }
+}
+
+/// Liants de largeur nulle (U+200C antiliant, U+200D liant) : ils
+/// s'écrivent dans les séquences d'émoji (famille, métiers), en persan,
+/// en arabe et dans les écritures indiennes. Ils ne changent pas le sens
+/// d'écriture et ne servent à rien hors d'un mot.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// Caractère qui s'affiche : ni blanc, ni contrôle, ni mise en forme.
+fn is_visible(c: char) -> bool {
+    !c.is_control() && !c.is_whitespace() && !is_format_char(c)
+}
+
+/// Positions des caractères de mise en forme à refuser ou retirer d'un
+/// texte d'agenda : tous ceux de [`is_format_char`], sauf un liant placé
+/// entre deux caractères visibles. Le courrier garde la règle stricte de
+/// `is_format_char` (en-têtes, adresses, dossiers, identifiants) : seuls
+/// les textes d'agenda, écrits et lus par une personne, ont besoin des
+/// liants.
+fn hidden_format(chars: &[char]) -> impl Iterator<Item = usize> + '_ {
+    chars.iter().enumerate().filter_map(|(i, &c)| {
+        let joined = is_joiner(c)
+            && i > 0
+            && chars.get(i - 1).is_some_and(|&p| is_visible(p))
+            && chars.get(i + 1).is_some_and(|&n| is_visible(n));
+        (is_format_char(c) && !joined).then_some(i)
+    })
+}
+
+/// Le texte contient un caractère de mise en forme refusé dans l'agenda
+/// (voir [`hidden_format`]).
+pub(crate) fn has_hidden_format(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    hidden_format(&chars).next().is_some()
+}
+
+/// Texte sans les caractères de mise en forme refusés dans l'agenda.
+fn strip_hidden_format(raw: &str) -> Vec<char> {
+    let chars: Vec<char> = raw.chars().collect();
+    let hidden: Vec<usize> = hidden_format(&chars).collect();
+    chars
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| hidden.binary_search(i).is_err())
+        .map(|(_, &c)| c)
+        .collect()
+}
+
+/// Les `max_chars` premiers caractères, sans liant final que la coupe
+/// aurait laissé isolé.
+fn truncate(chars: impl Iterator<Item = char>, max_chars: usize) -> String {
+    let mut out: String = chars.take(max_chars).collect();
+    while out.ends_with(is_joiner) {
+        out.pop();
+    }
+    out
 }
 
 /// Fuseaux jamais consultés : relecture d'un événement enregistré
@@ -552,31 +610,34 @@ fn check_end<Z: TimeZones>(input: &EventInput, zones: Option<&Z>) -> Result<(), 
 
 /// Texte d'une ligne reçu d'un fichier, d'un serveur ou d'un mail, rendu
 /// acceptable : caractères de contrôle remplacés par une espace,
-/// caractères de mise en forme invisibles ou bidirectionnels retirés,
-/// blancs de début et de fin retirés, tronqué à `max_chars` caractères.
+/// caractères de mise en forme invisibles ou bidirectionnels retirés
+/// (sauf un liant entre deux caractères visibles, voir
+/// [`hidden_format`]), blancs de début et de fin retirés, tronqué à
+/// `max_chars` caractères sans liant final.
 #[must_use]
 pub fn clean_single_line(raw: &str, max_chars: usize) -> String {
-    let spaced: String = raw
-        .chars()
-        .filter(|&c| !is_format_char(c))
+    let spaced: String = strip_hidden_format(raw)
+        .into_iter()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    spaced.trim().chars().take(max_chars).collect()
+    truncate(spaced.trim().chars(), max_chars)
 }
 
 /// Texte de plusieurs lignes reçu d'un fichier, d'un serveur ou d'un
 /// mail, rendu acceptable : fins de ligne ramenées à `\n`, autres
 /// caractères de contrôle que la tabulation et caractères de mise en
-/// forme invisibles ou bidirectionnels retirés, tronqué à `max_chars`
-/// caractères.
+/// forme invisibles ou bidirectionnels retirés (sauf un liant entre deux
+/// caractères visibles), tronqué à `max_chars` caractères sans liant
+/// final.
 #[must_use]
 pub fn clean_multi_line(raw: &str, max_chars: usize) -> String {
-    raw.replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .chars()
-        .filter(|&c| (!c.is_control() || matches!(c, '\n' | '\t')) && !is_format_char(c))
-        .take(max_chars)
-        .collect()
+    let lines = raw.replace("\r\n", "\n").replace('\r', "\n");
+    truncate(
+        strip_hidden_format(&lines)
+            .into_iter()
+            .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t')),
+        max_chars,
+    )
 }
 
 #[cfg(test)]
@@ -1095,6 +1156,77 @@ pub(crate) mod tests {
             assert!(!single.chars().any(is_format_char), "{single:?}");
             assert!(!multi.chars().any(is_format_char), "{multi:?}");
         }
+    }
+
+    /// Textes légitimes qui s'écrivent avec des liants invisibles (U+200D
+    /// dans une séquence d'émoji, U+200C en persan, U+200D en devanagari)
+    /// ou des indicateurs régionaux (drapeau).
+    const JOINED_TEXTS: [&str; 4] = [
+        "Anniversaire \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        "Match \u{1F1EB}\u{1F1F7}",
+        "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        "\u{0915}\u{094D}\u{200D}\u{0937}",
+    ];
+
+    #[test]
+    fn textes_saisis_avec_liants_acceptes() {
+        for text in JOINED_TEXTS {
+            let mut input = meeting();
+            input.title = text.to_owned();
+            input.location = text.to_owned();
+            input.description = format!("{text}\n{text}");
+            assert!(check(input).is_ok(), "{text:?}");
+            assert_eq!(check_uid(text), Ok(()), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn textes_recus_avec_liants_conserves() {
+        for text in JOINED_TEXTS {
+            assert_eq!(clean_single_line(text, 100), text);
+            assert_eq!(clean_multi_line(text, 100), text);
+        }
+    }
+
+    #[test]
+    fn liant_isole_refuse_ou_retire() {
+        for raw in [
+            "\u{200D}Réunion",
+            "Réunion\u{200D}",
+            "Réunion \u{200C}budget",
+            "a\u{200D}\u{200D}b",
+            "a\u{200D}\u{202E}b",
+            "a\u{202E}\u{200D}b",
+        ] {
+            let mut input = meeting();
+            input.title = raw.to_owned();
+            assert_eq!(
+                check(input),
+                Err(EventError::InvalidCharacter(EventField::Title)),
+                "{raw:?}"
+            );
+            let cleaned = clean_single_line(raw, 100);
+            assert!(!cleaned.chars().any(is_format_char), "{cleaned:?}");
+            let mut input = meeting();
+            input.title = cleaned;
+            assert!(check(input).is_ok(), "{raw:?}");
+        }
+        assert_eq!(clean_multi_line("a\n\u{200D}b", 100), "a\nb");
+        // Coupé juste après un liant : le liant devenu final est retiré.
+        assert_eq!(
+            clean_single_line("\u{1F468}\u{200D}\u{1F469}", 2),
+            "\u{1F468}"
+        );
+        assert_eq!(
+            clean_multi_line("\u{1F468}\u{200D}\u{1F469}", 2),
+            "\u{1F468}"
+        );
+        // Retourner le texte reste refusé même entre deux lettres.
+        assert_eq!(
+            check_uid("a\u{202E}b"),
+            Err(EventError::InvalidCharacter(EventField::Uid))
+        );
+        assert_eq!(clean_single_line("a\u{202E}b", 100), "ab");
     }
 
     #[test]

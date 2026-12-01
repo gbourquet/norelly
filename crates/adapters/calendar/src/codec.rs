@@ -16,8 +16,8 @@ use norelly_domain::calendar::codec::{
 use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::event::{
     Event, EventEnd, EventInput, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LINK_CHARS,
-    MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, MAX_EVENT_UID_CHARS, OpaqueProperties,
-    Transparency, clean_multi_line, clean_single_line,
+    MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, OpaqueProperties, Transparency,
+    clean_multi_line, clean_single_line,
 };
 use norelly_domain::calendar::object::{CalendarObject, MAX_OVERRIDES};
 use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
@@ -291,7 +291,11 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
         let first = entry.values.first();
         match &entry.name {
             ICalendarProperty::Uid => {
-                uid = Some(clean_single_line(&text_of(entry), MAX_EVENT_UID_CHARS));
+                // Gardé tel quel : réécrit, il ne désignerait plus le
+                // même événement sur le serveur. Un UID que refuse
+                // `check_uid` (contrôle, mise en forme, longueur) fait
+                // écarter l'événement par `Event::new`.
+                uid = Some(text_of(entry));
             }
             ICalendarProperty::Dtstart => {
                 start = Some(read_time(first?, tz_id, resolver)?);

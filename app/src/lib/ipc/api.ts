@@ -76,11 +76,20 @@ import {
   type CalendarPlanningDto_Serialize,
   type CivilDateDto,
   type PrimaryCalendarNamesDto,
-  type CalendarEventDto,
+  type CalendarEventDto_Serialize,
   type CalendarEventRefDto,
   type EventDraftDto,
   type EventFromMailDto,
   type MailLinkDto,
+  type EditScopeDto,
+  type EventTimeDto,
+  type RepeatDto_Serialize,
+  type RepeatEndDto,
+  type RepeatFrequencyDto,
+  type RepeatInputDto,
+  type RuleFrequencyDto,
+  type SimpleRepeatDto,
+  type WeekdayDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -191,8 +200,20 @@ export type { CalendarDto, CalendarOwnerDto, CivilDateDto, PrimaryCalendarNamesD
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
-export type { CalendarEventDto, CalendarEventRefDto, EventDraftDto };
 export type { EventFromMailDto, MailLinkDto };
+export type CalendarEventDto = CalendarEventDto_Serialize;
+export type RepeatDto = RepeatDto_Serialize;
+export type { CalendarEventRefDto, EventDraftDto };
+export type {
+  EditScopeDto,
+  EventTimeDto,
+  RepeatEndDto,
+  RepeatFrequencyDto,
+  RepeatInputDto,
+  RuleFrequencyDto,
+  SimpleRepeatDto,
+  WeekdayDto,
+};
 
 export { IpcFailure } from "../errors";
 
@@ -663,6 +684,38 @@ export const api = {
    * plus là. */
   findLinkedMail: (link: MailLinkDto): Promise<ConversationDto | null> =>
     unwrap(commands.findLinkedMail(link)),
+  /** Occurrence `occurrence` (clé `recurrence_id` d'une occurrence lue) de
+   * l'événement `uid`, à sa date, heures dans le fuseau `zone`. */
+  getCalendarOccurrence: (
+    calendar: number,
+    uid: string,
+    occurrence: EventTimeDto,
+    zone: string,
+  ): Promise<CalendarEventDto> =>
+    unwrap(commands.getCalendarOccurrence(calendar, uid, occurrence, zone)),
+
+  /** Modifie l'occurrence `occurrence` de l'événement `uid`, seule, avec
+   * les suivantes ou toute la série (`scope`) ; heures saisies dans le
+   * fuseau `zone`. Renvoie l'événement modifié (la nouvelle série pour
+   * « celui-ci et les suivants »). */
+  updateCalendarOccurrence: (
+    calendar: number,
+    uid: string,
+    choice: { occurrence: EventTimeDto; scope: EditScopeDto },
+    target: number,
+    zone: string,
+    draft: EventDraftDto,
+  ): Promise<CalendarEventRefDto> =>
+    unwrap(commands.updateCalendarOccurrence(calendar, uid, choice, target, zone, draft)),
+
+  /** Supprime l'occurrence `occurrence` de l'événement `uid`, seule, avec
+   * les suivantes ou toute la série (`scope`). */
+  deleteCalendarOccurrence: (
+    calendar: number,
+    uid: string,
+    choice: { occurrence: EventTimeDto; scope: EditScopeDto },
+  ): Promise<void> =>
+    unwrap(commands.deleteCalendarOccurrence(calendar, uid, choice)).then(() => undefined),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

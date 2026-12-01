@@ -184,6 +184,7 @@ export function draftOf(form: EventForm, userZone: string): EventDraftDto {
     conference: form.conference,
     transparency: form.transparency,
     mail: form.mail,
+    repeat: { kind: "keep" },
   };
 }
 

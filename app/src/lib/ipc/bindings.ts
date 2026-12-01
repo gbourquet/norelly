@@ -444,7 +444,8 @@ export const commands = {
 	/**
 	 *  Événement `uid` de l'agenda `calendar`, heures UTC et flottantes
 	 *  rendues dans le fuseau IANA `zone` de l'utilisateur. Une série est lue
-	 *  par son événement principal, en lecture seule.
+	 *  par son événement principal ; une occurrence, par
+	 *  `get_calendar_occurrence`.
 	 */
 	getCalendarEvent: (calendar: number, uid: string, zone: string) => typedError<CalendarEventDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_event", { calendar, uid, zone })),
 	/**
@@ -465,6 +466,26 @@ export const commands = {
 	 *  événement ; `None` si le mail n'est plus là (supprimé), sans erreur.
 	 */
 	findLinkedMail: (link: MailLinkDto) => typedError<ConversationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("find_linked_mail", { link })),
+	/**
+	 *  Occurrence `occurrence` de l'événement `uid` de l'agenda `calendar`,
+	 *  pour sa fiche et le dialogue : à sa date, heures rendues dans le fuseau
+	 *  IANA `zone` de l'utilisateur ; répétition de la série.
+	 */
+	getCalendarOccurrence: (calendar: number, uid: string, occurrence: EventTimeDto, zone: string) => typedError<CalendarEventDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_occurrence", { calendar, uid, occurrence, zone })),
+	/**
+	 *  Modifie l'occurrence choisie de l'événement `uid` de l'agenda
+	 *  `calendar` d'après le brouillon, seule, avec les suivantes ou toute la
+	 *  série, et la range dans l'agenda `target` (une occurrence seule reste
+	 *  dans le sien). Les heures saisies sont celles de l'occurrence, dans le
+	 *  fuseau `zone` de l'utilisateur. Renvoie l'événement modifié : la
+	 *  nouvelle série pour « celui-ci et les suivants ».
+	 */
+	updateCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto, target: number, zone: string, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_occurrence", { calendar, uid, choice, target, zone, draft })),
+	/**
+	 *  Supprime l'occurrence choisie de l'événement `uid` de l'agenda
+	 *  `calendar`, seule, avec les suivantes, ou toute la série.
+	 */
+	deleteCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_occurrence", { calendar, uid, choice })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -706,10 +727,16 @@ export type CalendarEventDto_Deserialize = {
 	 */
 	mail?: MailLinkDto | null,
 	/**
-	 *  Événement simple : se modifie et se supprime. Sinon (série),
-	 *  lecture seule.
+	 *  Se modifie et se supprime (événement, série). Sinon (occurrence
+	 *  modifiée reçue sans sa série), lecture seule.
 	 */
 	editable: boolean,
+	/**
+	 *  Clé de l'occurrence présentée (lue par `get_calendar_occurrence`) ;
+	 *  `None` : l'événement, ou toute la série.
+	 */
+	occurrence?: EventTimeDto | null,
+	repeat: RepeatDto_Deserialize,
 };
 
 /**
@@ -733,10 +760,16 @@ export type CalendarEventDto_Serialize = {
 	 */
 	mail: MailLinkDto | null,
 	/**
-	 *  Événement simple : se modifie et se supprime. Sinon (série),
-	 *  lecture seule.
+	 *  Se modifie et se supprime (événement, série). Sinon (occurrence
+	 *  modifiée reçue sans sa série), lecture seule.
 	 */
 	editable: boolean,
+	/**
+	 *  Clé de l'occurrence présentée (lue par `get_calendar_occurrence`) ;
+	 *  `None` : l'événement, ou toute la série.
+	 */
+	occurrence: EventTimeDto | null,
+	repeat: RepeatDto_Serialize,
 };
 
 /**  Événement désigné par son agenda et son `UID`. */
@@ -1661,6 +1694,15 @@ export type DuplicateReasonDto = "same_name" | "same_phone" |
  */
 "same_gmail_address";
 
+/**  Portée d'une modification ou d'une suppression dans une série. */
+export type EditScopeDto = 
+/**  Cet événement. */
+"this" | 
+/**  Celui-ci et les suivants. */
+"following" | 
+/**  Tous les événements. */
+"all";
+
 /**  Point de connexion (consentement au clair, exception de certificat). */
 export type EndpointDto = {
 	host: string,
@@ -1932,11 +1974,10 @@ export type ErrorCodeDto =
 "calendar_primary" | 
 /**  La fin d'un événement est avant son début. */
 "event_end_before_start" | 
-/**
- *  Événement d'une série : lecture seule (modifier une série viendra
- *  plus tard).
- */
+/**  Occurrence modifiée reçue sans sa série : lecture seule. */
 "event_series_read_only" | 
+/**  Une occurrence seule ne change pas d'agenda. */
+"event_occurrence_move" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -1960,6 +2001,7 @@ export type EventDraftDto_Deserialize = {
 	transparency: TransparencyDto,
 	/**  Mail d'où l'événement est créé (pris à la création seulement). */
 	mail?: MailLinkDto | null,
+	repeat: RepeatInputDto,
 };
 
 /**
@@ -1976,6 +2018,7 @@ export type EventDraftDto_Serialize = {
 	transparency: TransparencyDto,
 	/**  Mail d'où l'événement est créé (pris à la création seulement). */
 	mail: MailLinkDto | null,
+	repeat: RepeatInputDto,
 };
 
 /**  Préremplissage du dialogue d'un événement créé depuis un mail. */
@@ -2004,7 +2047,8 @@ export type EventFromMailDto_Serialize = {
 /**
  *  Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
  *  du début de la série : la clé d'une exception. Dates `AAAA-MM-JJ`,
- *  heures `AAAA-MM-JJTHH:MM:SS`.
+ *  heures `AAAA-MM-JJTHH:MM:SS`. Renvoyée telle quelle pour désigner
+ *  l'occurrence, et revalidée par le domaine.
  */
 export type EventTimeDto = 
 /**  Journée entière. */
@@ -2165,7 +2209,9 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Description d'un événement. */
 "event_description" | 
 /**  Lien de visioconférence d'un événement. */
-"event_link";
+"event_link" | 
+/**  Répétition d'un événement. */
+"event_repeat";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -2434,6 +2480,15 @@ export type OAuthSignInStepDto =
 /**  Connexion obtenue : test des serveurs du fournisseur. */
 "signed_in";
 
+/**
+ *  Occurrence d'une série désignée par sa clé (`recurrence_id` d'une
+ *  occurrence lue), et la portée choisie.
+ */
+export type OccurrenceScopeDto = {
+	occurrence: EventTimeDto,
+	scope: EditScopeDto,
+};
+
 /**  Message de la file d'envoi. */
 export type OutboxItemDto = {
 	id: number,
@@ -2512,6 +2567,49 @@ export type RemoteDraftDto = {
 	subject: string,
 	date: number,
 };
+
+/**
+ *  Répétition d'un événement lu : aucune, simple, ou personnalisée (règle
+ *  que le choix simple ne sait pas dire, présentée au mieux et gardée
+ *  telle quelle).
+ */
+export type RepeatDto = RepeatDto_Serialize | RepeatDto_Deserialize;
+
+/**
+ *  Répétition d'un événement lu : aucune, simple, ou personnalisée (règle
+ *  que le choix simple ne sait pas dire, présentée au mieux et gardée
+ *  telle quelle).
+ */
+export type RepeatDto_Deserialize = { kind: "never" } | { kind: "simple"; repeat: SimpleRepeatDto } | { kind: "custom"; 
+/**  `None` : des dates ajoutées seulement, sans règle. */
+frequency?: RuleFrequencyDto | null; interval: number; end: RepeatEndDto };
+
+/**
+ *  Répétition d'un événement lu : aucune, simple, ou personnalisée (règle
+ *  que le choix simple ne sait pas dire, présentée au mieux et gardée
+ *  telle quelle).
+ */
+export type RepeatDto_Serialize = { kind: "never" } | { kind: "simple"; repeat: SimpleRepeatDto } | { kind: "custom"; 
+/**  `None` : des dates ajoutées seulement, sans règle. */
+frequency: RuleFrequencyDto | null; interval: number; end: RepeatEndDto };
+
+/**
+ *  Fin d'une répétition : jamais, à une date comprise (dans le fuseau du
+ *  début), après un nombre de fois.
+ */
+export type RepeatEndDto = { kind: "never" } | { kind: "on_date"; date: CivilDateDto } | { kind: "after"; count: number };
+
+/**  Fréquence d'une répétition simple. */
+export type RepeatFrequencyDto = "daily" | "weekly" | "monthly" | "yearly";
+
+/**
+ *  Répétition saisie : aucune, simple, ou celle de l'événement modifié
+ *  gardée telle quelle (aucune pour un nouvel événement).
+ */
+export type RepeatInputDto = { kind: "never" } | { kind: "simple"; repeat: SimpleRepeatDto } | { kind: "keep" };
+
+/**  Fréquence d'une règle personnalisée (`FREQ`), présentée au mieux. */
+export type RuleFrequencyDto = "secondly" | "minutely" | "hourly" | "daily" | "weekly" | "monthly" | "yearly";
 
 /**  Brouillon enregistré. */
 export type SavedDraftDto = {
@@ -2689,6 +2787,18 @@ export type SettingsDto_Serialize = {
 	mark_seen_delay_secs: number | null,
 };
 
+/**
+ *  Répétition simple : toutes les `interval` périodes, les jours
+ *  `weekdays` d'une semaine (vide : le jour du début), jusqu'à `end`.
+ *  Revalidée par le domaine.
+ */
+export type SimpleRepeatDto = {
+	frequency: RepeatFrequencyDto,
+	interval: number,
+	weekdays: WeekdayDto[],
+	end: RepeatEndDto,
+};
+
 /**  Langue d'une page du site : celle de l'interface. */
 export type SiteLanguageDto = "fr" | "en";
 
@@ -2779,6 +2889,9 @@ export type UpdateStatusDto_Serialize = {
 	 */
 	available: string | null,
 };
+
+/**  Jour de la semaine. */
+export type WeekdayDto = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

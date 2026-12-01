@@ -16,16 +16,22 @@ use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::edit::{
     DraftTimes, EventDraft, EventEditError, draft_times, editable_event,
 };
-use norelly_domain::calendar::event::{EventError, EventField, Transparency, check_uid};
-use norelly_domain::calendar::repeat::Repeat;
+use norelly_domain::calendar::event::{
+    Event, EventError, EventField, EventTime, Transparency, check_uid,
+};
+use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::repeat::repeat_view;
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{CalendarStoreError, TimeZones};
 use tauri::State;
 
+use super::event_time_dto;
+use super::occurrences::{repeat_dto, repeat_of};
 use crate::calendar::from_mail::{link_dto, link_of};
 use crate::ipc::{
     CalendarEventDto, CalendarEventRefDto, CivilDateDto, CivilDateTimeDto, ErrorCodeDto,
-    EventDraftDto, EventTimesDto, EventTimesInputDto, FieldDto, IpcError, TransparencyDto, id32,
+    EventDraftDto, EventTimesDto, EventTimesInputDto, FieldDto, IpcError, RepeatDto,
+    TransparencyDto, id32,
 };
 use crate::state::AppState;
 
@@ -34,18 +40,18 @@ const UID_RANDOM_BYTES: usize = 16;
 
 /// `UID` d'un nouvel événement (RFC 5545 § 3.8.4.7 : unique au monde) :
 /// 128 bits aléatoires en hexadécimal, suivis de `@norelly`.
-fn new_uid() -> Result<String, IpcError> {
+pub(super) fn new_uid() -> Result<String, IpcError> {
     let mut bytes = [0_u8; UID_RANDOM_BYTES];
     getrandom::fill(&mut bytes).map_err(|e| IpcError::internal(format!("aléa : {e}")))?;
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     Ok(format!("{hex}@norelly"))
 }
 
-fn calendar_id(raw: u32) -> Result<CalendarId, IpcError> {
+pub(super) fn calendar_id(raw: u32) -> Result<CalendarId, IpcError> {
     CalendarId::new(i64::from(raw)).ok_or_else(|| IpcError::invalid(FieldDto::Calendar))
 }
 
-fn uid_of(raw: &str) -> Result<&str, IpcError> {
+pub(super) fn uid_of(raw: &str) -> Result<&str, IpcError> {
     check_uid(raw).map_err(|_| IpcError::invalid(FieldDto::Event))?;
     Ok(raw)
 }
@@ -66,7 +72,7 @@ fn wall_of(dto: CivilDateTimeDto) -> Result<DateTime, IpcError> {
 
 /// Brouillon du domaine d'après la saisie : dates, heures et fuseaux
 /// revalidés ici, le reste par le domaine.
-fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
+pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
     let times = match dto.times {
         EventTimesInputDto::AllDay { first, last } => DraftTimes::AllDay {
             first: date_of(first)?,
@@ -95,7 +101,7 @@ fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
             TransparencyDto::Free => Transparency::Free,
         },
         mail_link: dto.mail.as_ref().map(link_of).transpose()?,
-        repeat: Repeat::Keep,
+        repeat: repeat_of(dto.repeat)?,
     })
 }
 
@@ -118,14 +124,17 @@ fn event_error(e: EventError) -> IpcError {
     }
 }
 
-fn failure(e: EventFailure) -> IpcError {
+pub(super) fn failure(e: EventFailure) -> IpcError {
     match e {
         EventFailure::NotFound => IpcError::not_found(FieldDto::Event),
-        EventFailure::Edit(EventEditError::SeriesReadOnly | EventEditError::OccurrenceMove) => {
+        EventFailure::Edit(EventEditError::SeriesReadOnly) => {
             IpcError::new(ErrorCodeDto::EventSeriesReadOnly)
         }
+        EventFailure::Edit(EventEditError::OccurrenceMove) => {
+            IpcError::new(ErrorCodeDto::EventOccurrenceMove)
+        }
         EventFailure::Edit(EventEditError::NotAnOccurrence) => IpcError::not_found(FieldDto::Event),
-        EventFailure::Edit(EventEditError::Repeat) => IpcError::invalid(FieldDto::EventTimes),
+        EventFailure::Edit(EventEditError::Repeat) => IpcError::invalid(FieldDto::EventRepeat),
         EventFailure::Edit(EventEditError::ConferenceLink) => {
             IpcError::invalid(FieldDto::EventLink)
         }
@@ -180,42 +189,36 @@ pub async fn create_calendar_event(
     Ok(CalendarEventRefDto { calendar, uid })
 }
 
-/// Événement `uid` de l'agenda `calendar`, heures UTC et flottantes
-/// rendues dans le fuseau IANA `zone` de l'utilisateur. Une série est lue
-/// par son événement principal, en lecture seule.
-#[tauri::command]
-#[specta::specta]
-pub async fn get_calendar_event(
-    state: State<'_, AppState>,
-    calendar: u32,
-    uid: String,
-    zone: String,
-) -> Result<CalendarEventDto, IpcError> {
-    let id = calendar_id(calendar)?;
-    let uid = uid_of(&uid)?;
-    let services = &state.calendar;
-    let zone = zone_of(&zone)?;
-    // Fuseau de l'utilisateur inconnu : refusé avant toute lecture.
-    services
+/// Fuseau IANA `raw` de l'utilisateur, revalidé et connu (refusé avant
+/// toute lecture).
+pub(super) fn user_zone(state: &AppState, raw: &str) -> Result<TimeZoneId, IpcError> {
+    let zone = zone_of(raw)?;
+    state
+        .calendar
         .zones
         .to_local(&zone, Instant::saturating_from_unix_seconds(0))
         .map_err(|_| IpcError::invalid(FieldDto::TimeZone))?;
-    let view = ReadEvent {
-        query: &services.store,
-    }
-    .execute(id, uid)
-    .await
-    .map_err(failure)?;
-    let event = editable_event(&view.object)
-        .ok()
-        .or_else(|| view.object.master())
-        .or_else(|| view.object.overrides().first())
-        .ok_or_else(|| IpcError::not_found(FieldDto::Event))?;
-    let times = draft_times(event, &zone, &services.zones).map_err(event_error)?;
+    Ok(zone)
+}
+
+/// Fiche de l'événement `event` de l'objet `object`, heures rendues dans
+/// le fuseau `zone` ; répétition de la série (aucune pour une occurrence
+/// reçue sans sa série) ; `occurrence` : clé de l'occurrence présentée.
+pub(super) fn event_dto(
+    state: &AppState,
+    calendar: CalendarId,
+    view: (&CalendarObject, bool),
+    event: &Event,
+    occurrence: Option<&EventTime>,
+    zone: &TimeZoneId,
+) -> Result<CalendarEventDto, IpcError> {
+    let (object, editable) = view;
+    let zones = &state.calendar.zones;
+    let times = draft_times(event, zone, zones).map_err(event_error)?;
     let input = event.input();
     Ok(CalendarEventDto {
-        calendar: id32(id.get())?,
-        uid: view.object.uid().to_owned(),
+        calendar: id32(calendar.get())?,
+        uid: object.uid().to_owned(),
         title: input.title.clone(),
         times: times_dto(&times),
         location: input.location.clone(),
@@ -226,9 +229,53 @@ pub async fn get_calendar_event(
             Transparency::Busy => TransparencyDto::Busy,
             Transparency::Free => TransparencyDto::Free,
         },
-        mail: input.mail_link.as_ref().map(link_dto).transpose()?,
-        editable: view.editable,
+        mail: input
+            .mail_link
+            .as_ref()
+            .or_else(|| object.master().and_then(|m| m.input().mail_link.as_ref()))
+            .map(link_dto)
+            .transpose()?,
+        editable,
+        occurrence: occurrence.map(event_time_dto),
+        repeat: object.master().map_or(RepeatDto::Never, |master| {
+            repeat_dto(repeat_view(master, zones))
+        }),
     })
+}
+
+/// Événement `uid` de l'agenda `calendar`, heures UTC et flottantes
+/// rendues dans le fuseau IANA `zone` de l'utilisateur. Une série est lue
+/// par son événement principal ; une occurrence, par
+/// `get_calendar_occurrence`.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_calendar_event(
+    state: State<'_, AppState>,
+    calendar: u32,
+    uid: String,
+    zone: String,
+) -> Result<CalendarEventDto, IpcError> {
+    let id = calendar_id(calendar)?;
+    let uid = uid_of(&uid)?;
+    let zone = user_zone(&state, &zone)?;
+    let view = ReadEvent {
+        query: &state.calendar.store,
+    }
+    .execute(id, uid)
+    .await
+    .map_err(failure)?;
+    let event = editable_event(&view.object)
+        .ok()
+        .or_else(|| view.object.overrides().first())
+        .ok_or_else(|| IpcError::not_found(FieldDto::Event))?;
+    event_dto(
+        &state,
+        id,
+        (&view.object, view.editable),
+        event,
+        None,
+        &zone,
+    )
 }
 
 /// Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,

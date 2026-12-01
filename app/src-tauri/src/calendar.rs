@@ -14,6 +14,7 @@
 
 pub mod events;
 pub mod from_mail;
+pub mod occurrences;
 pub mod search;
 
 use norelly_application::calendar::{

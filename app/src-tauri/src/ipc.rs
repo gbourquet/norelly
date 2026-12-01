@@ -236,9 +236,10 @@ pub enum ErrorCodeDto {
     CalendarPrimary,
     /// La fin d'un événement est avant son début.
     EventEndBeforeStart,
-    /// Événement d'une série : lecture seule (modifier une série viendra
-    /// plus tard).
+    /// Occurrence modifiée reçue sans sa série : lecture seule.
     EventSeriesReadOnly,
+    /// Une occurrence seule ne change pas d'agenda.
+    EventOccurrenceMove,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -331,6 +332,8 @@ pub enum FieldDto {
     EventDescription,
     /// Lien de visioconférence d'un événement.
     EventLink,
+    /// Répétition d'un événement.
+    EventRepeat,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -2642,8 +2645,9 @@ pub struct CivilDateDto {
 
 /// Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
 /// du début de la série : la clé d'une exception. Dates `AAAA-MM-JJ`,
-/// heures `AAAA-MM-JJTHH:MM:SS`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+/// heures `AAAA-MM-JJTHH:MM:SS`. Renvoyée telle quelle pour désigner
+/// l'occurrence, et revalidée par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventTimeDto {
     /// Journée entière.
@@ -2769,6 +2773,7 @@ pub struct EventDraftDto {
     pub transparency: TransparencyDto,
     /// Mail d'où l'événement est créé (pris à la création seulement).
     pub mail: Option<MailLinkDto>,
+    pub repeat: RepeatInputDto,
 }
 
 /// Lien d'un événement vers son mail d'origine : le compte et le
@@ -2808,9 +2813,13 @@ pub struct CalendarEventDto {
     /// Mail d'où l'événement a été créé (lien « Ouvrir le mail
     /// d'origine »).
     pub mail: Option<MailLinkDto>,
-    /// Événement simple : se modifie et se supprime. Sinon (série),
-    /// lecture seule.
+    /// Se modifie et se supprime (événement, série). Sinon (occurrence
+    /// modifiée reçue sans sa série), lecture seule.
     pub editable: bool,
+    /// Clé de l'occurrence présentée (lue par `get_calendar_occurrence`) ;
+    /// `None` : l'événement, ou toute la série.
+    pub occurrence: Option<EventTimeDto>,
+    pub repeat: RepeatDto,
 }
 
 /// Événement désigné par son agenda et son `UID`.
@@ -2818,4 +2827,109 @@ pub struct CalendarEventDto {
 pub struct CalendarEventRefDto {
     pub calendar: u32,
     pub uid: String,
+}
+
+/// Fréquence d'une répétition simple.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RepeatFrequencyDto {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+/// Fréquence d'une règle personnalisée (`FREQ`), présentée au mieux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleFrequencyDto {
+    Secondly,
+    Minutely,
+    Hourly,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+/// Jour de la semaine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WeekdayDto {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+/// Fin d'une répétition : jamais, à une date comprise (dans le fuseau du
+/// début), après un nombre de fois.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepeatEndDto {
+    Never,
+    OnDate { date: CivilDateDto },
+    After { count: u32 },
+}
+
+/// Répétition simple : toutes les `interval` périodes, les jours
+/// `weekdays` d'une semaine (vide : le jour du début), jusqu'à `end`.
+/// Revalidée par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SimpleRepeatDto {
+    pub frequency: RepeatFrequencyDto,
+    pub interval: u32,
+    pub weekdays: Vec<WeekdayDto>,
+    pub end: RepeatEndDto,
+}
+
+/// Répétition d'un événement lu : aucune, simple, ou personnalisée (règle
+/// que le choix simple ne sait pas dire, présentée au mieux et gardée
+/// telle quelle).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepeatDto {
+    Never,
+    Simple {
+        repeat: SimpleRepeatDto,
+    },
+    Custom {
+        /// `None` : des dates ajoutées seulement, sans règle.
+        frequency: Option<RuleFrequencyDto>,
+        interval: u32,
+        end: RepeatEndDto,
+    },
+}
+
+/// Répétition saisie : aucune, simple, ou celle de l'événement modifié
+/// gardée telle quelle (aucune pour un nouvel événement).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepeatInputDto {
+    Never,
+    Simple { repeat: SimpleRepeatDto },
+    Keep,
+}
+
+/// Portée d'une modification ou d'une suppression dans une série.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum EditScopeDto {
+    /// Cet événement.
+    This,
+    /// Celui-ci et les suivants.
+    Following,
+    /// Tous les événements.
+    All,
+}
+
+/// Occurrence d'une série désignée par sa clé (`recurrence_id` d'une
+/// occurrence lue), et la portée choisie.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct OccurrenceScopeDto {
+    pub occurrence: EventTimeDto,
+    pub scope: EditScopeDto,
 }

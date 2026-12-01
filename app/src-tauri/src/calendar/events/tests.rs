@@ -1,12 +1,21 @@
 use norelly_domain::calendar::agenda::CalendarId;
+use norelly_domain::calendar::event::Event;
+use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{Frequency, RecurrenceEnd};
 use norelly_domain::calendar::time::Date;
 use norelly_domain::ports::CalendarStore;
 use norelly_test_support::calendar_store_contracts::{paris, series};
 
 use super::*;
+use crate::calendar::occurrences::{
+    delete_calendar_occurrence, get_calendar_occurrence, update_calendar_occurrence,
+};
 use crate::calendar::{ensure_primary_calendars, list_calendars};
-use crate::ipc::{CalendarOwnerDto, CivilDateDto, ErrorCodeDto, FieldDto, PrimaryCalendarNamesDto};
+use crate::ipc::{
+    CalendarOwnerDto, CivilDateDto, EditScopeDto, ErrorCodeDto, EventTimeDto, FieldDto,
+    OccurrenceScopeDto, PrimaryCalendarNamesDto, RepeatDto, RepeatEndDto, RepeatFrequencyDto,
+    RepeatInputDto, SimpleRepeatDto, WeekdayDto,
+};
 use crate::test_app::{TestApp, test_app};
 
 fn code<T: std::fmt::Debug>(r: Result<T, IpcError>) -> (ErrorCodeDto, Option<FieldDto>) {
@@ -74,6 +83,7 @@ fn draft(title: &str) -> EventDraftDto {
         conference: "https://visio.example/abc".into(),
         transparency: TransparencyDto::Free,
         mail: None,
+        repeat: RepeatInputDto::Keep,
     }
 }
 
@@ -119,6 +129,8 @@ async fn an_event_is_created_read_updated_and_deleted() {
             transparency: TransparencyDto::Free,
             mail: None,
             editable: true,
+            occurrence: None,
+            repeat: RepeatDto::Never,
         }
     );
 
@@ -287,23 +299,29 @@ async fn inputs_are_revalidated() {
 }
 
 #[tokio::test]
-async fn a_series_is_read_only() {
+async fn an_orphan_occurrence_is_read_only() {
     let t = test_app().await;
     let (here, _) = calendars(&t).await;
     let id = CalendarId::new(i64::from(here)).unwrap_or_else(|| panic!("id"));
     let start = Date::new(2026, 12, 7).unwrap_or_else(|_| panic!("date"));
+    let weekly = series(
+        "hebdo",
+        paris(start, 10, 0),
+        Frequency::Weekly,
+        RecurrenceEnd::Count(3),
+    );
+    let mut alone = weekly
+        .master()
+        .map(|m| m.input().clone())
+        .unwrap_or_else(|| panic!("série"));
+    alone.rule = None;
+    alone.recurrence_id = Some(paris(start, 10, 0));
+    let alone = Event::new(alone, &t.state().calendar.zones).unwrap_or_else(|e| panic!("{e}"));
+    let object = CalendarObject::new(None, vec![alone]).unwrap_or_else(|e| panic!("{e}"));
     t.state()
         .calendar
         .store
-        .create_object(
-            id,
-            &series(
-                "hebdo",
-                paris(start, 10, 0),
-                Frequency::Weekly,
-                RecurrenceEnd::Count(3),
-            ),
-        )
+        .create_object(id, &object)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let event = get(&t, here, "hebdo")
@@ -319,4 +337,255 @@ async fn a_series_is_read_only() {
         (ErrorCodeDto::EventSeriesReadOnly, None)
     );
     assert!(get(&t, here, "hebdo").await.is_ok());
+}
+
+fn weekly_draft(title: &str, end: RepeatEndDto) -> EventDraftDto {
+    let mut draft = draft(title);
+    draft.repeat = RepeatInputDto::Simple {
+        repeat: SimpleRepeatDto {
+            frequency: RepeatFrequencyDto::Weekly,
+            interval: 1,
+            weekdays: vec![],
+            end,
+        },
+    };
+    draft
+}
+
+/// Occurrences de décembre 2026 : titre, `UID` et clé.
+async fn december(t: &TestApp) -> Vec<(String, String, Option<EventTimeDto>)> {
+    crate::calendar::read_calendar_period(
+        t.state(),
+        day(2026, 12, 1),
+        day(2027, 1, 1),
+        "Europe/Paris".into(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"))
+    .occurrences
+    .into_iter()
+    .map(|o| (o.title, o.uid, o.recurrence_id))
+    .collect()
+}
+
+fn scope(occurrence: &Option<EventTimeDto>, scope: EditScopeDto) -> OccurrenceScopeDto {
+    OccurrenceScopeDto {
+        occurrence: occurrence.clone().unwrap_or_else(|| panic!("clé")),
+        scope,
+    }
+}
+
+/// Heures saisies du jour `d` décembre 2026, de `h1`:`m1` à 11 h à Paris.
+fn december_times(d: u8, h1: u8, m1: u8) -> EventTimesInputDto {
+    EventTimesInputDto::Timed {
+        start: CivilDateTimeDto {
+            date: day(2026, 12, d),
+            hour: h1,
+            minute: m1,
+        },
+        start_zone: "Europe/Paris".into(),
+        end: CivilDateTimeDto {
+            date: day(2026, 12, d),
+            hour: 16,
+            minute: 0,
+        },
+        end_zone: "Europe/Paris".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_repeated_event_is_created_and_read_back() {
+    let t = test_app().await;
+    let (here, _) = calendars(&t).await;
+    let created = create(
+        &t,
+        here,
+        weekly_draft("Point", RepeatEndDto::After { count: 3 }),
+    )
+    .await;
+    let event = get(&t, here, &created.uid)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(event.editable);
+    assert_eq!(event.occurrence, None);
+    assert_eq!(
+        event.repeat,
+        RepeatDto::Simple {
+            repeat: SimpleRepeatDto {
+                frequency: RepeatFrequencyDto::Weekly,
+                interval: 1,
+                weekdays: vec![],
+                end: RepeatEndDto::After { count: 3 },
+            }
+        }
+    );
+    let titles: Vec<String> = december(&t).await.into_iter().map(|o| o.0).collect();
+    assert_eq!(titles, vec!["Point"; 3]);
+
+    // Répétition refusée par le domaine.
+    let mut monthly = weekly_draft("x", RepeatEndDto::Never);
+    monthly.repeat = RepeatInputDto::Simple {
+        repeat: SimpleRepeatDto {
+            frequency: RepeatFrequencyDto::Monthly,
+            interval: 1,
+            weekdays: vec![WeekdayDto::Monday],
+            end: RepeatEndDto::Never,
+        },
+    };
+    assert_eq!(
+        code(create_calendar_event(t.state(), here, monthly).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::EventRepeat))
+    );
+    let bad_date = weekly_draft(
+        "x",
+        RepeatEndDto::OnDate {
+            date: day(2026, 2, 30),
+        },
+    );
+    assert_eq!(
+        code(create_calendar_event(t.state(), here, bad_date).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::EventRepeat))
+    );
+}
+
+#[tokio::test]
+async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
+    let t = test_app().await;
+    let (here, account) = calendars(&t).await;
+    let created = create(
+        &t,
+        here,
+        weekly_draft("Point", RepeatEndDto::After { count: 4 }),
+    )
+    .await;
+    let occurrences = december(&t).await;
+    assert_eq!(occurrences.len(), 4);
+    let second = occurrences[1].2.clone();
+
+    // Lue à sa date.
+    let shown = get_calendar_occurrence(
+        t.state(),
+        here,
+        created.uid.clone(),
+        second.clone().unwrap_or_else(|| panic!("clé")),
+        "Europe/Paris".into(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(shown.occurrence, second);
+    assert_eq!(
+        shown.times,
+        EventTimesDto::Timed {
+            start: "2026-12-09T09:30:00".into(),
+            start_zone: "Europe/Paris".into(),
+            end: "2026-12-09T11:00:00".into(),
+            end_zone: "Europe/Paris".into(),
+        }
+    );
+    assert!(matches!(shown.repeat, RepeatDto::Simple { .. }));
+
+    // Cet événement.
+    let mut change = draft("Exception");
+    change.times = december_times(9, 14, 0);
+    let edited = update_calendar_occurrence(
+        t.state(),
+        here,
+        created.uid.clone(),
+        scope(&second, EditScopeDto::This),
+        here,
+        "Europe/Paris".into(),
+        change.clone(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(edited.uid, created.uid);
+    let titles: Vec<String> = december(&t).await.into_iter().map(|o| o.0).collect();
+    assert_eq!(titles, vec!["Point", "Exception", "Point", "Point"]);
+    // Seule, elle ne change pas d'agenda.
+    assert_eq!(
+        code(
+            update_calendar_occurrence(
+                t.state(),
+                here,
+                created.uid.clone(),
+                scope(&second, EditScopeDto::This),
+                account,
+                "Europe/Paris".into(),
+                change,
+            )
+            .await
+        ),
+        (ErrorCodeDto::EventOccurrenceMove, None)
+    );
+
+    // Celui-ci et les suivants : une nouvelle série, d'UID tiré.
+    let third = december(&t).await[2].2.clone();
+    let mut later = draft("Nouveau point");
+    later.times = december_times(16, 9, 30);
+    let split = update_calendar_occurrence(
+        t.state(),
+        here,
+        created.uid.clone(),
+        scope(&third, EditScopeDto::Following),
+        here,
+        "Europe/Paris".into(),
+        later,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_ne!(split.uid, created.uid);
+    assert!(split.uid.ends_with("@norelly"));
+    let after = december(&t).await;
+    let titles: Vec<&str> = after.iter().map(|o| o.0.as_str()).collect();
+    assert_eq!(
+        titles,
+        vec!["Point", "Exception", "Nouveau point", "Nouveau point"]
+    );
+
+    // Supprimer celui-ci et les suivants, dans la nouvelle série.
+    let fourth = after[3].2.clone();
+    delete_calendar_occurrence(
+        t.state(),
+        here,
+        split.uid.clone(),
+        scope(&fourth, EditScopeDto::Following),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    // Cet événement, dans l'ancienne.
+    delete_calendar_occurrence(
+        t.state(),
+        here,
+        created.uid.clone(),
+        scope(&second, EditScopeDto::This),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let titles: Vec<String> = december(&t).await.into_iter().map(|o| o.0).collect();
+    assert_eq!(titles, vec!["Point", "Nouveau point"]);
+
+    // Clé qui n'est plus une occurrence, clé illisible.
+    assert_eq!(
+        code(
+            delete_calendar_occurrence(
+                t.state(),
+                here,
+                created.uid.clone(),
+                scope(&second, EditScopeDto::This),
+            )
+            .await
+        ),
+        (ErrorCodeDto::NotFound, Some(FieldDto::Event))
+    );
+    let unreadable = OccurrenceScopeDto {
+        occurrence: EventTimeDto::Zoned {
+            local: "2026-13-09T09:30:00".into(),
+            zone: "Europe/Paris".into(),
+        },
+        scope: EditScopeDto::This,
+    };
+    assert_eq!(
+        code(delete_calendar_occurrence(t.state(), here, created.uid.clone(), unreadable).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Event))
+    );
 }

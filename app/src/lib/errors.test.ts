@@ -231,6 +231,7 @@ describe("traduction des erreurs IPC", () => {
       calendar_primary: true,
       event_end_before_start: true,
       event_series_read_only: true,
+      event_occurrence_move: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {
@@ -287,6 +288,7 @@ describe("traduction des erreurs IPC", () => {
       event_location: true,
       event_description: true,
       event_link: true,
+      event_repeat: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

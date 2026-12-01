@@ -6,7 +6,7 @@ use crate::calendar::events::{create_calendar_event, get_calendar_event};
 use crate::calendar::{ensure_primary_calendars, list_calendars};
 use crate::ipc::{
     CivilDateDto, CivilDateTimeDto, ErrorCodeDto, EventDraftDto, EventTimesInputDto,
-    PrimaryCalendarNamesDto, TransparencyDto,
+    PrimaryCalendarNamesDto, RepeatInputDto, TransparencyDto,
 };
 use crate::test_app::{TestApp, test_app};
 
@@ -140,6 +140,7 @@ fn draft(mail: Option<MailLinkDto>) -> EventDraftDto {
         conference: String::new(),
         transparency: TransparencyDto::Busy,
         mail,
+        repeat: RepeatInputDto::Never,
     }
 }
 

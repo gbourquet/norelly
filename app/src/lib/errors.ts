@@ -153,6 +153,8 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_event_description();
     case "event_link":
       return m.field_event_link();
+    case "event_repeat":
+      return m.field_event_repeat();
     case null:
       return "?";
   }
@@ -342,6 +344,8 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_event_end_before_start();
     case "event_series_read_only":
       return m.err_event_series_read_only();
+    case "event_occurrence_move":
+      return m.err_event_occurrence_move();
     case "internal":
       return m.err_internal();
   }

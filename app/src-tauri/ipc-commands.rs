@@ -106,6 +106,9 @@ const APP_COMMANDS: &[&str] = &[
     "delete_calendar_event",
     "prepare_event_from_message",
     "find_linked_mail",
+    "get_calendar_occurrence",
+    "update_calendar_occurrence",
+    "delete_calendar_occurrence",
     "update_status",
     "install_update",
 ];

@@ -80,6 +80,8 @@ const linkedEvent: CalendarEventDto = {
   transparency: "busy",
   mail: { account: 1, message_id: "dej.1@example.com" },
   editable: true,
+  occurrence: null,
+  repeat: { kind: "never" },
 };
 
 const { app, calendar, eventEditor, mail, registerAppCommands, registry } =

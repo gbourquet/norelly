@@ -7,6 +7,7 @@
 //! planning, agendas principaux) sont dans `norelly_domain::calendar`.
 
 pub mod events;
+pub mod from_mail;
 pub mod search;
 
 use norelly_domain::account::{Account, AccountId};

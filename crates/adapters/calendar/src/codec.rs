@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 
 use calcard_next::icalendar::timezone::TzResolver;
 use calcard_next::icalendar::{
-    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarProperty,
+    ICalendar, ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarEntry,
+    ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarRelated,
     ICalendarTransparency, ICalendarValue,
 };
 use calcard_next::{Entry, Parser};
@@ -13,6 +14,7 @@ use norelly_domain::account::AccountId;
 use norelly_domain::calendar::codec::{
     CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
 };
+use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::event::{
     Event, EventEnd, EventInput, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LINK_CHARS,
     MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, MAX_EVENT_UID_CHARS, OpaqueProperties,
@@ -21,10 +23,15 @@ use norelly_domain::calendar::event::{
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::{CalendarObject, MAX_OVERRIDES};
 use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
+use norelly_domain::calendar::reminder::{
+    MAX_REMINDERS_PER_EVENT, Reminder, ReminderAnchor, ReminderTrigger,
+};
+use norelly_domain::calendar::time::Instant;
 
 use crate::JiffTimeZones;
 use crate::convert::{
-    MAIL_LINK_PROPERTY, event_entries, normalize_until, read_duration, read_rule, read_time,
+    MAIL_LINK_PROPERTY, alarm_component, event_entries, normalize_until, read_duration, read_rule,
+    read_time,
 };
 
 /// Identifiant du produit écrit dans `PRODID`.
@@ -187,6 +194,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut exdates = Vec::new();
     let mut recurrence_id = None;
     let mut mail_link = None;
+    let mut reminders = Vec::new();
     let mut extra = String::new();
 
     for entry in &component.entries {
@@ -263,7 +271,21 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
             _ => entry.write_to(&mut extra).ok()?,
         }
     }
-    write_subcomponents(calendar, component, &mut extra).ok()?;
+    // Rappels affichés dans le modèle (au plus la borne du domaine) ; les
+    // autres sous-composants restent opaques.
+    let mut opaque = Vec::new();
+    for id in &component.component_ids {
+        let Some(child) = calendar.component_by_id(*id) else {
+            continue;
+        };
+        match read_reminder(child, resolver) {
+            Some(reminder) if reminders.len() < MAX_REMINDERS_PER_EVENT => {
+                reminders.push(reminder);
+            }
+            _ => opaque.push(*id),
+        }
+    }
+    write_subcomponents(calendar, &opaque, &mut extra).ok()?;
 
     let start = start?;
     let rule = match rule {
@@ -289,23 +311,94 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     input.exdates = exdates;
     input.recurrence_id = recurrence_id;
     input.mail_link = mail_link;
+    input.reminders = reminders;
     input.extra = OpaqueProperties::new(extra).ok()?;
     Some(input)
 }
 
-/// Écrit les sous-composants de `component` (rappels…) tels quels, sans
-/// récursion (imbrication hostile).
-fn write_subcomponents(
-    calendar: &ICalendar,
-    component: &ICalendarComponent,
-    out: &mut String,
-) -> std::fmt::Result {
+/// Rappel du modèle lu d'un VALARM : `ACTION:DISPLAY`, un seul `TRIGGER`
+/// (durée, rapportée au début ou à la fin, ou heure UTC), et sinon
+/// seulement un texte (`DESCRIPTION`) ou des identifiants (`UID`,
+/// `X-WR-ALARMUID`), que le modèle ne garde pas. Tout autre VALARM
+/// (courriel, son, répétition, propriété inconnue) reste opaque : `None`.
+fn read_reminder(component: &ICalendarComponent, resolver: &TzResolver<&str>) -> Option<Reminder> {
+    if component.component_type != ICalendarComponentType::VAlarm
+        || !component.component_ids.is_empty()
+    {
+        return None;
+    }
+    let mut display = false;
+    let mut trigger = None;
+    for entry in &component.entries {
+        match &entry.name {
+            ICalendarProperty::Action if !display => {
+                display = matches!(
+                    entry.values.as_slice(),
+                    [ICalendarValue::Action(ICalendarAction::Display)]
+                );
+                if !display {
+                    return None;
+                }
+            }
+            ICalendarProperty::Trigger if trigger.is_none() => {
+                trigger = Some(read_trigger(entry, resolver)?);
+            }
+            ICalendarProperty::Description | ICalendarProperty::Uid => {}
+            ICalendarProperty::Other(name) if name.eq_ignore_ascii_case("X-WR-ALARMUID") => {}
+            _ => return None,
+        }
+    }
+    if !display {
+        return None;
+    }
+    Reminder::new(trigger?).ok()
+}
+
+/// Déclencheur d'un VALARM : durée signée (`RELATED=START` ou `END`), ou
+/// heure UTC (`VALUE=DATE-TIME`).
+fn read_trigger(entry: &ICalendarEntry, resolver: &TzResolver<&str>) -> Option<ReminderTrigger> {
+    let mut anchor = ReminderAnchor::Start;
+    for param in &entry.params {
+        match (&param.name, &param.value) {
+            (ICalendarParameterName::Related, ICalendarParameterValue::Related(related)) => {
+                anchor = match related {
+                    ICalendarRelated::Start => ReminderAnchor::Start,
+                    ICalendarRelated::End => ReminderAnchor::End,
+                };
+            }
+            (ICalendarParameterName::Value, _) => {}
+            _ => return None,
+        }
+    }
+    match entry.values.as_slice() {
+        [ICalendarValue::Duration(duration)] => {
+            let seconds = (i64::from(duration.weeks) * 7 + i64::from(duration.days)) * 86_400
+                + i64::from(duration.hours) * 3600
+                + i64::from(duration.minutes) * 60
+                + i64::from(duration.seconds);
+            Some(ReminderTrigger::Relative {
+                anchor,
+                offset_seconds: if duration.neg { -seconds } else { seconds },
+            })
+        }
+        [value @ ICalendarValue::PartialDateTime(_)] if anchor == ReminderAnchor::Start => {
+            match read_time(value, None, resolver)? {
+                EventTime::Utc(utc) => Some(ReminderTrigger::Absolute(Instant::from_utc(utc))),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Écrit les sous-composants `ids` (rappels…) tels quels, sans récursion
+/// (imbrication hostile).
+fn write_subcomponents(calendar: &ICalendar, ids: &[u32], out: &mut String) -> std::fmt::Result {
     enum Step<'a> {
         Open(&'a ICalendarComponent),
         Close(&'a ICalendarComponent),
     }
-    let mut stack: Vec<Step<'_>> = component
-        .component_ids
+    let mut stack: Vec<Step<'_>> = ids
         .iter()
         .rev()
         .filter_map(|id| calendar.component_by_id(*id).map(Step::Open))
@@ -356,6 +449,17 @@ pub(crate) fn push_event(calendar: &mut ICalendar, input: &EventInput, complete:
     calendar.components.push(component);
     if let Some(root) = calendar.components.first_mut() {
         root.component_ids.push(id);
+    }
+    if complete {
+        for reminder in &input.reminders {
+            let alarm = u32::try_from(calendar.components.len()).unwrap_or(u32::MAX);
+            calendar
+                .components
+                .push(alarm_component(reminder, &input.title));
+            if let Some(event) = calendar.components.get_mut(id as usize) {
+                event.component_ids.push(alarm);
+            }
+        }
     }
     if complete && !input.extra.is_empty() {
         append_opaque(calendar, id, input.extra.as_str());

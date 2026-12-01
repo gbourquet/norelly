@@ -7,15 +7,17 @@ use calcard_next::common::PartialDateTime;
 use calcard_next::common::timezone::Tz;
 use calcard_next::icalendar::timezone::TzResolver;
 use calcard_next::icalendar::{
-    ICalendarDay, ICalendarDuration, ICalendarEntry, ICalendarFrequency, ICalendarMonth,
-    ICalendarParameter, ICalendarPeriod, ICalendarProperty, ICalendarRecurrenceRule,
-    ICalendarTransparency, ICalendarValue, ICalendarValueType, ICalendarWeekday, Uri,
+    ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarDay, ICalendarDuration,
+    ICalendarEntry, ICalendarFrequency, ICalendarMonth, ICalendarParameter, ICalendarPeriod,
+    ICalendarProperty, ICalendarRecurrenceRule, ICalendarRelated, ICalendarTransparency,
+    ICalendarValue, ICalendarValueType, ICalendarWeekday, Uri,
 };
 use norelly_domain::calendar::event::{EventDuration, EventInput, EventTime, Transparency};
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
+use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
 
 use crate::zones::{from_civil, from_civil_date};
@@ -79,6 +81,57 @@ pub(crate) fn duration_value(duration: EventDuration) -> ICalendarDuration {
         minutes: seconds % 3600 / 60,
         seconds: seconds % 60,
     }
+}
+
+/// Texte d'un rappel affiché sans titre (`DESCRIPTION` est exigée).
+const REMINDER_FALLBACK_TEXT: &str = "Reminder";
+
+/// VALARM `ACTION:DISPLAY` du rappel `reminder` d'un événement titré
+/// `title` (texte du rappel, exigé par RFC 5545 § 3.6.6).
+pub(crate) fn alarm_component(reminder: &Reminder, title: &str) -> ICalendarComponent {
+    let trigger = match reminder.trigger() {
+        ReminderTrigger::Relative {
+            anchor,
+            offset_seconds,
+        } => {
+            let total = offset_seconds.unsigned_abs();
+            let part = |n: u64| u32::try_from(n).unwrap_or(0);
+            let entry = ICalendarEntry::new(ICalendarProperty::Trigger).with_value(
+                ICalendarValue::Duration(ICalendarDuration {
+                    neg: offset_seconds < 0,
+                    weeks: 0,
+                    days: part(total / 86_400),
+                    hours: part(total % 86_400 / 3600),
+                    minutes: part(total % 3600 / 60),
+                    seconds: part(total % 60),
+                }),
+            );
+            match anchor {
+                ReminderAnchor::Start => entry,
+                ReminderAnchor::End => {
+                    entry.with_param(ICalendarParameter::related(ICalendarRelated::End))
+                }
+            }
+        }
+        ReminderTrigger::Absolute(at) => ICalendarEntry::new(ICalendarProperty::Trigger)
+            .with_param(ICalendarParameter::value(ICalendarValueType::DateTime))
+            .with_value(ICalendarValue::PartialDateTime(Box::new(date_time_value(
+                at.to_utc(),
+                true,
+            )))),
+    };
+    let text = if title.is_empty() {
+        REMINDER_FALLBACK_TEXT
+    } else {
+        title
+    };
+    let mut component = ICalendarComponent::new(ICalendarComponentType::VAlarm);
+    component.entries = vec![
+        ICalendarEntry::new(ICalendarProperty::Action).with_value(ICalendarAction::Display),
+        trigger,
+        ICalendarEntry::new(ICalendarProperty::Description).with_value(text.to_owned()),
+    ];
+    component
 }
 
 const fn frequency_value(frequency: Frequency) -> ICalendarFrequency {

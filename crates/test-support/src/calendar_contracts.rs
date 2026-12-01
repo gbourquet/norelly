@@ -27,6 +27,7 @@ use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
+use norelly_domain::calendar::reminder::Reminder;
 use norelly_domain::calendar::time::{
     Date, DateTime, Instant, SECONDS_PER_DAY, Time, TimeZoneId, UtcOffset, Weekday, days_in_month,
 };
@@ -1002,8 +1003,9 @@ impl CalendarCodec for FakeCalendarCodec {
 
 /// Fichier d'exemple du contrat : une série hebdomadaire à Paris avec une
 /// exception, une occurrence modifiée, un lien vers son mail d'origine
-/// (`X-NORELLY-MAIL`), une propriété inconnue et un rappel
-/// (gardés opaques), un événement d'une journée et un VTODO ignoré.
+/// (`X-NORELLY-MAIL`), un rappel affiché (lu dans le modèle), une
+/// propriété inconnue et un rappel sonore (gardés opaques), un événement
+/// d'une journée et un VTODO ignoré.
 pub const SAMPLE_ICALENDAR: &str = "BEGIN:VCALENDAR\r\n\
 VERSION:2.0\r\n\
 PRODID:-//Norelly//Tests//FR\r\n\
@@ -1023,6 +1025,10 @@ BEGIN:VALARM\r\n\
 ACTION:DISPLAY\r\n\
 TRIGGER:-PT15M\r\n\
 DESCRIPTION:Rappel\r\n\
+END:VALARM\r\n\
+BEGIN:VALARM\r\n\
+ACTION:AUDIO\r\n\
+TRIGGER:-PT5M\r\n\
 END:VALARM\r\n\
 END:VEVENT\r\n\
 BEGIN:VEVENT\r\n\
@@ -1048,9 +1054,8 @@ END:VCALENDAR\r\n";
 /// le traducteur les garde.
 pub const SAMPLE_OPAQUE: &str = "X-NORELLY-TEST:valeur\r\n\
 BEGIN:VALARM\r\n\
-ACTION:DISPLAY\r\n\
-TRIGGER:-PT15M\r\n\
-DESCRIPTION:Rappel\r\n\
+ACTION:AUDIO\r\n\
+TRIGGER:-PT5M\r\n\
 END:VALARM\r\n";
 
 /// Objets de [`SAMPLE_ICALENDAR`].
@@ -1080,6 +1085,7 @@ pub fn sample_calendar() -> DecodedCalendar {
         )
         .unwrap_or_else(|_| panic!("lien")),
     );
+    series.reminders = vec![Reminder::before_start(15).unwrap_or_else(|_| panic!("rappel"))];
     series.extra = OpaqueProperties::new(SAMPLE_OPAQUE.to_owned())
         .unwrap_or_else(|_| panic!("propriétés opaques"));
 

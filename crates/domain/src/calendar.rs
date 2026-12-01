@@ -38,6 +38,7 @@ pub mod expansion;
 pub mod imip;
 pub mod itip;
 pub mod mail_link;
+pub mod notices;
 pub mod object;
 pub mod period;
 pub mod planning;

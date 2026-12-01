@@ -9,7 +9,10 @@
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::itip::{Method, RawInvitation};
 use norelly_domain::mailbox::{Correspondent, MailboxId, Uid};
-use norelly_domain::ports::{InvitationStore, MessageId, MessageInvitation, StoreError};
+use norelly_domain::calendar::counter::CounterDecision;
+use norelly_domain::ports::{
+    CounterDecisionStore, InvitationStore, MessageId, MessageInvitation, StoreError,
+};
 use norelly_domain::sender_auth::SenderAuth;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -205,6 +208,52 @@ impl InvitationStore for SqliteMailStore {
                     params![message.get()],
                 )
                 .map(|_| ())
+                .map_err(store_error)
+            })
+            .await
+    }
+}
+
+impl CounterDecisionStore for SqliteMailStore {
+    async fn counter_decision(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<CounterDecision>, StoreError> {
+        let raw: Option<String> = self
+            .db()
+            .read(move |c| {
+                c.query_row(
+                    "SELECT decision FROM counter_decisions WHERE message_id = ?1",
+                    params![message.get()],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(store_error)
+            })
+            .await?;
+        Ok(raw.and_then(|raw| {
+            let decision = CounterDecision::parse(&raw);
+            if decision.is_none() {
+                tracing::warn!(message = message.get(), "suite de proposition illisible écartée");
+            }
+            decision
+        }))
+    }
+
+    async fn record_counter_decision(
+        &self,
+        message: MessageId,
+        decision: CounterDecision,
+    ) -> Result<bool, StoreError> {
+        self.db()
+            .run(move |c| {
+                c.execute(
+                    "INSERT INTO counter_decisions (message_id, decision) \
+                     SELECT id, ?2 FROM messages WHERE id = ?1 \
+                     ON CONFLICT (message_id) DO UPDATE SET decision = excluded.decision",
+                    params![message.get(), decision.as_str()],
+                )
+                .map(|changed| changed > 0)
                 .map_err(store_error)
             })
             .await

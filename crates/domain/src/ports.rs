@@ -18,6 +18,7 @@ use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
 use crate::calendar::imip::ItipMail;
+use crate::calendar::counter::CounterDecision;
 use crate::calendar::itip::{Method, RawInvitation};
 use crate::calendar::object::CalendarObject;
 use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
@@ -2678,6 +2679,26 @@ pub trait InvitationStore: Send + Sync {
         &self,
         message: MessageId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
+/// Suite donnée par l'organisateur à une proposition d'horaire reçue
+/// (iTIP `COUNTER`), gardée avec le message qui la porte et supprimée
+/// avec lui.
+pub trait CounterDecisionStore: Send + Sync {
+    /// Suite donnée à la proposition du message `message`, s'il y en a
+    /// une.
+    fn counter_decision(
+        &self,
+        message: MessageId,
+    ) -> impl Future<Output = Result<Option<CounterDecision>, StoreError>> + Send;
+
+    /// Garde la suite `decision` de la proposition du message `message`
+    /// (en remplaçant la précédente) ; `false` si le message est inconnu.
+    fn record_counter_decision(
+        &self,
+        message: MessageId,
+        decision: CounterDecision,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 /// Index plein texte des messages locaux (fonctionne hors ligne).

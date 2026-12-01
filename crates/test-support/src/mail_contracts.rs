@@ -41,8 +41,9 @@ use norelly_domain::actions::{
     FolderRef, LocalEffect, LocalMessage, MAX_ACTION_TARGETS, Member, OpKind, PendingOp,
     QueueChange, local_effect, revert_effect,
 };
+use norelly_domain::calendar::counter::CounterDecision;
 use norelly_domain::calendar::itip::{Method, RawInvitation};
-use norelly_domain::ports::{InvitationStore, MessageInvitation};
+use norelly_domain::ports::{CounterDecisionStore, InvitationStore, MessageInvitation};
 use norelly_domain::ports::{LabelRewriteId, LabelStore, PendingOpId, PendingOpStore};
 use norelly_domain::sender_auth::SenderAuth;
 
@@ -878,6 +879,8 @@ struct MemMessage {
     text: String,
     /// Invitation portée par le message, et si elle est appliquée.
     invitation: Option<(RawInvitation, bool)>,
+    /// Suite donnée à la proposition d'horaire du message.
+    counter_decision: Option<CounterDecision>,
 }
 
 impl MemMessage {
@@ -1077,6 +1080,7 @@ impl MailStore for InMemoryMailStore {
                     pending_op: None,
                     text: String::new(),
                     invitation: None,
+                    counter_decision: None,
                 },
             );
         }
@@ -1481,6 +1485,117 @@ where
         .iter()
         .all(|i| i.invitation.uid() != "b");
     assert!(third, "invitation d'un message supprimé");
+    Ok(())
+}
+
+impl CounterDecisionStore for InMemoryMailStore {
+    async fn counter_decision(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<CounterDecision>, StoreError> {
+        Ok(lock(&self.state)
+            .messages
+            .values()
+            .flat_map(BTreeMap::values)
+            .find(|m| m.id == message)
+            .and_then(|m| m.counter_decision))
+    }
+
+    async fn record_counter_decision(
+        &self,
+        message: MessageId,
+        decision: CounterDecision,
+    ) -> Result<bool, StoreError> {
+        let mut s = lock(&self.state);
+        let found = s
+            .messages
+            .values_mut()
+            .flat_map(BTreeMap::values_mut)
+            .find(|m| m.id == message);
+        Ok(found.is_some_and(|m| {
+            m.counter_decision = Some(decision);
+            true
+        }))
+    }
+}
+
+/// Contrat de [`CounterDecisionStore`] pour le compte `account` (qui doit
+/// exister et n'avoir aucune boîte).
+pub async fn counter_decision_contract<S>(store: &S, account: AccountId) -> Result<(), StoreError>
+where
+    S: MailStore + InvitationStore + CounterDecisionStore,
+{
+    let inbox = store
+        .replace_mailboxes(account, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+        .await?[0]
+        .id;
+    let batch = |news: Vec<StoredMessage>, removed: Vec<Uid>| SyncBatch {
+        reset: false,
+        removed,
+        flag_changes: vec![],
+        new: news,
+        state: state(7, 10, 4),
+    };
+    store
+        .apply_sync(
+            inbox,
+            &batch(
+                (1..=2)
+                    .map(|n| sample_message(n, 1_000 + i64::from(n), false))
+                    .collect(),
+                vec![],
+            ),
+        )
+        .await?;
+    for n in 1..=2 {
+        let raw = RawInvitation::new(Method::Counter, "revue", b"ICS".to_vec())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(store.record_invitation(inbox, uid(n), &raw).await?);
+    }
+    let ids: Vec<MessageId> = store
+        .unapplied_invitations(account, 10)
+        .await?
+        .iter()
+        .map(|i| i.message)
+        .collect();
+    let [first, second] = ids[..] else {
+        panic!("deux messages attendus : {ids:?}");
+    };
+
+    assert_eq!(store.counter_decision(first).await?, None);
+    assert!(
+        store
+            .record_counter_decision(first, CounterDecision::Declined)
+            .await?
+    );
+    assert_eq!(
+        store.counter_decision(first).await?,
+        Some(CounterDecision::Declined)
+    );
+    assert_eq!(store.counter_decision(second).await?, None, "par message");
+    assert!(
+        store
+            .record_counter_decision(first, CounterDecision::Accepted)
+            .await?
+    );
+    assert_eq!(
+        store.counter_decision(first).await?,
+        Some(CounterDecision::Accepted),
+        "remplacée"
+    );
+
+    // Message inconnu ; supprimée avec son message.
+    let unknown = MessageId::new(first.get() + second.get() + 1000)
+        .unwrap_or_else(|| panic!("identifiant"));
+    assert!(
+        !store
+            .record_counter_decision(unknown, CounterDecision::Declined)
+            .await?
+    );
+    store
+        .apply_sync(inbox, &batch(vec![], vec![uid(1), uid(2)]))
+        .await?;
+    assert_eq!(store.counter_decision(first).await?, None);
     Ok(())
 }
 
@@ -2657,5 +2772,11 @@ mod tests {
             AccountId::new(2).map_err(|e| StoreError(e.to_string()))?,
         );
         invitation_store_contract(&InMemoryMailStore::default(), a, b).await
+    }
+
+    #[tokio::test]
+    async fn in_memory_mail_store_passes_counter_decision_contract() -> Result<(), StoreError> {
+        let a = AccountId::new(1).map_err(|e| StoreError(e.to_string()))?;
+        counter_decision_contract(&InMemoryMailStore::default(), a).await
     }
 }

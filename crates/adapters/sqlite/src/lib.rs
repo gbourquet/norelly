@@ -107,6 +107,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0031_agenda_search.sql")),
         M::up(include_str!("../migrations/0032_rappels.sql")),
         M::up(include_str!("../migrations/0033_invitations.sql")),
+        M::up(include_str!("../migrations/0034_propositions_horaire.sql")),
     ])
 }
 
@@ -814,6 +815,9 @@ mod tests {
         // v33 : une invitation reçue, portée par le premier message.
         "INSERT INTO message_invitations (message_id, method, uid, icalendar) \
          VALUES (1, 'REQUEST', 'v33@norelly', X'424547494E');",
+        // v34 : la suite donnée à une proposition d'horaire, sur le premier
+        // message.
+        "INSERT INTO counter_decisions (message_id, decision) VALUES (1, 'declined');",
     ];
 
     /// Montée vers la version 31 : les événements déjà présents sont

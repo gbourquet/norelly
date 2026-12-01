@@ -159,6 +159,22 @@ sent messages.
 
 Later, if you add a guest, only that guest receives the invitation.
 
+## A proposal of a new time
+
+You organise a meeting and a participant proposes another time? When you
+open their email, the **New time proposed** card shows who proposes it,
+the **proposed time**, the **current time** and their message if they
+wrote one.
+
+- **Accept proposal** moves the meeting in your calendar and sends the
+  new time to all participants.
+- **Decline** keeps the current time and lets the participant know.
+
+Once you have chosen, the card says so. If the meeting has changed since
+the proposal, the card says so and no longer offers to accept it. A
+proposal that does not come from a participant of your meeting shows a
+warning, without buttons.
+
 ## Opening, changing or deleting an appointment
 
 Click an appointment, in any view: its details open, with the day, the

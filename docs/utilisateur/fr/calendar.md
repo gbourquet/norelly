@@ -166,6 +166,22 @@ agenda. Une copie se trouve dans vos messages envoyés.
 
 Plus tard, si vous ajoutez un participant, lui seul reçoit l'invitation.
 
+## Une proposition d'un autre horaire
+
+Vous organisez une réunion et un participant propose un autre horaire ?
+En ouvrant son mail, la carte **Proposition d'un autre horaire** montre
+qui la fait, l'**horaire proposé**, l'**horaire actuel** et son message
+s'il en a écrit un.
+
+- **Accepter la proposition** déplace la réunion dans votre agenda et
+  envoie le nouvel horaire à tous les participants.
+- **Refuser** garde l'horaire actuel et prévient le participant.
+
+Une fois votre choix fait, la carte l'indique. Si la réunion a changé
+depuis la proposition, la carte le signale et ne propose plus de
+l'accepter. Une proposition qui ne vient pas d'un participant de votre
+réunion est signalée par un avertissement, sans bouton.
+
 ## Ouvrir, modifier ou supprimer un rendez-vous
 
 Cliquez sur un rendez-vous, dans n'importe quel affichage : sa fiche

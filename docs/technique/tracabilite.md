@@ -1199,6 +1199,29 @@ invitation envoyée), `event_field_attendees`, `event_field_sender`,
 - Une invitation dont l'expéditeur n'est pas l'organisateur entre quand
   même dans l'agenda, comme dans Gmail ; la carte l'avertit.
 
+### Proposition d'un autre horaire reçue (organisateur)
+
+| Règle | Où |
+|---|---|
+| Commentaire (`COMMENT`, le premier) dans le modèle de l'événement, borné et contrôlé comme une description, lu et réécrit par le traducteur, gardé par le stockage | `crates/domain/src/calendar/event.rs` (`EventInput::comment`, `MAX_EVENT_COMMENT_CHARS`), `crates/adapters/calendar/src/codec.rs`, `convert.rs`, `crates/adapters/sqlite/src/calendar/record.rs` |
+| Seul un participant connu propose (`check_attendee_sender` : un seul expéditeur, non falsifié, parmi les participants de la réunion de l'agenda) ; seul l'organisateur traite (`review_counter` : réunion organisée par une adresse du compte) ; état (`CounterState` : à traiter, acceptée, refusée, dépassée par une `SEQUENCE` plus récente, série ou occurrence affichée seulement) ; acceptée, la réunion prend l'horaire proposé, `SEQUENCE` + 1, chaque participant (hors l'organisateur) doit répondre de nouveau (`accepted_counter`) ; une seule fois (`ensure_pending`) | `crates/domain/src/calendar/counter.rs` |
+| Suite donnée gardée avec le message (port `CounterDecisionStore`, table `counter_decisions`, supprimée avec le message) | `crates/adapters/sqlite/src/invitations.rs`, migration 34 |
+| Accepter : `REQUEST` à tous les participants ; refuser : `DECLINECOUNTER` au participant ; messages construits par le compositeur iTIP générique avant tout enregistrement (`AnswerCounter`) ; carte du message avec la proposition et l'horaire actuel (`ReadMessageInvitation`, `CounterView`) | `crates/application/src/calendar/counter.rs`, `invitations.rs` |
+| Commandes `accept_counter`, `decline_counter` (message revalidé, sujet et texte écrits par l'interface, erreurs en codes dont `counter_not_pending`, envoi réveillé) ; `InvitationDto::counter` | `app/src-tauri/src/calendar/invitations.rs`, `ipc.rs` (`CounterDto`, `CounterStateDto`) |
+| Carte « Proposition d'un autre horaire » : qui propose, horaire proposé et actuel, message du participant, état ; boutons visibles « Accepter la proposition » et « Refuser » tant qu'elle est à traiter ; sujet et texte lisible des messages dans la langue de l'utilisateur ; avertissement d'une proposition non reconnue | `app/src/lib/invitation-counter.ts`, `invitation.ts` (`organizerWarning`), `app/src/components/CounterInvitation.svelte`, `MessageBody.svelte` |
+
+Clés des messages : `proposal_*`, `err_counter_not_pending`.
+
+Vérifications : `crates/domain/src/calendar/counter/tests.rs`,
+`counter_decision_contract` (faux et SQLite),
+`crates/adapters/calendar/tests/itip.rs`
+(`commentaire_lu_dans_le_modele_et_reecrit`),
+`crates/application/src/calendar/counter/tests.rs`,
+`app/src-tauri/src/calendar/invitations/tests.rs`,
+`invitation-counter.test.ts`, `invitation.test.ts`, scénario
+« proposition d'un autre horaire reçue » de
+`app/e2e/specs/invitations.e2e.mjs`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

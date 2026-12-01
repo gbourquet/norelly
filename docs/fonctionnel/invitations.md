@@ -146,6 +146,38 @@ nouveau message ; l'agenda suit, comme dans Gmail ou Outlook.
   bouton, l'action est refusée avec un message, et la carte est à jour à
   la prochaine ouverture.
 
+### Proposition d'un autre horaire reçue (organisateur)
+
+Quand un participant d'une réunion que l'on organise propose un autre
+horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
+
+- Le message de la proposition montre la carte « Proposition d'un autre
+  horaire » : qui la fait, l'**horaire proposé**, l'**horaire actuel** de
+  la réunion, et le mot du participant s'il en a écrit un (affiché tel
+  quel).
+- Deux boutons, visibles sur la carte : **Accepter la proposition** et
+  **Refuser**.
+  - Accepter déplace la réunion dans l'agenda à l'horaire proposé et
+    envoie la mise à jour à **tous les participants**, qui doivent
+    répondre de nouveau.
+  - Refuser laisse la réunion à son horaire et prévient le participant
+    qui a proposé.
+- Chaque message envoyé contient aussi un texte lisible qui dit ce qui
+  change : un participant dont l'agenda ignore les propositions (Gmail,
+  par exemple) comprend quand même.
+- Une fois la proposition acceptée ou refusée, la carte le dit
+  (« Proposition acceptée », « Proposition refusée ») et ne propose plus
+  les boutons : une proposition ne se traite qu'une fois.
+- Si la réunion a été modifiée depuis la proposition, la carte l'indique
+  et ne propose pas de l'accepter : la proposition visait l'ancienne
+  version.
+- Seul un **participant de la réunion** peut proposer : une proposition
+  envoyée par quelqu'un d'autre, ou dont l'expéditeur est falsifié, est
+  signalée comme douteuse et n'offre aucun bouton.
+- Seul l'organisateur traite les propositions : une proposition sur une
+  réunion organisée par quelqu'un d'autre, ou absente de l'agenda, est
+  seulement affichée.
+
 ## Cas limites
 
 - Un message sans date lisible (fuseau inconnu, répétition refusée) montre
@@ -165,7 +197,9 @@ nouveau message ; l'agenda suit, comme dans Gmail ou Outlook.
 
 - Répondre (accepter, peut-être, refuser) ; une invitation refusée
   disparaît alors de l'agenda.
-- Proposer un autre horaire, ou traiter une proposition reçue.
+- Proposer un autre horaire.
+- Traiter une proposition sur une réunion qui se répète (elle est
+  seulement affichée).
 - Suivre les réponses des participants ; envoyer une modification ou
   une annulation aux participants déjà invités, ou à celui qu'on retire.
 - Inviter depuis une seule date d'un rendez-vous répété.

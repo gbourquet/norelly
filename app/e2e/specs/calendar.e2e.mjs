@@ -15,6 +15,8 @@
 //   numéro d'un jour ouvre la vue jour ;
 // - « Planning » liste les prochains événements (aucun ici) ; « 3 » et
 //   « 4 » ouvrent le mois et le planning ; la vue choisie est retenue ;
+// - rappels : le rappel par défaut, un second ajouté, visibles sur la
+//   fiche, un retiré ; le bouton « Rappels » ouvre le panneau des rappels ;
 // - « Nouvel événement » : dialogue complet, fiche (texte échappé, lien
 //   de visio), modification, suppression confirmée ; clic sur un créneau :
 //   création rapide, titre seul, Entrée ;
@@ -402,6 +404,52 @@ describe("agenda", () => {
     await button("Jour suivant").click();
     await expect(exception).not.toBeExisting();
     await button("Semaine").click();
+  });
+
+  it("ajoute un rappel à un événement, le voit sur la fiche, ouvre les rappels", async () => {
+    await $("nav").$("button*=Nouvel événement").click();
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed();
+    await dialog.$('input[placeholder="Ajouter un titre"]').setValue("Kiné");
+    // Rappel par défaut des réglages, puis un second ajouté à la souris.
+    const first = dialog.$('select[aria-label="Rappel 1"]');
+    await expect(first).toHaveValue("r:-600:0");
+    await dialog.$("button*=Ajouter un rappel").click();
+    const second = dialog.$('select[aria-label="Rappel 2"]');
+    await second.waitForDisplayed();
+    await second.selectByVisibleText("1 jour avant");
+    await dialog.$("button=Enregistrer").click();
+    await dialog.waitForDisplayed({ reverse: true });
+
+    const event = $('button[aria-label^="Ouvrir l\'événement : Kiné"]');
+    await event.waitForDisplayed({ timeout: 10000 });
+    await event.click();
+    const details = $('[role="dialog"]');
+    await details.waitForDisplayed();
+    await expect(details).toHaveText(
+      expect.stringContaining("Rappels : 10 minutes avant, 1 jour avant"),
+    );
+    // Retirer un rappel depuis la modification.
+    await details.$("button*=Modifier").click();
+    const edit = $('[role="dialog"]');
+    await edit.$$('button[aria-label="Retirer ce rappel"]')[1].click();
+    await edit.$("button=Enregistrer").click();
+    await edit.waitForDisplayed({ reverse: true });
+    await event.click();
+    await expect($('[role="dialog"]')).toHaveText(
+      expect.stringContaining("Rappels : 10 minutes avant"),
+    );
+    await $('[role="dialog"]').$("button*=Supprimer").click();
+    await $('[role="dialog"]').$("button=Oui, supprimer").click();
+    await event.waitForExist({ reverse: true, timeout: 10000 });
+
+    // Bouton « Rappels » de la barre : le panneau des rappels, vide ici.
+    await toolbar().$("button*=Rappels").click();
+    const panel = $('[role="dialog"]');
+    await panel.waitForDisplayed();
+    await expect(panel).toHaveText(expect.stringContaining("Aucun rappel en attente."));
+    await panel.$("button=Fermer").click();
+    await panel.waitForDisplayed({ reverse: true });
   });
 
   it("raccourcis en accélérateurs, puis retour au courrier", async () => {

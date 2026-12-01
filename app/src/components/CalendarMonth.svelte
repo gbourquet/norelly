@@ -129,7 +129,6 @@
               style:grid-row={item.row + 1}
               style:--event-bg={color?.background ?? "var(--color-accent)"}
               style:--event-text={color?.text ?? "var(--color-text-on-accent)"}
-              aria-label={label(o)}
             >
               <button
                 class="event-button"

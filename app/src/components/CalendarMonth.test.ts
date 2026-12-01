@@ -66,10 +66,16 @@ function show(
   return { api, calendar, ...view };
 }
 
-/** Événement de la grille, par son libellé accessible. */
-const event = (name: string) => screen.getByRole("listitem", { name });
+/** Événement de la grille (élément de liste), par l'infobulle de son bouton. */
+const event = (name: string) => screen.getByTitle(name).closest("li") as HTMLElement;
 
 describe("vue mois", () => {
+  it("annonce un événement une seule fois, par son bouton", () => {
+    show([occurrence("Point", "2026-12-03T09:00:00", "2026-12-03T10:00:00")]);
+    expect(screen.queryAllByRole("listitem", { name: /Point/ })).toHaveLength(0);
+    expect(screen.getAllByRole("button", { name: /^Ouvrir l'événement : Point/ })).toHaveLength(1);
+  });
+
   it("montre six semaines complètes, du lundi en français", () => {
     const { container } = show();
     const days = screen.getAllByRole("button", { name: /^Ouvrir le / });
@@ -129,9 +135,9 @@ describe("vue mois", () => {
 
   it("coupe une barre qui passe d'une semaine à l'autre", () => {
     show([occurrence("Voyage", "2026-12-12T08:00:00", "2026-12-15T20:00:00")]);
-    const parts = screen.getAllByRole("listitem", {
-      name: "Voyage, du 12 décembre au 15 décembre",
-    });
+    const parts = screen
+      .getAllByTitle("Voyage, du 12 décembre au 15 décembre")
+      .map((b) => b.closest("li") as HTMLElement);
     expect(parts).toHaveLength(2);
     expect(parts[0]).toHaveClass("bar", "ends-after");
     expect(parts[0]).not.toHaveClass("starts-before");
@@ -171,8 +177,8 @@ describe("vue mois", () => {
     );
     const { calendar } = show(busy);
     const week = event("Rdv 08, 8:00 – 8:30").closest("ul") as HTMLElement;
-    expect(within(week).getAllByRole("listitem", { name: /^Rdv / })).toHaveLength(2);
-    expect(screen.queryByRole("listitem", { name: /^Rdv 10/ })).toBeNull();
+    expect(within(week).getAllByTitle(/^Rdv /)).toHaveLength(2);
+    expect(screen.queryByTitle(/^Rdv 10/)).toBeNull();
     const more = screen.getByRole("button", {
       name: "2 autre(s) événement(s) le jeudi 3 décembre 2026 : ouvrir la journée",
     });

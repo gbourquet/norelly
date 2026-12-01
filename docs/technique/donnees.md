@@ -179,7 +179,11 @@ en tête et à chaque table.
   (`MessageLocator::find_message` : exemplaire visible le premier remis
   par le serveur, `original_copy`, hors corbeille d'abord à date de
   remise égale), par un parcours des messages du compte (pas d'index sur
-  `messages.message_id`, acceptable pour un clic).
+  `messages.message_id`, acceptable pour un clic). L'horodatage d'une
+  version reçue (`DTSTAMP`, clé `stamp` du JSON en secondes Unix, absente
+  sinon : sans migration) ordonne, avec `SEQUENCE`, les versions
+  successives d'une invitation ; son texte d'origine reste parmi les
+  propriétés inconnues, d'où il est réécrit.
 - Recherche dans l'agenda (`crates/adapters/sqlite/src/calendar/search.rs`,
   port `CalendarSearchIndex`) : un texte par événement (principal ou
   occurrence modifiée) dans `calendar_texts`, indexé par `calendar_search`

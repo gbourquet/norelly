@@ -24,7 +24,10 @@ use norelly_domain::ports::{
     OutboxStore, RecurrenceExpander, StoreError, TimeZones,
 };
 
+use norelly_domain::calendar::notices::{Deletion, deletion_notices, update_notices};
+
 use super::imip::{ItipSendFailure, MeetingInvitations};
+use super::notices::AttendeeNotices;
 
 /// Échec d'un cas d'usage d'événement, sans effet.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -206,6 +209,36 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
     }
 }
 
+impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
+    /// Comme [`Self::execute`], en prévenant les participants de la
+    /// réunion (`notices` : mise à jour à tous, annulation aux
+    /// participants retirés), messages préparés avant l'enregistrement
+    /// (refusés : rien n'est enregistré) et mis en file après.
+    pub async fn execute_notifying<C, M, O>(
+        &self,
+        (calendar, uid): (CalendarId, &str),
+        target: CalendarId,
+        draft: EventDraft,
+        notices: &AttendeeNotices<'_, C, M, O>,
+    ) -> Result<(CalendarObject, Vec<OutboxId>), EventFailure>
+    where
+        C: CalendarCodec,
+        M: ItipComposer,
+        O: OutboxStore,
+    {
+        let current = self
+            .store
+            .object(calendar, uid)
+            .await?
+            .ok_or(EventFailure::NotFound)?;
+        let edited = edited_event(&current, draft, self.zones)?;
+        let prepared = notices.prepare(update_notices(&current, &edited, None))?;
+        self.store_edited(calendar, uid, target, &edited).await?;
+        let queued = notices.queue(&prepared).await?;
+        Ok((edited, queued))
+    }
+}
+
 /// Cas d'usage : supprime un événement (une série en entier).
 #[derive(Debug)]
 pub struct DeleteEvent<'a, S> {
@@ -222,11 +255,39 @@ impl<S: CalendarStore + CalendarQuery> DeleteEvent<'_, S> {
             .await?
             .ok_or(EventFailure::NotFound)?;
         editable_event(&current)?;
+        self.delete(calendar, uid).await
+    }
+
+    async fn delete(&self, calendar: CalendarId, uid: &str) -> Result<(), EventFailure> {
         if self.store.delete_object(calendar, uid).await? {
             Ok(())
         } else {
             Err(EventFailure::NotFound)
         }
+    }
+
+    /// Comme [`Self::execute`], en prévenant les participants de
+    /// l'annulation de la réunion (voir [`UpdateEvent::execute_notifying`]).
+    pub async fn execute_notifying<C, M, O>(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        notices: &AttendeeNotices<'_, C, M, O>,
+    ) -> Result<Vec<OutboxId>, EventFailure>
+    where
+        C: CalendarCodec,
+        M: ItipComposer,
+        O: OutboxStore,
+    {
+        let current = self
+            .store
+            .object(calendar, uid)
+            .await?
+            .ok_or(EventFailure::NotFound)?;
+        editable_event(&current)?;
+        let prepared = notices.prepare(deletion_notices(&current, Deletion::Whole))?;
+        self.delete(calendar, uid).await?;
+        Ok(notices.queue(&prepared).await?)
     }
 }
 
@@ -309,6 +370,46 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         uid: &str,
         request: OccurrenceUpdate<'_>,
     ) -> Result<SeriesChange, EventFailure> {
+        let target = request.target;
+        let (_, change) = self.change(calendar, uid, request).await?;
+        self.store_change(calendar, uid, target, &change).await?;
+        Ok(change)
+    }
+
+    /// Comme [`Self::execute`], en prévenant les participants (voir
+    /// [`UpdateEvent::execute_notifying`]) ; la nouvelle série d'un
+    /// découpage leur est envoyée aussi.
+    pub async fn execute_notifying<C, M, O>(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        request: OccurrenceUpdate<'_>,
+        notices: &AttendeeNotices<'_, C, M, O>,
+    ) -> Result<(SeriesChange, Vec<OutboxId>), EventFailure>
+    where
+        C: CalendarCodec,
+        M: ItipComposer,
+        O: OutboxStore,
+    {
+        let target = request.target;
+        let (current, change) = self.change(calendar, uid, request).await?;
+        let prepared = notices.prepare(update_notices(
+            &current,
+            &change.object,
+            change.split.as_ref(),
+        ))?;
+        self.store_change(calendar, uid, target, &change).await?;
+        let queued = notices.queue(&prepared).await?;
+        Ok((change, queued))
+    }
+
+    /// L'objet actuel et sa modification, sans effet.
+    async fn change(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        request: OccurrenceUpdate<'_>,
+    ) -> Result<(CalendarObject, SeriesChange), EventFailure> {
         let current = self
             .store
             .object(calendar, uid)
@@ -327,22 +428,33 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
             self.zones,
             self.expander,
         )?;
+        Ok((current, change))
+    }
+
+    /// Range la modification : la nouvelle série est créée avant que
+    /// l'ancienne soit coupée ; vers un autre agenda, créée puis retirée
+    /// de l'ancien.
+    async fn store_change(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        target: CalendarId,
+        change: &SeriesChange,
+    ) -> Result<(), EventFailure> {
         match &change.split {
             Some(split) => {
-                self.store.create_object(request.target, split).await?;
+                self.store.create_object(target, split).await?;
                 self.store.replace_object(calendar, &change.object).await?;
             }
-            None if request.target == calendar => {
+            None if target == calendar => {
                 self.store.replace_object(calendar, &change.object).await?;
             }
             None => {
-                self.store
-                    .create_object(request.target, &change.object)
-                    .await?;
+                self.store.create_object(target, &change.object).await?;
                 self.store.delete_object(calendar, uid).await?;
             }
         }
-        Ok(change)
+        Ok(())
     }
 }
 
@@ -370,13 +482,24 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
             .object(calendar, uid)
             .await?
             .ok_or(EventFailure::NotFound)?;
-        match delete_occurrence(
+        let rest = delete_occurrence(
             &current,
             OccurrenceChoice { key, scope },
             self.zones,
             self.expander,
-        )? {
-            Some(rest) => self.store.replace_object(calendar, &rest).await?,
+        )?;
+        self.store_rest(calendar, uid, rest.as_ref()).await
+    }
+
+    /// Range ce qui reste de la série, ou la supprime.
+    async fn store_rest(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        rest: Option<&CalendarObject>,
+    ) -> Result<(), EventFailure> {
+        match rest {
+            Some(rest) => self.store.replace_object(calendar, rest).await?,
             None => {
                 if !self.store.delete_object(calendar, uid).await? {
                     return Err(EventFailure::NotFound);
@@ -385,6 +508,51 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         }
         Ok(())
     }
+
+    /// Comme [`Self::execute`], en prévenant les participants (voir
+    /// [`UpdateEvent::execute_notifying`]) : annulation de toute la
+    /// réunion ou de l'occurrence seule, ou série écourtée.
+    pub async fn execute_notifying<C, M, O>(
+        &self,
+        (calendar, uid): (CalendarId, &str),
+        key: &EventTime,
+        scope: EditScope,
+        notices: &AttendeeNotices<'_, C, M, O>,
+    ) -> Result<Vec<OutboxId>, EventFailure>
+    where
+        C: CalendarCodec,
+        M: ItipComposer,
+        O: OutboxStore,
+    {
+        let current = self
+            .store
+            .object(calendar, uid)
+            .await?
+            .ok_or(EventFailure::NotFound)?;
+        let rest = delete_occurrence(
+            &current,
+            OccurrenceChoice { key, scope },
+            self.zones,
+            self.expander,
+        )?;
+        let planned = match (&rest, scope) {
+            (None, _) => deletion_notices(&current, Deletion::Whole),
+            (Some(rest), EditScope::This) => {
+                let occurrence = shown_occurrence(&current, key, self.zones, self.expander)?;
+                deletion_notices(
+                    &current,
+                    Deletion::Occurrence {
+                        rest,
+                        occurrence: &occurrence,
+                    },
+                )
+            }
+            (Some(rest), _) => deletion_notices(&current, Deletion::Following { rest }),
+        };
+        let prepared = notices.prepare(planned)?;
+        self.store_rest(calendar, uid, rest.as_ref()).await?;
+        Ok(notices.queue(&prepared).await?)
+    }
 }
 
 #[cfg(test)]
@@ -392,3 +560,6 @@ mod tests;
 
 #[cfg(test)]
 mod meeting_tests;
+
+#[cfg(test)]
+mod notice_tests;

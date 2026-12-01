@@ -1,0 +1,160 @@
+<script lang="ts">
+  // Réponse à une invitation reçue, sur sa carte : trois boutons
+  // (Accepter, Peut-être, Refuser), un commentaire facultatif pour
+  // l'organisateur et « Prévenir l'organisateur » (décoché : la réponse
+  // est enregistrée sans message). La réponse choisie reste marquée et se
+  // change d'un clic. Rust relit l'invitation et décide (`respond_to_invitation`).
+  import { m } from "../lib/paraglide/messages.js";
+  import CheckIcon from "@lucide/svelte/icons/check";
+  import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
+  import XIcon from "@lucide/svelte/icons/x";
+  import type { Invitation } from "../lib/ipc/api";
+  import { errorText } from "../lib/errors";
+  import {
+    type InvitationReply,
+    type InvitationResponse,
+    chosenResponse,
+    replyTexts,
+  } from "../lib/invitation";
+
+  interface Props {
+    card: Invitation;
+    onRespond: (response: InvitationResponse, reply: InvitationReply | null) => Promise<void>;
+  }
+
+  let { card, onRespond }: Props = $props();
+
+  let comment = $state("");
+  let notify = $state(true);
+  let busy = $state(false);
+  let notice = $state<string | null>(null);
+  let error = $state<string | null>(null);
+
+  const chosen = $derived(chosenResponse(card));
+
+  const choices = [
+    {
+      response: "accept",
+      label: m.invitation_accept,
+      hint: m.invitation_accept_hint,
+      icon: CheckIcon,
+    },
+    {
+      response: "tentative",
+      label: m.invitation_maybe,
+      hint: m.invitation_maybe_hint,
+      icon: CircleHelpIcon,
+    },
+    {
+      response: "decline",
+      label: m.invitation_decline,
+      hint: m.invitation_decline_hint,
+      icon: XIcon,
+    },
+  ] as const;
+
+  async function respond(response: InvitationResponse): Promise<void> {
+    if (busy) return;
+    busy = true;
+    error = null;
+    notice = null;
+    const sent = notify;
+    try {
+      await onRespond(response, sent ? replyTexts(card, response, comment) : null);
+      comment = "";
+      notice = sent ? m.invitation_responded_sent() : m.invitation_responded_silent();
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="respond">
+  <div class="choices" role="group" aria-label={m.invitation_respond_group()}>
+    {#each choices as choice (choice.response)}
+      {@const Icon = choice.icon}
+      <button
+        type="button"
+        class="btn"
+        class:btn-primary={chosen === choice.response}
+        aria-pressed={chosen === choice.response}
+        title={choice.hint()}
+        disabled={busy}
+        onclick={() => respond(choice.response)}
+      >
+        <Icon size={16} aria-hidden="true" />
+        {choice.label()}
+      </button>
+    {/each}
+  </div>
+  <label class="comment">
+    <span>{m.invitation_comment()}</span>
+    <input type="text" bind:value={comment} disabled={busy || !notify} maxlength={2000} />
+  </label>
+  <label class="notify" title={m.invitation_notify_hint()}>
+    <input type="checkbox" bind:checked={notify} disabled={busy} />
+    <span>{m.invitation_notify()}</span>
+  </label>
+  {#if notice}
+    <p class="notice" role="status">{notice}</p>
+  {/if}
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
+</div>
+
+<style>
+  .respond {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: 100%;
+  }
+
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .choices .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .comment {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
+  .comment input {
+    max-width: 32rem;
+  }
+
+  .notify {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--font-size-sm);
+  }
+
+  .notice,
+  .error {
+    margin: 0;
+    font-size: var(--font-size-sm);
+  }
+
+  .notice {
+    color: var(--color-text-muted);
+  }
+
+  .error {
+    color: var(--color-danger);
+  }
+</style>

@@ -14,6 +14,11 @@
   import InvitationCard from "./InvitationCard.svelte";
   import { changeLines, invitationBadge, reviewNote } from "../lib/invitation";
   import CounterInvitation from "./CounterInvitation.svelte";
+  import InvitationResponse from "./InvitationResponse.svelte";
+  import type {
+    InvitationReply,
+    InvitationResponse as InvitationResponseKind,
+  } from "../lib/invitation";
   import type { Shortcut } from "../lib/commands/shortcut";
   import { mailviewUrl, parseAgentMessage } from "../lib/agent";
   import { fileSize } from "../lib/format";
@@ -28,6 +33,7 @@
       | "removeCancelledEvent"
       | "acceptCounter"
       | "declineCounter"
+      | "respondToInvitation"
       | "allowRemoteImages"
       | "setPreferPlainText"
       | "openExternal"
@@ -87,6 +93,17 @@
     } finally {
       following = false;
     }
+  }
+
+  /** Répond à l'invitation du message (Rust relit l'invitation et
+   * décide), puis relit la carte : la réponse choisie y reste marquée. */
+  async function respond(
+    response: InvitationResponseKind,
+    reply: InvitationReply | null,
+  ): Promise<void> {
+    const shown = message;
+    await api.respondToInvitation(shown, response, reply);
+    await loadInvitation();
   }
 
   $effect(() => {
@@ -204,7 +221,7 @@
       <InvitationCard
         {card}
         locale={getLocale()}
-        actions={card.review.proposal === "nothing" ? undefined : proposalActions}
+        actions={card.review.proposal === "nothing" && !card.respondable ? undefined : cardActions}
       >
         {#if changes.length > 0}
           <div class="changes">
@@ -223,6 +240,12 @@
           <p class="error" role="alert">{followError}</p>
         {/if}
       </InvitationCard>
+      {#snippet cardActions()}
+        {@render proposalActions()}
+        {#if card.respondable}
+          <InvitationResponse {card} onRespond={respond} />
+        {/if}
+      {/snippet}
     {/if}
     {#if view.blocked_images > 0}
       <div class="banner" role="status">

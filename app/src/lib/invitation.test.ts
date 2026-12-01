@@ -14,6 +14,9 @@ import {
   participantLabel,
   responseLabel,
   shownAttendees,
+  replyTexts,
+  chosenResponse,
+  calendarState,
 } from "./invitation";
 
 const alice: InvitationParticipant = {
@@ -48,6 +51,7 @@ const card: Invitation = {
   own: "needs_action",
   in_calendar: { calendar: 3, uid: "revue@example.com" },
   pending: true,
+  respondable: true,
   conflicts: [],
   review: { standing: "current", proposal: "nothing", is_update: false, changes: [] },
   counter: null,
@@ -210,5 +214,40 @@ describe("avertissement d'une proposition d'horaire", () => {
     const warning = organizerWarning(proposal);
     expect(warning).not.toBeNull();
     expect(warning).not.toBe(organizerWarning({ ...card, organizer_check: "mismatch" }));
+  });
+});
+
+describe("réponse à une invitation", () => {
+  it("écrit le sujet et le texte de la réponse, selon la réponse", () => {
+    expect(replyTexts(card, "accept", "")).toEqual({
+      subject: "Accepté : Revue de projet",
+      text: "J'ai accepté l'invitation « Revue de projet ».",
+      comment: "",
+    });
+    expect(replyTexts(card, "tentative", "  Peut-être en retard ").subject).toBe(
+      "Peut-être : Revue de projet",
+    );
+    expect(replyTexts(card, "tentative", "  Peut-être en retard ").comment).toBe(
+      "Peut-être en retard",
+    );
+    expect(replyTexts(card, "decline", "").subject).toBe("Refusé : Revue de projet");
+    expect(replyTexts({ ...card, title: " " }, "accept", "").subject).toBe("Accepté : Sans titre");
+  });
+
+  it("marque la réponse choisie", () => {
+    expect(chosenResponse(card)).toBeNull();
+    expect(chosenResponse({ ...card, own: "accepted" })).toBe("accept");
+    expect(chosenResponse({ ...card, own: "tentative" })).toBe("tentative");
+    expect(chosenResponse({ ...card, own: "declined" })).toBe("decline");
+    expect(chosenResponse({ ...card, own: null })).toBeNull();
+  });
+
+  it("dit l'état dans l'agenda, refusée comprise", () => {
+    expect(calendarState(card)).toBe("Ajoutée à votre agenda, en attente de votre réponse.");
+    expect(calendarState({ ...card, pending: false, own: "accepted" })).toBe("Dans votre agenda.");
+    expect(calendarState({ ...card, pending: false, own: "declined" })).toBe(
+      "Refusée : elle n'apparaît plus dans votre agenda.",
+    );
+    expect(calendarState({ ...card, in_calendar: null })).toBeNull();
   });
 });

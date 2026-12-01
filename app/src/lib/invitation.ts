@@ -186,3 +186,51 @@ export function reviewNote(card: Invitation): string | null {
       return card.review.is_update ? m.invitation_up_to_date() : null;
   }
 }
+/** Réponse à une invitation : Accepter, Peut-être, Refuser. */
+export type InvitationResponse = "accept" | "tentative" | "decline";
+
+/** Message de réponse à l'organisateur, revalidé par Rust. */
+export interface InvitationReply {
+  subject: string;
+  text: string;
+  comment: string;
+}
+
+/** Sujet et texte de la réponse, dans la langue de l'utilisateur, et le
+ * commentaire saisi. */
+export function replyTexts(
+  card: Invitation,
+  response: InvitationResponse,
+  comment: string,
+): InvitationReply {
+  const title = card.title.trim() === "" ? m.invitation_untitled() : card.title;
+  const texts = {
+    accept: [m.invitation_reply_subject_accepted, m.invitation_reply_text_accepted],
+    tentative: [m.invitation_reply_subject_tentative, m.invitation_reply_text_tentative],
+    decline: [m.invitation_reply_subject_declined, m.invitation_reply_text_declined],
+  } as const;
+  const [subject, text] = texts[response];
+  return { subject: subject({ title }), text: text({ title }), comment: comment.trim() };
+}
+
+/** Réponse déjà choisie par l'utilisateur, d'après Rust ; `null` s'il n'a
+ * pas répondu. */
+export function chosenResponse(card: Invitation): InvitationResponse | null {
+  switch (card.own) {
+    case "accepted":
+      return "accept";
+    case "tentative":
+      return "tentative";
+    case "declined":
+      return "decline";
+    default:
+      return null;
+  }
+}
+
+/** État de l'invitation dans l'agenda ; `null` si elle n'y est pas. */
+export function calendarState(card: Invitation): string | null {
+  if (card.in_calendar === null) return null;
+  if (card.pending) return m.invitation_pending();
+  return card.own === "declined" ? m.invitation_declined_state() : m.invitation_in_calendar();
+}

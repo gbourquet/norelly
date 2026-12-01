@@ -37,6 +37,7 @@ const card: Invitation = {
   in_calendar: { calendar: 3, uid: "revue@example.com" },
   pending: false,
   conflicts: [],
+  respondable: false,
   review: { standing: "current", proposal: "nothing", is_update: false, changes: [] },
   counter: proposal,
 };

@@ -12,6 +12,7 @@
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import type { Invitation } from "../lib/ipc/api";
   import {
+    calendarState,
     conflictWhen,
     invitationBadge,
     invitationHeading,
@@ -36,6 +37,7 @@
   const warning = $derived(organizerWarning(card));
   const attendees = $derived(shownAttendees(card));
   const badge = $derived(invitationBadge(card));
+  const state = $derived(calendarState(card));
 </script>
 
 <section class="card" aria-label={m.invitation_label({ title })}>
@@ -108,8 +110,8 @@
   {#if card.own !== null}
     <p class="state">{m.invitation_your_response({ response: responseLabel(card.own) })}</p>
   {/if}
-  {#if card.in_calendar !== null}
-    <p class="state">{card.pending ? m.invitation_pending() : m.invitation_in_calendar()}</p>
+  {#if state}
+    <p class="state">{state}</p>
   {/if}
   {@render children?.()}
   {#if actions}

@@ -6,6 +6,7 @@ import type { ConversationDto } from "./ipc/api";
 import { setLocale } from "./paraglide/runtime.js";
 
 const periods = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const plannings = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 const ensured = vi.hoisted(() => ({ names: [] as unknown[], created: 0 }));
 
 vi.mock("./ipc/api", () => ({
@@ -21,6 +22,10 @@ vi.mock("./ipc/api", () => ({
     readCalendarPeriod: vi.fn(async (...args: unknown[]) => {
       periods.calls.push(args);
       return { occurrences: [], failed: [] };
+    }),
+    readCalendarPlanning: vi.fn(async (...args: unknown[]) => {
+      plannings.calls.push(args);
+      return { occurrences: [], failed: [], next: null };
     }),
   },
 }));
@@ -58,6 +63,7 @@ describe("vue Agenda", () => {
     mail.conversations = [conversation];
     mail.selectedIndex = 0;
     periods.calls = [];
+    plannings.calls = [];
   });
 
   afterEach(() => {
@@ -109,6 +115,24 @@ describe("vue Agenda", () => {
     expect(calendar.days).toHaveLength(1);
     await run("calendar.week");
     expect(calendar.days).toHaveLength(7);
+  });
+
+  it("vue mois et planning ouvrent l'agenda ; la vue choisie est retenue", async () => {
+    expect(await run("calendar.month")).toBe(true);
+    expect(app.view).toBe("calendar");
+    expect(calendar.view).toBe("month");
+    expect(calendar.days).toHaveLength(42);
+    expect(localStorage.getItem("norelly.calendar.view")).toBe("month");
+    app.showMail();
+    expect(await run("calendar.agenda")).toBe(true);
+    expect(calendar.view).toBe("agenda");
+    expect(plannings.calls).toHaveLength(1);
+    await run("calendar.week");
+  });
+
+  it("raccourcis 3 et 4 : mois et planning", () => {
+    expect(registry.get("calendar.month")?.shortcut).toBe("3");
+    expect(registry.get("calendar.agenda")?.shortcut).toBe("4");
   });
 
   it("« Ouvrir le courrier » revient au courrier", async () => {

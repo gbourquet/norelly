@@ -42,10 +42,13 @@ import CalendarCheckIcon from "@lucide/svelte/icons/calendar-check";
 import CalendarDayIcon from "@lucide/svelte/icons/calendar-1";
 import CalendarRangeIcon from "@lucide/svelte/icons/calendar-range";
 import CalendarPlusIcon from "@lucide/svelte/icons/calendar-plus";
+import CalendarDaysIcon from "@lucide/svelte/icons/calendar-days";
+import ListIcon from "@lucide/svelte/icons/list";
 import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
 import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 import { m } from "./paraglide/messages.js";
 import type { FolderDto } from "./ipc/api";
+import type { CalendarViewName } from "./calendar.svelte";
 import { isEditableFolder } from "./folder-edit.svelte";
 import { canHoldFolders } from "./new-folder.svelte";
 
@@ -391,31 +394,34 @@ export function viewSwitchActions(): VisibleAction[] {
   ];
 }
 
+/** Libellés de « précédent » et « suivant » selon la vue (le planning
+ * avance d'une semaine). */
+const CALENDAR_STEPS: Record<CalendarViewName, { previous: () => string; next: () => string }> = {
+  day: { previous: m.calendar_previous_day, next: m.calendar_next_day },
+  week: { previous: m.calendar_previous_week, next: m.calendar_next_week },
+  month: { previous: m.calendar_previous_month, next: m.calendar_next_month },
+  agenda: { previous: m.calendar_previous_week, next: m.calendar_next_week },
+};
+
 /** Barre de l'agenda : revenir à aujourd'hui, période précédente et
- * suivante (libellées selon la vue), puis le choix de la vue. Le mois et
- * le planning s'ajouteront aux vues. */
-export function calendarToolbar(view: "day" | "week"): {
+ * suivante (libellées selon la vue), puis le choix de la vue (jour,
+ * semaine, mois, planning). */
+export function calendarToolbar(view: CalendarViewName): {
   navigation: VisibleAction[];
   views: VisibleAction[];
 } {
-  const day = view === "day";
+  const step = CALENDAR_STEPS[view];
   return {
     navigation: [
       { command: "calendar.today", icon: CalendarCheckIcon, label: m.calendar_today },
-      {
-        command: "calendar.previous",
-        icon: ChevronLeftIcon,
-        label: day ? m.calendar_previous_day : m.calendar_previous_week,
-      },
-      {
-        command: "calendar.next",
-        icon: ChevronRightIcon,
-        label: day ? m.calendar_next_day : m.calendar_next_week,
-      },
+      { command: "calendar.previous", icon: ChevronLeftIcon, label: step.previous },
+      { command: "calendar.next", icon: ChevronRightIcon, label: step.next },
     ],
     views: [
       { command: "calendar.day", icon: CalendarDayIcon, label: m.calendar_view_day },
       { command: "calendar.week", icon: CalendarRangeIcon, label: m.calendar_view_week },
+      { command: "calendar.month", icon: CalendarDaysIcon, label: m.calendar_view_month },
+      { command: "calendar.agenda", icon: ListIcon, label: m.calendar_view_agenda },
     ],
   };
 }

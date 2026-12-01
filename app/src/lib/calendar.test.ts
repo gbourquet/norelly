@@ -46,6 +46,7 @@ function fakeApi(period: Partial<CalendarPeriod> = {}) {
         ...period,
       }),
     ),
+    readCalendarPlanning: vi.fn(async () => ({ occurrences: [], failed: [], next: null })),
   } satisfies CalendarApi;
   return api;
 }
@@ -53,8 +54,16 @@ function fakeApi(period: Partial<CalendarPeriod> = {}) {
 /** Mardi 1er décembre 2026, 10 h 30, heure du système. */
 const clock = () => new Date(2026, 11, 1, 10, 30);
 
+/** Pas de vue retenue : chaque essai part de la semaine. */
+const storage = { getItem: () => null, setItem: () => undefined };
+
 function state(api = fakeApi(), locale = "fr") {
-  return new CalendarState(api, { clock, zone: () => "Europe/Paris", locale: () => locale });
+  return new CalendarState(api, {
+    clock,
+    zone: () => "Europe/Paris",
+    locale: () => locale,
+    storage,
+  });
 }
 
 /** Période demandée au dernier appel. */
@@ -207,6 +216,7 @@ describe("état de l'agenda", () => {
       clock: () => now,
       zone: () => "Europe/Paris",
       locale: () => "fr",
+      storage,
     });
     await s.open();
     expect(s.nowMinutes).toBe(630);
@@ -235,8 +245,8 @@ describe("état de l'agenda", () => {
     expect(api.listCalendars.mock.calls.length).toBe(lists + 1);
   });
 
-  it("vues proposées : jour et semaine, extensibles", () => {
-    expect(Object.keys(CALENDAR_VIEWS)).toEqual(["day", "week"]);
+  it("vues proposées : jour, semaine, mois et planning", () => {
+    expect(Object.keys(CALENDAR_VIEWS)).toEqual(["day", "week", "month", "agenda"]);
   });
 });
 

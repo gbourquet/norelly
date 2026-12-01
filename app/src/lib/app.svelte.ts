@@ -1092,6 +1092,28 @@ export function registerAppCommands(): () => void {
       },
     }),
     registry.register({
+      id: "calendar.month",
+      title: m.cmd_calendar_month(),
+      group: m.group_calendar(),
+      shortcut: "3",
+      keywords: words(m.cmd_calendar_month_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        await calendar.setView("month");
+      },
+    }),
+    registry.register({
+      id: "calendar.agenda",
+      title: m.cmd_calendar_agenda(),
+      group: m.group_calendar(),
+      shortcut: "4",
+      keywords: words(m.cmd_calendar_agenda_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        await calendar.setView("agenda");
+      },
+    }),
+    registry.register({
       id: "contacts.open",
       title: m.cmd_contacts(),
       group: m.group_contacts(),

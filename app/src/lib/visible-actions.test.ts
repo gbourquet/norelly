@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LIST, SIDEBAR } from "../components/ThreePaneLayout.svelte";
+import type { CalendarViewName } from "./calendar.svelte";
 import {
   bulkActions,
   calendarListActions,
@@ -366,7 +367,12 @@ describe("agenda", () => {
   it("barre de l'agenda : aujourd'hui, précédent, suivant, puis les vues", () => {
     const bar = calendarToolbar("week");
     expect(ids(bar.navigation)).toEqual(["calendar.today", "calendar.previous", "calendar.next"]);
-    expect(ids(bar.views)).toEqual(["calendar.day", "calendar.week"]);
+    expect(ids(bar.views)).toEqual([
+      "calendar.day",
+      "calendar.week",
+      "calendar.month",
+      "calendar.agenda",
+    ]);
   });
 
   it("liste des agendas : un bouton visible pour créer un agenda", () => {
@@ -376,12 +382,21 @@ describe("agenda", () => {
   });
 
   it("précédent et suivant disent ce qu'ils font selon la vue", () => {
-    const label = (view: "day" | "week", i: number) =>
+    const label = (view: CalendarViewName, i: number) =>
       calendarToolbar(view).navigation[i]?.label?.();
     expect(label("week", 1)).toBe("Semaine précédente");
     expect(label("week", 2)).toBe("Semaine suivante");
     expect(label("day", 1)).toBe("Jour précédent");
     expect(label("day", 2)).toBe("Jour suivant");
-    expect(calendarToolbar("day").views.map((v) => v.label?.())).toEqual(["Jour", "Semaine"]);
+    expect(label("month", 1)).toBe("Mois précédent");
+    expect(label("month", 2)).toBe("Mois suivant");
+    expect(label("agenda", 1)).toBe("Semaine précédente");
+    expect(label("agenda", 2)).toBe("Semaine suivante");
+    expect(calendarToolbar("day").views.map((v) => v.label?.())).toEqual([
+      "Jour",
+      "Semaine",
+      "Mois",
+      "Planning",
+    ]);
   });
 });

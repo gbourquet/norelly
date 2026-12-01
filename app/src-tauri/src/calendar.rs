@@ -18,6 +18,7 @@ pub mod events;
 pub mod from_mail;
 pub mod invitation_actions;
 pub mod invitations;
+pub mod notices;
 pub mod occurrences;
 pub mod reminders;
 pub mod search;

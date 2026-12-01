@@ -450,11 +450,18 @@ export const commands = {
 	getCalendarEvent: (calendar: number, uid: string, zone: string) => typedError<CalendarEventDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_event", { calendar, uid, zone })),
 	/**
 	 *  Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,
-	 *  et le range dans l'agenda `target` (le même ou un autre).
+	 *  et le range dans l'agenda `target` (le même ou un autre). Avec
+	 *  `notice`, les participants d'une réunion que l'utilisateur organise
+	 *  sont prévenus : mise à jour à tous, annulation aux participants
+	 *  retirés ; sans, seuls les participants ajoutés reçoivent l'invitation.
 	 */
-	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto_Deserialize, meeting: MeetingDto | null) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft, meeting })),
-	/**  Supprime l'événement `uid` de l'agenda `calendar`. */
-	deleteCalendarEvent: (calendar: number, uid: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid })),
+	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto_Deserialize, meeting: MeetingDto | null, notice: AttendeeNoticeDto | null) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft, meeting, notice })),
+	/**
+	 *  Supprime l'événement `uid` de l'agenda `calendar`. Avec `notice`, les
+	 *  participants d'une réunion que l'utilisateur organise reçoivent
+	 *  l'annulation.
+	 */
+	deleteCalendarEvent: (calendar: number, uid: string, notice: AttendeeNoticeDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid, notice })),
 	/**
 	 *  Préremplit le dialogue d'un nouvel événement d'après le message
 	 *  `message` : titre (sujet sans préfixes), description (citation du
@@ -508,12 +515,12 @@ export const commands = {
 	 *  fuseau `zone` de l'utilisateur. Renvoie l'événement modifié : la
 	 *  nouvelle série pour « celui-ci et les suivants ».
 	 */
-	updateCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto, target: number, zone: string, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_occurrence", { calendar, uid, choice, target, zone, draft })),
+	updateCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto, target: number, zone: string, draft: EventDraftDto_Deserialize, notice: AttendeeNoticeDto | null) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_occurrence", { calendar, uid, choice, target, zone, draft, notice })),
 	/**
 	 *  Supprime l'occurrence choisie de l'événement `uid` de l'agenda
 	 *  `calendar`, seule, avec les suivantes, ou toute la série.
 	 */
-	deleteCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_occurrence", { calendar, uid, choice })),
+	deleteCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto, notice: AttendeeNoticeDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_occurrence", { calendar, uid, choice, notice })),
 	/**
 	 *  Démarre les rappels dans le fuseau IANA `zone` de l'utilisateur (une
 	 *  fois ; un nouvel appel change seulement le fuseau) et rend les
@@ -741,6 +748,21 @@ export type AttendeeDto = {
 	name: string,
 	address: string,
 	response: AttendeeResponseDto,
+};
+
+/**
+ *  Prévenir les participants d'une réunion modifiée ou supprimée par son
+ *  organisateur : sujets et textes lisibles des messages, écrits par
+ *  l'interface dans la langue de l'utilisateur (ADR-011), revalidés par
+ *  le domaine (`ItipMail::new`).
+ */
+export type AttendeeNoticeDto = {
+	/**  Mise à jour (`REQUEST`). */
+	update_subject: string,
+	update_text: string,
+	/**  Annulation (`CANCEL`). */
+	cancel_subject: string,
+	cancel_text: string,
 };
 
 /**  Réponse d'un participant à une invitation. */

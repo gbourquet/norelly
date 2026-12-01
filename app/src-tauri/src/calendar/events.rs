@@ -16,12 +16,6 @@ use norelly_application::calendar::events::{
 use norelly_application::calendar::imip::{ItipSendFailure, MeetingInvitations, SendItip};
 use norelly_calendar::ICalendarCodec;
 use norelly_domain::account::AccountId;
-use norelly_domain::calendar::imip::{DraftParticipants, ItipMailError};
-use norelly_domain::calendar::itip::{MAX_ATTENDEES, PartStat, same_address};
-use norelly_domain::compose::draft::Recipient;
-use norelly_domain::ports::AccountRepository;
-use norelly_render::compose::MimeComposer;
-use norelly_sqlite::compose::SqliteComposeStore;
 use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::edit::{
     DraftTimes, EventDraft, EventEditError, draft_times, editable_event,
@@ -29,10 +23,16 @@ use norelly_domain::calendar::edit::{
 use norelly_domain::calendar::event::{
     Event, EventError, EventField, EventTime, Transparency, check_uid,
 };
+use norelly_domain::calendar::imip::{DraftParticipants, ItipMailError};
+use norelly_domain::calendar::itip::{MAX_ATTENDEES, PartStat, same_address};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::repeat::repeat_view;
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
+use norelly_domain::compose::draft::Recipient;
+use norelly_domain::ports::AccountRepository;
 use norelly_domain::ports::{CalendarStoreError, TimeZones};
+use norelly_render::compose::MimeComposer;
+use norelly_sqlite::compose::SqliteComposeStore;
 use tauri::State;
 
 use super::event_time_dto;
@@ -41,11 +41,11 @@ use crate::calendar::from_mail::{link_dto, link_of};
 use crate::calendar::reminders::{reminder_dto, reminder_of};
 use crate::compose::recipients_of;
 
+use crate::calendar::notices::{Organizing, notices, organizing_event};
 use crate::ipc::{
-    AttendeeDto, AttendeeResponseDto, CalendarEventDto, CalendarEventRefDto, CivilDateDto, CivilDateTimeDto, ErrorCodeDto,
-    EventDraftDto, EventTimesDto, EventTimesInputDto, FieldDto, IpcError, MeetingDto,
-    RecipientDto, RepeatDto,
-    TransparencyDto, id32,
+    AttendeeDto, AttendeeNoticeDto, AttendeeResponseDto, CalendarEventDto, CalendarEventRefDto,
+    CivilDateDto, CivilDateTimeDto, ErrorCodeDto, EventDraftDto, EventTimesDto, EventTimesInputDto,
+    FieldDto, IpcError, MeetingDto, RecipientDto, RepeatDto, TransparencyDto, id32,
 };
 use crate::state::AppState;
 
@@ -175,8 +175,8 @@ async fn meeting_of(state: &AppState, dto: MeetingDto) -> Result<Meeting, IpcErr
     if dto.attendees.len() > MAX_ATTENDEES {
         return Err(IpcError::new(ErrorCodeDto::TooManyRecipients));
     }
-    let account = AccountId::new(i64::from(dto.account))
-        .map_err(|_| IpcError::invalid(FieldDto::Account))?;
+    let account =
+        AccountId::new(i64::from(dto.account)).map_err(|_| IpcError::invalid(FieldDto::Account))?;
     let found = state
         .accounts
         .get(account)
@@ -452,7 +452,10 @@ pub async fn get_calendar_event(
 }
 
 /// Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,
-/// et le range dans l'agenda `target` (le même ou un autre).
+/// et le range dans l'agenda `target` (le même ou un autre). Avec
+/// `notice`, les participants d'une réunion que l'utilisateur organise
+/// sont prévenus : mise à jour à tous, annulation aux participants
+/// retirés ; sans, seuls les participants ajoutés reçoivent l'invitation.
 #[tauri::command]
 #[specta::specta]
 pub async fn update_calendar_event(
@@ -462,6 +465,7 @@ pub async fn update_calendar_event(
     target: u32,
     draft: EventDraftDto,
     meeting: Option<MeetingDto>,
+    notice: Option<AttendeeNoticeDto>,
 ) -> Result<CalendarEventRefDto, IpcError> {
     let id = calendar_id(calendar)?;
     let target_id = calendar_id(target)?;
@@ -476,14 +480,40 @@ pub async fn update_calendar_event(
         store: &services.store,
         zones: &services.zones,
     };
-    match meeting {
-        None => {
+    let notifying = organizing_event(&state, (id, checked), notice.as_ref()).await?;
+    match (meeting, notifying) {
+        (meeting, Some((organizer, texts))) => {
+            let organizer = match meeting {
+                Some(meeting) => {
+                    draft.participants = Some(meeting.participants);
+                    Organizing {
+                        account: meeting.account,
+                        from: meeting.from,
+                    }
+                }
+                None => organizer,
+            };
+            let account = organizer.account;
+            let (_, queued) = update
+                .execute_notifying(
+                    (id, checked),
+                    target_id,
+                    draft,
+                    &notices(&state, organizer, texts),
+                )
+                .await
+                .map_err(failure)?;
+            if !queued.is_empty() {
+                state.mail.compose_now(account).await;
+            }
+        }
+        (None, None) => {
             update
                 .execute(id, checked, target_id, draft)
                 .await
                 .map_err(failure)?;
         }
-        Some(meeting) => {
+        (Some(meeting), None) => {
             draft.participants = Some(meeting.participants.clone());
             let (_, queued) = update
                 .execute_inviting(
@@ -506,22 +536,35 @@ pub async fn update_calendar_event(
     })
 }
 
-/// Supprime l'événement `uid` de l'agenda `calendar`.
+/// Supprime l'événement `uid` de l'agenda `calendar`. Avec `notice`, les
+/// participants d'une réunion que l'utilisateur organise reçoivent
+/// l'annulation.
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_calendar_event(
     state: State<'_, AppState>,
     calendar: u32,
     uid: String,
+    notice: Option<AttendeeNoticeDto>,
 ) -> Result<(), IpcError> {
     let id = calendar_id(calendar)?;
     let uid = uid_of(&uid)?;
-    DeleteEvent {
+    let delete = DeleteEvent {
         store: &state.calendar.store,
+    };
+    match organizing_event(&state, (id, uid), notice.as_ref()).await? {
+        Some((organizer, texts)) => {
+            let account = organizer.account;
+            let queued = delete
+                .execute_notifying(id, uid, &notices(&state, organizer, texts))
+                .await
+                .map_err(failure)?;
+            if !queued.is_empty() {
+                state.mail.compose_now(account).await;
+            }
+        }
+        None => delete.execute(id, uid).await.map_err(failure)?,
     }
-    .execute(id, uid)
-    .await
-    .map_err(failure)?;
     state.reminders.changed();
     Ok(())
 }

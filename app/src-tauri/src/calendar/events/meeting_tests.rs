@@ -173,6 +173,7 @@ async fn added_attendees_are_invited_when_the_meeting_is_saved() {
                 guest("", "dave@example.org"),
             ],
         )),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -195,6 +196,7 @@ async fn added_attendees_are_invited_when_the_meeting_is_saved() {
         created.uid.clone(),
         here,
         draft("Revue déplacée"),
+        None,
         None,
     )
     .await
@@ -287,6 +289,7 @@ async fn a_received_invitation_keeps_its_attendees() {
                 here,
                 draft("Reçue"),
                 Some(meeting(&t, vec![guest("", "eve@example.com")])),
+                None,
             )
             .await
         ),

@@ -152,9 +152,17 @@ async fn an_event_is_created_read_updated_and_deleted() {
     };
     change.conference = String::new();
     change.transparency = TransparencyDto::Busy;
-    let moved = update_calendar_event(t.state(), here, created.uid.clone(), account, change, None)
-        .await
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    let moved = update_calendar_event(
+        t.state(),
+        here,
+        created.uid.clone(),
+        account,
+        change,
+        None,
+        None,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(
         moved,
         CalendarEventRefDto {
@@ -191,7 +199,7 @@ async fn an_event_is_created_read_updated_and_deleted() {
     assert_eq!(period.occurrences.len(), 1);
     assert_eq!(period.occurrences[0].title, "Congés");
 
-    delete_calendar_event(t.state(), account, created.uid.clone())
+    delete_calendar_event(t.state(), account, created.uid.clone(), None)
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(
@@ -199,7 +207,7 @@ async fn an_event_is_created_read_updated_and_deleted() {
         (ErrorCodeDto::NotFound, Some(FieldDto::Event))
     );
     assert_eq!(
-        code(delete_calendar_event(t.state(), account, created.uid.clone()).await),
+        code(delete_calendar_event(t.state(), account, created.uid.clone(), None).await),
         (ErrorCodeDto::NotFound, Some(FieldDto::Event))
     );
 }
@@ -340,11 +348,22 @@ async fn an_orphan_occurrence_is_read_only() {
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert!(!event.editable);
     assert_eq!(
-        code(update_calendar_event(t.state(), here, "hebdo".into(), here, draft("x"), None).await),
+        code(
+            update_calendar_event(
+                t.state(),
+                here,
+                "hebdo".into(),
+                here,
+                draft("x"),
+                None,
+                None
+            )
+            .await
+        ),
         (ErrorCodeDto::EventSeriesReadOnly, None)
     );
     assert_eq!(
-        code(delete_calendar_event(t.state(), here, "hebdo".into()).await),
+        code(delete_calendar_event(t.state(), here, "hebdo".into(), None).await),
         (ErrorCodeDto::EventSeriesReadOnly, None)
     );
     assert!(get(&t, here, "hebdo").await.is_ok());
@@ -506,6 +525,7 @@ async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
         here,
         "Europe/Paris".into(),
         change.clone(),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -523,6 +543,7 @@ async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
                 account,
                 "Europe/Paris".into(),
                 change,
+                None,
             )
             .await
         ),
@@ -541,6 +562,7 @@ async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
         here,
         "Europe/Paris".into(),
         later,
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -560,6 +582,7 @@ async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
         here,
         split.uid.clone(),
         scope(&fourth, EditScopeDto::Following),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -569,6 +592,7 @@ async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
         here,
         created.uid.clone(),
         scope(&second, EditScopeDto::This),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -583,6 +607,7 @@ async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
                 here,
                 created.uid.clone(),
                 scope(&second, EditScopeDto::This),
+                None,
             )
             .await
         ),
@@ -596,7 +621,10 @@ async fn an_occurrence_is_read_edited_and_deleted_by_scope() {
         scope: EditScopeDto::This,
     };
     assert_eq!(
-        code(delete_calendar_occurrence(t.state(), here, created.uid.clone(), unreadable).await),
+        code(
+            delete_calendar_occurrence(t.state(), here, created.uid.clone(), unreadable, None)
+                .await
+        ),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Event))
     );
 }
@@ -626,7 +654,7 @@ async fn reminders_are_saved_replaced_and_read_back() {
     assert_eq!(read.reminders, with.reminders);
     let mut none = draft("Rappels");
     none.reminders = vec![];
-    update_calendar_event(t.state(), here, created.uid.clone(), here, none, None)
+    update_calendar_event(t.state(), here, created.uid.clone(), here, none, None, None)
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(

@@ -3121,6 +3121,20 @@ pub struct MeetingDto {
     pub text: String,
 }
 
+/// Prévenir les participants d'une réunion modifiée ou supprimée par son
+/// organisateur : sujets et textes lisibles des messages, écrits par
+/// l'interface dans la langue de l'utilisateur (ADR-011), revalidés par
+/// le domaine (`ItipMail::new`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AttendeeNoticeDto {
+    /// Mise à jour (`REQUEST`).
+    pub update_subject: String,
+    pub update_text: String,
+    /// Annulation (`CANCEL`).
+    pub cancel_subject: String,
+    pub cancel_text: String,
+}
+
 /// Événement désigné par son agenda et son `UID`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct CalendarEventRefDto {

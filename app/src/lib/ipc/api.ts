@@ -80,6 +80,7 @@ import {
   type CalendarEventRefDto,
   type EventDraftDto,
   type MeetingDto,
+  type AttendeeNoticeDto,
   type AttendeeDto,
   type AttendeeResponseDto,
   type EventFromMailDto,
@@ -216,7 +217,7 @@ export type InvitationParticipant = Invitation["attendees"][number];
 export type CalendarEventDto = CalendarEventDto_Serialize;
 export type RepeatDto = RepeatDto_Serialize;
 export type { CalendarEventRefDto, EventDraftDto };
-export type { AttendeeDto, AttendeeResponseDto, MeetingDto };
+export type { AttendeeDto, AttendeeResponseDto, AttendeeNoticeDto, MeetingDto };
 export type {
   EditScopeDto,
   EventTimeDto,
@@ -686,19 +687,28 @@ export const api = {
 
   /** Modifie l'événement `uid` de l'agenda `calendar` et le range dans
    * l'agenda `target`. Réunion `meeting` : ses invités ajoutés reçoivent
-   * l'invitation ; absente, organisateur et participants restent. */
+   * l'invitation ; absente, organisateur et participants restent.
+   * Avec `notice`, les participants d'une réunion que l'utilisateur
+   * organise sont prévenus (mise à jour à tous, annulation aux retirés). */
   updateCalendarEvent: (
     calendar: number,
     uid: string,
     target: number,
     draft: EventDraftDto,
     meeting: MeetingDto | null = null,
+    notice: AttendeeNoticeDto | null = null,
   ): Promise<CalendarEventRefDto> =>
-    unwrap(commands.updateCalendarEvent(calendar, uid, target, draft, meeting)),
+    unwrap(commands.updateCalendarEvent(calendar, uid, target, draft, meeting, notice)),
 
-  /** Supprime l'événement `uid` de l'agenda `calendar`. */
-  deleteCalendarEvent: (calendar: number, uid: string): Promise<void> =>
-    unwrap(commands.deleteCalendarEvent(calendar, uid)).then(() => undefined),
+  /** Supprime l'événement `uid` de l'agenda `calendar` ; avec `notice`, les
+   * participants d'une réunion que l'utilisateur organise reçoivent
+   * l'annulation. */
+  deleteCalendarEvent: (
+    calendar: number,
+    uid: string,
+    notice: AttendeeNoticeDto | null = null,
+  ): Promise<void> =>
+    unwrap(commands.deleteCalendarEvent(calendar, uid, notice)).then(() => undefined),
 
   /** Préremplissage d'un événement créé depuis le message `message` :
    * titre, citation (précédée de `attribution`, dans la langue de
@@ -752,8 +762,9 @@ export const api = {
     target: number,
     zone: string,
     draft: EventDraftDto,
+    notice: AttendeeNoticeDto | null = null,
   ): Promise<CalendarEventRefDto> =>
-    unwrap(commands.updateCalendarOccurrence(calendar, uid, choice, target, zone, draft)),
+    unwrap(commands.updateCalendarOccurrence(calendar, uid, choice, target, zone, draft, notice)),
 
   /** Supprime l'occurrence `occurrence` de l'événement `uid`, seule, avec
    * les suivantes ou toute la série (`scope`). */
@@ -761,8 +772,9 @@ export const api = {
     calendar: number,
     uid: string,
     choice: { occurrence: EventTimeDto; scope: EditScopeDto },
+    notice: AttendeeNoticeDto | null = null,
   ): Promise<void> =>
-    unwrap(commands.deleteCalendarOccurrence(calendar, uid, choice)).then(() => undefined),
+    unwrap(commands.deleteCalendarOccurrence(calendar, uid, choice, notice)).then(() => undefined),
   /** Démarre les rappels dans le fuseau IANA `zone` (une fois ; ensuite
    * le fuseau seul change) ; rend les rappels à présenter, manqués
    * compris. */

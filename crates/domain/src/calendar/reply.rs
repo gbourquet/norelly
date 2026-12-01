@@ -16,7 +16,7 @@
 
 use super::event::{Event, MAX_EVENT_COMMENT_CHARS, has_hidden_format};
 use super::imip::{ItipMail, ItipMailError, itip_recipients};
-use super::itip::{Method, PartStat, main_event, same_address};
+use super::itip::{Method, PartStat, main_event, own_attendee, same_address};
 use super::object::CalendarObject;
 use crate::address::EmailAddress;
 use crate::compose::draft::Recipient;
@@ -103,6 +103,23 @@ pub fn invited_as(object: &CalendarObject) -> Option<&EmailAddress> {
         .iter()
         .find(|a| same_address(&a.address, own))
         .map(|a| &a.address)
+}
+
+/// L'utilisateur, d'adresses `own`, peut répondre à l'invitation de
+/// méthode `method` portant `object` : une demande (`REQUEST`) d'un
+/// organisateur qui n'est pas lui, où il figure parmi les participants.
+#[must_use]
+pub fn can_respond(method: Method, object: &CalendarObject, own: &[EmailAddress]) -> bool {
+    let Some(event) = main_event(object) else {
+        return false;
+    };
+    let input = event.input();
+    method == Method::Request
+        && input
+            .organizer
+            .as_ref()
+            .is_some_and(|o| !own.iter().any(|a| same_address(a, &o.address)))
+        && own_attendee(&input.attendees, own).is_some()
 }
 
 /// L'objet dont chaque événement est passé par `change` ; l'objet reste

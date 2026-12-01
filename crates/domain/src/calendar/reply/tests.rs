@@ -314,3 +314,36 @@ fn pas_de_reponse_sans_invitation_ni_organisateur() {
         Err(ReplyError::Mail(ItipMailError::NoOrganizer))
     );
 }
+
+#[test]
+fn on_repond_a_une_demande_ou_l_on_est_invite_par_quelqu_un_d_autre() {
+    let object = CalendarObject::single(Event::new(meeting(), &ZoneTable).unwrap()).unwrap();
+    let bob = [address("bob@example.org")];
+    assert!(can_respond(Method::Request, &object, &bob));
+    // Autre méthode qu'une demande.
+    for method in [
+        Method::Cancel,
+        Method::Reply,
+        Method::Counter,
+        Method::Publish,
+    ] {
+        assert!(!can_respond(method, &object, &bob), "{method:?}");
+    }
+    // Pas parmi les participants.
+    assert!(!can_respond(
+        Method::Request,
+        &object,
+        &[address("dave@example.com")]
+    ));
+    // L'organisateur ne se répond pas.
+    assert!(!can_respond(
+        Method::Request,
+        &object,
+        &[address("ALICE@example.com")]
+    ));
+    // Sans organisateur.
+    let mut input = meeting();
+    input.organizer = None;
+    let orphan = CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap();
+    assert!(!can_respond(Method::Request, &orphan, &bob));
+}

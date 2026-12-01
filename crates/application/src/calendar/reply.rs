@@ -12,9 +12,11 @@ use std::fmt;
 use std::sync::Arc;
 
 use norelly_domain::address::EmailAddress;
-use norelly_domain::calendar::itip::{Method, received_object};
+use norelly_domain::calendar::itip::received_object;
 use norelly_domain::calendar::mail_link::MailLink;
-use norelly_domain::calendar::reply::{ReplyComment, ReplyError, Response, answer, reply_mail};
+use norelly_domain::calendar::reply::{
+    ReplyComment, ReplyError, Response, answer, can_respond, reply_mail,
+};
 use norelly_domain::ports::{
     CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, InvitationStore, ItipComposer,
     MessageId, OutboxId, OutboxStore, StoreError,
@@ -110,7 +112,7 @@ where
         let Some(itip) = decode_off_runtime(&self.decoder, &item.invitation).await? else {
             return Err(RespondFailure::Unavailable);
         };
-        if itip.method() != Method::Request {
+        if !can_respond(itip.method(), itip.object(), own) {
             return Err(RespondFailure::Unavailable);
         }
         // L'événement de l'agenda (la dernière version reçue) ; sinon

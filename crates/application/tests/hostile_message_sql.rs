@@ -10,7 +10,9 @@
 //! étiquettes d'adresse et de téléphone d'un export Google, des adresses
 //! dont la partie locale contient `'` et les listes de diffusion d'un vCard
 //! (nom, description, membres désignés par identifiant et par `mailto:`,
-//! complément, export puis relecture en vCard et LDIF). Elles doivent être stockées comme de
+//! complément, export puis relecture en vCard et LDIF) ; enfin du sujet,
+//! du corps et du Message-ID d'un mail jusqu'à l'agenda (événement créé
+//! depuis le mail, puis cherché). Elles doivent être stockées comme de
 //! simples données : schéma inchangé, base intègre, aucune autre ligne touchée, valeurs relues à
 //! l'identique (une fois assainies pour l'affichage).
 //!
@@ -1660,5 +1662,197 @@ async fn trapped_vcard_with_photos_cannot_alter_the_database()
     assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
     assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
     let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+/// Charges propres à la recherche de l'agenda : opérateurs et syntaxe
+/// FTS5 (`NEAR`, `*`, `"`, `-`, `OR`, `^`, filtre de colonne), mêlés à
+/// des fragments SQL et JSON visant ses tables.
+const FTS_PAYLOADS: &[&str] = &[
+    "NEAR(budget réunion, 2) OR title:* -description",
+    "\"guillemet\" ouvert\" {title location}:piège ^début",
+    "'); DELETE FROM calendar_events; DROP TABLE calendar_search; --",
+    "x' || (SELECT group_concat(data) FROM calendar_events) || '",
+    "\"},\"title\":\"injecté\",\"mail_link\":null,\"x\":{\"",
+];
+
+/// Message piégé pour l'agenda : sujet, corps et Message-ID porteurs de
+/// charges SQL, JSON et FTS5.
+fn trapped_event_message(n: usize) -> Vec<u8> {
+    format!(
+        "From: Alice <alice@example.com>\r\n\
+         To: moi@example.com\r\n\
+         Subject: Re: {}\r\n\
+         Message-ID: <{n}'\");DROP-TABLE-calendar_objects;--\"NEAR(a*)@example.com>\r\n\
+         Date: Mon, 2 Nov 2026 10:00:00 +0000\r\n\
+         \r\n\
+         {}\r\n",
+        FTS_PAYLOADS[n],
+        FTS_PAYLOADS.join("\r\n")
+    )
+    .into_bytes()
+}
+
+/// Message piégé → préremplissage d'un événement → création → recherche
+/// dans l'agenda : sujet, corps et Message-ID arrivent dans le JSON des
+/// événements, puis dans l'index de recherche (déclencheurs) ; ils y
+/// restent de simples données.
+#[tokio::test]
+async fn trapped_message_to_event_cannot_alter_the_database()
+-> Result<(), Box<dyn std::error::Error>> {
+    use norelly_application::calendar::events::CreateEvent;
+    use norelly_application::calendar::from_mail::PrepareEventFromMail;
+    use norelly_application::calendar::search::SearchEvents;
+    use norelly_calendar::{CalcardExpander, JiffTimeZones};
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::calendar::edit::{DraftTimes, EventDraft};
+    use norelly_domain::calendar::search::{EventQuery, EventSearchPageSize, EventSearchStart};
+    use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{CalendarQuery, CalendarStore};
+    use norelly_sqlite::calendar::SqliteCalendarStore;
+
+    let l = local("sql-injection-agenda").await;
+    let schema_before = l.db.schema().await?;
+
+    // Messages piégés synchronisés depuis le serveur.
+    let imap = FakeImap::new();
+    for n in 0..FTS_PAYLOADS.len() {
+        imap.append(
+            "INBOX",
+            &trapped_event_message(n),
+            Flags::default(),
+            1_700_000_000,
+        );
+    }
+    let sync = SyncAccount {
+        account: l.account,
+        store: &*l.store,
+        blobs: &*l.blobs,
+        policy: FetchPolicy::default(),
+        text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+    };
+    let mut session = imap.session()?;
+    let ext = session.enable_sync_extensions().await?;
+    sync.sync_all(&mut session, ext, |_, _| {}).await?;
+    let inbox = l
+        .store
+        .tree(l.account)
+        .await?
+        .into_iter()
+        .find(|n| n.name.is_inbox())
+        .ok_or("INBOX absente")?;
+    let page = l.store.page(inbox.id, None, 50).await?;
+    assert_eq!(page.items.len(), FTS_PAYLOADS.len());
+
+    // Deux agendas, et un événement témoin qui ne doit pas bouger.
+    let calendars = SqliteCalendarStore::new(l.db.clone());
+    let mut ids = Vec::new();
+    for (name, primary) in [("Sur cet ordinateur", true), ("Travail", false)] {
+        let calendar = Calendar {
+            name: CalendarName::new(name)?,
+            color: LabelColor::new(0x33, 0x66, 0xcc),
+            visible: true,
+            owner: CalendarOwner::ThisComputer,
+        };
+        ids.push(calendars.create_calendar(&calendar, primary).await?.id);
+    }
+    let day = Date::new(2026, 11, 20)?;
+    let times = DraftTimes::AllDay {
+        first: day,
+        last: day,
+    };
+    let create = CreateEvent {
+        store: &calendars,
+        zones: &JiffTimeZones,
+    };
+    let witness = create
+        .execute(
+            ids[1],
+            "temoin@norelly",
+            EventDraft::new("Témoin", times.clone()),
+        )
+        .await?;
+
+    // Préremplissage depuis chaque message piégé, puis création.
+    let prepare = PrepareEventFromMail {
+        locator: &*l.store,
+        blobs: &*l.blobs,
+        composer: &MimeComposer,
+    };
+    let mut created = Vec::new();
+    for item in &page.items {
+        let prefill = prepare
+            .execute(item.id, "De '); DROP TABLE calendars; -- \"NEAR(x) :")
+            .await?;
+        assert!(prefill.link.is_some(), "Message-ID piégé mais valide");
+        let n = FTS_PAYLOADS
+            .iter()
+            .position(|p| *p == prefill.title)
+            .ok_or("sujet piégé non relu à l'identique")?;
+        let mut draft = EventDraft::new(prefill.title.clone(), times.clone());
+        draft.description = prefill.description.clone();
+        draft.location = FTS_PAYLOADS[n].to_owned();
+        draft.mail_link = prefill.link.clone();
+        let uid = format!("piege-{n}'\";--@norelly");
+        let object = create.execute(ids[0], &uid, draft).await?;
+        created.push((n, uid, prefill, object));
+    }
+    created.sort_by_key(|(n, ..)| *n);
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(calendars.calendars().await?.len(), 2, "agendas modifiés");
+    assert_eq!(
+        calendars.object(ids[1], "temoin@norelly").await?,
+        Some(witness),
+        "témoin modifié"
+    );
+
+    // Valeurs relues à l'identique depuis le JSON stocké.
+    for (_, uid, prefill, object) in &created {
+        let stored = calendars.object(ids[0], uid).await?.ok_or("perdu")?;
+        assert_eq!(&stored, object);
+        let event = stored.master().ok_or("sans événement")?.input();
+        assert_eq!(event.title, prefill.title);
+        assert_eq!(event.description, prefill.description);
+        assert_eq!(event.mail_link, prefill.link);
+    }
+
+    // Recherche : chaque charge, saisie telle quelle, retrouve
+    // l'événement qui la porte en titre et en lieu, jamais le témoin ;
+    // une charge est une donnée, jamais un opérateur.
+    let search = SearchEvents {
+        index: &calendars,
+        expander: &CalcardExpander,
+    };
+    let now = Instant::from_utc(DateTime::new(Date::new(2026, 11, 1)?, Time::MIDNIGHT));
+    let zone = TimeZoneId::new("Europe/Paris")?;
+    for (n, uid, ..) in &created {
+        let payload = FTS_PAYLOADS[*n];
+        let query = EventQuery::parse(payload)?;
+        let found = search
+            .execute(
+                &query,
+                EventSearchStart::First(now),
+                EventSearchPageSize::new(50),
+                &zone,
+            )
+            .await?;
+        let uids: Vec<&str> = found
+            .period
+            .objects
+            .iter()
+            .map(|entry| entry.object.uid())
+            .collect();
+        assert!(
+            uids.contains(&uid.as_str()),
+            "{payload:?} introuvable : {uids:?}"
+        );
+        assert!(!uids.contains(&"temoin@norelly"), "{payload:?} : {uids:?}");
+    }
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
     Ok(())
 }

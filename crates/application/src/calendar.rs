@@ -1,13 +1,15 @@
 //! Cas d'usage de l'agenda (ADR-018) : lecture d'une période
 //! ([`ReadPeriod`]), du planning par pages ([`ReadPlanning`]) et agendas
 //! principaux créés d'office ([`EnsurePrimaryCalendars`]) ; événements
-//! simples dans [`events`].
+//! simples dans [`events`] ; rappels et leur planificateur dans
+//! [`reminders`].
 //!
 //! Les règles (plage d'un objet, bornes du développement, pagination du
 //! planning, agendas principaux) sont dans `norelly_domain::calendar`.
 
 pub mod events;
 pub mod from_mail;
+pub mod reminders;
 pub mod search;
 
 use norelly_domain::account::{Account, AccountId};

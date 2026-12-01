@@ -118,6 +118,23 @@ puis cliquez sur **Enregistrer**.
 Plus tard, la fiche du rendez-vous propose **Ouvrir le mail d'origine**
 pour relire le mail. Si le mail a été supprimé depuis, la fiche l'indique.
 
+## Recevoir une invitation
+
+Quelqu'un vous invite à une réunion depuis Gmail, Outlook, Teams ou Zoom ?
+En ouvrant son mail, vous voyez en haut une carte **Invitation** : le
+titre de la réunion, sa date et son heure (à l'heure de votre
+ordinateur), le lieu, l'organisateur et les participants avec leur
+réponse. Vous y figurez avec la mention « (vous) ».
+
+L'invitation est déjà dans l'agenda de ce compte : elle y apparaît
+**hachurée**, en attente de votre réponse. Si vous avez déjà un
+rendez-vous au même moment, la carte l'indique (« En même temps
+que … »).
+
+Si la carte commence par un **avertissement**, méfiez-vous : le mail n'a
+pas été envoyé par l'organisateur de la réunion, ou son expéditeur est
+falsifié. Vérifiez auprès de l'organisateur avant de donner suite.
+
 ## Ouvrir, modifier ou supprimer un rendez-vous
 
 Cliquez sur un rendez-vous, dans n'importe quel affichage : sa fiche

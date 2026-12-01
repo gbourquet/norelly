@@ -114,6 +114,22 @@ Later, the details of the appointment offer **Open the original email**
 to read the email again. If the email has been deleted since, the details
 say so.
 
+## Receiving an invitation
+
+Has someone invited you to a meeting from Gmail, Outlook, Teams or Zoom?
+When you open their email, you see an **Invitation** card at the top: the
+title of the meeting, its date and time (in your computer's time zone),
+the location, the organizer and the guests with their answer. You are
+listed with "(you)".
+
+The invitation is already in this account's calendar: it shows
+**hatched**, waiting for your answer. If you already have an appointment
+at the same time, the card says so ("At the same time as …").
+
+If the card starts with a **warning**, be careful: the email was not sent
+by the organizer of the meeting, or its sender is forged. Check with the
+organizer before going any further.
+
 ## Opening, changing or deleting an appointment
 
 Click an appointment, in any view: its details open, with the day, the

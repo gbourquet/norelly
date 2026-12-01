@@ -989,8 +989,8 @@ un mail »). Décision : ADR-018.
   `visible-actions.test.ts`, `docs.test.ts`.
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (« Plus… »
   → « Créer un événement », « Ouvrir le mail d'origine », clic droit).
-- Les correspondants du mail ne deviennent pas des participants : le
-  modèle d'événement n'en a pas encore (epic des invitations).
+- Les correspondants du mail ne deviennent pas des participants de
+  l'événement créé (inviter des personnes n'est pas encore possible).
 
 ## Agenda : événements répétés dans l'interface
 
@@ -1113,6 +1113,52 @@ occurrence, revalidée par le domaine).
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (Échap
   pendant le glisser, déplacé d'une heure, bord bas tiré d'une heure,
   clic qui ouvre toujours la fiche).
+
+## Agenda : invitations reçues par mail
+
+Fiche : [invitations.md](../fonctionnel/invitations.md). Décisions :
+ADR-018 (modèle calqué sur iCalendar, traducteur `calcard-next`,
+entrées hostiles bornées) ; décision du mainteneur du 2026-11-30 : une
+invitation reçue entre dans l'agenda dès réception, en attente.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Modèle iTIP : méthode (`Method`), réponse (`PartStat`, inconnue → `NEEDS-ACTION`), rôle (`AttendeeRole`, inconnu → `REQ-PARTICIPANT`), statut (`EventStatus`), organisateur et participants désignés par une adresse validée, nom d'une ligne borné, paramètres inconnus opaques bornés ; au plus `MAX_ATTENDEES` participants dans le modèle ; marque locale d'invitation reçue (`ReceivedInvitation`, adresse de l'utilisateur parmi les participants, jamais écrite en iCalendar) ; état d'invitation (`Event::invitation_state`, `is_pending_invitation`) | `crates/domain/src/calendar/itip.rs`, `event.rs` (`check_participants`, `received`) |
+| Utilisateur parmi les participants (`own_attendee`, adresses sans casse), organisateur vérifié d'après l'expéditeur et `SenderAuth` (`check_organizer` : `Forged`, `Mismatch`, `Unverified`, `Authenticated`) | `crates/domain/src/calendar/itip.rs` |
+| Message iTIP : une méthode et un seul objet (`ItipMessage`), texte d'origine borné (`RawInvitation`, `MAX_INVITATION_BYTES`) ; effet sur l'agenda (`effect_of` : `REQUEST` d'un événement absent → ajouté marqué reçu et lié au mail ; sinon rien) ; conflit (`conflicts`, `Slot::overlaps` : autre `UID`, occupé, ni annulé ni refusé) ; marques locales retirées avant partage (`without_local_marks`) | `crates/domain/src/calendar/itip.rs` |
+| `METHOD` lu au décodage (`DecodedCalendar::method`) et écrit (`CalendarCodec::encode_itip`) ; `ORGANIZER`, `ATTENDEE`, `STATUS` dans le modèle, paramètres inconnus gardés dans une propriété relue dans un VEVENT d'emballage ; organisateur ou participant sans adresse électronique, statut inconnu, participants au-delà de la borne gardés opaques | `crates/adapters/calendar/src/itip.rs`, `codec.rs`, `convert.rs` |
+| Partie iCalendar d'un corps (`text/calendar` ou `application/ics`, alternative ou pièce jointe, message complet ou partiel), bornée | `crates/adapters/render/src/calendar_part.rs` (port `CalendarPartExtractor`), `mime.rs` (`calendar_content`) |
+| Lien message ↔ invitation (port `InvitationStore`), recopié avec un corps Gmail réutilisé ; objet d'un `UID` dans les agendas d'un compte (`CalendarQuery::account_object`, principal d'abord) ; JSON des participants et de la marque d'invitation | `crates/adapters/sqlite/src/invitations.rs`, `mail.rs` (`reuse_body`), `calendar.rs`, `calendar/record.rs`, migration 33 |
+| Lecture de l'invitation d'un corps téléchargé hors du runtime, en temps borné (`read_invitation`), à la synchronisation (`SyncAccount::fetch_bodies`) ; application à l'agenda principal du compte (`ApplyReceivedInvitations`, sans agenda principal : en attente) ; carte d'un message (`ReadMessageInvitation` : organisateur vérifié, réponse de l'utilisateur, objet dans l'agenda, première occurrence, conflits des agendas affichés, au plus `MAX_SHOWN_CONFLICTS`) | `crates/application/src/calendar/invitations.rs`, `sync.rs`, `account_actor.rs` (`ActorConfig::invitations`) |
+| Commande `message_invitation` (message et fuseau revalidés), invitations appliquées après chaque changement de dossier synchronisé, événement `calendar_changed` ; traducteur et lecteur d'invitations choisis dans `state.rs` ; occurrences « en attente » (`CalendarOccurrenceDto::pending`) | `app/src-tauri/src/calendar/invitations.rs`, `mail.rs`, `state.rs`, `calendar.rs` (`period_dto`), `ipc.rs` (`InvitationDto`) |
+| Carte en tête du message (titre, quand, lieu, organisateur, participants, conflits, avertissement, état) prête à recevoir des boutons (`actions`) et un état propre à la méthode (`children`) ; invitations en attente hachurées et nommées dans la semaine, le jour, le mois et le planning ; vue relue sur `calendar_changed` | `app/src/lib/invitation.ts`, `app/src/components/InvitationCard.svelte`, `MessageBody.svelte`, `CalendarView.svelte`, `CalendarMonth.svelte`, `CalendarPlanning.svelte`, `App.svelte` |
+
+### Clés des messages
+
+`invitation_*` (carte), `calendar_pending_invitation` (nom lu d'une
+invitation en attente).
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/itip/tests.rs`.
+- Contrats : `calendar_codec_itip_contract` (faux et adaptateur),
+  `invitation_store_contract` (faux et SQLite), `account_object` dans
+  `calendar_store_contract`, invitation recopiée dans
+  `gmail_body_reuse_contract`.
+- Traducteur : `crates/adapters/calendar/tests/itip.rs` (méthode,
+  paramètres inconnus, participants hors modèle, nom hostile, borne).
+- Extraction : `crates/adapters/render/src/calendar_part/tests.rs`.
+- Cas d'usage : `crates/application/src/calendar/invitations/tests.rs`,
+  `crates/application/src/sync/tests.rs`
+  (`invitations_received_are_linked_to_their_message`).
+- Commandes contre SQLite réel : `app/src-tauri/src/calendar/invitations/tests.rs`,
+  `a_pending_invitation_is_marked_in_the_period`.
+- Interface : `invitation.test.ts`, `CalendarPlanning.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/invitations.e2e.mjs`.
+- Une invitation dont l'expéditeur n'est pas l'organisateur entre quand
+  même dans l'agenda, comme dans Gmail ; la carte l'avertit.
 
 ## Notifications des nouveaux messages
 

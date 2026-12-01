@@ -13,6 +13,7 @@
   import { systemTimeZone } from "../lib/calendar-format";
   import InvitationCard from "./InvitationCard.svelte";
   import { changeLines, invitationBadge, reviewNote } from "../lib/invitation";
+  import CounterInvitation from "./CounterInvitation.svelte";
   import type { Shortcut } from "../lib/commands/shortcut";
   import { mailviewUrl, parseAgentMessage } from "../lib/agent";
   import { fileSize } from "../lib/format";
@@ -25,6 +26,8 @@
       | "messageInvitation"
       | "addInvitationToCalendar"
       | "removeCancelledEvent"
+      | "acceptCounter"
+      | "declineCounter"
       | "allowRemoteImages"
       | "setPreferPlainText"
       | "openExternal"
@@ -185,7 +188,16 @@
   {:else if view === null}
     <p class="loading">{m.common_loading()}</p>
   {:else}
-    {#if invitation}
+    {#if invitation?.counter}
+      <CounterInvitation
+        {message}
+        card={invitation}
+        counter={invitation.counter}
+        locale={getLocale()}
+        {api}
+        onAnswered={() => void loadInvitation()}
+      />
+    {:else if invitation}
       {@const card = invitation}
       {@const changes = changeLines(card, getLocale())}
       {@const note = reviewNote(card)}

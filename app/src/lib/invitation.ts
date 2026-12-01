@@ -40,6 +40,9 @@ export function conflictWhen(conflict: Invitation["conflicts"][number], locale: 
 
 /** Avertissement sur l'organisateur, décidé en Rust ; `null` sinon. */
 export function organizerWarning(card: Invitation): string | null {
+  // Une proposition d'horaire vient d'un participant, pas de
+  // l'organisateur : Rust a vérifié l'expéditeur parmi les participants.
+  if (card.method === "counter") return card.counter ? null : m.proposal_warning_unknown();
   switch (card.organizer_check) {
     case "mismatch":
       return m.invitation_warning_mismatch({ organizer: card.organizer?.address ?? "?" });

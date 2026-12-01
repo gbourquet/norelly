@@ -50,6 +50,7 @@ const card: Invitation = {
   pending: true,
   conflicts: [],
   review: { standing: "current", proposal: "nothing", is_update: false, changes: [] },
+  counter: null,
 };
 
 describe("carte d'une invitation", () => {
@@ -184,5 +185,30 @@ describe("mise à jour et annulation reçues", () => {
     expect(note("absent")).toBe("Cet événement n'est pas dans votre agenda.");
     // Une invitation nouvelle, à jour : rien de plus que la carte.
     expect(reviewNote(card)).toBeNull();
+  });
+});
+
+describe("avertissement d'une proposition d'horaire", () => {
+  const proposal: Invitation = { ...card, method: "counter", organizer_check: "mismatch" };
+
+  it("ne soupçonne pas l'organisateur : la proposition vient d'un participant", () => {
+    const known: Invitation = {
+      ...proposal,
+      counter: {
+        proposer: bob,
+        authenticated: true,
+        current_start: null,
+        current_end: null,
+        comment: "",
+        state: "pending",
+      },
+    };
+    expect(organizerWarning(known)).toBeNull();
+  });
+
+  it("signale une proposition que Rust n'a pas reconnue", () => {
+    const warning = organizerWarning(proposal);
+    expect(warning).not.toBeNull();
+    expect(warning).not.toBe(organizerWarning({ ...card, organizer_check: "mismatch" }));
   });
 });

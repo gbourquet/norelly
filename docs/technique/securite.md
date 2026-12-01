@@ -310,9 +310,14 @@ en le complétant (`plan_import`).
 
 - SQL : paramètres liés uniquement (`scripts/check-sql.sh`) ; requêtes de
   recherche traduites en chaînes FTS5 citées, en paramètre lié ; tests
-  `hostile_message_sql.rs` avec des charges dans chaque champ stocké.
+  `hostile_message_sql.rs` avec des charges dans chaque champ stocké,
+  jusqu'à l'agenda (mail piégé → événement créé → recherche).
 - Tout texte venu du serveur est assaini et borné à l'entrée du domaine
   (`mailbox.rs`, `conversation.rs`).
+- Agenda : textes d'un événement reçus (fichier, serveur, mail cité)
+  nettoyés des caractères de contrôle et de mise en forme invisibles ou
+  bidirectionnels (`clean_single_line`, `clean_multi_line`) ; un
+  événement saisi qui en contient est refusé (`Event::new`).
 - Bornes partout : profondeur MIME, nombre de parties, tailles, nombre de
   clauses, de destinataires, de pièces jointes, d'opérations en attente,
   durée d'une recherche (2 s).

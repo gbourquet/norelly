@@ -385,3 +385,34 @@ fn prochain_reveil() {
         horizon
     );
 }
+
+#[test]
+fn notifications_separees_jusqu_au_plafond() {
+    assert_eq!(reminder_notifications(Vec::<u8>::new()), vec![]);
+    let three: Vec<u8> = (1..=3).collect();
+    assert_eq!(
+        reminder_notifications(three),
+        vec![
+            ReminderNotification::Single(1),
+            ReminderNotification::Single(2),
+            ReminderNotification::Single(3),
+        ]
+    );
+}
+
+#[test]
+fn au_dela_du_plafond_une_seule_notification() {
+    let four: Vec<u8> = (1..=4).collect();
+    assert_eq!(
+        reminder_notifications(four),
+        vec![ReminderNotification::Group { first: 1, count: 4 }]
+    );
+    let many: Vec<usize> = (0..MAX_PRESENTED_REMINDERS * 4).collect();
+    assert_eq!(
+        reminder_notifications(many),
+        vec![ReminderNotification::Group {
+            first: 0,
+            count: MAX_PRESENTED_REMINDERS * 4
+        }]
+    );
+}

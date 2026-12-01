@@ -35,6 +35,9 @@ pub const MAX_PRESENTED_REMINDERS: usize = 50;
 pub const REMINDER_LOOKAHEAD_SECONDS: i64 = SECONDS_PER_DAY;
 /// Report maximal d'un rappel (une semaine), en minutes.
 pub const MAX_SNOOZE_MINUTES: u32 = 7 * 24 * 60;
+/// Notifications séparées au plus pour des rappels arrivés ensemble ; au
+/// delà, une seule notification les regroupe.
+pub const MAX_SEPARATE_NOTIFICATIONS: usize = 3;
 
 /// Ce à quoi un décalage se rapporte (`RELATED`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -338,6 +341,32 @@ pub fn next_wake(now: Instant, candidates: impl IntoIterator<Item = Instant>) ->
         .into_iter()
         .filter(|at| *at > now)
         .fold(horizon, Instant::min)
+}
+
+/// Une notification de rappels arrivés ensemble.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReminderNotification<T> {
+    /// Un rappel, notifié seul.
+    Single(T),
+    /// Plusieurs rappels regroupés : le premier, et leur nombre total.
+    Group { first: T, count: usize },
+}
+
+/// Notifications des rappels `fresh` arrivés ensemble (dans l'ordre
+/// reçu) : une par rappel jusqu'à [`MAX_SEPARATE_NOTIFICATIONS`], une
+/// seule au-delà, pour éviter une avalanche ; aucune s'il n'y en a pas.
+#[must_use]
+pub fn reminder_notifications<T>(fresh: Vec<T>) -> Vec<ReminderNotification<T>> {
+    let count = fresh.len();
+    if count <= MAX_SEPARATE_NOTIFICATIONS {
+        return fresh.into_iter().map(ReminderNotification::Single).collect();
+    }
+    fresh
+        .into_iter()
+        .next()
+        .map(|first| ReminderNotification::Group { first, count })
+        .into_iter()
+        .collect()
 }
 
 #[cfg(test)]

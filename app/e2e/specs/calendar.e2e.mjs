@@ -143,7 +143,20 @@ describe("agenda", () => {
     await addTestAccount();
   });
 
+  // Un scénario interrompu peut laisser un dialogue ouvert ou l'agenda
+  // affiché : ils sont refermés pour que le compte soit supprimé quand
+  // même. Sinon, le scénario suivant ajouterait le même compte, refusé, et
+  // échouerait à son tour.
   after(async () => {
+    const openDialogs = () => $$('[role="dialog"][data-state="open"]');
+    for (let i = 0; i < 5 && (await openDialogs()).length > 0; i++) {
+      await browser.keys("Escape");
+      await browser.pause(300);
+    }
+    if (await toolbar().isExisting()) {
+      await $("nav").$("button=Courrier").click();
+      await waitFor(async () => !(await toolbar().isExisting()), "courrier affiché");
+    }
     await removeTestAccount();
   });
 

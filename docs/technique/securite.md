@@ -386,6 +386,9 @@ reçus de l'interface ; types MIME recalculés.
   jour appelés depuis Rust. Notifications par `notify-rust` (ADR-015),
   depuis la seule commande `show_notification`, qui revalide le texte
   (contrôles retirés, longueur bornée, balisage freedesktop échappé).
+  Les rappels de l'agenda arrivés ensemble ne produisent jamais plus de
+  trois notifications : au-delà, le domaine les regroupe en une seule
+  (`reminder_notifications`) et l'interface n'en compose que le texte.
 - Noyau Tauri réduit au strict usage de l'interface, sans l'ensemble
   `core:default` : écoute et retrait des événements
   (`core:event:allow-listen`, `core:event:allow-unlisten`) et lecture du

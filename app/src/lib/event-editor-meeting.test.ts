@@ -175,7 +175,14 @@ describe("enregistrement", () => {
     expect(editor.sender).toBe(5);
     expect(editor.form.attendees).toEqual([{ name: "Bob", address: "bob@example.org" }]);
     editor.removeAttendee(0);
-    expect(await editor.save()).toBe(true);
+    const saved = editor.save();
+    // Réunion organisée : « Prévenir les participants ? » ; sans prévenir,
+    // seule la réunion part (invités ajoutés invités par Rust).
+    await vi.waitFor(() => {
+      expect(editor.notice.open).toBe(true);
+    });
+    editor.notice.answer("skip");
+    expect(await saved).toBe(true);
     const call = api.updateCalendarEvent.mock.calls[0] ?? [];
     expect(call[4]).toMatchObject({ account: 5, attendees: [] });
   });

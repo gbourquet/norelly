@@ -1,7 +1,7 @@
 // Réunion : compte expéditeur proposé, sujet et texte de l'invitation
 // (lisible par les clients qui ne comprennent pas les invitations).
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultSender, invitationSubject, invitationText } from "./meeting";
+import { defaultSender, invitationSubject, invitationText, noticeOf } from "./meeting";
 import type { EventForm } from "./event-editor.svelte";
 import { emptyRepeat } from "./repeat";
 import { setLocale } from "./paraglide/runtime.js";
@@ -93,5 +93,25 @@ describe("invitation", () => {
     setLocale("en", { reload: false });
     expect(invitationSubject(form, "en")).toMatch(/^Invitation: Revue de projet \(/);
     expect(invitationText(form, "en")).toContain("Location: Salle 2");
+  });
+});
+
+describe("prévenir les participants", () => {
+  it("mise à jour et annulation : sujet et texte", () => {
+    const when = "lundi 7 décembre 2026, 10:00 – 11:00";
+    expect(noticeOf(form, "fr")).toEqual({
+      update_subject: `Mise à jour : Revue de projet (${when})`,
+      update_text: invitationText(form, "fr"),
+      cancel_subject: `Annulé : Revue de projet (${when})`,
+      cancel_text: ["Cette réunion est annulée.", "", invitationText(form, "fr")].join("\n"),
+    });
+  });
+
+  it("en anglais", () => {
+    setLocale("en", { reload: false });
+    const notice = noticeOf(form, "en");
+    expect(notice.update_subject).toMatch(/^Updated: Revue de projet \(/);
+    expect(notice.cancel_subject).toMatch(/^Cancelled: Revue de projet \(/);
+    expect(notice.cancel_text).toMatch(/^This meeting has been cancelled\.\n/);
   });
 });

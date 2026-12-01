@@ -59,6 +59,7 @@
   import EventDialog from "./components/EventDialog.svelte";
   import EventDetailsDialog from "./components/EventDetailsDialog.svelte";
   import RecurringScopeDialog from "./components/RecurringScopeDialog.svelte";
+  import AttendeeNoticeDialog from "./components/AttendeeNoticeDialog.svelte";
   import RemindersDialog from "./components/RemindersDialog.svelte";
   import { systemTimeZone } from "./lib/calendar-format";
   import BookUserIcon from "@lucide/svelte/icons/book-user";
@@ -1036,6 +1037,7 @@
   zone={systemTimeZone()}
 />
 <RecurringScopeDialog question={eventEditor.scope} />
+<AttendeeNoticeDialog question={eventEditor.notice} />
 <RemindersDialog
   {reminders}
   locale={calendar.locale}

@@ -3,7 +3,7 @@
 // l'invitation, écrits dans la langue de l'utilisateur (ADR-011) et
 // lisibles par les clients qui ne comprennent pas les invitations. Rust
 // revalide le sujet (une ligne) et borne le texte.
-import type { AccountDto, CalendarDto } from "./ipc/api";
+import type { AccountDto, AttendeeNoticeDto, CalendarDto } from "./ipc/api";
 import { formWhen, type EventForm } from "./event-editor.svelte";
 import { m } from "./paraglide/messages.js";
 
@@ -49,4 +49,17 @@ export function invitationText(form: EventForm, locale: string): string {
   const description = form.description.replace(/\r\n?/g, "\n").trim();
   if (description !== "") lines.push("", description);
   return lines.join("\n");
+}
+
+/** Messages qui préviennent les participants d'une réunion modifiée ou
+ * supprimée : sujets et textes de la mise à jour et de l'annulation. */
+export function noticeOf(form: EventForm, locale: string): AttendeeNoticeDto {
+  const when = formWhen(form, locale);
+  const text = invitationText(form, locale);
+  return {
+    update_subject: m.imip_update_subject({ title: title(form), when }),
+    update_text: text,
+    cancel_subject: m.imip_cancel_subject({ title: title(form), when }),
+    cancel_text: [m.imip_cancelled(), "", text].join("\n"),
+  };
 }

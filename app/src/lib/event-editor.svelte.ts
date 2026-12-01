@@ -18,6 +18,7 @@
 
 import type {
   Api,
+  AttendeeNoticeDto,
   CalendarEventDto,
   EventDraftDto,
   EventTimeDto,
@@ -32,8 +33,10 @@ import { addDays, daysBetween, parseIsoDate } from "./calendar-dates";
 import { errorText } from "./errors";
 import { formatDay, formatTime } from "./calendar-format";
 import { m } from "./paraglide/messages.js";
-import { invitationSubject, invitationText } from "./meeting";
+import { invitationSubject, invitationText, noticeOf } from "./meeting";
+import { getLocale } from "./paraglide/runtime.js";
 import { ScopeQuestion, type EditScope } from "./recurring-scope.svelte";
+import { NoticeQuestion, notifiable } from "./attendee-notice.svelte";
 import {
   emptyRepeat,
   repeatFormOf,
@@ -341,6 +344,8 @@ export class EventEditorState {
   /** Question « cet événement / celui-ci et les suivants / tous » posée
    * avant de modifier ou supprimer une occurrence. */
   readonly scope = new ScopeQuestion();
+  /** Question « Prévenir les participants ? » d'une réunion organisée. */
+  readonly notice = new NoticeQuestion();
   /** Adresses proposées pendant la saisie d'un invité. */
   attendeeSuggestions = $state<RecipientSuggestion[]>([]);
   /** Répétition saisie à l'ouverture du dialogue (pour savoir si elle a
@@ -617,11 +622,18 @@ export class EventEditorState {
     this.mode = "edit";
   }
 
-  /** Bouton Supprimer de la fiche : confirmation, ou pour une occurrence
-   * la question de portée (qui vaut confirmation). */
+  /** Langue des messages envoyés : celle de l'interface. */
+  #locale(): string {
+    return this.#options.meeting?.locale() ?? getLocale();
+  }
+
+  /** Bouton Supprimer de la fiche : confirmation ; pour une occurrence la
+   * question de portée, pour une réunion organisée la question « Prévenir
+   * les participants ? » (qui valent confirmation). */
   askDelete(): void {
     if (!this.canEdit) return;
-    if (this.occurrence !== null) void this.remove();
+    // La question « Prévenir les participants ? » vaut confirmation.
+    if (this.occurrence !== null || notifiable(this.event)) void this.remove();
     else this.confirmingDelete = true;
   }
 
@@ -672,12 +684,28 @@ export class EventEditorState {
       scope = await this.scope.ask("edit", this.#editScopes(calendar));
       if (scope === null) return false;
     }
+    let notice: AttendeeNoticeDto | null = null;
+    if (editing !== null && notifiable(this.event)) {
+      const choice = await this.notice.ask("edit");
+      if (choice === null) return false;
+      if (choice === "send") notice = noticeOf(this.form, this.#locale());
+    }
     this.busy = true;
     this.error = null;
     try {
       if (editing === null && meeting !== null)
         await this.#api.createCalendarEvent(calendar, draft, meeting);
       else if (editing === null) await this.#api.createCalendarEvent(calendar, draft);
+      else if (occurrence !== null && scope !== null && notice !== null)
+        await this.#api.updateCalendarOccurrence(
+          editing.calendar,
+          editing.uid,
+          { occurrence, scope },
+          calendar,
+          this.#options.zone(),
+          draft,
+          notice,
+        );
       else if (occurrence !== null && scope !== null)
         await this.#api.updateCalendarOccurrence(
           editing.calendar,
@@ -686,6 +714,15 @@ export class EventEditorState {
           calendar,
           this.#options.zone(),
           draft,
+        );
+      else if (notice !== null)
+        await this.#api.updateCalendarEvent(
+          editing.calendar,
+          editing.uid,
+          calendar,
+          draft,
+          meeting,
+          notice,
         );
       else if (meeting !== null)
         await this.#api.updateCalendarEvent(
@@ -718,14 +755,29 @@ export class EventEditorState {
       scope = await this.scope.ask("delete");
       if (scope === null) return false;
     }
+    let notice: AttendeeNoticeDto | null = null;
+    if (notifiable(event)) {
+      const choice = await this.notice.ask("delete");
+      if (choice === null) return false;
+      if (choice === "send") notice = noticeOf(formOf(event), this.#locale());
+    }
     this.busy = true;
     this.error = null;
     try {
-      if (occurrence !== null && scope !== null)
+      if (occurrence !== null && scope !== null && notice !== null)
+        await this.#api.deleteCalendarOccurrence(
+          event.calendar,
+          event.uid,
+          { occurrence, scope },
+          notice,
+        );
+      else if (occurrence !== null && scope !== null)
         await this.#api.deleteCalendarOccurrence(event.calendar, event.uid, {
           occurrence,
           scope,
         });
+      else if (notice !== null)
+        await this.#api.deleteCalendarEvent(event.calendar, event.uid, notice);
       else await this.#api.deleteCalendarEvent(event.calendar, event.uid);
       this.close();
       await this.#options.onSaved();

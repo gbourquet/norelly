@@ -2,12 +2,13 @@
 // « Reporter » et « Ignorer » visibles, « Tout ignorer », ouverture de
 // l'événement ; champ « Rappels » du dialogue d'un événement.
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import RemindersDialog from "./RemindersDialog.svelte";
 import EventReminders from "./EventReminders.svelte";
 import { RemindersState, type RemindersApi } from "../lib/reminders.svelte";
 import { EventEditorState, type EventEditorApi } from "../lib/event-editor.svelte";
 import type { ReminderAlertDto } from "../lib/ipc/api";
+import { IpcFailure } from "../lib/errors";
 
 const alert: ReminderAlertDto = {
   calendar: 1,
@@ -61,6 +62,56 @@ describe("panneau des rappels", () => {
   });
 });
 
+describe("panneau des rappels ouvert par le bouton « Rappels »", () => {
+  function fakeApi(reminders: ReminderAlertDto[]) {
+    return {
+      startReminders: vi.fn(async () => ({ reminders: [], omitted: 0 })),
+      listReminders: vi.fn(async () => ({ reminders, omitted: 0 })),
+      snoozeReminder: vi.fn(async () => undefined),
+      dismissReminder: vi.fn(async () => undefined),
+      dismissAllReminders: vi.fn(async () => 1),
+      showNotification: vi.fn(async () => undefined),
+    } satisfies RemindersApi;
+  }
+
+  async function opened(list: ReminderAlertDto[]) {
+    const api = fakeApi(list);
+    const reminders = new RemindersState(api, { zone: () => "Europe/Paris", locale: () => "fr" });
+    render(RemindersDialog, { reminders, locale: "fr", onOpenEvent: vi.fn() });
+    await reminders.show();
+    await screen.findByRole("dialog", { name: "Rappels" });
+    return { api, reminders };
+  }
+
+  it("aucun rappel : le panneau le dit, sans « Tout ignorer », Fermer referme", async () => {
+    const { reminders } = await opened([]);
+    expect(screen.getByRole("status")).toHaveTextContent("Aucun rappel en attente.");
+    expect(screen.queryByText(/pendant que Norelly était fermé/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tout ignorer" })).toBeNull();
+    const close = screen.getAllByRole("button", { name: "Fermer" });
+    await fireEvent.click(close[0] as HTMLElement);
+    expect(reminders.open).toBe(false);
+  });
+
+  it("revenir sur « Reporter » ne reporte rien ; un refus s'affiche", async () => {
+    const { api } = await opened([alert]);
+    const snooze = screen.getByRole("combobox", {
+      name: "Reporter le rappel de « Point <b>budget</b> »",
+    }) as HTMLSelectElement;
+    await fireEvent.change(snooze, { target: { value: "" } });
+    expect(api.snoozeReminder).not.toHaveBeenCalled();
+    api.dismissReminder.mockRejectedValueOnce(new IpcFailure("event_end_before_start"));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Ignorer le rappel de « Point <b>budget</b> »" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "La fin de l'événement est avant son début.",
+      ),
+    );
+  });
+});
+
 describe("champ « Rappels » du dialogue", () => {
   it("ajouter, changer et retirer un rappel", async () => {
     const editor = new EventEditorState({} as EventEditorApi, {
@@ -80,5 +131,36 @@ describe("champ « Rappels » du dialogue", () => {
     const remove = screen.getAllByRole("button", { name: "Retirer ce rappel" });
     await fireEvent.click(remove[0] as HTMLElement);
     expect(editor.form.reminders).toHaveLength(1);
+  });
+
+  it("journée entière : rappels proposés à une heure, la veille ou le jour même", async () => {
+    const editor = new EventEditorState({} as EventEditorApi, {
+      zone: () => "Europe/Paris",
+      defaultCalendar: () => 1,
+      onSaved: () => undefined,
+    });
+    editor.quickCreateAllDay("2026-12-24");
+    render(EventReminders, { editor });
+    await fireEvent.click(screen.getByRole("button", { name: "Ajouter un rappel" }));
+    const first = screen.getByRole("combobox", { name: "Rappel 1" }) as HTMLSelectElement;
+    const labels = [...first.options].map((o) => o.textContent?.trim() ?? "");
+    expect(labels.some((l) => l.startsWith("La veille"))).toBe(true);
+    expect(labels).not.toContain("10 minutes avant");
+  });
+
+  it("sans rappel : « Aucun rappel » ; au plus dix, puis « Ajouter » se désactive", async () => {
+    const editor = new EventEditorState({} as EventEditorApi, {
+      zone: () => "Europe/Paris",
+      defaultCalendar: () => 1,
+      onSaved: () => undefined,
+    });
+    editor.newEvent("2026-12-02", 600);
+    render(EventReminders, { editor });
+    expect(screen.getByText("Aucun rappel")).toBeInTheDocument();
+    const add = screen.getByRole("button", { name: "Ajouter un rappel" });
+    for (let i = 0; i < 10; i += 1) await fireEvent.click(add);
+    expect(screen.queryByText("Aucun rappel")).toBeNull();
+    expect(screen.getAllByRole("combobox")).toHaveLength(10);
+    expect(add).toBeDisabled();
   });
 });

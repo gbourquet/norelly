@@ -323,6 +323,40 @@ pub fn parse_body(source: &Source<'_>, structure: Option<&MimePart>) -> ParsedBo
     }
 }
 
+/// Partie iCalendar (`text/calendar`, `application/ics`) : celle d'une
+/// invitation reçue par mail (RFC 6047).
+fn is_calendar(part: &MessagePart<'_>) -> bool {
+    matches!(
+        media_type(part).as_str(),
+        "text/calendar" | "application/ics"
+    )
+}
+
+/// Contenu décodé de la première partie iCalendar téléchargée du
+/// message (alternative du corps ou pièce jointe), dans l'ordre des
+/// parties ; `None` s'il n'y en a pas.
+#[must_use]
+pub fn calendar_content(source: &Source<'_>) -> Option<Vec<u8>> {
+    match source {
+        Source::Full(raw) => {
+            let message = parse(raw)?;
+            leaf_paths(&message)
+                .into_iter()
+                .filter_map(|(id, _)| message.part(id))
+                .find(|part| is_calendar(part))
+                .map(|part| part.contents().to_vec())
+        }
+        Source::Partial { header, parts, .. } => parts.iter().find_map(|(_, entity)| {
+            let bytes = entity_bytes(header, entity);
+            let message = parse(&bytes)?;
+            message
+                .part(0)
+                .filter(|part| is_calendar(part))
+                .map(|part| part.contents().to_vec())
+        }),
+    }
+}
+
 /// Contenu décodé d'une partie, `None` si elle n'existe pas (ou n'est pas
 /// téléchargée).
 #[must_use]

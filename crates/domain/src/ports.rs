@@ -17,7 +17,7 @@ use crate::auth::{AuthError, AuthMechanism};
 use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar};
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
-use crate::calendar::itip::Method;
+use crate::calendar::itip::{Method, RawInvitation};
 use crate::calendar::object::CalendarObject;
 use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
 use crate::calendar::search::EventQuery;
@@ -2571,6 +2571,69 @@ pub trait SearchTextExtractor: fmt::Debug + Send + Sync {
     /// au texte, sans scripts ni styles ; pièces jointes exclues), au plus
     /// [`MAX_INDEXED_TEXT_CHARS`] caractères ; vide s'il est illisible.
     fn searchable_text(&self, body: &FetchedBody, structure: Option<&MimePart>) -> String;
+}
+
+/// Partie iCalendar d'un corps téléchargé (adaptateur `render`) : une
+/// invitation reçue par mail (iMIP, RFC 6047). Appelé de façon synchrone
+/// par les cas d'usage, hors du runtime async et en temps borné.
+pub trait CalendarPartExtractor: fmt::Debug + Send + Sync {
+    /// Contenu décodé de la première partie `text/calendar` (ou
+    /// `application/ics`) du message, qu'elle soit une alternative du
+    /// corps ou une pièce jointe ; `None` s'il n'y en a pas, si elle n'est
+    /// pas téléchargée ou si elle dépasse
+    /// [`crate::calendar::itip::MAX_INVITATION_BYTES`] octets.
+    fn calendar_part(&self, body: &FetchedBody, structure: Option<&MimePart>) -> Option<Vec<u8>>;
+}
+
+/// Invitation reçue, avec le message qui la porte : de quoi la vérifier
+/// (expéditeur, authentification) et la relier à l'agenda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageInvitation {
+    pub message: MessageId,
+    pub account: AccountId,
+    /// Expéditeurs (`From`) du message.
+    pub from: Vec<Correspondent>,
+    pub sender_auth: SenderAuth,
+    /// `Message-ID` du message, sans chevrons, s'il en a un.
+    pub message_id: Option<String>,
+    pub invitation: RawInvitation,
+}
+
+/// Lien entre un message reçu et l'invitation qu'il porte (son texte
+/// iCalendar d'origine, sa méthode et son `UID`), enregistré à la
+/// synchronisation du corps ; supprimé avec le message. Une invitation
+/// est « appliquée » une fois son effet sur l'agenda décidé.
+pub trait InvitationStore: Send + Sync {
+    /// Lie au message `uid` de `mailbox` l'invitation `invitation` (en
+    /// remplaçant celle qu'il portait, à appliquer de nouveau) ; `false`
+    /// si le message est inconnu.
+    fn record_invitation(
+        &self,
+        mailbox: MailboxId,
+        uid: Uid,
+        invitation: &RawInvitation,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Invitation du message `message`, s'il en porte une.
+    fn message_invitation(
+        &self,
+        message: MessageId,
+    ) -> impl Future<Output = Result<Option<MessageInvitation>, StoreError>> + Send;
+
+    /// Invitations du compte `account` pas encore appliquées, au plus
+    /// `limit`, dans l'ordre de leur enregistrement.
+    fn unapplied_invitations(
+        &self,
+        account: AccountId,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<MessageInvitation>, StoreError>> + Send;
+
+    /// Marque l'invitation du message `message` comme appliquée (sans
+    /// effet si elle n'existe pas).
+    fn mark_invitation_applied(
+        &self,
+        message: MessageId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
 /// Index plein texte des messages locaux (fonctionne hors ligne).

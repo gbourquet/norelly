@@ -1,4 +1,6 @@
-use norelly_domain::calendar::agenda::{Calendar, CalendarId, CalendarOwner, primary_calendar};
+use norelly_domain::calendar::agenda::{
+    Calendar, CalendarError, CalendarId, CalendarOwner, primary_calendar,
+};
 use norelly_domain::calendar::event::{Event, EventDuration, EventEnd, EventInput, EventTime};
 use norelly_domain::calendar::expansion::ExpansionRange;
 use norelly_domain::calendar::object::CalendarObject;
@@ -315,6 +317,143 @@ async fn primary_calendars_are_created_once() -> Result<(), CalendarFailure> {
     assert_eq!(
         added.iter().map(|s| s.calendar.owner).collect::<Vec<_>>(),
         vec![CalendarOwner::Account(three)]
+    );
+    Ok(())
+}
+
+fn blue() -> LabelColor {
+    LabelColor::new(0x33, 0x66, 0xcc)
+}
+
+#[tokio::test]
+async fn a_calendar_is_created_for_an_owner_shown_and_not_primary() -> Result<(), CalendarFailure> {
+    let accounts = InMemoryAccountRepository::default();
+    let alice = accounts
+        .insert(&sample_account("alice@example.com", false))
+        .await?
+        .id();
+    let store = InMemoryCalendarStore::default();
+    let create = CreateCalendar {
+        accounts: &accounts,
+        store: &store,
+    };
+    let owner = CalendarOwner::Account(alice);
+    let created = create.execute(owner, name("Travail"), blue()).await?;
+    assert_eq!(
+        created.calendar,
+        Calendar {
+            name: name("Travail"),
+            color: blue(),
+            visible: true,
+            owner,
+        }
+    );
+    assert!(!created.primary);
+    let local = create
+        .execute(CalendarOwner::ThisComputer, name("Travail"), blue())
+        .await?;
+    assert_eq!(local.calendar.owner, CalendarOwner::ThisComputer);
+    assert_eq!(store.calendars().await?.len(), 2);
+
+    // Même nom chez le même propriétaire, à la casse près : refusé.
+    assert_eq!(
+        create.execute(owner, name("TRAVAIL"), blue()).await,
+        Err(CalendarFailure::Calendar(CalendarError::NameTaken))
+    );
+    // Compte inconnu : refusé, rien créé.
+    let gone = AccountId::new(99).unwrap_or_else(|_| panic!("id"));
+    assert_eq!(
+        create
+            .execute(CalendarOwner::Account(gone), name("Perso"), blue())
+            .await,
+        Err(CalendarFailure::UnknownOwner)
+    );
+    assert_eq!(store.calendars().await?.len(), 2);
+    Ok(())
+}
+
+async fn stored_calendar(store: &InMemoryCalendarStore, id: CalendarId) -> Calendar {
+    store
+        .calendars()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .find(|s| s.stored.id == id)
+        .unwrap_or_else(|| panic!("agenda"))
+        .stored
+        .calendar
+}
+
+#[tokio::test]
+async fn a_calendar_is_renamed_colored_hidden_then_shown() -> Result<(), CalendarFailure> {
+    let store = InMemoryCalendarStore::default();
+    let family = calendar(&store, "Famille", true).await;
+    let sport = calendar(&store, "Sport", true).await;
+    let manage = ManageCalendar { store: &store };
+
+    manage.rename(family, name("famille")).await?;
+    assert_eq!(
+        manage.rename(sport, name("FAMILLE")).await,
+        Err(CalendarFailure::Calendar(CalendarError::NameTaken))
+    );
+    manage.set_color(family, LabelColor::new(1, 2, 3)).await?;
+    manage.set_visible(family, false).await?;
+    let changed = stored_calendar(&store, family).await;
+    assert_eq!(changed.name, name("famille"));
+    assert_eq!(changed.color, LabelColor::new(1, 2, 3));
+    assert!(!changed.visible);
+    manage.set_visible(family, true).await?;
+    assert!(stored_calendar(&store, family).await.visible);
+    assert_eq!(stored_calendar(&store, sport).await.name, name("Sport"));
+
+    let unknown = CalendarId::new(99).unwrap_or_else(|| panic!("id"));
+    assert_eq!(
+        manage.rename(unknown, name("X")).await,
+        Err(CalendarFailure::Store(CalendarStoreError::UnknownCalendar))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_calendar_counts_its_events_and_spares_a_primary() -> Result<(), CalendarFailure>
+{
+    let store = InMemoryCalendarStore::default();
+    let primary = store
+        .create_calendar(
+            &primary_calendar(CalendarOwner::ThisComputer, name("Sur cet ordinateur")),
+            true,
+        )
+        .await?
+        .id;
+    let family = calendar(&store, "Famille", true).await;
+    put(
+        &store,
+        family,
+        single_event("a@", paris(day(2026, 3, 2), 9, 0)),
+    )
+    .await;
+    put(
+        &store,
+        family,
+        single_event("b@", paris(day(2026, 3, 3), 9, 0)),
+    )
+    .await;
+    let manage = ManageCalendar { store: &store };
+
+    assert_eq!(manage.object_count(family).await?, 2);
+    assert_eq!(
+        manage.delete(primary).await,
+        Err(CalendarFailure::Store(CalendarStoreError::PrimaryCalendar))
+    );
+    assert_eq!(manage.delete(family).await?, 2);
+    assert_eq!(store.calendars().await?.len(), 1, "le principal reste");
+    assert_eq!(
+        manage.object_count(family).await,
+        Err(CalendarFailure::Store(CalendarStoreError::UnknownCalendar))
+    );
+    assert_eq!(
+        manage.delete(family).await,
+        Err(CalendarFailure::Store(CalendarStoreError::UnknownCalendar))
     );
     Ok(())
 }

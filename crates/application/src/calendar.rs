@@ -7,13 +7,15 @@
 
 use norelly_domain::account::{Account, AccountId};
 use norelly_domain::calendar::agenda::{
-    CalendarName, CalendarOwner, StoredCalendar, missing_primary_owners, primary_calendar,
+    Calendar, CalendarError, CalendarId, CalendarName, CalendarOwner, StoredCalendar,
+    check_name_free, missing_primary_owners, primary_calendar,
 };
 use norelly_domain::calendar::expansion::{ExpansionRange, Occurrence, OccurrenceLimit};
 use norelly_domain::calendar::time::TimeZoneId;
+use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
     AccountRepository, AccountStoreError, CalendarEntry, CalendarQuery, CalendarStore,
-    CalendarStoreError, RecurrenceExpander, StoreError,
+    CalendarStoreError, CalendarSummary, RecurrenceExpander, StoreError,
 };
 
 /// Une occurrence de la période, avec l'objet qui la porte.
@@ -108,6 +110,12 @@ pub struct PrimaryCalendarNames {
 /// Échec de la création des agendas principaux.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CalendarFailure {
+    /// Agenda refusé par le domaine (nom déjà pris chez le propriétaire).
+    #[error(transparent)]
+    Calendar(#[from] CalendarError),
+    /// Le compte propriétaire n'existe pas (ou plus).
+    #[error("compte propriétaire inconnu")]
+    UnknownOwner,
     #[error(transparent)]
     Accounts(#[from] AccountStoreError),
     #[error(transparent)]
@@ -167,6 +175,112 @@ impl<A: AccountRepository, S: CalendarStore + CalendarQuery> EnsurePrimaryCalend
             }
         }
         Ok(created)
+    }
+}
+
+/// Agenda `id` de la liste, avec son nombre d'objets ; `UnknownCalendar`
+/// s'il n'y est pas.
+async fn find<S: CalendarQuery>(
+    store: &S,
+    id: CalendarId,
+) -> Result<CalendarSummary, CalendarFailure> {
+    store
+        .calendars()
+        .await?
+        .into_iter()
+        .find(|summary| summary.stored.id == id)
+        .ok_or(CalendarFailure::Store(CalendarStoreError::UnknownCalendar))
+}
+
+/// Agendas enregistrés, sans leur nombre d'objets.
+async fn all_stored<S: CalendarQuery>(store: &S) -> Result<Vec<StoredCalendar>, CalendarFailure> {
+    Ok(store
+        .calendars()
+        .await?
+        .into_iter()
+        .map(|summary| summary.stored)
+        .collect())
+}
+
+/// Cas d'usage : nouvel agenda d'un propriétaire, affiché, qui n'est pas
+/// son principal. Le nom doit être libre chez ce propriétaire
+/// ([`check_name_free`]) et le compte doit exister.
+#[derive(Debug)]
+pub struct CreateCalendar<'a, A, S> {
+    pub accounts: &'a A,
+    pub store: &'a S,
+}
+
+impl<A: AccountRepository, S: CalendarStore + CalendarQuery> CreateCalendar<'_, A, S> {
+    pub async fn execute(
+        &self,
+        owner: CalendarOwner,
+        name: CalendarName,
+        color: LabelColor,
+    ) -> Result<StoredCalendar, CalendarFailure> {
+        if let CalendarOwner::Account(account) = owner
+            && self.accounts.get(account).await?.is_none()
+        {
+            return Err(CalendarFailure::UnknownOwner);
+        }
+        check_name_free(&name, owner, &all_stored(self.store).await?, None)?;
+        let calendar = Calendar {
+            name,
+            color,
+            visible: true,
+            owner,
+        };
+        Ok(self.store.create_calendar(&calendar, false).await?)
+    }
+}
+
+/// Cas d'usage : changer un agenda existant (nom, couleur, affichage) ou
+/// le supprimer avec ses événements.
+#[derive(Debug)]
+pub struct ManageCalendar<'a, S> {
+    pub store: &'a S,
+}
+
+impl<S: CalendarStore + CalendarQuery> ManageCalendar<'_, S> {
+    /// Renomme l'agenda ; le nom doit rester libre chez son propriétaire.
+    pub async fn rename(&self, id: CalendarId, name: CalendarName) -> Result<(), CalendarFailure> {
+        let existing = all_stored(self.store).await?;
+        let owner = existing
+            .iter()
+            .find(|stored| stored.id == id)
+            .map(|stored| stored.calendar.owner)
+            .ok_or(CalendarFailure::Store(CalendarStoreError::UnknownCalendar))?;
+        check_name_free(&name, owner, &existing, Some(id))?;
+        Ok(self.store.rename_calendar(id, &name).await?)
+    }
+
+    pub async fn set_color(
+        &self,
+        id: CalendarId,
+        color: LabelColor,
+    ) -> Result<(), CalendarFailure> {
+        Ok(self.store.set_calendar_color(id, color).await?)
+    }
+
+    /// Affiche ou masque l'agenda.
+    pub async fn set_visible(&self, id: CalendarId, visible: bool) -> Result<(), CalendarFailure> {
+        Ok(self.store.set_calendar_visible(id, visible).await?)
+    }
+
+    /// Nombre d'événements (objets) de l'agenda : ce que sa suppression
+    /// ferait disparaître.
+    pub async fn object_count(&self, id: CalendarId) -> Result<usize, CalendarFailure> {
+        Ok(find(self.store, id).await?.objects)
+    }
+
+    /// Supprime l'agenda et ses événements ; renvoie leur nombre. Un
+    /// agenda principal ne se supprime pas
+    /// ([`StoredCalendar::can_be_deleted`]).
+    pub async fn delete(&self, id: CalendarId) -> Result<usize, CalendarFailure> {
+        if !find(self.store, id).await?.stored.can_be_deleted() {
+            return Err(CalendarStoreError::PrimaryCalendar.into());
+        }
+        Ok(self.store.delete_calendar(id).await?)
     }
 }
 

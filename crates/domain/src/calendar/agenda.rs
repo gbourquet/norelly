@@ -295,13 +295,26 @@ mod tests {
         let name = |raw: &str| CalendarName::new(raw).unwrap();
         // Même nom chez le même propriétaire, casse comprise : refusé.
         assert_eq!(
-            check_name_free(&name("FAMILLE"), CalendarOwner::ThisComputer, &existing, None),
+            check_name_free(
+                &name("FAMILLE"),
+                CalendarOwner::ThisComputer,
+                &existing,
+                None
+            ),
             Err(CalendarError::NameTaken)
         );
         // Chez un autre propriétaire : accepté.
-        assert_eq!(check_name_free(&name("Famille"), one, &existing, None), Ok(()));
         assert_eq!(
-            check_name_free(&name("Travail"), CalendarOwner::ThisComputer, &existing, None),
+            check_name_free(&name("Famille"), one, &existing, None),
+            Ok(())
+        );
+        assert_eq!(
+            check_name_free(
+                &name("Travail"),
+                CalendarOwner::ThisComputer,
+                &existing,
+                None
+            ),
             Ok(())
         );
         // Renommer un agenda en lui-même (autre casse) : accepté.

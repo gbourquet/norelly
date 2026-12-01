@@ -27,6 +27,7 @@ const meeting: CalendarEventDto = {
   conference: "https://visio.example/abc",
   url: "",
   transparency: "busy",
+  mail: null,
   editable: true,
 };
 
@@ -76,6 +77,7 @@ describe("création rapide", () => {
       description: "",
       conference: "",
       transparency: "busy",
+      mail: null,
     });
     expect(saved).toHaveBeenCalledTimes(1);
     expect(editor.mode).toBe("closed");
@@ -182,6 +184,7 @@ describe("dialogue", () => {
       description: "Deux lignes\nici",
       conference: "https://visio.example/x",
       transparency: "free",
+      mail: null,
     });
   });
 

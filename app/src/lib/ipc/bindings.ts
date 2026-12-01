@@ -440,20 +440,31 @@ export const commands = {
 	 *  Crée un événement dans l'agenda `calendar` d'après le brouillon ;
 	 *  renvoie son agenda et son `UID`, tiré au hasard.
 	 */
-	createCalendarEvent: (calendar: number, draft: EventDraftDto) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar_event", { calendar, draft })),
+	createCalendarEvent: (calendar: number, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar_event", { calendar, draft })),
 	/**
 	 *  Événement `uid` de l'agenda `calendar`, heures UTC et flottantes
 	 *  rendues dans le fuseau IANA `zone` de l'utilisateur. Une série est lue
 	 *  par son événement principal, en lecture seule.
 	 */
-	getCalendarEvent: (calendar: number, uid: string, zone: string) => typedError<CalendarEventDto, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_event", { calendar, uid, zone })),
+	getCalendarEvent: (calendar: number, uid: string, zone: string) => typedError<CalendarEventDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_event", { calendar, uid, zone })),
 	/**
 	 *  Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,
 	 *  et le range dans l'agenda `target` (le même ou un autre).
 	 */
-	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft })),
+	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft })),
 	/**  Supprime l'événement `uid` de l'agenda `calendar`. */
 	deleteCalendarEvent: (calendar: number, uid: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid })),
+	/**
+	 *  Préremplit le dialogue d'un nouvel événement d'après le message
+	 *  `message` : titre (sujet sans préfixes), description (citation du
+	 *  début du texte, précédée de `attribution`), lien vers le mail.
+	 */
+	prepareEventFromMessage: (message: number, attribution: string) => typedError<EventFromMailDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("prepare_event_from_message", { message, attribution })),
+	/**
+	 *  Conversation à ouvrir pour rouvrir le mail d'origine `link` d'un
+	 *  événement ; `None` si le mail n'est plus là (supprimé), sans erreur.
+	 */
+	findLinkedMail: (link: MailLinkDto) => typedError<ConversationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("find_linked_mail", { link })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -672,7 +683,13 @@ export type CalendarDto = {
  *  Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
  *  échappés ; liens ouverts par `open_external`, qui les revalide.
  */
-export type CalendarEventDto = {
+export type CalendarEventDto = CalendarEventDto_Serialize | CalendarEventDto_Deserialize;
+
+/**
+ *  Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
+ *  échappés ; liens ouverts par `open_external`, qui les revalide.
+ */
+export type CalendarEventDto_Deserialize = {
 	calendar: number,
 	uid: string,
 	title: string,
@@ -683,6 +700,38 @@ export type CalendarEventDto = {
 	/**  Adresse de l'événement (`URL`), vide sinon. */
 	url: string,
 	transparency: TransparencyDto,
+	/**
+	 *  Mail d'où l'événement a été créé (lien « Ouvrir le mail
+	 *  d'origine »).
+	 */
+	mail?: MailLinkDto | null,
+	/**
+	 *  Événement simple : se modifie et se supprime. Sinon (série),
+	 *  lecture seule.
+	 */
+	editable: boolean,
+};
+
+/**
+ *  Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
+ *  échappés ; liens ouverts par `open_external`, qui les revalide.
+ */
+export type CalendarEventDto_Serialize = {
+	calendar: number,
+	uid: string,
+	title: string,
+	times: EventTimesDto,
+	location: string,
+	description: string,
+	conference: string,
+	/**  Adresse de l'événement (`URL`), vide sinon. */
+	url: string,
+	transparency: TransparencyDto,
+	/**
+	 *  Mail d'où l'événement a été créé (lien « Ouvrir le mail
+	 *  d'origine »).
+	 */
+	mail: MailLinkDto | null,
 	/**
 	 *  Événement simple : se modifie et se supprime. Sinon (série),
 	 *  lecture seule.
@@ -1895,7 +1944,13 @@ export type ErrorCodeDto =
  *  Événement saisi dans le dialogue (ou la création rapide), revalidé par
  *  le domaine.
  */
-export type EventDraftDto = {
+export type EventDraftDto = EventDraftDto_Serialize | EventDraftDto_Deserialize;
+
+/**
+ *  Événement saisi dans le dialogue (ou la création rapide), revalidé par
+ *  le domaine.
+ */
+export type EventDraftDto_Deserialize = {
 	title: string,
 	times: EventTimesInputDto,
 	location: string,
@@ -1903,6 +1958,47 @@ export type EventDraftDto = {
 	/**  Lien de visioconférence (`http` ou `https`), vide sinon. */
 	conference: string,
 	transparency: TransparencyDto,
+	/**  Mail d'où l'événement est créé (pris à la création seulement). */
+	mail?: MailLinkDto | null,
+};
+
+/**
+ *  Événement saisi dans le dialogue (ou la création rapide), revalidé par
+ *  le domaine.
+ */
+export type EventDraftDto_Serialize = {
+	title: string,
+	times: EventTimesInputDto,
+	location: string,
+	description: string,
+	/**  Lien de visioconférence (`http` ou `https`), vide sinon. */
+	conference: string,
+	transparency: TransparencyDto,
+	/**  Mail d'où l'événement est créé (pris à la création seulement). */
+	mail: MailLinkDto | null,
+};
+
+/**  Préremplissage du dialogue d'un événement créé depuis un mail. */
+export type EventFromMailDto = EventFromMailDto_Serialize | EventFromMailDto_Deserialize;
+
+/**  Préremplissage du dialogue d'un événement créé depuis un mail. */
+export type EventFromMailDto_Deserialize = {
+	/**  Sujet sans ses préfixes de réponse ou de transfert. */
+	title: string,
+	/**  Début du texte cité, précédé de l'attribution reçue. */
+	description: string,
+	/**  Absent si le mail n'a pas de `Message-ID`. */
+	mail?: MailLinkDto | null,
+};
+
+/**  Préremplissage du dialogue d'un événement créé depuis un mail. */
+export type EventFromMailDto_Serialize = {
+	/**  Sujet sans ses préfixes de réponse ou de transfert. */
+	title: string,
+	/**  Début du texte cité, précédé de l'attribution reçue. */
+	description: string,
+	/**  Absent si le mail n'a pas de `Message-ID`. */
+	mail: MailLinkDto | null,
 };
 
 /**
@@ -2285,6 +2381,16 @@ export type LabelNameDto =
 
 /**  Langue de l'interface. */
 export type LanguageDto = "system" | "fr" | "en";
+
+/**
+ *  Lien d'un événement vers son mail d'origine : le compte et le
+ *  `Message-ID` (sans chevrons), revalidés par le domaine. Jamais une
+ *  adresse : il ne sert qu'à rouvrir le mail dans Norelly.
+ */
+export type MailLinkDto = {
+	account: number,
+	message_id: string,
+};
 
 /**
  *  Message ouvert : métadonnées du rendu (le document lui-même est servi

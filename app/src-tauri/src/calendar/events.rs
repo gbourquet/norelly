@@ -21,6 +21,7 @@ use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{CalendarStoreError, TimeZones};
 use tauri::State;
 
+use crate::calendar::from_mail::{link_dto, link_of};
 use crate::ipc::{
     CalendarEventDto, CalendarEventRefDto, CivilDateDto, CivilDateTimeDto, ErrorCodeDto,
     EventDraftDto, EventTimesDto, EventTimesInputDto, FieldDto, IpcError, TransparencyDto, id32,
@@ -92,7 +93,7 @@ fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
             TransparencyDto::Busy => Transparency::Busy,
             TransparencyDto::Free => Transparency::Free,
         },
-        mail_link: None,
+        mail_link: dto.mail.as_ref().map(link_of).transpose()?,
     })
 }
 
@@ -221,6 +222,7 @@ pub async fn get_calendar_event(
             Transparency::Busy => TransparencyDto::Busy,
             Transparency::Free => TransparencyDto::Free,
         },
+        mail: input.mail_link.as_ref().map(link_dto).transpose()?,
         editable: view.editable,
     })
 }

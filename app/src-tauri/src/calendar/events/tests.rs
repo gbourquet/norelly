@@ -73,6 +73,7 @@ fn draft(title: &str) -> EventDraftDto {
         description: "Ordre du jour :\n<b>budget</b>".into(),
         conference: "https://visio.example/abc".into(),
         transparency: TransparencyDto::Free,
+        mail: None,
     }
 }
 
@@ -116,6 +117,7 @@ async fn an_event_is_created_read_updated_and_deleted() {
             conference: "https://visio.example/abc".into(),
             url: String::new(),
             transparency: TransparencyDto::Free,
+            mail: None,
             editable: true,
         }
     );

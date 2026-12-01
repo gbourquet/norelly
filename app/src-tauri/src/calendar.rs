@@ -13,6 +13,7 @@
 //! (ADR-011).
 
 pub mod events;
+pub mod from_mail;
 pub mod search;
 
 use norelly_application::calendar::{

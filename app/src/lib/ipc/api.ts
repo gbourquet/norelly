@@ -79,6 +79,8 @@ import {
   type CalendarEventDto,
   type CalendarEventRefDto,
   type EventDraftDto,
+  type EventFromMailDto,
+  type MailLinkDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -190,6 +192,7 @@ export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
 export type { CalendarEventDto, CalendarEventRefDto, EventDraftDto };
+export type { EventFromMailDto, MailLinkDto };
 
 export { IpcFailure } from "../errors";
 
@@ -649,6 +652,17 @@ export const api = {
   /** Supprime l'événement `uid` de l'agenda `calendar`. */
   deleteCalendarEvent: (calendar: number, uid: string): Promise<void> =>
     unwrap(commands.deleteCalendarEvent(calendar, uid)).then(() => undefined),
+
+  /** Préremplissage d'un événement créé depuis le message `message` :
+   * titre, citation (précédée de `attribution`, dans la langue de
+   * l'interface) et lien vers le mail. */
+  prepareEventFromMessage: (message: number, attribution: string): Promise<EventFromMailDto> =>
+    unwrap(commands.prepareEventFromMessage(message, attribution)),
+
+  /** Conversation du mail d'origine d'un événement ; `null` s'il n'est
+   * plus là. */
+  findLinkedMail: (link: MailLinkDto): Promise<ConversationDto | null> =>
+    unwrap(commands.findLinkedMail(link)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

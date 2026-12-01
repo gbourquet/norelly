@@ -8,11 +8,12 @@
 //
 // Points d'extension : un champ du formulaire (`EventForm`) et du
 // brouillon (`draftOf`) par propriété ajoutée (répétition, rappels) ;
-// `newEvent(…, prefill)` pour créer depuis un mail ; `formOf` puis
+// `newEvent(…, prefill)` pour créer depuis un mail (le lien vers le mail
+// d'origine passe par `mail`, la fiche le rouvre par `openMail`) ; `formOf` puis
 // `draftOf` pour déplacer ou redimensionner un événement lu sans ouvrir
 // le dialogue.
 
-import type { Api, CalendarEventDto, EventDraftDto } from "./ipc/api";
+import type { Api, CalendarEventDto, EventDraftDto, MailLinkDto } from "./ipc/api";
 import { addDays, daysBetween, parseIsoDate } from "./calendar-dates";
 import { errorText } from "./errors";
 import { formatDay, formatTime } from "./calendar-format";
@@ -49,6 +50,8 @@ export interface EventForm {
   description: string;
   conference: string;
   transparency: "busy" | "free";
+  /** Mail d'où l'événement est créé ; gardé par Rust à la modification. */
+  mail: MailLinkDto | null;
 }
 
 export interface EventEditorOptions {
@@ -58,6 +61,8 @@ export interface EventEditorOptions {
   defaultCalendar: () => number | null;
   /** Après un enregistrement ou une suppression : relire la grille. */
   onSaved: () => Promise<void> | void;
+  /** Rouvre le mail d'origine dans le courrier ; faux s'il n'est plus là. */
+  openMail?: (link: MailLinkDto) => Promise<boolean>;
 }
 
 /** Durée par défaut d'un nouvel événement, en minutes. */
@@ -106,6 +111,7 @@ function emptyForm(): EventForm {
     description: "",
     conference: "",
     transparency: "busy",
+    mail: null,
   };
 }
 
@@ -118,6 +124,7 @@ export function formOf(event: CalendarEventDto): EventForm {
     description: event.description,
     conference: event.conference,
     transparency: event.transparency,
+    mail: event.mail ?? null,
   };
   const times = event.times;
   if (times.kind === "all_day") {
@@ -176,6 +183,7 @@ export function draftOf(form: EventForm, userZone: string): EventDraftDto {
     description: form.description,
     conference: form.conference,
     transparency: form.transparency,
+    mail: form.mail,
   };
 }
 
@@ -263,6 +271,8 @@ export class EventEditorState {
   confirmingDelete = $state(false);
   busy = $state(false);
   error = $state<string | null>(null);
+  /** Le mail d'origine de la fiche n'a pas été retrouvé (supprimé). */
+  mailMissing = $state(false);
 
   constructor(api: EventEditorApi, options: EventEditorOptions) {
     this.#api = api;
@@ -366,6 +376,7 @@ export class EventEditorState {
   async show(calendar: number, uid: string): Promise<void> {
     this.error = null;
     this.confirmingDelete = false;
+    this.mailMissing = false;
     try {
       this.event = await this.#api.getCalendarEvent(calendar, uid, this.#options.zone());
       this.mode = "details";
@@ -452,6 +463,21 @@ export class EventEditorState {
     }
   }
 
+  /** Rouvre le mail d'origine de la fiche dans le courrier (la fiche se
+   * ferme) ; s'il n'est plus là, la fiche le signale, sans erreur. */
+  async openOriginalMail(): Promise<void> {
+    const link = this.event?.mail ?? null;
+    const open = this.#options.openMail;
+    if (link === null || open === undefined) return;
+    this.error = null;
+    try {
+      if (await open(link)) this.close();
+      else this.mailMissing = true;
+    } catch (e) {
+      this.error = errorText(e);
+    }
+  }
+
   /** Ouvre un lien de l'événement (visio, adresse) dans le navigateur du
    * système ; Rust le revalide. */
   async openLink(url: string): Promise<void> {
@@ -468,5 +494,6 @@ export class EventEditorState {
     this.editing = null;
     this.confirmingDelete = false;
     this.error = null;
+    this.mailMissing = false;
   }
 }

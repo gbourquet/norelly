@@ -2767,6 +2767,28 @@ pub struct EventDraftDto {
     /// Lien de visioconférence (`http` ou `https`), vide sinon.
     pub conference: String,
     pub transparency: TransparencyDto,
+    /// Mail d'où l'événement est créé (pris à la création seulement).
+    pub mail: Option<MailLinkDto>,
+}
+
+/// Lien d'un événement vers son mail d'origine : le compte et le
+/// `Message-ID` (sans chevrons), revalidés par le domaine. Jamais une
+/// adresse : il ne sert qu'à rouvrir le mail dans Norelly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct MailLinkDto {
+    pub account: u32,
+    pub message_id: String,
+}
+
+/// Préremplissage du dialogue d'un événement créé depuis un mail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct EventFromMailDto {
+    /// Sujet sans ses préfixes de réponse ou de transfert.
+    pub title: String,
+    /// Début du texte cité, précédé de l'attribution reçue.
+    pub description: String,
+    /// Absent si le mail n'a pas de `Message-ID`.
+    pub mail: Option<MailLinkDto>,
 }
 
 /// Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
@@ -2783,6 +2805,9 @@ pub struct CalendarEventDto {
     /// Adresse de l'événement (`URL`), vide sinon.
     pub url: String,
     pub transparency: TransparencyDto,
+    /// Mail d'où l'événement a été créé (lien « Ouvrir le mail
+    /// d'origine »).
+    pub mail: Option<MailLinkDto>,
     /// Événement simple : se modifie et se supprime. Sinon (série),
     /// lecture seule.
     pub editable: bool,

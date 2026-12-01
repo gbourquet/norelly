@@ -125,9 +125,12 @@ section (or to the list whose menu is open with a right-click).
 | Show one day | `1` |
 | Show the week | `2` |
 | New calendar | palette |
+| Show the month | `3` |
+| Show the schedule | `4` |
 
-`Alt+←` and `Alt+→` go back or forward one week in the **Week** view, one
-day in the **Day** view. `1` and `2` also open the calendar if it is not
+`Alt+←` and `Alt+→` go back or forward one week in the **Week** and
+**Schedule** views, one day in the **Day** view, one month in the
+**Month** view. `1`, `2`, `3` and `4` also open the calendar if it is not
 shown; `Ctrl+1` goes back to your mail.
 
 ## Accounts

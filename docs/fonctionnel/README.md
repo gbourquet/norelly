@@ -124,7 +124,7 @@ Norelly est un client de messagerie **IMAP/SMTP** de bureau, pour
 | Rechercher en plein texte | [recherche.md](recherche.md) |
 | Carnet d'adresses : ajouter, modifier, supprimer un contact, favoris, écrire à un contact | [contacts.md](contacts.md) |
 | Synchroniser le carnet avec un serveur de contacts (CardDAV), dans les deux sens | [synchronisation-carnet.md](synchronisation-carnet.md) |
-| Agenda : vues semaine et jour, navigation, mini-calendrier, heure actuelle | [agenda.md](agenda.md) |
+| Agenda : vues semaine, jour, mois et planning, navigation, mini-calendrier, heure actuelle | [agenda.md](agenda.md) |
 | Notifier les nouveaux messages | [notifications.md](notifications.md) |
 | Paramètres, langue et mises à jour | [parametres.md](parametres.md) |
 | Commandes : souris, clavier, palette, accessibilité | [clavier.md](clavier.md) |

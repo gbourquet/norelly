@@ -1,11 +1,12 @@
-# Agenda : vues jour et semaine
+# Agenda : vues jour, semaine, mois et planning
 
 [← Fonctionnalités](README.md)
 
 ## But
 
 Voir ses rendez-vous à côté de son courrier, dans la même fenêtre : la
-semaine en cours d'un coup d'œil, ou une seule journée en détail ; passer
+semaine en cours d'un coup d'œil, une seule journée en détail, le mois
+entier, ou la liste des prochains rendez-vous ; passer
 d'une période à l'autre et revenir à aujourd'hui ; sauter à une date
 précise. Les heures sont celles de l'endroit où l'on se trouve, et
 l'agenda se lit sans connaître aucun raccourci.
@@ -76,9 +77,13 @@ agendas.
 
 - La barre du haut porte, de gauche à droite : **Aujourd'hui**, la
   période précédente et la période suivante (flèches, dont l'infobulle
-  dit « Semaine précédente », « Jour suivant »…), le titre de la période
-  affichée, puis le choix de l'affichage **Jour** ou **Semaine** (celui en
-  cours est mis en évidence).
+  dit « Semaine précédente », « Jour suivant », « Mois suivant »…), le
+  titre de la période affichée, puis le choix de l'affichage **Jour**,
+  **Semaine**, **Mois** ou **Planning** (celui en cours est mis en
+  évidence).
+- L'affichage choisi est **retenu** : l'agenda rouvre dans le même
+  affichage, y compris au lancement suivant. La première fois, c'est la
+  semaine.
 - **Semaine** affiche sept jours ; la semaine commence le jour habituel de
   la langue de l'interface (le lundi en français, le dimanche en anglais).
 - **Jour** affiche la journée de la période affichée ; dans la semaine en
@@ -87,6 +92,39 @@ agendas.
   1 décembre 2026 ») ou les bornes de la semaine.
 - Les heures s'écrivent dans le format de la langue : sur 24 heures en
   français, sur 12 heures en anglais.
+
+### Mois
+
+- **Mois** affiche le mois en six semaines complètes ; les jours des mois
+  voisins sont grisés et aujourd'hui est repéré. Le titre donne le mois et
+  l'année ; les flèches passent au mois précédent ou suivant.
+- Chaque jour montre ses événements : les journées entières et les
+  événements de 24 heures ou plus en barres de leur couleur qui
+  s'étendent sur leurs jours, les autres avec leur heure de début et leur
+  titre, dans l'ordre de la journée.
+- Quand un jour ne peut pas tout montrer, sa dernière ligne indique
+  **« +N autres »** ; un clic dessus ouvre ce jour dans l'affichage
+  **Jour**. Le nombre de lignes suit la taille de la fenêtre.
+- Un clic sur le numéro d'un jour ouvre ce jour dans l'affichage **Jour**.
+
+### Planning
+
+- **Planning** liste les prochains événements **jour par jour**, à partir
+  d'aujourd'hui : pour chaque jour, sa date, puis ses événements dans
+  l'ordre, avec leurs heures (ou « Journée entière », ou les jours
+  couverts), la couleur de leur agenda, leur titre et leur lieu. Seuls
+  les jours qui ont des événements sont listés.
+- Un événement déjà commencé (un congé en cours) figure au premier jour
+  de la liste.
+- La suite se charge d'elle-même en faisant défiler la liste, ou par le
+  bouton **Afficher la suite** en bas.
+- Le titre dit d'où part la liste (« À partir du 1 décembre 2026 ») ; les
+  flèches la font partir une semaine plus tôt ou plus tard, un clic dans
+  le mini-calendrier la fait partir du jour choisi, **Aujourd'hui** la
+  ramène à aujourd'hui.
+- Sans aucun événement à venir, la liste le dit. Quand plus rien n'est
+  prévu dans l'année qui suit le dernier événement listé, la liste
+  s'arrête et le dit.
 
 ### Aujourd'hui et l'heure actuelle
 
@@ -130,7 +168,8 @@ agendas.
   aujourd'hui y est repéré, et les jours affichés à droite sont surlignés.
 - Ses flèches changent de mois sans changer la période affichée.
 - Un clic sur un jour affiche la période qui le contient, dans l'affichage
-  en cours (la semaine de ce jour, ou ce jour).
+  en cours (la semaine de ce jour, ce jour, son mois, ou le planning à
+  partir de ce jour).
 
 ### Erreurs
 
@@ -154,5 +193,5 @@ agendas.
 - Créer, modifier ou supprimer un événement ; inviter des personnes.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
-- Vues mois et planning ; tâches.
+- Tâches.
 - Synchronisation avec un serveur d'agenda.

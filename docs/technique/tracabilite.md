@@ -772,6 +772,47 @@ Fiche : [agenda.md](../fonctionnel/agenda.md). Décision : ADR-018.
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` ; captures
   `calendar-week` et `calendar-day`.
 
+## Agenda : vues mois et planning, vue retenue
+
+Fiche : [agenda.md](../fonctionnel/agenda.md). Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Planning par pages : fenêtres successives de `PLANNING_WINDOW_DAYS` jours ; une occurrence appartient à la fenêtre où elle commence (la première fenêtre de la première page prend aussi celles déjà commencées) ; ordre par `OccurrenceKey` (début, fin, agenda, `UID`, date dans la série) ; curseur = fenêtre + dernière clé rendue ; page de 1 à `MAX_PLANNING_PAGE` ; au plus `PLANNING_SCAN_DAYS` jours parcourus par page, une page vide sur toute cette durée termine le planning | `crates/domain/src/calendar/planning.rs` (`PlanningScan`, `PlanningCursor`, `PlanningPageSize`) |
+| Curseur rendu tel quel à l'interface et revalidé (longueur, date, instants, agenda, `UID`) ; refus en `invalid_input` sur `cursor` | `crates/domain/src/calendar/planning.rs` (`PlanningCursor::parse`), `app/src-tauri/src/calendar.rs` (`read_calendar_planning`) |
+| Lecture d'une page : chaque fenêtre lue comme une période (`ReadPeriod`, mêmes bornes), objet en échec signalé une fois | `crates/application/src/calendar.rs` (`ReadPlanning`) |
+| Vue mois : six semaines complètes ; barres pour la journée entière et les événements d'au moins 24 h, puis les autres par heure de début ; première ligne libre sur tous les jours ; un jour qui déborde réserve sa dernière ligne à « +N autres », qui compte ses événements cachés | `app/src/lib/calendar-month.ts` (`monthWeekLayout`), `CalendarMonth.svelte` |
+| Planning groupé par jour de début, un événement déjà commencé au premier jour ; suite au défilement ou par « Afficher la suite » | `app/src/lib/calendar-planning.ts` (`planningDays`), `app/src/lib/calendar.svelte.ts` (`loadMore`), `CalendarPlanning.svelte` |
+| Vue retenue d'un lancement à l'autre dans le stockage local de la webview (préférence d'affichage, sans décision de sécurité) ; valeur inconnue ou stockage indisponible : la semaine | `app/src/lib/calendar.svelte.ts` (`CALENDAR_VIEW_KEY`) |
+| Barre : précédent et suivant selon la vue (mois : un mois ; planning : une semaine), choix Jour, Semaine, Mois, Planning | `app/src/lib/visible-actions.ts` (`calendarToolbar`), `CalendarView.svelte` |
+
+### Clés des messages
+
+`calendar_previous_month`, `calendar_next_month`, `calendar_view_month`, `calendar_view_agenda`, `calendar_open_day`, `calendar_more`, `calendar_more_label`, `calendar_planning*`, `calendar_loading`, `cmd_calendar_month*`, `cmd_calendar_agenda*`.
+
+### Commandes
+
+`calendar.month` (`3`), `calendar.agenda` (`4`).
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/planning/tests.rs` (ordre des
+  clés, curseur relu et curseurs modifiés refusés, pages successives sans
+  perte ni doublon, reprise dans la fenêtre de la dernière occurrence,
+  fin après un an sans rien, fin des dates).
+- Cas d'usage : `crates/application/src/calendar/tests.rs`
+  (`read_planning_*`).
+- Commande contre SQLite réel (`app/src-tauri/src/calendar/tests.rs`) :
+  planning page par page, entrées refusées, planning vide.
+- Interface : `calendar-month.test.ts`, `calendar-planning.test.ts`,
+  `calendar-views.test.ts`, `app-calendar.test.ts`,
+  `visible-actions.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` ; captures
+  `calendar-month` et `calendar-agenda`.
+
+
 ## Agenda : agendas par compte et sur cet ordinateur, en couleur
 
 Fiche : [agenda.md](../fonctionnel/agenda.md) (« Gérer ses agendas »).

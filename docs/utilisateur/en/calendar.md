@@ -30,14 +30,40 @@ At the top of the calendar:
 
 - the **arrows** go to the previous or next week (or day);
 - **Today** goes back to the period that contains today;
-- **Day** shows a single day, **Week** the seven days.
+- **Day** shows a single day, **Week** the seven days, **Month** the
+  whole month, **Schedule** the list of your upcoming appointments.
+
+Norelly remembers your choice: the calendar opens again in the same view,
+even after you quit Norelly.
 
 ![One day of the calendar](captures/calendar-day.png)
+
+## Seeing the month
+
+Click **Month**: the whole month is shown, week by week. The arrows go to
+the previous or next month.
+
+![The month in the calendar](captures/calendar-month.png)
+
+- Each day shows its appointments, with their time; appointments over
+  several days form a coloured bar.
+- When a day has too many appointments to show them all, click
+  **+N more**: the whole day opens.
+- Click the number of a day to show that day.
+
+## Seeing your upcoming appointments
+
+Click **Schedule**: your upcoming appointments are listed day by day,
+starting today. Scroll down the list to see more, or click **Show more**
+at the bottom.
+
+![The schedule of the calendar](captures/calendar-agenda.png)
 
 ## Going to a given date
 
 The **mini calendar**, on the left, shows one month. Its arrows change
-the month; click a day to show it. The days shown on the right are
+the month; click a day to show it (in the **Schedule**, the list starts
+from that day). The days shown on the right are
 highlighted in it.
 
 ## Your calendars

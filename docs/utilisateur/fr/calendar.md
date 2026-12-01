@@ -31,14 +31,41 @@ En haut de l'agenda :
 - les **flèches** passent à la semaine (ou au jour) précédente ou
   suivante ;
 - **Aujourd'hui** revient à la période qui contient aujourd'hui ;
-- **Jour** affiche une seule journée, **Semaine** les sept jours.
+- **Jour** affiche une seule journée, **Semaine** les sept jours,
+  **Mois** le mois entier, **Planning** la liste de vos prochains
+  rendez-vous.
+
+Norelly retient votre choix : l'agenda se rouvre dans le même affichage,
+même après avoir quitté Norelly.
 
 ![Une journée de l'agenda](captures/calendar-day.png)
+
+## Voir le mois
+
+Cliquez sur **Mois** : le mois entier s'affiche, semaine par semaine. Les
+flèches passent au mois précédent ou suivant.
+
+![Le mois dans l'agenda](captures/calendar-month.png)
+
+- Chaque jour montre ses rendez-vous, avec leur heure ; les rendez-vous
+  sur plusieurs jours forment une barre de couleur.
+- Quand un jour a trop de rendez-vous pour tout montrer, cliquez sur
+  **+N autres** : la journée s'ouvre en entier.
+- Cliquez sur le numéro d'un jour pour afficher cette journée.
+
+## Voir vos prochains rendez-vous
+
+Cliquez sur **Planning** : vos prochains rendez-vous s'affichent en
+liste, jour par jour, à partir d'aujourd'hui. Faites défiler la liste
+pour voir la suite, ou cliquez sur **Afficher la suite** en bas.
+
+![Le planning de l'agenda](captures/calendar-agenda.png)
 
 ## Aller à une date précise
 
 Le **mini-calendrier**, à gauche, montre un mois. Ses flèches changent de
-mois ; cliquez sur un jour pour l'afficher. Les jours affichés à droite y
+mois ; cliquez sur un jour pour l'afficher (dans le **Planning**, la liste
+part de ce jour). Les jours affichés à droite y
 sont surlignés.
 
 ## Vos agendas

@@ -126,10 +126,13 @@ la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
 | Afficher un jour | `1` |
 | Afficher la semaine | `2` |
 | Nouvel agenda | palette |
+| Afficher le mois | `3` |
+| Afficher le planning | `4` |
 
-`Alt+←` et `Alt+→` reculent ou avancent d'une semaine dans la vue
-**Semaine**, d'un jour dans la vue **Jour**. `1` et `2` ouvrent aussi
-l'agenda s'il n'est pas affiché ; `Ctrl+1` revient au courrier.
+`Alt+←` et `Alt+→` reculent ou avancent d'une semaine dans les vues
+**Semaine** et **Planning**, d'un jour dans la vue **Jour**, d'un mois
+dans la vue **Mois**. `1`, `2`, `3` et `4` ouvrent aussi l'agenda s'il
+n'est pas affiché ; `Ctrl+1` revient au courrier.
 
 ## Comptes
 

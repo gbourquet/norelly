@@ -28,6 +28,7 @@ import {
   address,
   addTestAccount,
   appendMessages,
+  mailpitHeaders,
   mailpitMessage,
   mailpitMessages,
   mailpitRaw,
@@ -569,5 +570,85 @@ describe("suivre les réponses, prévenir les participants", () => {
     const raw = await mailpitRaw(cancel.ID);
     expect(raw).toContain("method=CANCEL");
     expect(raw).toContain("STATUS:CANCELLED");
+  });
+});
+
+// Répondre à une invitation depuis sa carte, à la souris : « Accepter »
+// avec un commentaire envoie la réponse à l'organisateur (vérifiée dans
+// Mailpit) et la carte garde la réponse en évidence ; « Refuser » sans
+// prévenir l'organisateur change la réponse sans rien envoyer, et
+// l'invitation n'est plus dans l'agenda.
+const WORKSHOP = "Atelier réponses invitations";
+
+async function waitFor(check, message, timeout = 60000) {
+  await browser.waitUntil(check, { timeout, interval: 500, timeoutMsg: message });
+}
+
+describe("répondre à une invitation", () => {
+  before(async () => {
+    await appendMessages([
+      invitationMail(
+        "atelier",
+        WORKSHOP,
+        "Alice Martin <alice@norelly.test>",
+        "alice@norelly.test",
+      ),
+    ]);
+    await addTestAccount();
+  });
+
+  after(async () => {
+    if (await toolbar().isExisting()) {
+      await $("nav").$("button=Courrier").click();
+      await toolbar().waitForExist({ reverse: true, timeout: 10000 });
+    }
+    await removeTestAccount();
+  });
+
+  it("accepte avec un commentaire et prévient l'organisateur", async () => {
+    const card = await openInvitation(WORKSHOP);
+    const group = card.$('[role="group"][aria-label="Répondre à l\'invitation"]');
+    await expect(group).toBeDisplayed();
+    await card.$("input[type=text]").setValue("J'y serai, merci");
+    await group.$("button=Accepter").click();
+    await expect(card.$('[role="status"]')).toHaveText(
+      expect.stringContaining("Réponse envoyée à l'organisateur."),
+      { wait: 20000 },
+    );
+    await expect(group.$("button=Accepter")).toHaveAttribute("aria-pressed", "true");
+    await expect(card).toHaveText(expect.stringContaining("Dans votre agenda."));
+
+    const subject = `Accepté : ${WORKSHOP}`;
+    await waitFor(
+      async () => (await mailpitMessages()).some((m) => m.Subject === subject),
+      "réponse absente de Mailpit",
+    );
+    const reply = (await mailpitMessages()).find((m) => m.Subject === subject);
+    expect(reply.To.map((t) => t.Address)).toEqual(["alice@norelly.test"]);
+    const headers = await mailpitHeaders(reply.ID);
+    expect(headers["Content-Type"][0]).toContain("multipart/mixed");
+  });
+
+  it("refuse sans prévenir l'organisateur : rien ne part, l'invitation quitte l'agenda", async () => {
+    const card = await openInvitation(WORKSHOP);
+    const group = card.$('[role="group"][aria-label="Répondre à l\'invitation"]');
+    await card.$("label*=Prévenir l'organisateur").$("input").click();
+    await group.$("button=Refuser").click();
+    await expect(card.$('[role="status"]')).toHaveText(
+      expect.stringContaining("Réponse enregistrée, sans prévenir l'organisateur."),
+      { wait: 20000 },
+    );
+    await expect(group.$("button=Refuser")).toHaveAttribute("aria-pressed", "true");
+    await expect(card).toHaveText(
+      expect.stringContaining("Refusée : elle n'apparaît plus dans votre agenda."),
+    );
+    expect((await mailpitMessages()).some((m) => m.Subject === `Refusé : ${WORKSHOP}`)).toBe(false);
+
+    await $("nav").$("button=Agenda").click();
+    await toolbar().waitForDisplayed({ timeout: 20000 });
+    await $(`//button[@aria-label="Planning" or normalize-space()="Planning"]`).click();
+    await expect($(`//button[contains(@aria-label, "${WORKSHOP}")]`)).not.toBeExisting({
+      wait: 5000,
+    });
   });
 });

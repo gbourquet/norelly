@@ -202,6 +202,22 @@ demande **Prévenir les participants ?** :
 Pour une réunion répétée, supprimer une seule date n'annule que cette
 date chez les participants.
 
+## Répondre à une invitation
+
+Sous la carte, trois boutons : **Accepter**, **Peut-être** et
+**Refuser**. Un clic suffit : votre réponse part à l'organisateur, depuis
+le compte qui a reçu l'invitation.
+
+- Pour ajouter un mot, écrivez-le d'abord dans **Commentaire pour
+  l'organisateur**.
+- Pour répondre sans envoyer de message, décochez **Prévenir
+  l'organisateur** avant de cliquer.
+
+Une invitation acceptée (ou « peut-être ») reste dans votre agenda, sans
+hachures. Une invitation refusée disparaît de votre agenda. La carte garde
+votre réponse en évidence ; vous pouvez changer d'avis en cliquant sur un
+autre bouton.
+
 ## Ouvrir, modifier ou supprimer un rendez-vous
 
 Cliquez sur un rendez-vous, dans n'importe quel affichage : sa fiche

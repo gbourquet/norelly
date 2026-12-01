@@ -195,6 +195,21 @@ guests?**:
 For a repeating meeting, deleting a single date only cancels that date
 for the guests.
 
+## Replying to an invitation
+
+Below the card, there are three buttons: **Accept**, **Maybe** and
+**Decline**. One click is enough: your answer goes to the organizer, from
+the account that received the invitation.
+
+- To add a note, type it first in **Note to the organizer**.
+- To answer without sending a message, uncheck **Let the organizer know**
+  before clicking.
+
+An accepted invitation (or "maybe") stays in your calendar, no longer
+hatched. A declined invitation disappears from your calendar. The card
+keeps your answer highlighted; you can change your mind by clicking
+another button.
+
 ## Opening, changing or deleting an appointment
 
 Click an appointment, in any view: its details open, with the day, the

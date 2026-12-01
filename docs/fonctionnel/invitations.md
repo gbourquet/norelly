@@ -209,6 +209,33 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
 - Ces messages sont écrits dans la langue de l'interface (« Mise à
   jour : … », « Annulé : … ») et partent comme les invitations.
 
+### Répondre : Accepter, Peut-être, Refuser
+
+- La carte d'une invitation à laquelle l'utilisateur est convié montre
+  trois boutons : **Accepter**, **Peut-être**, **Refuser**, chacun avec
+  une infobulle qui dit son effet sur l'agenda.
+- Un clic enregistre la réponse et l'envoie à l'organisateur, depuis le
+  compte qui a reçu l'invitation. Le message de réponse est compris par
+  Gmail, Outlook et les autres agendas : la réponse de l'utilisateur
+  s'affiche chez l'organisateur.
+- Un **commentaire pour l'organisateur**, facultatif, part avec la
+  réponse.
+- **Prévenir l'organisateur**, coché d'office : décoché, la réponse est
+  enregistrée sans envoyer de message.
+- Acceptée ou « peut-être », l'invitation reste dans l'agenda et n'est
+  plus hachurée. **Refusée, elle disparaît de l'agenda** (vues, planning,
+  recherche) et ne déclenche plus de rappel ; elle ne compte plus dans
+  les conflits.
+- La réponse choisie reste mise en évidence sur la carte, avec l'état
+  dans l'agenda (« Dans votre agenda », « Refusée : elle n'apparaît plus
+  dans votre agenda ») ; un autre bouton la change, et la nouvelle
+  réponse part à l'organisateur.
+- Une invitation que l'utilisateur organise lui-même, une annulation, une
+  réponse ou une invitation où il ne figure pas parmi les participants
+  (par exemple reçue par une liste de diffusion) ne montrent pas de
+  boutons.
+- Si l'invitation n'est pas encore dans l'agenda, y répondre l'y ajoute.
+
 ## Cas limites
 
 - Un message sans date lisible (fuseau inconnu, répétition refusée) montre
@@ -228,8 +255,6 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
 
 - Ranger ou marquer lues les réponses des participants une fois
   reportées dans la réunion.
-- Répondre (accepter, peut-être, refuser) ; une invitation refusée
-  disparaît alors de l'agenda.
 - Proposer un autre horaire.
 - Traiter une proposition sur une réunion qui se répète (elle est
   seulement affichée).

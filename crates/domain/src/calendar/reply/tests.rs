@@ -37,12 +37,9 @@ fn meeting() -> EventInput {
 }
 
 fn received(input: EventInput, invited_as: Option<&str>) -> Event {
-    Event::new(input, &ZoneTable).unwrap().received(
-        ReceivedInvitation {
-            invited_as: invited_as.map(address),
-        },
-        None,
-    )
+    Event::new(input, &ZoneTable)
+        .unwrap()
+        .received(ReceivedInvitation::new(invited_as.map(address)), None)
 }
 
 /// Invitation reçue par Bob : la réunion seule.

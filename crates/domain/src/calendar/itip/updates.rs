@@ -138,14 +138,16 @@ fn requests(history: &[ItipMessage]) -> impl Iterator<Item = &ItipMessage> {
 /// `link`.
 pub(super) fn mark(event: &Event, own: &[EmailAddress], link: Option<&MailLink>) -> Event {
     let invited_as = own_attendee(&event.input().attendees, own).map(|a| a.address.clone());
-    event.received(ReceivedInvitation { invited_as }, link.cloned())
+    event.received(ReceivedInvitation::new(invited_as), link.cloned())
 }
 
 /// L'événement reçu `incoming`, qui remplace `previous` : ses rappels
 /// sont ceux de `previous` ; à même `SEQUENCE` (mise à jour mineure), la
 /// réponse de l'utilisateur est celle de `previous`, sinon celle que
 /// l'organisateur envoie (le plus souvent « en attente » : l'utilisateur
-/// répond de nouveau).
+/// répond de nouveau). À même `SEQUENCE` aussi, l'autre horaire proposé
+/// par l'utilisateur ([`super::super::proposal`]) attend toujours sa
+/// réponse et reste ; une nouvelle version le laisse derrière elle.
 fn replacing(
     incoming: &Event,
     previous: Option<&Event>,
@@ -158,7 +160,14 @@ fn replacing(
     };
     let mut input = marked.input().clone();
     input.reminders = previous.input().reminders.clone();
-    if input.sequence == previous.input().sequence
+    let minor = input.sequence == previous.input().sequence;
+    if minor
+        && let Some(invitation) = input.invitation.as_mut()
+        && let Some(before) = previous.input().invitation.as_ref()
+    {
+        invitation.counter.clone_from(&before.counter);
+    }
+    if minor
         && let Some(answer) = previous.invitation_state()
         && let Some(invited_as) = input.invitation.as_ref().and_then(|i| i.invited_as.clone())
     {

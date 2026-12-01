@@ -1362,7 +1362,7 @@ pub fn calendar_codec_itip_contract(
     let master = original.master().unwrap_or_else(|| panic!("série"));
     let invited_as = master.input().attendees.last().map(|a| a.address.clone());
     let marked = object(
-        Some(master.received(ReceivedInvitation { invited_as }, None)),
+        Some(master.received(ReceivedInvitation::new(invited_as), None)),
         vec![],
     );
     for method in [Method::Reply, Method::Cancel, Method::Counter] {
@@ -1375,7 +1375,11 @@ pub fn calendar_codec_itip_contract(
         assert_eq!(decoded.method, Some(method));
         assert_eq!(decoded.skipped, 0);
         assert_eq!(
-            decoded.objects.iter().map(without_stamp).collect::<Vec<_>>(),
+            decoded
+                .objects
+                .iter()
+                .map(without_stamp)
+                .collect::<Vec<_>>(),
             vec![without_local_marks(&marked)]
         );
     }

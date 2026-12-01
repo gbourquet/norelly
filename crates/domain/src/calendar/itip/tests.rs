@@ -286,9 +286,7 @@ fn etat_d_invitation_suit_la_reponse_de_l_utilisateur() {
     let mut input = meeting("u");
     input.attendees[1].partstat = PartStat::Accepted;
     let received = event(input).received(
-        ReceivedInvitation {
-            invited_as: Some(address("bob@example.org")),
-        },
+        ReceivedInvitation::new(Some(address("bob@example.org"))),
         None,
     );
     assert_eq!(received.invitation_state(), Some(PartStat::Accepted));
@@ -298,9 +296,7 @@ fn etat_d_invitation_suit_la_reponse_de_l_utilisateur() {
 #[test]
 fn adresse_d_invitation_hors_participants_oubliee_ou_refusee() {
     let received = event(meeting("u")).received(
-        ReceivedInvitation {
-            invited_as: Some(address("eve@example.org")),
-        },
+        ReceivedInvitation::new(Some(address("eve@example.org"))),
         None,
     );
     assert_eq!(
@@ -309,9 +305,7 @@ fn adresse_d_invitation_hors_participants_oubliee_ou_refusee() {
     );
 
     let mut input = meeting("u");
-    input.invitation = Some(ReceivedInvitation {
-        invited_as: Some(address("eve@example.org")),
-    });
+    input.invitation = Some(ReceivedInvitation::new(Some(address("eve@example.org"))));
     assert_eq!(
         Event::new(input, &ZoneTable),
         Err(EventError::UnknownInvitee)
@@ -323,9 +317,7 @@ fn marques_propres_au_poste_retirees_avant_partage() {
     let link = MailLink::new(AccountId::new(1).unwrap(), "<inv@example.com>").unwrap();
     let plain = CalendarObject::single(event(meeting("u"))).unwrap();
     let marked = CalendarObject::single(event(meeting("u")).received(
-        ReceivedInvitation {
-            invited_as: Some(address("bob@example.org")),
-        },
+        ReceivedInvitation::new(Some(address("bob@example.org"))),
         Some(link),
     ))
     .unwrap();
@@ -388,9 +380,7 @@ fn conflit_avec_un_evenement_qui_occupe_le_creneau() {
     let mut declined = meeting("refuse");
     declined.attendees[1].partstat = PartStat::Declined;
     let declined = event(declined).received(
-        ReceivedInvitation {
-            invited_as: Some(address("bob@example.org")),
-        },
+        ReceivedInvitation::new(Some(address("bob@example.org"))),
         None,
     );
     assert!(!conflicts("u", invited, &declined, slot(10, 11)));

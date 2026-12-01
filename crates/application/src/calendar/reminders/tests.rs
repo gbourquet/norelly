@@ -140,9 +140,7 @@ async fn invitation_refusee_sans_rappel() -> Result<(), StoreError> {
         let event = Event::new(input, &FakeTimeZones)
             .unwrap_or_else(|e| panic!("{e}"))
             .received(
-                ReceivedInvitation {
-                    invited_as: Some(address("bob@example.org")),
-                },
+                ReceivedInvitation::new(Some(address("bob@example.org"))),
                 None,
             );
         let object = CalendarObject::single(event).unwrap_or_else(|e| panic!("{e}"));

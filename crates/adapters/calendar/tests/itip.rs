@@ -150,9 +150,7 @@ fn fichier_ordinaire_sans_methode() {
 fn marque_d_invitation_jamais_ecrite() {
     let decoded = ICalendarCodec.decode(REQUEST.as_bytes()).unwrap();
     let event = master(&decoded.objects[0]).received(
-        ReceivedInvitation {
-            invited_as: Some(address("bob@example.org")),
-        },
+        ReceivedInvitation::new(Some(address("bob@example.org"))),
         None,
     );
     let marked = CalendarObject::single(event).unwrap();

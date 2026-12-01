@@ -14,6 +14,7 @@
 //!   réponses, méthode iTIP, vérification de l'organisateur, conflits) ;
 //! - [`counter`] : proposition d'un autre horaire reçue par
 //!   l'organisateur, acceptée ou refusée ;
+//! - [`proposal`] : proposer un autre horaire à l'organisateur, refus reçu ;
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
@@ -42,6 +43,7 @@ pub mod notices;
 pub mod object;
 pub mod period;
 pub mod planning;
+pub mod proposal;
 pub mod recurrence;
 pub mod reminder;
 pub mod repeat;

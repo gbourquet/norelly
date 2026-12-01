@@ -23,6 +23,7 @@ use super::codec::DecodedCalendar;
 use super::event::{Event, EventError, MAX_EVENT_UID_CHARS};
 use super::mail_link::MailLink;
 use super::object::CalendarObject;
+use super::proposal::SentCounter;
 use super::time::Instant;
 use crate::address::EmailAddress;
 use crate::mailbox::Correspondent;
@@ -294,6 +295,20 @@ impl Attendee {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct ReceivedInvitation {
     pub invited_as: Option<EmailAddress>,
+    /// Dernier autre horaire proposé par l'utilisateur à l'organisateur
+    /// ([`super::proposal`]), et son refus éventuel.
+    pub counter: Option<SentCounter>,
+}
+
+impl ReceivedInvitation {
+    /// Invitation reçue sous l'adresse `invited_as`, sans proposition.
+    #[must_use]
+    pub const fn new(invited_as: Option<EmailAddress>) -> Self {
+        Self {
+            invited_as,
+            counter: None,
+        }
+    }
 }
 
 /// Même adresse, casse indifférente : les fournisseurs ignorent la casse
@@ -514,6 +529,9 @@ pub enum InvitationEffect {
 /// - `CANCEL` pas plus ancien que l'agenda, de l'organisateur connu :
 ///   l'événement (ou l'occurrence) est marqué annulé
 ///   ([`updates::cancelled`]) ; le retirer est proposé sur la carte ;
+/// - `DECLINECOUNTER` de l'organisateur connu : l'autre horaire proposé
+///   par l'utilisateur est marqué refusé
+///   ([`super::proposal::counter_declined`]) ;
 /// - sinon : rien (version plus ancienne ou déjà appliquée, organisateur
 ///   inconnu ou douteux, autre méthode).
 #[must_use]
@@ -551,6 +569,10 @@ pub fn effect_of(
         {
             replacement(cancelled(existing, message, own, link), existing)
         }
+        (Method::DeclineCounter, Some(existing)) => replacement(
+            super::proposal::counter_declined(existing, message, organizer),
+            existing,
+        ),
         _ => InvitationEffect::Nothing,
     }
 }

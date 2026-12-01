@@ -853,9 +853,7 @@ pub(crate) fn invitation(response: Option<Response>) -> CalendarObject {
         .master()
         .unwrap_or_else(|| panic!("série"))
         .received(
-            ReceivedInvitation {
-                invited_as: EmailAddress::parse("bob@example.org").ok(),
-            },
+            ReceivedInvitation::new(EmailAddress::parse("bob@example.org").ok()),
             None,
         );
     let object = CalendarObject::single(received).unwrap_or_else(|e| panic!("{e}"));

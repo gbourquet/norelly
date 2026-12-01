@@ -127,9 +127,7 @@ async fn declined_invitations_are_not_found() -> Result<(), StoreError> {
         input.organizer = Some(Organizer::new(address("alice@example.com")));
         input.attendees = vec![Attendee::new(address("bob@example.org"))];
         let received = event(input).received(
-            ReceivedInvitation {
-                invited_as: Some(address("bob@example.org")),
-            },
+            ReceivedInvitation::new(Some(address("bob@example.org"))),
             None,
         );
         answer(&object(Some(received), vec![]), response).unwrap_or_else(|e| panic!("{e}"))

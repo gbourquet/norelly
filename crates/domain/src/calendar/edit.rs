@@ -235,7 +235,7 @@ fn conference_link(raw: &str) -> Result<String, EventEditError> {
 /// Début et fin iCalendar des heures saisies : une journée entière finit
 /// le lendemain de son dernier jour ; une heure du fuseau `UTC` s'écrit
 /// en UTC.
-fn draft_bounds(times: &DraftTimes) -> Result<(EventTime, EventTime), EventError> {
+pub(crate) fn draft_bounds(times: &DraftTimes) -> Result<(EventTime, EventTime), EventError> {
     match times {
         DraftTimes::AllDay { first, last } => {
             if last < first {
@@ -334,10 +334,10 @@ mod tests {
     use super::*;
     use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
     use crate::calendar::event::{EventDuration, EventField, OpaqueProperties};
-    use crate::compose::draft::Recipient;
     use crate::calendar::recurrence::{
         Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput,
     };
+    use crate::compose::draft::Recipient;
 
     fn zone(name: &str) -> TimeZoneId {
         TimeZoneId::new(name).unwrap()
@@ -742,7 +742,10 @@ mod tests {
         let address = |raw: &str| crate::address::EmailAddress::parse(raw).unwrap();
         DraftParticipants {
             organizer: Recipient::new("Alice", address("alice@example.com")),
-            attendees: list.iter().map(|a| Recipient::new("", address(a))).collect(),
+            attendees: list
+                .iter()
+                .map(|a| Recipient::new("", address(a)))
+                .collect(),
         }
     }
 

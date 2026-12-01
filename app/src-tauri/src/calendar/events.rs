@@ -17,6 +17,7 @@ use norelly_domain::calendar::edit::{
     DraftTimes, EventDraft, EventEditError, draft_times, editable_event,
 };
 use norelly_domain::calendar::event::{EventError, EventField, Transparency, check_uid};
+use norelly_domain::calendar::repeat::Repeat;
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{CalendarStoreError, TimeZones};
 use tauri::State;
@@ -94,6 +95,7 @@ fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
             TransparencyDto::Free => Transparency::Free,
         },
         mail_link: dto.mail.as_ref().map(link_of).transpose()?,
+        repeat: Repeat::Keep,
     })
 }
 
@@ -119,9 +121,11 @@ fn event_error(e: EventError) -> IpcError {
 fn failure(e: EventFailure) -> IpcError {
     match e {
         EventFailure::NotFound => IpcError::not_found(FieldDto::Event),
-        EventFailure::Edit(EventEditError::SeriesReadOnly) => {
+        EventFailure::Edit(EventEditError::SeriesReadOnly | EventEditError::OccurrenceMove) => {
             IpcError::new(ErrorCodeDto::EventSeriesReadOnly)
         }
+        EventFailure::Edit(EventEditError::NotAnOccurrence) => IpcError::not_found(FieldDto::Event),
+        EventFailure::Edit(EventEditError::Repeat) => IpcError::invalid(FieldDto::EventTimes),
         EventFailure::Edit(EventEditError::ConferenceLink) => {
             IpcError::invalid(FieldDto::EventLink)
         }

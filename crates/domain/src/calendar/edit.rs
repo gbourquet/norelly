@@ -1,20 +1,22 @@
-//! Saisie d'un événement par l'utilisateur (ADR-018) : création,
-//! modification et suppression d'un événement simple.
+//! Saisie d'un événement par l'utilisateur (ADR-018) : création et
+//! modification d'un événement, simple ou répété.
 //!
 //! L'interface envoie un brouillon ([`EventDraft`]) : textes, heures de
 //! début et de fin dans leurs fuseaux (ou jours d'une journée entière),
-//! lien de visioconférence, disponibilité. Le domaine en fait un
+//! lien de visioconférence, disponibilité, répétition. Le domaine en fait un
 //! événement validé, avec l'`UID` reçu en paramètre (le domaine ne tire
 //! pas d'aléa) ou celui de l'événement modifié, dont il incrémente la
 //! `SEQUENCE` et garde les propriétés inconnues.
 //!
-//! Seul un événement simple se modifie ou se supprime : une série (règle,
-//! dates ajoutées) ou un objet avec des occurrences modifiées reste en
-//! lecture seule ([`EventEditError::SeriesReadOnly`]), sans rien changer.
+//! Une série se modifie en entier ici ; une de ses occurrences, ou elle
+//! et les suivantes, par [`super::series`]. Seule une occurrence modifiée
+//! reçue sans sa série reste en lecture seule
+//! ([`EventEditError::SeriesReadOnly`]).
 
 use super::event::{Event, EventEnd, EventError, EventInput, EventTime, Transparency};
 use super::mail_link::MailLink;
 use super::object::CalendarObject;
+use super::repeat::{Repeat, RepeatView, repeat_view, retimed_rule};
 use super::time::{Date, DateTime, SECONDS_PER_DAY, TimeZoneId};
 use crate::ports::TimeZones;
 use crate::reading::{ExternalLink, LinkScheme};
@@ -47,11 +49,13 @@ pub struct EventDraft {
     /// Mail d'où l'événement est créé ; pris à la création seulement (une
     /// modification garde le lien de l'événement).
     pub mail_link: Option<MailLink>,
+    pub repeat: Repeat,
 }
 
 impl EventDraft {
     /// Brouillon d'une création rapide : un titre et des heures, occupé,
-    /// sans autre texte.
+    /// sans autre texte ; répétition gardée (aucune pour un nouvel
+    /// événement).
     #[must_use]
     pub fn new(title: impl Into<String>, times: DraftTimes) -> Self {
         Self {
@@ -62,6 +66,7 @@ impl EventDraft {
             conference: String::new(),
             transparency: Transparency::Busy,
             mail_link: None,
+            repeat: Repeat::Keep,
         }
     }
 }
@@ -78,15 +83,23 @@ pub enum EventEditError {
     /// Série ou occurrence modifiée : lecture seule.
     #[error("événement d'une série, en lecture seule")]
     SeriesReadOnly,
+    /// Répétition refusée : jours hors d'une répétition hebdomadaire, fin
+    /// avant le début, intervalle ou nombre de fois hors bornes.
+    #[error("répétition refusée")]
+    Repeat,
+    /// La date désignée n'est pas une occurrence de la série.
+    #[error("occurrence inconnue")]
+    NotAnOccurrence,
+    /// Une occurrence seule ne change pas d'agenda.
+    #[error("occurrence déplacée seule dans un autre agenda")]
+    OccurrenceMove,
 }
 
-/// Événement modifiable de l'objet : un événement seul, sans règle, sans
-/// date ajoutée ni occurrence modifiée (`SeriesReadOnly` sinon).
+/// Événement modifiable de l'objet : l'événement seul ou celui de la
+/// série ; une occurrence modifiée reçue sans sa série reste en lecture
+/// seule (`SeriesReadOnly`).
 pub fn editable_event(object: &CalendarObject) -> Result<&Event, EventEditError> {
-    match object.master() {
-        Some(event) if object.overrides().is_empty() && !event.is_recurring() => Ok(event),
-        _ => Err(EventEditError::SeriesReadOnly),
-    }
+    object.master().ok_or(EventEditError::SeriesReadOnly)
 }
 
 /// Nouvel événement `uid` (tiré par l'appelant, unique) d'après le
@@ -99,22 +112,21 @@ pub fn new_event(
     let (start, _) = draft_bounds(&draft.times)?;
     let mut input = EventInput::new(uid, start);
     input.mail_link = draft.mail_link.clone();
-    apply(&mut input, draft)?;
+    apply(&mut input, draft, None, zones)?;
     single(input, zones)
 }
 
-/// Événement simple `current` modifié d'après le brouillon : même `UID`,
-/// `SEQUENCE` incrémentée, adresse (`URL`), lien vers le mail d'origine
-/// et propriétés inconnues gardés. Série : `SeriesReadOnly`.
+/// Événement `current` modifié d'après le brouillon, série entière
+/// comprise : même `UID`, `SEQUENCE` incrémentée, adresse (`URL`), lien
+/// vers le mail d'origine et propriétés inconnues gardés ; pour une
+/// série, exceptions gardées si son début ne change pas
+/// ([`super::series::edited_series`]).
 pub fn edited_event(
     current: &CalendarObject,
     draft: EventDraft,
     zones: &impl TimeZones,
 ) -> Result<CalendarObject, EventEditError> {
-    let mut input = editable_event(current)?.input().clone();
-    input.sequence = input.sequence.saturating_add(1);
-    apply(&mut input, draft)?;
-    single(input, zones)
+    super::series::edited_series(current, None, draft, zones)
 }
 
 fn single(input: EventInput, zones: &impl TimeZones) -> Result<CalendarObject, EventEditError> {
@@ -123,12 +135,48 @@ fn single(input: EventInput, zones: &impl TimeZones) -> Result<CalendarObject, E
     CalendarObject::single(event).map_err(|_| EventEditError::SeriesReadOnly)
 }
 
-/// Reporte le brouillon sur `input` : textes d'une ligne sans blancs
-/// autour, description aux fins de ligne `\n`, lien de visioconférence
-/// `http` ou `https` normalisé, début et fin.
-fn apply(input: &mut EventInput, draft: EventDraft) -> Result<(), EventEditError> {
+/// Reporte le brouillon sur `input` (copie de `previous`, l'événement
+/// modifié, s'il y en a un) : textes d'une ligne sans blancs autour,
+/// description aux fins de ligne `\n`, lien de visioconférence `http` ou
+/// `https` normalisé, début et fin, répétition.
+///
+/// Répétition : `Never` retire règle et dates ajoutées ou retirées ;
+/// `Keep`, ou un choix simple identique à celui de `previous`, garde la
+/// règle de `input` (fin réécrite si le début change de forme) ; un autre
+/// choix simple la remplace. Un début qui change de forme (journée
+/// entière, heure) retire les dates ajoutées et retirées, qui n'en
+/// auraient plus la forme.
+pub(crate) fn apply(
+    input: &mut EventInput,
+    draft: EventDraft,
+    previous: Option<&Event>,
+    zones: &impl TimeZones,
+) -> Result<(), EventEditError> {
     let (start, end) = draft_bounds(&draft.times)?;
-    input.start = start;
+    let old_start = std::mem::replace(&mut input.start, start);
+    if old_start.kind() != input.start.kind() {
+        input.rdates.clear();
+        input.exdates.clear();
+    }
+    let unchanged = |choice: &super::repeat::SimpleRepeat| {
+        previous.is_some_and(|p| repeat_view(p, zones) == RepeatView::Simple(choice.clone()))
+    };
+    match draft.repeat {
+        Repeat::Never => {
+            input.rule = None;
+            input.rdates.clear();
+            input.exdates.clear();
+        }
+        Repeat::Simple(choice) if !unchanged(&choice) => {
+            input.rule = Some(choice.rule(&input.start, zones)?);
+            input.rdates.clear();
+        }
+        Repeat::Simple(_) | Repeat::Keep => {
+            if let Some(rule) = input.rule.take() {
+                input.rule = Some(retimed_rule(rule, &old_start, &input.start, zones)?);
+            }
+        }
+    }
     input.end = Some(EventEnd::At(end));
     input.title = draft.title.trim().to_owned();
     input.location = draft.location.trim().to_owned();
@@ -253,7 +301,9 @@ mod tests {
     use super::*;
     use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
     use crate::calendar::event::{EventDuration, EventField, OpaqueProperties};
-    use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
+    use crate::calendar::recurrence::{
+        Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput,
+    };
 
     fn zone(name: &str) -> TimeZoneId {
         TimeZoneId::new(name).unwrap()
@@ -459,6 +509,7 @@ mod tests {
     }
 
     #[test]
+
     fn lien_vers_le_mail_pris_a_la_creation_garde_a_la_modification() {
         let link = MailLink::new(crate::account::AccountId::new(2).unwrap(), "m1@x").unwrap();
         let mut from_mail = draft();
@@ -472,24 +523,81 @@ mod tests {
     }
 
     #[test]
-    fn serie_en_lecture_seule() {
+    fn seule_une_occurrence_sans_sa_serie_reste_en_lecture_seule() {
         assert!(editable_event(&created()).is_ok());
         let series = weekly();
-        assert_eq!(editable_event(&series), Err(EventEditError::SeriesReadOnly));
-        assert_eq!(
-            edited_event(&series, draft(), &ZoneTable),
-            Err(EventEditError::SeriesReadOnly)
-        );
+        assert!(editable_event(&series).is_ok());
+        // Brouillon sans répétition choisie : la règle est gardée.
+        let edited = edited_event(&series, draft(), &ZoneTable).unwrap();
+        assert_eq!(master(&edited).rule, master(&series).rule);
+        assert_eq!(master(&edited).sequence, 1);
         let mut rdate = master(&created()).clone();
         rdate.rdates = vec![paris(wall(day(2025, 6, 9), 10, 0))];
         let rdate = CalendarObject::single(Event::new(rdate, &ZoneTable).unwrap()).unwrap();
-        assert_eq!(editable_event(&rdate), Err(EventEditError::SeriesReadOnly));
+        assert!(editable_event(&rdate).is_ok());
         // Occurrence modifiée seule (invitation à une occurrence).
         let mut alone = master(&created()).clone();
         alone.recurrence_id = Some(paris(wall(day(2025, 6, 2), 10, 0)));
         let alone =
             CalendarObject::new(None, vec![Event::new(alone, &ZoneTable).unwrap()]).unwrap();
         assert_eq!(editable_event(&alone), Err(EventEditError::SeriesReadOnly));
+    }
+
+    #[test]
+    fn repetition_choisie_a_la_creation_et_a_la_modification() {
+        use crate::calendar::repeat::{RepeatEnd, RepeatFrequency, SimpleRepeat};
+        let mut weekly_choice = SimpleRepeat::new(RepeatFrequency::Weekly);
+        weekly_choice.end = RepeatEnd::After(10);
+        let mut repeated = draft();
+        repeated.repeat = Repeat::Simple(weekly_choice.clone());
+        let object = new_event("r@norelly", repeated, &ZoneTable).unwrap();
+        let rule = master(&object).rule.clone().unwrap();
+        assert_eq!(rule.frequency(), Frequency::Weekly);
+        assert_eq!(rule.end(), &RecurrenceEnd::Count(10));
+        // « Garder » sans règle : un événement simple.
+        assert!(master(&created()).rule.is_none());
+
+        // Même choix : règle gardée telle quelle (fin en UTC reçue).
+        let mut input = master(&object).clone();
+        let mut parts = rule.parts().clone();
+        parts.end = RecurrenceEnd::Until(EventTime::Utc(wall(day(2025, 8, 4), 5, 0)));
+        input.rule = Some(RecurrenceRule::new(parts).unwrap());
+        let received = CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap();
+        let shown = repeat_view(received.master().unwrap(), &ZoneTable);
+        let RepeatView::Simple(choice) = shown else {
+            panic!("répétition simple attendue");
+        };
+        let mut same = draft();
+        same.repeat = Repeat::Simple(choice);
+        let kept = edited_event(&received, same, &ZoneTable).unwrap();
+        assert_eq!(master(&kept).rule, master(&received).rule);
+        // Autre choix : règle remplacée ; « jamais » : plus de règle.
+        let mut daily = draft();
+        daily.repeat = Repeat::Simple(SimpleRepeat::new(RepeatFrequency::Daily));
+        let changed = edited_event(&received, daily, &ZoneTable).unwrap();
+        assert_eq!(
+            master(&changed).rule.as_ref().unwrap().frequency(),
+            Frequency::Daily
+        );
+        let mut never = draft();
+        never.repeat = Repeat::Never;
+        assert!(
+            master(&edited_event(&received, never, &ZoneTable).unwrap())
+                .rule
+                .is_none()
+        );
+        // Passage en journée entière : la fin de la règle prend la forme
+        // d'une date, au même dernier jour.
+        let mut all_day = draft();
+        all_day.times = DraftTimes::AllDay {
+            first: day(2025, 6, 2),
+            last: day(2025, 6, 2),
+        };
+        let retimed = edited_event(&received, all_day, &ZoneTable).unwrap();
+        assert_eq!(
+            master(&retimed).rule.as_ref().unwrap().end(),
+            &RecurrenceEnd::Until(EventTime::Date(day(2025, 8, 4)))
+        );
     }
 
     #[test]

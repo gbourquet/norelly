@@ -5,6 +5,7 @@
 //! - [`zone`] : heure locale d'un fuseau, heure dans un trou ou en double ;
 //! - [`event`] : événement validé (journée entière, flottant, fuseau) ;
 //! - [`recurrence`] : règle de récurrence validée (`RRULE`) ;
+//! - [`repeat`] : répétition présentée en choix simple, ou personnalisée ;
 //! - [`object`] : un événement, ou une série et ses occurrences modifiées ;
 //! - [`edit`] : saisie d'un événement simple (création, modification) ;
 //! - [`mail_link`] : événement créé depuis un mail, lien vers ce mail ;
@@ -31,6 +32,8 @@ pub mod object;
 pub mod period;
 pub mod planning;
 pub mod recurrence;
+pub mod repeat;
 pub mod search;
+pub mod series;
 pub mod time;
 pub mod zone;

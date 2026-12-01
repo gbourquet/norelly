@@ -401,6 +401,21 @@ export function viewSwitchActions(): VisibleAction[] {
   ];
 }
 
+/** Vue ouverte par chaque bouton de la bascule. */
+const SWITCH_VIEWS: Record<string, "mail" | "calendar"> = {
+  "mail.open": "mail",
+  "calendar.open": "calendar",
+};
+
+/** Le bouton de la bascule est pressé quand il ouvre la vue affichée : en
+ * vue Contacts (qui a sa propre entrée), aucun ne l'est. */
+export function viewSwitchPressed(
+  command: string,
+  view: "mail" | "contacts" | "calendar",
+): boolean {
+  return SWITCH_VIEWS[command] === view;
+}
+
 /** Libellés de « précédent » et « suivant » selon la vue (le planning
  * avance d'une semaine). */
 const CALENDAR_STEPS: Record<CalendarViewName, { previous: () => string; next: () => string }> = {

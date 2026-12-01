@@ -37,6 +37,7 @@
     folderMenuActions,
     helpMenuActions,
     viewSwitchActions,
+    viewSwitchPressed,
     calendarCreateAction,
     type VisibleAction,
   } from "../lib/visible-actions";
@@ -126,6 +127,7 @@
   const settings = $derived(describe("settings.open", m.sidebar_settings()));
   const contacts = $derived(describe("contacts.open", m.sidebar_contacts()));
   const switches = viewSwitchActions();
+  const shownView = $derived(calendarActive ? "calendar" : contactsActive ? "contacts" : "mail");
 
   /** Menu d'un compte : actions qui visent le compte sélectionné. */
   const accountActions: VisibleAction[] = [
@@ -189,7 +191,7 @@
   <div class="switch" role="group" aria-label={m.sidebar_switch()}>
     {#each switches as action (action.command)}
       {@const d = describe(action.command, action.label?.())}
-      {@const pressed = (action.command === "calendar.open") === calendarActive}
+      {@const pressed = viewSwitchPressed(action.command, shownView)}
       <button
         class="btn switch-button"
         class:pressed

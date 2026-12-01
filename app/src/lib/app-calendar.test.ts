@@ -206,6 +206,13 @@ describe("vue Agenda", () => {
     expect(enabled("action.archive")).toBe(true);
   });
 
+  it("« Courrier » depuis les contacts revient au courrier", async () => {
+    await app.showContacts();
+    expect(app.view).toBe("contacts");
+    expect(await run("mail.open")).toBe(true);
+    expect(app.view).toBe("mail");
+  });
+
   it("les agendas principaux sont nommés dans la langue de l'interface", async () => {
     ensured.names = [];
     setLocale("fr", { reload: false });

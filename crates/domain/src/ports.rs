@@ -1164,9 +1164,11 @@ pub trait MessageLocator: Send + Sync {
 
     /// Message `message_id` (`Message-ID` sans chevrons) du compte
     /// `account`, pour rouvrir un mail désigné durablement (lien d'un
-    /// événement vers son mail d'origine) : un exemplaire visible, hors
-    /// corbeille et indésirables s'il y en a un, le plus récent d'abord ;
-    /// `None` s'il n'y est plus. Le passage du texte (`snippet`) reste vide.
+    /// événement vers son mail d'origine) : parmi les exemplaires visibles,
+    /// l'original que choisit [`crate::conversation::original_copy`] (le
+    /// premier remis par le serveur, pas le plus récent selon son en-tête
+    /// `Date`, que choisit l'expéditeur) ; `None` s'il n'y est plus. Le
+    /// passage du texte (`snippet`) reste vide.
     fn find_message(
         &self,
         account: AccountId,

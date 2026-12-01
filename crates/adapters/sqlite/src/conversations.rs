@@ -589,7 +589,10 @@ impl MessageLocator for SqliteMailStore {
     ) -> Result<Option<SearchHit>, StoreError> {
         let message_id = message_id.to_owned();
         self.db()
-            .read(move |c| crate::search::find_message(c, account, &message_id))
+            .read(move |c| {
+                let tx = c.transaction().map_err(store_error)?;
+                crate::search::find_message(&tx, account, &message_id)
+            })
             .await
     }
 }

@@ -15,10 +15,11 @@
 //!   chercher une négation seule), les filtres des conditions SQL.
 
 use norelly_domain::account::AccountId;
+use norelly_domain::conversation::{LocatedCopy, original_copy};
 use norelly_domain::mailbox::{Correspondent, Keyword, MAX_SUBJECT_CHARS, header_text};
 use norelly_domain::ports::{
-    ConversationId, MAX_PAGE_SIZE, MAX_SEARCH_RESULTS, MAX_SNIPPET_CHARS, MessageId, SearchHit,
-    SearchIndex, SearchPage, SearchRequest, SearchScope, StoreError,
+    ConversationId, MAX_CONVERSATION_COPIES, MAX_PAGE_SIZE, MAX_SEARCH_RESULTS, MAX_SNIPPET_CHARS,
+    MessageId, SearchHit, SearchIndex, SearchPage, SearchRequest, SearchScope, StoreError,
 };
 use norelly_domain::search::{Atom, Field, Filter, tokens};
 use rusqlite::types::Value;
@@ -127,9 +128,13 @@ fn hit(row: HitRow) -> Result<SearchHit, StoreError> {
     })
 }
 
-/// Message `message_id` du compte `account` ([`MessageLocator::find_message`]) :
-/// un exemplaire visible (ni masqué ni marqué supprimé), hors corbeille et
-/// indésirables d'abord, le plus récent d'abord.
+/// Message `message_id` du compte `account` ([`MessageLocator::find_message`]),
+/// à lire dans une transaction (instantané unique pour les deux étapes) :
+/// les exemplaires visibles (ni masqués ni marqués supprimés), dans l'ordre
+/// de remise et bornés à [`MAX_CONVERSATION_COPIES`], pour que le domaine
+/// choisisse l'original ([`original_copy`]) ; puis le contenu de celui-ci.
+/// L'ordre de remise garde l'original dans la borne : les exemplaires
+/// forgés sont remis après lui.
 ///
 /// [`MessageLocator::find_message`]: norelly_domain::ports::MessageLocator::find_message
 pub(crate) fn find_message(
@@ -137,16 +142,40 @@ pub(crate) fn find_message(
     account: AccountId,
     message_id: &str,
 ) -> Result<Option<SearchHit>, StoreError> {
+    let limit = i64::try_from(MAX_CONVERSATION_COPIES).unwrap_or(i64::MAX);
+    let copies: Vec<LocatedCopy> = c
+        .prepare_cached(
+            "SELECT m.id, m.internal_date, b.role IN ('trash', 'junk') \
+             FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id \
+             WHERE b.account_id = ?1 AND m.message_id = ?2 \
+             AND m.hidden = 0 AND (m.flags & 8) = 0 \
+             ORDER BY m.internal_date, m.id LIMIT ?3",
+        )
+        .map_err(store_error)?
+        .query_map(params![account.get(), message_id, limit], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(store_error)?
+        .map(|row| {
+            let (id, received, discarded) = row.map_err(store_error)?;
+            Ok(LocatedCopy {
+                id: MessageId::new(id).ok_or_else(|| corrupted("identifiant de message"))?,
+                received,
+                discarded,
+            })
+        })
+        .collect::<Result<_, StoreError>>()?;
+    let Some(original) = original_copy(&copies).and_then(|i| copies.get(i)) else {
+        return Ok(None);
+    };
     let row: Option<HitRow> = c
         .query_row(
             "SELECT m.id, b.account_id, m.mailbox_id, m.conversation_id, m.uid, \
              m.sort_date, m.from_name, m.from_address, m.subject, m.flags, m.keywords, \
              m.has_attachments, NULL \
              FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id \
-             WHERE b.account_id = ?1 AND m.message_id = ?2 \
-             AND m.hidden = 0 AND (m.flags & 8) = 0 \
-             ORDER BY b.role IN ('trash', 'junk'), m.sort_date DESC, m.id DESC LIMIT 1",
-            params![account.get(), message_id],
+             WHERE m.id = ?1",
+            params![original.id.get()],
             |r| {
                 Ok((
                     r.get(0)?,

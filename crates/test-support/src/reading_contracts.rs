@@ -811,6 +811,56 @@ where
     assert_eq!(trashed.map(|h| h.mailbox), Some(trash));
     store.apply_sync(trash, &removal).await?;
     assert_eq!(store.find_message(account, "r1@a").await?, None);
+
+    // Exemplaires forgés : même Message-ID, remis après l'original mais
+    // datés (en-tête Date) de plus récent. Le premier remis par le
+    // serveur l'emporte, comme dans les conversations, même quand
+    // l'original est à la corbeille et le forgé dans la boîte de
+    // réception.
+    let original = |n, own| threaded(n, 100, own, &[], "Déjeuner", "Alice", true);
+    let forged = |n, own| {
+        let mut m = threaded(n, 9_000, own, &[], "Déjeuner", "Usurpateur", false);
+        m.meta.internal_date = 500;
+        m
+    };
+    store
+        .apply_sync(inbox, &batch(vec![original(5, "o1@a"), forged(6, "o1@a")]))
+        .await?;
+    let kept = store
+        .find_message(account, "o1@a")
+        .await?
+        .unwrap_or_else(|| panic!("o1 introuvable"));
+    assert_eq!(
+        (kept.mailbox, kept.date, kept.from.map(|f| f.name)),
+        (inbox, 100, Some("Alice".to_owned())),
+        "l'original l'emporte sur le forgé daté de plus récent"
+    );
+    store
+        .apply_sync(trash, &batch(vec![original(5, "o2@a")]))
+        .await?;
+    store
+        .apply_sync(inbox, &batch(vec![forged(7, "o2@a")]))
+        .await?;
+    let trashed = store
+        .find_message(account, "o2@a")
+        .await?
+        .unwrap_or_else(|| panic!("o2 introuvable"));
+    assert_eq!(
+        (trashed.mailbox, trashed.from.map(|f| f.name)),
+        (trash, Some("Alice".to_owned())),
+        "l'original à la corbeille l'emporte sur le forgé reçu ensuite"
+    );
+
+    // Exemplaires d'une même remise (même date de remise) : hors
+    // corbeille d'abord, même si celui de la corbeille est plus ancien.
+    store
+        .apply_sync(trash, &batch(vec![original(6, "o3@a")]))
+        .await?;
+    store
+        .apply_sync(archives, &batch(vec![original(6, "o3@a")]))
+        .await?;
+    let copy = store.find_message(account, "o3@a").await?;
+    assert_eq!(copy.map(|h| h.mailbox), Some(archives));
     Ok(())
 }
 

@@ -8,7 +8,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use norelly_domain::account::AccountId;
 use norelly_domain::conversation::{
-    ConversationScope, MessageCopy, ShownCopy, ThreadKeys, ThreadMessage, shown_copies, thread,
+    ConversationScope, LocatedCopy, MessageCopy, ShownCopy, ThreadKeys, ThreadMessage,
+    original_copy, shown_copies, thread,
 };
 use norelly_domain::fetch_policy::PartPath;
 use norelly_domain::gmail::{BodyCandidate, BodyReuse, GmailMessageId};
@@ -2082,7 +2083,7 @@ impl MessageLocator for InMemoryMailStore {
     ) -> Result<Option<SearchHit>, StoreError> {
         let s = lock(&self.state);
         let convs = s.conversations();
-        let mut found: Vec<Located<'_>> = s
+        let found: Vec<Located<'_>> = s
             .located()
             .into_iter()
             .filter(|l| {
@@ -2090,13 +2091,15 @@ impl MessageLocator for InMemoryMailStore {
                     && l.message.stored.meta.headers.message_id.as_deref() == Some(message_id)
             })
             .collect();
-        found.sort_by_key(|l| {
-            (
-                matches!(l.role, MailboxRole::Trash | MailboxRole::Junk),
-                std::cmp::Reverse((l.message.stored.meta.sort_date(), l.message.id)),
-            )
-        });
-        Ok(found.first().map(|l| {
+        let copies: Vec<LocatedCopy> = found
+            .iter()
+            .map(|l| LocatedCopy {
+                id: l.message.id,
+                received: l.message.stored.meta.internal_date,
+                discarded: matches!(l.role, MailboxRole::Trash | MailboxRole::Junk),
+            })
+            .collect();
+        Ok(original_copy(&copies).and_then(|i| found.get(i)).map(|l| {
             let meta = &l.message.stored.meta;
             SearchHit {
                 id: l.message.id,

@@ -43,6 +43,7 @@ describe("actions visibles", () => {
       "action.flag",
       "action.label",
       "action.move",
+      "calendar.from-message",
       "reading.plain-text",
       "reading.print",
       "conversation.previous",
@@ -54,7 +55,7 @@ describe("actions visibles", () => {
 
   it("menu « Plus… » en groupes : état, affichage, navigation", () => {
     const sections = readerActions(null).more.map((a) => a.section);
-    expect(sections).toEqual([1, 1, 1, 1, 2, 2, 3, 3]);
+    expect(sections).toEqual([1, 1, 1, 1, 1, 2, 2, 3, 3]);
     // Les actions principales repliées dans « Plus… » forment le premier groupe.
     expect(readerActions(null).primary.every((a) => (a.section ?? 0) === 0)).toBe(true);
   });
@@ -94,6 +95,7 @@ describe("actions visibles", () => {
       "compose.reply",
       "compose.reply-all",
       "compose.forward",
+      "calendar.from-message",
       "action.archive",
       "action.delete",
       "action.mark-read",
@@ -101,7 +103,7 @@ describe("actions visibles", () => {
       "action.label",
       "action.move",
     ]);
-    expect(actions.map((a) => a.section ?? 0)).toEqual([0, 1, 1, 1, 2, 2, 3, 3, 3, 3]);
+    expect(actions.map((a) => a.section ?? 0)).toEqual([0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 3]);
     expect(actions.find((a) => a.command === "action.flag")?.label?.()).toBe("Ne plus suivre");
   });
 

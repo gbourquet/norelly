@@ -3,7 +3,8 @@
   // l'événement, disponibilité, description, puis Modifier et Supprimer
   // (confirmation). Tout le texte est affiché échappé ; les liens
   // s'ouvrent dans le navigateur par Rust, qui les revalide. Un événement
-  // répété reste en lecture seule.
+  // créé depuis un mail propose de rouvrir ce mail dans le courrier (ou dit
+  // qu'il n'est plus là). Un événement répété reste en lecture seule.
   import { m } from "../lib/paraglide/messages.js";
   import Modal from "./Modal.svelte";
   import VideoIcon from "@lucide/svelte/icons/video";
@@ -13,6 +14,7 @@
   import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
+  import MailIcon from "@lucide/svelte/icons/mail";
   import type { CalendarDto } from "../lib/ipc/api";
   import { eventWhen, type EventEditorState } from "../lib/event-editor.svelte";
 
@@ -103,6 +105,24 @@
             >
               {m.event_open_page()}
             </button>
+          </dd>
+        </div>
+      {/if}
+      {#if event.mail}
+        <div class="line">
+          <dt><MailIcon size={16} aria-label={m.event_open_mail()} /></dt>
+          <dd>
+            {#if editor.mailMissing}
+              <span class="muted" role="status">{m.event_mail_missing()}</span>
+            {:else}
+              <button
+                class="btn btn-ghost link-button"
+                type="button"
+                onclick={() => void editor.openOriginalMail()}
+              >
+                {m.event_open_mail()}
+              </button>
+            {/if}
           </dd>
         </div>
       {/if}

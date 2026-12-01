@@ -76,6 +76,8 @@ const archive: VisibleAction = { command: "action.archive", icon: ArchiveIcon };
 const remove: VisibleAction = { command: "action.delete", icon: TrashIcon };
 const move: VisibleAction = { command: "action.move", icon: FolderInputIcon };
 const label: VisibleAction = { command: "action.label", icon: TagIcon };
+/** Créer un événement de l'agenda depuis le mail (dialogue prérempli). */
+const createEvent: VisibleAction = { command: "calendar.from-message", icon: CalendarPlusIcon };
 
 /** Bascule lu / non lu : propose l'état inverse de la conversation. */
 function readToggle(subject: ActionSubject | null): VisibleAction {
@@ -135,6 +137,7 @@ export function readerActions(
       { ...flagToggle(subject), section: 1 },
       { ...label, section: 1 },
       { ...move, section: 1 },
+      { ...createEvent, section: 1 },
       { command: "reading.plain-text", icon: FileTextIcon, section: 2 },
       { command: "reading.print", icon: PrinterIcon, section: 2 },
       { command: "conversation.previous", icon: ChevronUpIcon, section: 3 },
@@ -170,7 +173,8 @@ export function subjectOf(targets: ActionSubject[]): ActionSubject | null {
 }
 
 /** Menu contextuel d'une ligne : ouvrir, puis les actions de la barre du
- * mail ouvert, en groupes, puis le dernier expéditeur (`person`). */
+ * mail ouvert (créer un événement avec répondre et transférer), en
+ * groupes, puis le dernier expéditeur (`person`). */
 export function menuActions(
   subject: ActionSubject | null,
   person: PersonKind = null,
@@ -180,6 +184,7 @@ export function menuActions(
     { command: "compose.reply", icon: ReplyIcon, section: 1 },
     { command: "compose.reply-all", icon: ReplyAllIcon, section: 1 },
     { command: "compose.forward", icon: ForwardIcon, section: 1 },
+    { ...createEvent, section: 1 },
     { ...archive, section: 2 },
     { ...remove, section: 2 },
     { ...readToggle(subject), section: 3 },

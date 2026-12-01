@@ -35,7 +35,15 @@ import { EventEditorState } from "./event-editor.svelte";
 import { systemTimeZone } from "./calendar-format";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
-import type { CalendarDto, CalendarOwnerDto, LabelDto, SitePageDto } from "./ipc/api";
+import type {
+  CalendarDto,
+  CalendarOwnerDto,
+  LabelDto,
+  MailLinkDto,
+  ScopeDto,
+  SitePageDto,
+} from "./ipc/api";
+import { longDate } from "./format";
 import { UpdatesState } from "./updates.svelte";
 import type { ConversationMessage } from "./ipc/api";
 import { failureLabel } from "./outbox";
@@ -583,13 +591,67 @@ export const calendarSearch = new CalendarSearchState(api);
 export const calendarManager = new CalendarManager(api, calendar);
 /** Événement de l'agenda : création rapide, fiche, dialogue ; la grille
  * est relue après chaque enregistrement. Un nouvel événement va dans le
- * premier agenda affiché. */
+ * premier agenda affiché. La fiche d'un événement créé depuis un mail
+ * rouvre ce mail ([`openLinkedMail`]). */
 export const eventEditor = new EventEditorState(api, {
   zone: systemTimeZone,
   defaultCalendar: () =>
     (calendar.calendars.find((c) => c.visible) ?? calendar.calendars[0])?.id ?? null,
   onSaved: () => calendar.load(),
+  openMail: (link) => openLinkedMail(link),
 });
+
+/** Rouvre le mail d'origine d'un événement : courrier affiché sur le
+ * dossier du mail, conversation ouverte ; faux s'il n'est plus là
+ * (supprimé), sans rien changer. */
+export async function openLinkedMail(link: MailLinkDto): Promise<boolean> {
+  const conversation = await api.findLinkedMail(link);
+  if (conversation === null) return false;
+  const scope: ScopeDto = { kind: "mailbox", id: conversation.mailbox };
+  app.showMail();
+  app.selectedAccountId = conversation.account;
+  search.close();
+  await mail.show(scope);
+  await mail.openConversation(conversation, scope);
+  return true;
+}
+
+/** Expéditeur tel que cité dans la description : « Nom <adresse> ». */
+function citedSender(from: CorrespondentDto | null): string {
+  if (from === null) return m.common_unknown_sender();
+  return from.name !== "" && from.name !== from.address
+    ? `${from.name} <${from.address}>`
+    : from.address;
+}
+
+/** « Créer un événement » : le dernier message de la conversation ouverte
+ * (ou visée, ouverte d'abord) préremplit le dialogue d'un nouvel
+ * événement (titre, citation, lien vers le mail, décidés par Rust), à
+ * l'heure pleine qui suit, dans l'agenda affiché. */
+async function createEventFromMessage(): Promise<void> {
+  if (mail.opened === null) await mail.open();
+  const message = mail.messages.at(-1);
+  if (message === undefined) return;
+  let prefill;
+  try {
+    prefill = await api.prepareEventFromMessage(
+      message.id,
+      m.event_from_mail_attribution({
+        from: citedSender(message.from),
+        date: longDate(message.date),
+      }),
+    );
+  } catch (e) {
+    mail.notice = { text: errorText(e), undoable: false };
+    return;
+  }
+  await app.showCalendar();
+  eventEditor.newEvent(calendar.today, calendar.nowMinutes, {
+    title: prefill.title,
+    description: prefill.description,
+    mail: prefill.mail,
+  });
+}
 
 /** Étiquettes de chaque compte, relues avec ses dossiers. */
 export const labels = new LabelsState(api);
@@ -1150,6 +1212,16 @@ export function registerAppCommands(): () => void {
           today ? calendar.nowMinutes : 8 * 60,
         );
       },
+    }),
+    registry.register({
+      id: "calendar.from-message",
+      title: m.cmd_calendar_from_message(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_from_message_keywords()),
+      // Comme « Répondre » : conversation ouverte, ou une seule visée dans
+      // la liste (menu contextuel), ouverte d'abord.
+      when: (ctx) => (ctx.reading ? mail.messages.length > 0 : ctx.hasTargets && ctx.marked === 0),
+      run: () => createEventFromMessage(),
     }),
     registry.register({
       id: "contacts.open",

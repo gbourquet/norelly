@@ -4,6 +4,8 @@ use norelly_domain::calendar::agenda::{
 use norelly_domain::calendar::event::{Event, EventDuration, EventEnd, EventInput, EventTime};
 use norelly_domain::calendar::expansion::ExpansionRange;
 use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::period::PeriodError;
+use norelly_domain::calendar::planning::{PlanningPageSize, PlanningStart};
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput,
 };
@@ -268,6 +270,211 @@ async fn read_period_reports_failed_and_truncated_objects() -> Result<(), StoreE
     assert_eq!(count("simple@"), 1);
     assert_eq!(count("mensuel@"), 0);
     Ok(())
+}
+
+/// UID des occurrences d'une page, dans l'ordre rendu.
+fn page_uids(page: &PlanningPage) -> Vec<&str> {
+    page.period
+        .occurrences
+        .iter()
+        .map(|o| page.period.objects[o.object].object.uid())
+        .collect()
+}
+
+#[tokio::test]
+async fn read_planning_pages_through_weeks_in_order() -> Result<(), PlanningFailure> {
+    let store = InMemoryCalendarStore::default();
+    let home = calendar(&store, "Maison", true).await;
+    let hidden = calendar(&store, "Masqué", false).await;
+    // Le lundi à 10 h (Paris), sans fin ; un rendez-vous déjà passé, un
+    // autre dans deux mois, un dans un agenda masqué.
+    put(
+        &store,
+        home,
+        series(
+            "lundi@",
+            paris(day(2025, 6, 2), 10, 0),
+            Frequency::Weekly,
+            RecurrenceEnd::Forever,
+        ),
+    )
+    .await;
+    put(
+        &store,
+        home,
+        single_event("passe@", paris(day(2025, 6, 1), 9, 0)),
+    )
+    .await;
+    put(
+        &store,
+        home,
+        single_event("juillet@", paris(day(2025, 7, 30), 9, 0)),
+    )
+    .await;
+    put(
+        &store,
+        hidden,
+        single_event("cache@", paris(day(2025, 6, 3), 9, 0)),
+    )
+    .await;
+
+    let read = ReadPlanning {
+        query: &store,
+        expander: &FakeRecurrenceExpander::default(),
+        zones: &FakeTimeZones,
+    };
+    let first = read
+        .execute(
+            PlanningStart::From(day(2025, 6, 2)),
+            PlanningPageSize::new(3),
+            &paris_zone(),
+        )
+        .await?;
+    assert_eq!(page_uids(&first), vec!["lundi@", "lundi@", "lundi@"]);
+    let starts: Vec<Instant> = first
+        .period
+        .occurrences
+        .iter()
+        .map(|o| o.occurrence.start)
+        .collect();
+    // Lundis 2, 9 et 16 juin à 10 h de Paris (8 h UTC).
+    assert_eq!(
+        starts,
+        vec![
+            utc(day(2025, 6, 2), 8),
+            utc(day(2025, 6, 9), 8),
+            utc(day(2025, 6, 16), 8)
+        ]
+    );
+    let cursor = first
+        .next
+        .unwrap_or_else(|| panic!("page suivante attendue"));
+
+    let mut seen: Vec<(String, Instant)> = Vec::new();
+    let mut next = Some(cursor);
+    while let Some(cursor) = next.take() {
+        let page = read
+            .execute(
+                PlanningStart::After(cursor),
+                PlanningPageSize::new(3),
+                &paris_zone(),
+            )
+            .await?;
+        seen.extend(page.period.occurrences.iter().map(|o| {
+            (
+                page.period.objects[o.object].object.uid().to_owned(),
+                o.occurrence.start,
+            )
+        }));
+        if seen.len() >= 8 {
+            break;
+        }
+        next = page.next;
+    }
+    let uids: Vec<&str> = seen.iter().take(8).map(|(uid, _)| uid.as_str()).collect();
+    // 23 et 30 juin, 7, 14, 21, 28 juillet, le 30 juillet, 4 août.
+    assert_eq!(
+        uids,
+        vec![
+            "lundi@", "lundi@", "lundi@", "lundi@", "lundi@", "lundi@", "juillet@", "lundi@"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_planning_ends_after_a_year_without_events() -> Result<(), PlanningFailure> {
+    let store = InMemoryCalendarStore::default();
+    let home = calendar(&store, "Maison", true).await;
+    put(
+        &store,
+        home,
+        single_event("demain@", paris(day(2025, 6, 3), 9, 0)),
+    )
+    .await;
+    let read = ReadPlanning {
+        query: &store,
+        expander: &FakeRecurrenceExpander::default(),
+        zones: &FakeTimeZones,
+    };
+    let page = read
+        .execute(
+            PlanningStart::From(day(2025, 6, 2)),
+            PlanningPageSize::new(10),
+            &paris_zone(),
+        )
+        .await?;
+    assert_eq!(page_uids(&page), vec!["demain@"]);
+    let next = page.next.unwrap_or_else(|| panic!("suite possible"));
+    let page = read
+        .execute(
+            PlanningStart::After(next),
+            PlanningPageSize::new(10),
+            &paris_zone(),
+        )
+        .await?;
+    assert!(page.period.occurrences.is_empty());
+    assert_eq!(page.next, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_planning_reports_a_failed_series_once() -> Result<(), PlanningFailure> {
+    let store = InMemoryCalendarStore::default();
+    let home = calendar(&store, "Maison", true).await;
+    // Le faux développement ne sait pas faire le mensuel : en échec dans
+    // chaque fenêtre lue.
+    put(
+        &store,
+        home,
+        series(
+            "mensuel@",
+            paris(day(2025, 6, 2), 10, 0),
+            Frequency::Monthly,
+            RecurrenceEnd::Forever,
+        ),
+    )
+    .await;
+    let page = ReadPlanning {
+        query: &store,
+        expander: &FakeRecurrenceExpander::default(),
+        zones: &FakeTimeZones,
+    }
+    .execute(
+        PlanningStart::From(day(2025, 6, 2)),
+        PlanningPageSize::new(10),
+        &paris_zone(),
+    )
+    .await?;
+    let failed: Vec<&str> = page
+        .period
+        .failed
+        .iter()
+        .map(|&rank| page.period.objects[rank].object.uid())
+        .collect();
+    assert_eq!(failed, vec!["mensuel@"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_planning_refuses_an_unknown_zone() {
+    let store = InMemoryCalendarStore::default();
+    let mars = TimeZoneId::new("Mars/Olympus").unwrap_or_else(|e| panic!("{e}"));
+    let result = ReadPlanning {
+        query: &store,
+        expander: &FakeRecurrenceExpander::default(),
+        zones: &FakeTimeZones,
+    }
+    .execute(
+        PlanningStart::From(day(2025, 6, 2)),
+        PlanningPageSize::new(10),
+        &mars,
+    )
+    .await;
+    assert_eq!(
+        result.err(),
+        Some(PlanningFailure::Period(PeriodError::UnknownZone))
+    );
 }
 
 #[tokio::test]

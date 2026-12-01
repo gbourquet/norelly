@@ -1,9 +1,9 @@
 //! Cas d'usage de l'agenda (ADR-018) : lecture d'une période
-//! ([`ReadPeriod`]) et agendas principaux créés d'office
-//! ([`EnsurePrimaryCalendars`]).
+//! ([`ReadPeriod`]), du planning par pages ([`ReadPlanning`]) et agendas
+//! principaux créés d'office ([`EnsurePrimaryCalendars`]).
 //!
-//! Les règles (plage d'un objet, bornes du développement, agendas
-//! principaux) sont dans `norelly_domain::calendar`.
+//! Les règles (plage d'un objet, bornes du développement, pagination du
+//! planning, agendas principaux) sont dans `norelly_domain::calendar`.
 
 use norelly_domain::account::{Account, AccountId};
 use norelly_domain::calendar::agenda::{
@@ -11,11 +11,15 @@ use norelly_domain::calendar::agenda::{
     check_name_free, missing_primary_owners, primary_calendar,
 };
 use norelly_domain::calendar::expansion::{ExpansionRange, Occurrence, OccurrenceLimit};
+use norelly_domain::calendar::period::{PeriodError, local_days};
+use norelly_domain::calendar::planning::{
+    OccurrenceKey, PlanningCursor, PlanningPageSize, PlanningScan, PlanningStart,
+};
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
     AccountRepository, AccountStoreError, CalendarEntry, CalendarQuery, CalendarStore,
-    CalendarStoreError, CalendarSummary, RecurrenceExpander, StoreError,
+    CalendarStoreError, CalendarSummary, RecurrenceExpander, StoreError, TimeZones,
 };
 
 /// Une occurrence de la période, avec l'objet qui la porte.
@@ -94,6 +98,107 @@ impl<Q: CalendarQuery, X: RecurrenceExpander> ReadPeriod<'_, Q, X> {
         });
         period.objects = objects;
         Ok(period)
+    }
+}
+
+/// Une page du planning : ses occurrences, dans l'ordre du planning, et
+/// où reprendre.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlanningPage {
+    /// Objets lus et occurrences gardées ; un objet en échec n'y est
+    /// signalé qu'une fois.
+    pub period: Period,
+    /// `None` : le planning est fini.
+    pub next: Option<PlanningCursor>,
+}
+
+/// Échec de la lecture du planning.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PlanningFailure {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Period(#[from] PeriodError),
+}
+
+/// Cas d'usage : une page du planning (prochaines occurrences des agendas
+/// affichés), lue par fenêtres successives comme des périodes
+/// ([`ReadPeriod`]) ; le parcours et le curseur suivent
+/// [`PlanningScan`].
+#[derive(Debug)]
+pub struct ReadPlanning<'a, Q, X, Z> {
+    pub query: &'a Q,
+    pub expander: &'a X,
+    pub zones: &'a Z,
+}
+
+impl<Q: CalendarQuery, X: RecurrenceExpander, Z: TimeZones> ReadPlanning<'_, Q, X, Z> {
+    /// Page qui commence à `start`, d'au plus `limit` occurrences, jours
+    /// lus de minuit à minuit dans le fuseau `zone` de l'utilisateur.
+    pub async fn execute(
+        &self,
+        start: PlanningStart,
+        limit: PlanningPageSize,
+        zone: &TimeZoneId,
+    ) -> Result<PlanningPage, PlanningFailure> {
+        let mut scan = PlanningScan::new(start, limit);
+        let mut page = Period::default();
+        let read = ReadPeriod {
+            query: self.query,
+            expander: self.expander,
+        };
+        while let Some((first, end)) = scan.next_window() {
+            let range = match local_days(first, end, zone, self.zones) {
+                Ok(range) => range,
+                Err(PeriodError::OutOfRange) => {
+                    scan.end();
+                    break;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let window = read.execute(range, zone).await?;
+            let keys: Vec<OccurrenceKey> = window
+                .occurrences
+                .iter()
+                .map(|item| {
+                    let entry = &window.objects[item.object];
+                    OccurrenceKey::new(
+                        item.occurrence.start,
+                        item.occurrence.end,
+                        entry.calendar,
+                        entry.object.uid(),
+                        item.occurrence.recurrence_id.as_ref(),
+                    )
+                })
+                .collect();
+            let offset = page.objects.len();
+            for rank in scan.take(range.start(), &keys) {
+                let item = &window.occurrences[rank];
+                page.occurrences.push(PeriodOccurrence {
+                    object: offset + item.object,
+                    occurrence: item.occurrence.clone(),
+                });
+            }
+            page.truncated
+                .extend(window.truncated.iter().map(|rank| offset + rank));
+            page.objects.extend(window.objects);
+            // Une série en échec l'est dans chaque fenêtre : signalée une
+            // fois.
+            for rank in window.failed {
+                let entry = &page.objects[offset + rank];
+                let known = page.failed.iter().any(|&seen| {
+                    let other = &page.objects[seen];
+                    other.calendar == entry.calendar && other.object.uid() == entry.object.uid()
+                });
+                if !known {
+                    page.failed.push(offset + rank);
+                }
+            }
+        }
+        Ok(PlanningPage {
+            period: page,
+            next: scan.next_cursor(),
+        })
     }
 }
 

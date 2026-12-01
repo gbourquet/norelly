@@ -5,14 +5,20 @@
 //!   liée au message ([`InvitationStore::record_invitation`]) ;
 //! - ensuite, [`ApplyReceivedInvitations`] décide de l'effet de chaque
 //!   invitation pas encore appliquée sur l'agenda du compte
-//!   ([`effect_of`] : une invitation nouvelle y entre « en attente ») ;
+//!   ([`effect_of`] : une invitation nouvelle y entre « en attente », une
+//!   mise à jour ou une annulation de l'organisateur connu y est
+//!   appliquée) ;
 //! - à l'ouverture du message, [`ReadMessageInvitation`] prépare sa carte
 //!   (événement, vérification de l'organisateur, réponse de l'utilisateur,
-//!   état dans l'agenda, conflits).
+//!   état dans l'agenda, changements, action proposée, conflits) ;
+//! - l'utilisateur suit l'action proposée : [`AddInvitationToCalendar`]
+//!   ajoute l'événement absent, [`RemoveCancelledEvent`] retire
+//!   l'événement annulé.
 //!
-//! Les règles sont dans `norelly_domain::calendar::itip`. Le traitement
-//! d'une autre méthode à la synchronisation (mise à jour, annulation,
-//! réponse) s'ajoute dans [`effect_of`] et son application ici.
+//! Les règles sont dans `norelly_domain::calendar::itip` (et
+//! `itip::updates` pour les mises à jour et annulations). Le traitement
+//! d'une autre méthode à la synchronisation (réponse) s'ajoute dans
+//! [`effect_of`] et son application ici.
 
 use std::fmt;
 use std::sync::Arc;
@@ -20,12 +26,15 @@ use std::time::Duration;
 
 use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
-use norelly_domain::calendar::agenda::CalendarOwner;
+use norelly_domain::calendar::agenda::{CalendarId, CalendarOwner};
 use norelly_domain::calendar::event::Event;
 use norelly_domain::calendar::expansion::{ExpansionRange, OccurrenceLimit, OccurrenceSource};
+use norelly_domain::calendar::itip::updates::{
+    InvitationReview, Proposal, Removal, removal, review,
+};
 use norelly_domain::calendar::itip::{
-    Attendee, InvitationEffect, ItipMessage, OrganizerCheck, RawInvitation, Slot, check_organizer,
-    conflicts, effect_of, main_event, own_attendee,
+    Attendee, InvitationEffect, ItipMessage, OrganizerCheck, RawInvitation, Reception, Slot,
+    check_organizer, conflicts, effect_of, main_event, own_attendee, received_object,
 };
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::{CalendarObject, SPAN_MARGIN_DAYS};
@@ -33,8 +42,8 @@ use norelly_domain::calendar::time::{SECONDS_PER_DAY, TimeZoneId};
 use norelly_domain::fetch_policy::MimePart;
 use norelly_domain::ports::{
     AccountRepository, CalendarCodec, CalendarEntry, CalendarPartExtractor, CalendarQuery,
-    CalendarStore, CalendarStoreError, FetchedBody, InvitationStore, MessageId, RecurrenceExpander,
-    StoreError,
+    CalendarStore, CalendarStoreError, FetchedBody, InvitationStore, MessageId, MessageInvitation,
+    RecurrenceExpander, StoreError,
 };
 
 use super::{CalendarFailure, ReadPeriod, off_runtime};
@@ -45,6 +54,10 @@ pub const INVITATION_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Invitations appliquées par lot.
 const APPLY_BATCH: usize = 50;
+
+/// Autres invitations d'un même événement relues au plus (versions
+/// précédentes, copies) : chacune est relue par le traducteur.
+const HISTORY_LIMIT: usize = 10;
 
 /// Conflits au plus montrés sur la carte d'une invitation.
 pub const MAX_SHOWN_CONFLICTS: usize = 5;
@@ -121,6 +134,41 @@ async fn decode_off_runtime(
         .map_err(|e| StoreError(format!("lecture de l'invitation interrompue : {e}")))
 }
 
+/// Les autres invitations reçues par le compte `account` pour l'événement
+/// de `message` (au plus [`HISTORY_LIMIT`]), sauf celle du message
+/// `except` ; celles devenues illisibles sont écartées.
+async fn history<I: InvitationStore>(
+    invitations: &I,
+    codec: &Arc<dyn CalendarCodec>,
+    account: AccountId,
+    message: &ItipMessage,
+    except: MessageId,
+) -> Result<Vec<ItipMessage>, StoreError> {
+    let mut found = Vec::new();
+    for item in invitations
+        .uid_invitations(account, message.uid(), HISTORY_LIMIT)
+        .await?
+    {
+        if item.message != except
+            && let Some(other) = decode_off_runtime(codec, &item.invitation).await?
+        {
+            found.push(other);
+        }
+    }
+    Ok(found)
+}
+
+/// Vérification de l'organisateur de `message`, reçu dans `item`.
+fn organizer_check(message: &ItipMessage, item: &MessageInvitation) -> OrganizerCheck {
+    check_organizer(
+        message
+            .main_event()
+            .and_then(|e| e.input().organizer.as_ref()),
+        &item.from,
+        item.sender_auth,
+    )
+}
+
 /// Cas d'usage : applique à l'agenda du compte les invitations reçues
 /// pas encore appliquées (à lancer après chaque synchronisation).
 pub struct ApplyReceivedInvitations<'a, I, S> {
@@ -138,8 +186,8 @@ impl<I, S> fmt::Debug for ApplyReceivedInvitations<'_, I, S> {
 
 impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitations<'_, I, S> {
     /// Applique les invitations du compte `account`, d'adresses `own` ;
-    /// renvoie le nombre d'événements ajoutés à l'agenda. Sans agenda
-    /// principal du compte, les invitations restent à appliquer.
+    /// renvoie le nombre d'événements ajoutés à l'agenda ou modifiés. Sans
+    /// agenda principal du compte, les invitations restent à appliquer.
     pub async fn execute(
         &self,
         account: AccountId,
@@ -164,21 +212,48 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
                         .message_id
                         .as_deref()
                         .and_then(|id| MailLink::new(account, id).ok());
+                    let earlier = if existing.is_none() {
+                        history(
+                            self.invitations,
+                            &self.codec,
+                            account,
+                            &message,
+                            item.message,
+                        )
+                        .await?
+                    } else {
+                        Vec::new()
+                    };
                     let effect = effect_of(
                         &message,
                         existing.as_ref().map(|e| &e.object),
-                        own,
-                        link.as_ref(),
+                        &Reception {
+                            own,
+                            link: link.as_ref(),
+                            organizer: organizer_check(&message, &item),
+                            history: &earlier,
+                        },
                     );
-                    if let InvitationEffect::Add(object) = effect {
-                        let Some(primary) = self.primary(account).await? else {
-                            return Ok(added);
-                        };
-                        match self.calendars.create_object(primary, &object).await {
-                            Ok(()) => added += 1,
-                            Err(CalendarStoreError::DuplicateUid) => {}
-                            Err(e) => return Err(e.into()),
+                    match (effect, existing) {
+                        (InvitationEffect::Add(object), _) => {
+                            let Some(primary) = self.primary(account).await? else {
+                                return Ok(added);
+                            };
+                            match self.calendars.create_object(primary, &object).await {
+                                Ok(()) => added += 1,
+                                Err(CalendarStoreError::DuplicateUid) => {}
+                                Err(e) => return Err(e.into()),
+                            }
                         }
+                        (InvitationEffect::Replace(object), Some(entry)) => {
+                            match self.calendars.replace_object(entry.calendar, &object).await {
+                                Ok(()) => added += 1,
+                                // Retiré de l'agenda entre-temps.
+                                Err(CalendarStoreError::UnknownObject) => {}
+                                Err(e) => return Err(e.into()),
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 self.invitations
@@ -188,20 +263,22 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
         }
     }
 
-    async fn primary(
-        &self,
-        account: AccountId,
-    ) -> Result<Option<norelly_domain::calendar::agenda::CalendarId>, StoreError> {
-        Ok(self
-            .calendars
-            .calendars()
-            .await?
-            .into_iter()
-            .find(|s| {
-                s.stored.primary && s.stored.calendar.owner == CalendarOwner::Account(account)
-            })
-            .map(|s| s.stored.id))
+    async fn primary(&self, account: AccountId) -> Result<Option<CalendarId>, StoreError> {
+        primary_calendar(self.calendars, account).await
     }
+}
+
+/// L'agenda principal du compte `account`, s'il en a un.
+async fn primary_calendar<Q: CalendarQuery>(
+    calendars: &Q,
+    account: AccountId,
+) -> Result<Option<CalendarId>, StoreError> {
+    Ok(calendars
+        .calendars()
+        .await?
+        .into_iter()
+        .find(|s| s.stored.primary && s.stored.calendar.owner == CalendarOwner::Account(account))
+        .map(|s| s.stored.id))
 }
 
 /// Un événement de l'agenda en conflit avec l'invitation.
@@ -230,6 +307,9 @@ pub struct InvitationCard {
     /// Autres événements de l'agenda sur ce créneau (au plus
     /// [`MAX_SHOWN_CONFLICTS`]).
     pub conflicts: Vec<InvitationConflict>,
+    /// L'invitation au regard de l'agenda : version, changements depuis
+    /// la précédente, action proposée.
+    pub review: InvitationReview,
 }
 
 /// Cas d'usage : carte de l'invitation portée par un message.
@@ -286,6 +366,20 @@ where
         );
         let own = own_attendee(&main.input().attendees, &own_addresses).cloned();
         let in_calendar = self.query.account_object(item.account, itip.uid()).await?;
+        let others = history(
+            self.invitations,
+            &self.codec,
+            item.account,
+            &itip,
+            item.message,
+        )
+        .await?;
+        let review = review(
+            &itip,
+            in_calendar.as_ref().map(|e| &e.object),
+            organizer,
+            &others,
+        );
         let slot = self.first_slot(itip.object(), floating_zone).await?;
         let conflicts = match slot {
             Some(slot) => self.conflicts(itip.uid(), slot, floating_zone).await?,
@@ -299,6 +393,7 @@ where
             in_calendar,
             slot,
             conflicts,
+            review,
         }))
     }
 
@@ -385,6 +480,196 @@ where
             }
         }
         Ok(found)
+    }
+}
+
+/// Échec d'une action proposée sur la carte d'une invitation, sans effet.
+#[derive(Debug, thiserror::Error)]
+pub enum InvitationActionFailure {
+    /// Le message ne porte pas (ou plus) d'invitation lisible.
+    #[error("invitation inconnue")]
+    NotFound,
+    /// L'action n'est pas (ou plus) proposée pour cette invitation.
+    #[error("action non proposée")]
+    NotProposed,
+    /// Le compte n'a pas d'agenda principal.
+    #[error("agenda principal absent")]
+    NoPrimaryCalendar,
+    #[error(transparent)]
+    Calendar(#[from] CalendarFailure),
+}
+
+impl From<StoreError> for InvitationActionFailure {
+    fn from(error: StoreError) -> Self {
+        Self::Calendar(error.into())
+    }
+}
+
+impl From<CalendarStoreError> for InvitationActionFailure {
+    fn from(error: CalendarStoreError) -> Self {
+        Self::Calendar(error.into())
+    }
+}
+
+/// Invitation d'un message relue au regard de l'agenda, pour décider
+/// d'une action.
+struct Situation {
+    item: MessageInvitation,
+    message: ItipMessage,
+    own: Vec<EmailAddress>,
+    existing: Option<CalendarEntry>,
+    review: InvitationReview,
+}
+
+/// L'invitation du message `message` au regard de l'agenda de son
+/// compte (`NotFound` s'il n'en porte pas de lisible).
+async fn situation<I, A, Q>(
+    invitations: &I,
+    accounts: &A,
+    query: &Q,
+    codec: &Arc<dyn CalendarCodec>,
+    message: MessageId,
+) -> Result<Situation, InvitationActionFailure>
+where
+    I: InvitationStore,
+    A: AccountRepository,
+    Q: CalendarQuery,
+{
+    let item = invitations
+        .message_invitation(message)
+        .await?
+        .ok_or(InvitationActionFailure::NotFound)?;
+    let itip = decode_off_runtime(codec, &item.invitation)
+        .await?
+        .ok_or(InvitationActionFailure::NotFound)?;
+    let own: Vec<EmailAddress> = accounts
+        .get(item.account)
+        .await
+        .map_err(CalendarFailure::from)?
+        .map(|account| vec![account.address().clone()])
+        .unwrap_or_default();
+    let existing = query.account_object(item.account, itip.uid()).await?;
+    let others = history(invitations, codec, item.account, &itip, item.message).await?;
+    let review = review(
+        &itip,
+        existing.as_ref().map(|e| &e.object),
+        organizer_check(&itip, &item),
+        &others,
+    );
+    Ok(Situation {
+        item,
+        message: itip,
+        own,
+        existing,
+        review,
+    })
+}
+
+/// Cas d'usage : ajoute à l'agenda principal du compte l'événement d'une
+/// invitation qui n'y est pas (ou plus), quand la carte le propose.
+pub struct AddInvitationToCalendar<'a, I, A, S> {
+    pub invitations: &'a I,
+    pub accounts: &'a A,
+    pub calendars: &'a S,
+    pub codec: Arc<dyn CalendarCodec>,
+}
+
+impl<I, A, S> fmt::Debug for AddInvitationToCalendar<'_, I, A, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AddInvitationToCalendar")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<I, A, S> AddInvitationToCalendar<'_, I, A, S>
+where
+    I: InvitationStore,
+    A: AccountRepository,
+    S: CalendarStore + CalendarQuery,
+{
+    /// Ajoute l'événement de l'invitation du message `message`, en
+    /// attente de réponse et lié au message ; rend l'agenda où il entre.
+    pub async fn execute(&self, message: MessageId) -> Result<CalendarId, InvitationActionFailure> {
+        let found = situation(
+            self.invitations,
+            self.accounts,
+            self.calendars,
+            &self.codec,
+            message,
+        )
+        .await?;
+        if found.review.proposal != Proposal::AddToCalendar {
+            return Err(InvitationActionFailure::NotProposed);
+        }
+        let account = found.item.account;
+        let link = found
+            .item
+            .message_id
+            .as_deref()
+            .and_then(|id| MailLink::new(account, id).ok());
+        let object = received_object(found.message.object(), &found.own, link.as_ref())
+            .ok_or(InvitationActionFailure::NotProposed)?;
+        let primary = primary_calendar(self.calendars, account)
+            .await?
+            .ok_or(InvitationActionFailure::NoPrimaryCalendar)?;
+        match self.calendars.create_object(primary, &object).await {
+            Ok(()) => Ok(primary),
+            Err(CalendarStoreError::DuplicateUid) => Err(InvitationActionFailure::NotProposed),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+/// Cas d'usage : retire de l'agenda l'événement (ou les occurrences)
+/// qu'annule une invitation, quand la carte le propose.
+pub struct RemoveCancelledEvent<'a, I, A, S> {
+    pub invitations: &'a I,
+    pub accounts: &'a A,
+    pub calendars: &'a S,
+    pub codec: Arc<dyn CalendarCodec>,
+}
+
+impl<I, A, S> fmt::Debug for RemoveCancelledEvent<'_, I, A, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoveCancelledEvent")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<I, A, S> RemoveCancelledEvent<'_, I, A, S>
+where
+    I: InvitationStore,
+    A: AccountRepository,
+    S: CalendarStore + CalendarQuery,
+{
+    /// Retire ce qu'annule l'invitation du message `message`.
+    pub async fn execute(&self, message: MessageId) -> Result<(), InvitationActionFailure> {
+        let found = situation(
+            self.invitations,
+            self.accounts,
+            self.calendars,
+            &self.codec,
+            message,
+        )
+        .await?;
+        let (Proposal::RemoveFromCalendar, Some(entry)) = (found.review.proposal, found.existing)
+        else {
+            return Err(InvitationActionFailure::NotProposed);
+        };
+        match removal(&entry.object, &found.message) {
+            Removal::Delete => {
+                if !self
+                    .calendars
+                    .delete_object(entry.calendar, found.message.uid())
+                    .await?
+                {
+                    return Err(InvitationActionFailure::NotProposed);
+                }
+            }
+            Removal::Replace(rest) => self.calendars.replace_object(entry.calendar, &rest).await?,
+            Removal::Nothing => return Err(InvitationActionFailure::NotProposed),
+        }
+        Ok(())
     }
 }
 

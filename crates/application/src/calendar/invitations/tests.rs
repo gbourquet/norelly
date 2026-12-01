@@ -1,5 +1,6 @@
 use norelly_domain::calendar::agenda::{Calendar, CalendarId, CalendarName};
 use norelly_domain::calendar::event::{EventEnd, EventInput};
+use norelly_domain::calendar::itip::updates::{EventChange, Standing};
 use norelly_domain::calendar::itip::{Method, PartStat};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::labels::LabelColor;
@@ -60,6 +61,7 @@ struct World {
     mail: InMemoryMailStore,
     inbox: MailboxId,
     calendars: InMemoryCalendarStore,
+    codec: Arc<dyn CalendarCodec>,
 }
 
 impl World {
@@ -98,7 +100,73 @@ impl World {
             mail,
             inbox,
             calendars: InMemoryCalendarStore::default(),
+            codec: codec(),
         }
+    }
+
+    /// Le même monde, invitations lues par le vrai traducteur.
+    async fn real() -> Self {
+        Self {
+            codec: Arc::new(norelly_calendar::ICalendarCodec),
+            ..Self::new().await
+        }
+    }
+
+    /// Lie au message `n` l'invitation `text` de méthode `method`.
+    async fn record(&self, n: u32, method: Method, text: &str) -> MessageId {
+        let raw = RawInvitation::new(method, UID, text.as_bytes().to_vec())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            self.mail
+                .record_invitation(self.inbox, uid(n), &raw)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+        self.mail
+            .uid_invitations(self.account, UID, 10)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_iter()
+            .find(|i| i.message_id.as_deref() == Some(&format!("m{n}@example.com")))
+            .map(|i| i.message)
+            .unwrap_or_else(|| panic!("message {n}"))
+    }
+
+    async fn entry(&self) -> Option<CalendarEntry> {
+        self.calendars
+            .account_object(self.account, UID)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// L'événement de l'invitation dans l'agenda.
+    async fn event(&self) -> Event {
+        self.entry()
+            .await
+            .and_then(|e| e.object.master().cloned())
+            .unwrap_or_else(|| panic!("événement absent de l'agenda"))
+    }
+
+    async fn add(&self, message: MessageId) -> Result<CalendarId, InvitationActionFailure> {
+        AddInvitationToCalendar {
+            invitations: &self.mail,
+            accounts: &self.accounts,
+            calendars: &self.calendars,
+            codec: self.codec.clone(),
+        }
+        .execute(message)
+        .await
+    }
+
+    async fn remove(&self, message: MessageId) -> Result<(), InvitationActionFailure> {
+        RemoveCancelledEvent {
+            invitations: &self.mail,
+            accounts: &self.accounts,
+            calendars: &self.calendars,
+            codec: self.codec.clone(),
+        }
+        .execute(message)
+        .await
     }
 
     async fn calendar(&self, primary: bool) -> CalendarId {
@@ -131,7 +199,7 @@ impl World {
         ApplyReceivedInvitations {
             invitations: &self.mail,
             calendars: &self.calendars,
-            codec: codec(),
+            codec: self.codec.clone(),
         }
         .execute(self.account, &[address("bob@example.org")])
         .await
@@ -155,7 +223,7 @@ impl World {
             accounts: &self.accounts,
             query: &self.calendars,
             expander: &FakeRecurrenceExpander::default(),
-            codec: codec(),
+            codec: self.codec.clone(),
         }
         .execute(message, &paris_zone())
         .await
@@ -309,6 +377,175 @@ async fn message_sans_invitation_sans_carte() {
     let world = World::new().await;
     let unknown = MessageId::new(999).unwrap_or_else(|| panic!("id"));
     assert_eq!(world.card(unknown).await, None);
+}
+
+/// L'invitation d'exemple, version 2 : déplacée à 15 h.
+fn moved_request() -> String {
+    SAMPLE_INVITATION
+        .replace("SEQUENCE:1", "SEQUENCE:2")
+        .replace("T100000", "T150000")
+        .replace("T110000", "T160000")
+}
+
+/// L'annulation de l'invitation d'exemple.
+fn cancel() -> String {
+    SAMPLE_INVITATION
+        .replace("METHOD:REQUEST", "METHOD:CANCEL")
+        .replace("SEQUENCE:1", "SEQUENCE:2")
+        .replace("STATUS:TENTATIVE", "STATUS:CANCELLED")
+}
+
+fn paris_hour(hour: u8) -> norelly_domain::calendar::event::EventTime {
+    paris(
+        Date::new(2025, 6, 2).unwrap_or_else(|e| panic!("{e}")),
+        hour,
+        0,
+    )
+}
+
+#[tokio::test]
+async fn mise_a_jour_de_l_organisateur_appliquee_et_montree() {
+    let world = World::real().await;
+    world.calendar(true).await;
+    world.record(1, Method::Request, SAMPLE_INVITATION).await;
+    assert_eq!(world.apply().await, 1);
+    let update = world.record(3, Method::Request, &moved_request()).await;
+    assert_eq!(world.apply().await, 1);
+    assert_eq!(world.event().await.start(), &paris_hour(15));
+
+    let card = world.card(update).await.unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.review.standing, Standing::Current);
+    assert!(card.review.is_update);
+    assert_eq!(
+        card.review.changes,
+        [EventChange::Time {
+            previous_start: paris_hour(10),
+            previous_end: Some(EventEnd::At(paris_hour(11))),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn mise_a_jour_d_un_autre_expediteur_ou_plus_ancienne_ignoree() {
+    let world = World::real().await;
+    world.calendar(true).await;
+    world.record(1, Method::Request, &moved_request()).await;
+    world.apply().await;
+    // Une version plus ancienne, puis une plus récente d'un autre
+    // expéditeur : l'agenda ne bouge pas.
+    let older = world.record(3, Method::Request, SAMPLE_INVITATION).await;
+    let other = SAMPLE_INVITATION
+        .replace("SEQUENCE:1", "SEQUENCE:5")
+        .replace("T100000", "T080000");
+    let forged = world.record(2, Method::Request, &other).await;
+    assert_eq!(world.apply().await, 0);
+    assert_eq!(world.event().await.start(), &paris_hour(15));
+
+    let card = world.card(older).await.unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.review.standing, Standing::Outdated);
+    assert_eq!(card.review.proposal, Proposal::Nothing);
+    let card = world.card(forged).await.unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.review.standing, Standing::NotApplied);
+}
+
+#[tokio::test]
+async fn annulation_appliquee_puis_retrait_propose() {
+    let world = World::real().await;
+    world.calendar(true).await;
+    let request = world.record(1, Method::Request, SAMPLE_INVITATION).await;
+    world.apply().await;
+    let cancelled = world.record(3, Method::Cancel, &cancel()).await;
+    assert_eq!(world.apply().await, 1);
+    assert_eq!(
+        world.event().await.input().status,
+        Some(norelly_domain::calendar::itip::EventStatus::Cancelled)
+    );
+
+    let card = world
+        .card(cancelled)
+        .await
+        .unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.review.proposal, Proposal::RemoveFromCalendar);
+    // Une requête n'a rien à retirer.
+    assert!(matches!(
+        world.remove(request).await,
+        Err(InvitationActionFailure::NotProposed)
+    ));
+    assert!(world.remove(cancelled).await.is_ok());
+    assert_eq!(world.entry().await, None);
+    // Déjà retiré : plus proposé.
+    assert!(matches!(
+        world.remove(cancelled).await,
+        Err(InvitationActionFailure::NotProposed)
+    ));
+}
+
+#[tokio::test]
+async fn annulation_d_un_autre_expediteur_ignoree() {
+    let world = World::real().await;
+    world.calendar(true).await;
+    world.record(1, Method::Request, SAMPLE_INVITATION).await;
+    world.apply().await;
+    let forged = world.record(2, Method::Cancel, &cancel()).await;
+    assert_eq!(world.apply().await, 0);
+    assert_eq!(
+        world.event().await.input().status,
+        Some(norelly_domain::calendar::itip::EventStatus::Tentative)
+    );
+    assert!(matches!(
+        world.remove(forged).await,
+        Err(InvitationActionFailure::NotProposed)
+    ));
+    assert!(world.entry().await.is_some());
+}
+
+#[tokio::test]
+async fn mise_a_jour_d_un_evenement_retire_ajoutee_sur_demande() {
+    let world = World::real().await;
+    let primary = world.calendar(true).await;
+    world.record(1, Method::Request, SAMPLE_INVITATION).await;
+    world.apply().await;
+    world
+        .calendars
+        .delete_object(primary, UID)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // La mise à jour d'un événement que l'utilisateur a retiré : pas
+    // ajoutée d'office, proposée.
+    let update = world.record(3, Method::Request, &moved_request()).await;
+    assert_eq!(world.apply().await, 0);
+    assert_eq!(world.entry().await, None);
+    let card = world.card(update).await.unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.review.proposal, Proposal::AddToCalendar);
+
+    assert!(matches!(world.add(update).await, Ok(id) if id == primary));
+    let event = world.event().await;
+    assert_eq!(event.start(), &paris_hour(15));
+    assert!(event.is_pending_invitation());
+    assert_eq!(
+        event.input().mail_link.as_ref().map(MailLink::message_id),
+        Some("m3@example.com")
+    );
+    // Déjà ajouté : plus proposé.
+    assert!(matches!(
+        world.add(update).await,
+        Err(InvitationActionFailure::NotProposed)
+    ));
+}
+
+#[tokio::test]
+async fn ajout_sans_agenda_principal_refuse() {
+    let world = World::real().await;
+    let request = world.record(1, Method::Request, SAMPLE_INVITATION).await;
+    assert!(matches!(
+        world.add(request).await,
+        Err(InvitationActionFailure::NoPrimaryCalendar)
+    ));
+    let unknown = MessageId::new(999).unwrap_or_else(|| panic!("id"));
+    assert!(matches!(
+        world.add(unknown).await,
+        Err(InvitationActionFailure::NotFound)
+    ));
 }
 
 /// Invitation façon Google : texte et `text/calendar` en alternatives.

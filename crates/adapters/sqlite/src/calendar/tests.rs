@@ -263,7 +263,7 @@ async fn a_corrupted_calendar_is_skipped() -> Result<(), CalendarStoreError> {
 async fn an_event_at_every_domain_bound_is_read_back() -> Result<(), CalendarStoreError> {
     use norelly_domain::address::EmailAddress;
     use norelly_domain::calendar::event::{
-        Event, EventEnd, EventInput, EventTime, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_EXCEPTIONS,
+        Event, EventEnd, EventInput, EventTime, MAX_EVENT_COMMENT_CHARS, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_EXCEPTIONS,
         MAX_EVENT_LINK_CHARS, MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, Transparency,
     };
     use norelly_domain::calendar::itip::{
@@ -300,6 +300,7 @@ async fn an_event_at_every_domain_bound_is_read_back() -> Result<(), CalendarSto
     input.title = text(MAX_EVENT_TITLE_CHARS);
     input.location = text(MAX_EVENT_LOCATION_CHARS);
     input.description = text(MAX_EVENT_DESCRIPTION_CHARS);
+    input.comment = text(MAX_EVENT_COMMENT_CHARS);
     input.conference = text(MAX_EVENT_LINK_CHARS);
     input.url = text(MAX_EVENT_LINK_CHARS);
     input.transparency = Transparency::Free;

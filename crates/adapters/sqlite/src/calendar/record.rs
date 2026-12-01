@@ -323,6 +323,9 @@ struct EventRecord {
     location: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     description: String,
+    /// Commentaire (`COMMENT`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    comment: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     conference: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -517,6 +520,7 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
         title: input.title.clone(),
         location: input.location.clone(),
         description: input.description.clone(),
+        comment: input.comment.clone(),
         conference: input.conference.clone(),
         url: input.url.clone(),
         free: input.transparency == Transparency::Free,
@@ -566,6 +570,7 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defe
     input.title = record.title;
     input.location = record.location;
     input.description = record.description;
+    input.comment = record.comment;
     input.conference = record.conference;
     input.url = record.url;
     input.transparency = if record.free {

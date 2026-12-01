@@ -15,7 +15,7 @@ use norelly_domain::calendar::codec::{
 };
 use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::event::{
-    Event, EventEnd, EventInput, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LINK_CHARS,
+    Event, EventEnd, EventInput, MAX_EVENT_COMMENT_CHARS, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LINK_CHARS,
     MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, OpaqueProperties, Transparency,
     clean_multi_line, clean_single_line,
 };
@@ -285,6 +285,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut title = String::new();
     let mut location = String::new();
     let mut description = String::new();
+    let mut comment = String::new();
     let mut conference = String::new();
     let mut url = String::new();
     let mut transparency = Transparency::Busy;
@@ -341,6 +342,15 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
             }
             ICalendarProperty::Description => {
                 description = clean_multi_line(&text_of(entry), MAX_EVENT_DESCRIPTION_CHARS);
+            }
+            // Le premier commentaire (le mot d'une réponse ou d'une
+            // proposition d'horaire) ; les suivants restent en propriétés
+            // inconnues.
+            ICalendarProperty::Comment if comment.is_empty() => {
+                comment = clean_multi_line(&text_of(entry), MAX_EVENT_COMMENT_CHARS);
+                if comment.is_empty() {
+                    entry.write_to(&mut extra).ok()?;
+                }
             }
             // Le premier lien de visioconférence (RFC 7986) ; les autres
             // (téléphone…) restent en propriétés inconnues.
@@ -429,6 +439,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     input.title = title;
     input.location = location;
     input.description = description;
+    input.comment = comment;
     input.conference = conference;
     input.url = url;
     input.transparency = transparency;

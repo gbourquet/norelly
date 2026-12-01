@@ -134,7 +134,7 @@ fn event_error(e: EventError) -> IpcError {
                 EventField::Uid | EventField::ParticipantName => FieldDto::Event,
                 EventField::Title => FieldDto::EventTitle,
                 EventField::Location => FieldDto::EventLocation,
-                EventField::Description => FieldDto::EventDescription,
+                EventField::Description | EventField::Comment => FieldDto::EventDescription,
                 EventField::Conference | EventField::Url => FieldDto::EventLink,
             })
         }

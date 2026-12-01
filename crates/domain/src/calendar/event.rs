@@ -30,6 +30,8 @@ pub const MAX_EVENT_TITLE_CHARS: usize = 1000;
 pub const MAX_EVENT_LOCATION_CHARS: usize = 1000;
 /// Longueur maximale d'une description, en caractères.
 pub const MAX_EVENT_DESCRIPTION_CHARS: usize = 100_000;
+/// Longueur maximale d'un commentaire (`COMMENT`), en caractères.
+pub const MAX_EVENT_COMMENT_CHARS: usize = 10_000;
 /// Longueur maximale d'un lien (visioconférence, adresse), en caractères.
 pub const MAX_EVENT_LINK_CHARS: usize = 2048;
 /// Dates ajoutées (`RDATE`) ou retirées (`EXDATE`) au plus, chacune.
@@ -190,6 +192,8 @@ pub enum EventField {
     Url,
     /// Nom d'un organisateur ou d'un participant (`CN`).
     ParticipantName,
+    /// Commentaire (`COMMENT`).
+    Comment,
 }
 
 /// Événement refusé.
@@ -280,6 +284,10 @@ pub struct EventInput {
     pub attendees: Vec<Attendee>,
     /// Marque d'un événement reçu par invitation, propre au poste.
     pub invitation: Option<ReceivedInvitation>,
+    /// Commentaire (`COMMENT`, le premier) : le mot d'une réponse ou d'une
+    /// proposition d'horaire (iTIP) ; vide s'il n'y en a pas. Les suivants
+    /// restent dans `extra`.
+    pub comment: String,
     pub extra: OpaqueProperties,
 }
 
@@ -309,6 +317,7 @@ impl EventInput {
             organizer: None,
             attendees: Vec::new(),
             invitation: None,
+            comment: String::new(),
             extra: OpaqueProperties::default(),
         }
     }
@@ -379,6 +388,12 @@ impl Event {
             false,
         )?;
         check_text(EventField::Url, &input.url, MAX_EVENT_LINK_CHARS, false)?;
+        check_text(
+            EventField::Comment,
+            &input.comment,
+            MAX_EVENT_COMMENT_CHARS,
+            true,
+        )?;
 
         let kind = input.start.kind();
         check_known_zone(&input.start, zones)?;
@@ -1043,6 +1058,21 @@ pub(crate) mod tests {
         let mut lines = meeting();
         lines.description = "Ordre du jour :\n\t- budget".to_owned();
         assert!(check(lines).is_ok());
+        let mut comment = meeting();
+        comment.comment = "Plutôt jeudi ?\nMerci".to_owned();
+        assert!(check(comment).is_ok());
+        let mut comment = meeting();
+        comment.comment = "a".repeat(MAX_EVENT_COMMENT_CHARS + 1);
+        assert_eq!(
+            check(comment),
+            Err(EventError::TooLong(EventField::Comment))
+        );
+        let mut comment = meeting();
+        comment.comment = "a\u{202E}b".to_owned();
+        assert_eq!(
+            check(comment),
+            Err(EventError::InvalidCharacter(EventField::Comment))
+        );
         let mut escape = meeting();
         escape.description = "a\u{1b}[31m".to_owned();
         assert_eq!(

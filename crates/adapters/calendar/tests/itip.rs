@@ -222,3 +222,25 @@ fn message_itip_horodate_de_l_envoi() {
     let plain = String::from_utf8(ICalendarCodec.encode(&decoded.objects).unwrap()).unwrap();
     assert!(plain.contains("DTSTAMP:20250101T000000Z"), "{plain}");
 }
+
+#[test]
+fn commentaire_lu_dans_le_modele_et_reecrit() {
+    let counter = REQUEST.replace("METHOD:REQUEST", "METHOD:COUNTER").replace(
+        "SUMMARY:Revue de projet\r\n",
+        "SUMMARY:Revue de projet\r\nCOMMENT:Plutôt à 14 h\\, si possible\\nMerci\r\n\
+COMMENT:Second mot\r\n",
+    );
+    let decoded = ICalendarCodec.decode(counter.as_bytes()).unwrap();
+    let input = master(&decoded.objects[0]).input();
+    assert_eq!(input.comment, "Plutôt à 14 h, si possible\nMerci");
+    assert!(input.extra.as_str().contains("Second mot"));
+    assert!(!input.extra.as_str().contains("14 h"));
+
+    let written = ICalendarCodec
+        .encode_itip(Method::Counter, &decoded.objects[0], itip_stamp())
+        .unwrap();
+    let again = ICalendarCodec.decode(&written).unwrap();
+    assert_eq!(without_stamp(&again.objects[0]), decoded.objects[0]);
+    let text = String::from_utf8(written).unwrap().replace("\r\n ", "");
+    assert_eq!(text.matches("COMMENT").count(), 2, "{text}");
+}

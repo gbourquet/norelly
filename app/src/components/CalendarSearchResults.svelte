@@ -132,7 +132,7 @@
 
   .result {
     display: grid;
-    grid-template-columns: calc(var(--space-8) * 4) auto minmax(0, 1fr) auto;
+    grid-template-columns: calc(var(--space-8) * 6) auto minmax(0, 1fr) auto;
     align-items: baseline;
     gap: var(--space-3);
     width: 100%;
@@ -154,6 +154,10 @@
   .when,
   .owner {
     color: var(--color-text-muted);
+  }
+
+  /* Le nom de l'agenda peut être long : tronqué ; la date jamais. */
+  .owner {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

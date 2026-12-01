@@ -491,8 +491,16 @@
   .switch-button {
     flex: 1 1 0;
     justify-content: center;
+    gap: var(--space-1);
     min-width: 0;
+    padding: var(--space-1) var(--space-2);
     border-radius: 0;
+  }
+
+  /* L'icône garde sa taille quand le libellé, en gras une fois choisi,
+     remplit le bouton. */
+  .switch-button :global(svg) {
+    flex: none;
   }
 
   .switch-button:first-child {

@@ -752,7 +752,7 @@
 
   .search-box {
     display: flex;
-    flex: 0 1 calc(var(--space-8) * 7);
+    flex: 0 1 calc(var(--space-8) * 9);
     align-items: center;
     gap: var(--space-1);
     min-width: calc(var(--space-8) * 4);

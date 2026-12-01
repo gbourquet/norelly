@@ -124,6 +124,7 @@ section (or to the list whose menu is open with a right-click).
 | Next period | `Alt+→` |
 | Show one day | `1` |
 | Show the week | `2` |
+| New calendar | palette |
 
 `Alt+←` and `Alt+→` go back or forward one week in the **Week** view, one
 day in the **Day** view. `1` and `2` also open the calendar if it is not

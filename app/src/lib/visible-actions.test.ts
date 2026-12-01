@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LIST, SIDEBAR } from "../components/ThreePaneLayout.svelte";
 import {
   bulkActions,
+  calendarListActions,
   calendarToolbar,
   viewSwitchActions,
   contactBulkActions,
@@ -366,6 +367,12 @@ describe("agenda", () => {
     const bar = calendarToolbar("week");
     expect(ids(bar.navigation)).toEqual(["calendar.today", "calendar.previous", "calendar.next"]);
     expect(ids(bar.views)).toEqual(["calendar.day", "calendar.week"]);
+  });
+
+  it("liste des agendas : un bouton visible pour créer un agenda", () => {
+    const actions = calendarListActions();
+    expect(ids(actions)).toEqual(["calendar.new"]);
+    expect(actions[0]?.label?.()).toBe("Nouvel agenda");
   });
 
   it("précédent et suivant disent ce qu'ils font selon la vue", () => {

@@ -53,6 +53,8 @@
   import CalendarView from "./components/CalendarView.svelte";
   import MiniCalendar from "./components/MiniCalendar.svelte";
   import CalendarList from "./components/CalendarList.svelte";
+  import CalendarDialog from "./components/CalendarDialog.svelte";
+  import DeleteCalendarDialog from "./components/DeleteCalendarDialog.svelte";
   import BookUserIcon from "@lucide/svelte/icons/book-user";
   import { notificationText } from "./lib/notifications";
   import { readerActions } from "./lib/visible-actions";
@@ -61,6 +63,7 @@
     addToList,
     app,
     calendar,
+    calendarManager,
     carddav,
     compose,
     contactDeletion,
@@ -483,7 +486,15 @@
     >
       {#snippet calendarPane()}
         <MiniCalendar {calendar} onPick={(day) => void calendar.goTo(day)} />
-        <CalendarList calendars={calendar.calendars} accounts={app.accounts} />
+        <CalendarList
+          calendars={calendar.calendars}
+          accounts={app.accounts}
+          manager={calendarManager}
+          {registry}
+          context={app.context()}
+          onEdit={(target) => app.openCalendarForm(target)}
+          onDelete={(target) => app.openCalendarDeletion(target)}
+        />
       {/snippet}
     </Sidebar>
   {/snippet}
@@ -952,6 +963,17 @@
     mail.notice = { text: m.lists_notice_added({ name: list.fields.name }), undoable: false };
     if (lists.shown) void lists.load();
   }}
+/>
+<CalendarDialog
+  open={app.dialog === "calendar-edit"}
+  accounts={app.accounts}
+  manager={calendarManager}
+  onClose={() => app.close()}
+/>
+<DeleteCalendarDialog
+  open={app.dialog === "calendar-delete"}
+  manager={calendarManager}
+  onClose={() => app.close()}
 />
 <DeleteContactListDialog
   open={app.dialog === "delete-contact-list"}

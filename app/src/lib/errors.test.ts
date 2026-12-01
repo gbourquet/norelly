@@ -220,6 +220,8 @@ describe("traduction des erreurs IPC", () => {
       card_dav_server_error: true,
       card_dav_not_configured: true,
       card_dav_sync_busy: true,
+      calendar_exists: true,
+      calendar_primary: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {
@@ -267,6 +269,7 @@ describe("traduction des erreurs IPC", () => {
       card_dav_book: true,
       calendar: true,
       calendar_name: true,
+      calendar_color: true,
       period: true,
       time_zone: true,
     } satisfies Record<FieldDto, true>;

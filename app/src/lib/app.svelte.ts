@@ -29,9 +29,10 @@ import {
 } from "./contact-lists.svelte";
 import { SearchState } from "./search.svelte";
 import { CalendarState } from "./calendar.svelte";
+import { CalendarManager } from "./calendar-manage.svelte";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
-import type { LabelDto, SitePageDto } from "./ipc/api";
+import type { CalendarDto, CalendarOwnerDto, LabelDto, SitePageDto } from "./ipc/api";
 import { UpdatesState } from "./updates.svelte";
 import type { ConversationMessage } from "./ipc/api";
 import { failureLabel } from "./outbox";
@@ -68,7 +69,9 @@ export type DialogName =
   | "contact-import"
   | "contact-export"
   | "contact-duplicates"
-  | "carddav";
+  | "carddav"
+  | "calendar-edit"
+  | "calendar-delete";
 
 export interface AppContext {
   selectedAccount: AccountDto | null;
@@ -414,6 +417,23 @@ class AppState {
     this.contactTarget = null;
     this.personTarget = null;
     this.listTarget = null;
+    calendarManager.cancel();
+  }
+
+  /** Ouvre le dialogue d'un agenda : création (pour `owner`, cet
+   * ordinateur par défaut) ou modification de `target`. */
+  openCalendarForm(target: CalendarDto | null, owner?: CalendarOwnerDto): void {
+    if (target === null) calendarManager.startCreate(owner);
+    else calendarManager.startEdit(target);
+    this.dialog = "calendar-edit";
+  }
+
+  /** Ouvre la confirmation de suppression de `target` (son nombre
+   * d'événements est lu) ; rien pour un agenda principal. */
+  openCalendarDeletion(target: CalendarDto): void {
+    if (target.primary) return;
+    this.dialog = "calendar-delete";
+    void calendarManager.startDelete(target);
   }
 
   /** Ouvre l'éditeur : nouveau message, réponse ou transfert. */
@@ -552,6 +572,9 @@ export const search = new SearchState(api);
 /** Agenda : vues jour et semaine, dans le fuseau du système et la langue
  * de l'interface. */
 export const calendar = new CalendarState(api, { locale: () => activeLocale() });
+
+/** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
+export const calendarManager = new CalendarManager(api, calendar);
 
 /** Étiquettes de chaque compte, relues avec ses dossiers. */
 export const labels = new LabelsState(api);
@@ -1008,6 +1031,16 @@ export function registerAppCommands(): () => void {
       shortcut: "Ctrl+2",
       keywords: words(m.cmd_calendar_keywords()),
       run: () => app.showCalendar(),
+    }),
+    registry.register({
+      id: "calendar.new",
+      title: m.cmd_calendar_new(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_new_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        app.openCalendarForm(null);
+      },
     }),
     registry.register({
       id: "calendar.today",

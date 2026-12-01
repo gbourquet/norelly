@@ -25,7 +25,8 @@ vi.mock("./ipc/api", () => ({
   },
 }));
 
-const { app, calendar, mail, registerAppCommands, registry } = await import("./app.svelte");
+const { app, calendar, calendarManager, mail, registerAppCommands, registry } =
+  await import("./app.svelte");
 
 const conversation: ConversationDto = {
   id: 1,
@@ -64,6 +65,16 @@ describe("vue Agenda", () => {
     app.showMail();
     mail.conversations = [];
     setLocale("fr", { reload: false });
+  });
+
+  it("« Nouvel agenda » ouvre l'agenda et le dialogue de création", async () => {
+    expect(await run("calendar.new")).toBe(true);
+    expect(app.view).toBe("calendar");
+    expect(app.dialog).toBe("calendar-edit");
+    expect(calendarManager.form?.mode).toBe("new");
+    app.close();
+    expect(app.dialog).toBeNull();
+    expect(calendarManager.form).toBeNull();
   });
 
   it("« Ouvrir l'agenda » affiche la semaine en cours et masque le courrier", async () => {

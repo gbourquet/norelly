@@ -41,6 +41,7 @@ import CalendarIcon from "@lucide/svelte/icons/calendar";
 import CalendarCheckIcon from "@lucide/svelte/icons/calendar-check";
 import CalendarDayIcon from "@lucide/svelte/icons/calendar-1";
 import CalendarRangeIcon from "@lucide/svelte/icons/calendar-range";
+import CalendarPlusIcon from "@lucide/svelte/icons/calendar-plus";
 import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
 import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 import { m } from "./paraglide/messages.js";
@@ -417,6 +418,13 @@ export function calendarToolbar(view: "day" | "week"): {
       { command: "calendar.week", icon: CalendarRangeIcon, label: m.calendar_view_week },
     ],
   };
+}
+
+/** Sous la liste des agendas : créer un agenda (le propriétaire se
+ * choisit dans le dialogue). Les actions d'un agenda (renommer, couleur,
+ * supprimer) sont dans son menu « ⋯ », l'affichage dans sa case. */
+export function calendarListActions(): VisibleAction[] {
+  return [{ command: "calendar.new", icon: CalendarPlusIcon, label: m.calendar_new }];
 }
 
 /** Menu « Aide » du bas du panneau de navigation : le guide (sur le site),

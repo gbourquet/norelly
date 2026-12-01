@@ -125,6 +125,7 @@ la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
 | Période suivante | `Alt+→` |
 | Afficher un jour | `1` |
 | Afficher la semaine | `2` |
+| Nouvel agenda | palette |
 
 `Alt+←` et `Alt+→` reculent ou avancent d'une semaine dans la vue
 **Semaine**, d'un jour dans la vue **Jour**. `1` et `2` ouvrent aussi

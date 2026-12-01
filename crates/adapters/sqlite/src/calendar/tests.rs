@@ -156,6 +156,51 @@ async fn a_corrupted_object_is_skipped() -> Result<(), CalendarStoreError> {
     Ok(())
 }
 
+/// Colonne `data` de l'objet `uid` complétée d'espaces (permis en fin de
+/// JSON) jusqu'à `bytes` octets (`length` compte des caractères pour un
+/// texte, des octets pour un BLOB).
+async fn pad_event_data(db: &Database, uid: &'static str, bytes: usize) -> Result<(), StoreError> {
+    let bytes = i64::try_from(bytes).map_err(|e| StoreError(e.to_string()))?;
+    db.run(move |c| {
+        c.execute(
+            "UPDATE calendar_events \
+             SET data = data || replace(hex(zeroblob(?1 - length(CAST(data AS BLOB)))), '00', ' ') \
+             WHERE object_id = (SELECT id FROM calendar_objects WHERE uid = ?2)",
+            params![bytes, uid],
+        )
+        .map(drop)
+        .map_err(crate::store_error)
+    })
+    .await
+}
+
+/// Une ligne plus grosse que tout événement accepté par le domaine est
+/// écartée sans être analysée ; à la borne, elle est relue.
+#[tokio::test]
+async fn an_oversized_event_row_is_skipped() -> Result<(), CalendarStoreError> {
+    let db = database().await?;
+    let store = SqliteCalendarStore::new(db.clone());
+    let local = store
+        .create_calendar(&calendar("Local", CalendarOwner::ThisComputer), true)
+        .await?;
+    let big = single_event("gros@", paris(day(2025, 6, 11), 10, 0));
+    let limit = single_event("borne@", paris(day(2025, 6, 12), 10, 0));
+    store.create_object(local.id, &big).await?;
+    store.create_object(local.id, &limit).await?;
+    pad_event_data(&db, "gros@", record::MAX_EVENT_DATA_BYTES + 1).await?;
+    pad_event_data(&db, "borne@", record::MAX_EVENT_DATA_BYTES).await?;
+    let found = store.objects_in(june_week()).await?;
+    assert_eq!(
+        found.iter().map(|e| e.object.uid()).collect::<Vec<_>>(),
+        vec!["borne@"]
+    );
+    assert_eq!(store.object(local.id, "gros@").await?, None);
+    // L'objet écarté se remplace normalement.
+    store.replace_object(local.id, &big).await?;
+    assert_eq!(store.object(local.id, "gros@").await?, Some(big));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_corrupted_calendar_is_skipped() -> Result<(), CalendarStoreError> {
     let db = database().await?;
@@ -175,6 +220,105 @@ async fn a_corrupted_calendar_is_skipped() -> Result<(), CalendarStoreError> {
         .map(|s| s.stored.id)
         .collect();
     assert_eq!(ids, vec![local.id]);
+    Ok(())
+}
+
+/// Événement au maximum de chaque borne du domaine, avec les caractères
+/// les plus coûteux en JSON : son JSON tient dans la borne de relecture,
+/// et il est relu tel quel.
+#[tokio::test]
+async fn an_event_at_every_domain_bound_is_read_back() -> Result<(), CalendarStoreError> {
+    use norelly_domain::calendar::event::{
+        Event, EventEnd, EventInput, EventTime, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_EXCEPTIONS,
+        MAX_EVENT_LINK_CHARS, MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, Transparency,
+    };
+    use norelly_domain::calendar::mail_link::MailLink;
+    use norelly_domain::calendar::recurrence::{
+        Frequency, MAX_RECURRENCE_INTERVAL, MAX_RULE_PART_VALUES, RecurrenceEnd, RecurrenceRule,
+        RecurrenceRuleInput, WeekdayNum,
+    };
+    use norelly_domain::calendar::reminder::{MAX_REMINDERS_PER_EVENT, Reminder, ReminderTrigger};
+    use norelly_domain::calendar::time::{TimeZoneId, Weekday};
+    use norelly_domain::compose::draft::MAX_MESSAGE_ID_LEN;
+
+    let first = DateTime::new(day(1, 1, 1), Time::MIDNIGHT);
+    let last = DateTime::new(
+        day(9999, 12, 31),
+        Time::new(23, 59, 59).unwrap_or_else(|e| panic!("{e}")),
+    );
+    // Identifiant de fuseau le plus long admis (64 octets).
+    let zone = TimeZoneId::new(&format!("{}/{}/Cc", "A".repeat(30), "B".repeat(30)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let zoned = |local| EventTime::Zoned {
+        local,
+        zone: zone.clone(),
+    };
+    // Quatre octets en UTF-8 par caractère.
+    let text = |chars: usize| "😀".repeat(chars);
+
+    let mut input = EventInput::new("borne@", zoned(first));
+    input.sequence = u32::MAX;
+    input.end = Some(EventEnd::At(zoned(last)));
+    input.title = text(MAX_EVENT_TITLE_CHARS);
+    input.location = text(MAX_EVENT_LOCATION_CHARS);
+    input.description = text(MAX_EVENT_DESCRIPTION_CHARS);
+    input.conference = text(MAX_EVENT_LINK_CHARS);
+    input.url = text(MAX_EVENT_LINK_CHARS);
+    input.transparency = Transparency::Free;
+    let mut rule = RecurrenceRuleInput::new(Frequency::Yearly);
+    rule.interval = MAX_RECURRENCE_INTERVAL;
+    rule.end = RecurrenceEnd::Until(EventTime::Utc(first));
+    let n = MAX_RULE_PART_VALUES;
+    rule.by_second = vec![60; n];
+    rule.by_minute = vec![59; n];
+    rule.by_hour = vec![23; n];
+    rule.by_day = vec![WeekdayNum::every(Weekday::Sunday); n];
+    rule.by_month_day = vec![-31; n];
+    rule.by_year_day = vec![-366; n];
+    rule.by_week_no = vec![-53; n];
+    rule.by_month = vec![12; n];
+    rule.by_set_pos = vec![-366; n];
+    rule.week_start = Weekday::Sunday;
+    input.rule = Some(RecurrenceRule::new(rule).unwrap_or_else(|e| panic!("{e}")));
+    input.rdates = vec![zoned(first); MAX_EVENT_EXCEPTIONS];
+    input.exdates = vec![zoned(first); MAX_EVENT_EXCEPTIONS];
+    // Un `"` s'échappe en deux octets.
+    input.mail_link = Some(
+        MailLink::new(
+            AccountId::new(i64::MAX).unwrap_or_else(|e| panic!("{e}")),
+            &"\"".repeat(MAX_MESSAGE_ID_LEN),
+        )
+        .unwrap_or_else(|e| panic!("{e}")),
+    );
+    let at = Instant::from_utc(first);
+    input.reminders = vec![
+        Reminder::new(ReminderTrigger::Absolute(at))
+            .unwrap_or_else(|e| panic!("{e}"));
+        MAX_REMINDERS_PER_EVENT
+    ];
+    let event = Event::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
+
+    let encoded = record::encode(&event)?;
+    assert!(
+        encoded.len() <= record::WORST_EVENT_BYTES,
+        "{} octets, au-delà de la borne calculée ({})",
+        encoded.len(),
+        record::WORST_EVENT_BYTES
+    );
+
+    let db = database().await?;
+    let store = SqliteCalendarStore::new(db);
+    let local = store
+        .create_calendar(&calendar("Local", CalendarOwner::ThisComputer), true)
+        .await?;
+    let object = CalendarObject::single(event).unwrap_or_else(|e| panic!("{e}"));
+    store.create_object(local.id, &object).await?;
+    let read = store.object(local.id, "borne@").await?;
+    // Sans `assert_eq!` : le message recopierait 600 ko de texte.
+    assert!(
+        read == Some(object),
+        "événement au maximum des bornes non relu"
+    );
     Ok(())
 }
 

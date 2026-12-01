@@ -11,21 +11,60 @@ use std::fmt;
 
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::event::{
-    Event, EventDuration, EventEnd, EventError, EventInput, EventTime, OpaqueProperties,
-    Transparency,
+    Event, EventDuration, EventEnd, EventError, EventInput, EventTime, MAX_EVENT_DESCRIPTION_CHARS,
+    MAX_EVENT_EXCEPTIONS, MAX_EVENT_LINK_CHARS, MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS,
+    OpaqueProperties, Transparency,
 };
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::recurrence::{
-    Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleError, RecurrenceRuleInput, WeekdayNum,
+    Frequency, MAX_RULE_PART_VALUES, RecurrenceEnd, RecurrenceRule, RecurrenceRuleError,
+    RecurrenceRuleInput, WeekdayNum,
 };
-use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
-use norelly_domain::calendar::time::{Date, DateTime, Instant, TimeZoneId, Weekday};
+use norelly_domain::calendar::reminder::{
+    MAX_REMINDERS_PER_EVENT, Reminder, ReminderAnchor, ReminderTrigger,
+};
+use norelly_domain::calendar::time::{
+    Date, DateTime, Instant, MAX_TIME_ZONE_ID_LEN, TimeZoneId, Weekday,
+};
+use norelly_domain::compose::draft::MAX_MESSAGE_ID_LEN;
 use norelly_domain::ports::StoreError;
 use serde::{Deserialize, Serialize};
+
+/// Octets au plus d'une chaîne JSON de `chars` caractères : guillemets
+/// et 6 octets par caractère (échappement `\u00XX`, le pire cas de
+/// `serde_json` ; un caractère UTF-8 en prend au plus 4).
+const fn json_text(chars: usize) -> usize {
+    2 + 6 * chars
+}
+
+/// Octets au plus d'une date (`{"z":[secondes,"fuseau"]}`, nombres
+/// compris).
+const TIME_BYTES: usize = 64 + json_text(MAX_TIME_ZONE_ID_LEN);
+
+/// Octets au plus du JSON d'un événement que le domaine accepte, champ
+/// par champ : textes, lien vers un mail, début, fin, `UNTIL`,
+/// `RECURRENCE-ID` et dates d'exception, parties de la règle (16 octets
+/// par valeur), rappels, plus 1 Kio de clés et de nombres.
+pub(super) const WORST_EVENT_BYTES: usize = 1024
+    + json_text(MAX_EVENT_TITLE_CHARS)
+    + json_text(MAX_EVENT_LOCATION_CHARS)
+    + json_text(MAX_EVENT_DESCRIPTION_CHARS)
+    + 2 * json_text(MAX_EVENT_LINK_CHARS)
+    + 24
+    + json_text(MAX_MESSAGE_ID_LEN)
+    + (4 + 2 * MAX_EVENT_EXCEPTIONS) * TIME_BYTES
+    + 9 * MAX_RULE_PART_VALUES * 16
+    + MAX_REMINDERS_PER_EVENT * 48;
+
+/// Taille maximale relue de la colonne `data` (environ 3 Mo) : le double
+/// de [`WORST_EVENT_BYTES`], marge pour les champs à venir. Au-delà, la
+/// ligne est écartée sans être analysée.
+pub(super) const MAX_EVENT_DATA_BYTES: usize = 2 * WORST_EVENT_BYTES;
 
 /// Défaut d'un événement en base, sans rien de son contenu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Defect {
+    TooLarge,
     Json,
     Time,
     MailLink,
@@ -36,6 +75,7 @@ pub(super) enum Defect {
 impl fmt::Display for Defect {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::TooLarge => f.write_str("JSON trop gros"),
             Self::Json => f.write_str("JSON illisible"),
             Self::Time => f.write_str("date, fuseau ou jour hors bornes"),
             Self::MailLink => f.write_str("lien vers un mail invalide"),
@@ -374,8 +414,12 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
 }
 
 /// Événement `uid` relu de `data` (JSON) et `extra` (propriétés
-/// inconnues), revalidé par le domaine.
+/// inconnues), revalidé par le domaine ; `data` au-delà de
+/// [`MAX_EVENT_DATA_BYTES`] est refusé sans être analysé.
 pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defect> {
+    if data.len() > MAX_EVENT_DATA_BYTES {
+        return Err(Defect::TooLarge);
+    }
     let record: EventRecord = serde_json::from_str(data).map_err(|_| Defect::Json)?;
     let mut input = EventInput::new(uid, record.start.into_time()?);
     input.sequence = record.sequence;

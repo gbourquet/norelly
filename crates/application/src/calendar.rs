@@ -17,6 +17,7 @@ pub mod imip;
 pub mod invitations;
 pub mod notices;
 pub mod reminders;
+pub mod reply;
 pub mod search;
 
 use norelly_domain::account::{Account, AccountId};

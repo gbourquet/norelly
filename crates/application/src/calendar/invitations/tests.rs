@@ -292,6 +292,33 @@ async fn invitation_deja_dans_un_agenda_du_compte_pas_dupliquee() {
 }
 
 #[tokio::test]
+async fn carte_montre_la_reponse_enregistree_dans_l_agenda() {
+    use norelly_domain::calendar::reply::{Response, answer};
+    let world = World::new().await;
+    let primary = world.calendar(true).await;
+    world.invite(1).await;
+    let message = world.message_id(1).await;
+    world.apply().await;
+    let entry = world
+        .calendars
+        .account_object(world.account, UID)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("dans l'agenda"));
+    let declined = answer(&entry.object, Response::Decline).unwrap_or_else(|e| panic!("{e}"));
+    world
+        .calendars
+        .replace_object(primary, &declined)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let card = world.card(message).await.unwrap_or_else(|| panic!("carte"));
+    let own = card.own.unwrap_or_else(|| panic!("utilisateur invité"));
+    assert_eq!(own.partstat, PartStat::Declined);
+    assert_eq!(card.in_calendar.map(|e| e.calendar), Some(primary));
+}
+
+#[tokio::test]
 async fn carte_de_l_invitation_d_un_message() {
     let world = World::new().await;
     let primary = world.calendar(true).await;

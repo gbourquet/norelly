@@ -11,11 +11,12 @@
 //!   une réponse d'un participant (`REPLY`) met à jour son état dans la
 //!   réunion de l'organisateur ([`replied`]) ;
 //! - à l'ouverture du message, [`ReadMessageInvitation`] prépare sa carte
-//!   (événement, vérification de l'organisateur, réponse de l'utilisateur,
-//!   état dans l'agenda, changements, action proposée, conflits) ;
+//!   (événement, vérification de l'organisateur, réponse de l'utilisateur
+//!   enregistrée dans l'agenda, état dans l'agenda, changements, action
+//!   proposée, conflits) ;
 //! - l'utilisateur suit l'action proposée : [`AddInvitationToCalendar`]
 //!   ajoute l'événement absent, [`RemoveCancelledEvent`] retire
-//!   l'événement annulé.
+//!   l'événement annulé ; il y répond par `reply::RespondToInvitation`.
 //!
 //! Les règles sont dans `norelly_domain::calendar::itip` (`itip::updates`
 //! pour les mises à jour et annulations, `itip::replies` pour les
@@ -294,7 +295,7 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
 }
 
 /// L'agenda principal du compte `account`, s'il en a un.
-async fn primary_calendar<Q: CalendarQuery>(
+pub(super) async fn primary_calendar<Q: CalendarQuery>(
     calendars: &Q,
     account: AccountId,
 ) -> Result<Option<CalendarId>, StoreError> {
@@ -322,7 +323,8 @@ pub struct InvitationCard {
     pub message: ItipMessage,
     /// Confiance dans l'organisateur, d'après l'expéditeur du message.
     pub organizer: OrganizerCheck,
-    /// L'utilisateur parmi les participants, s'il y figure.
+    /// L'utilisateur parmi les participants, s'il y figure, avec sa
+    /// réponse enregistrée dans l'agenda (celle de l'invitation sinon).
     pub own: Option<Attendee>,
     /// L'événement de même `UID` dans l'agenda du compte, s'il y est.
     pub in_calendar: Option<CalendarEntry>,
@@ -401,7 +403,6 @@ where
             &item.from,
             item.sender_auth,
         );
-        let own = own_attendee(&main.input().attendees, &own_addresses).cloned();
         let in_calendar = self.query.account_object(item.account, itip.uid()).await?;
         let others = history(
             self.invitations,
@@ -417,6 +418,15 @@ where
             organizer,
             &others,
         );
+        // La réponse de l'utilisateur est celle enregistrée dans l'agenda
+        // (elle change quand il répond), sinon celle de l'invitation.
+        let recorded = in_calendar
+            .as_ref()
+            .and_then(|entry| main_event(&entry.object))
+            .and_then(|event| own_attendee(&event.input().attendees, &own_addresses));
+        let own = recorded
+            .or_else(|| own_attendee(&main.input().attendees, &own_addresses))
+            .cloned();
         let slot = self.first_slot(itip.object(), floating_zone).await?;
         let conflicts = match slot {
             Some(slot) => self.conflicts(itip.uid(), slot, floating_zone).await?,

@@ -28,6 +28,7 @@ use crate::address::EmailAddress;
 use crate::mailbox::Correspondent;
 use crate::sender_auth::SenderAuth;
 
+pub mod replies;
 pub mod updates;
 pub use updates::Reception;
 

@@ -1343,18 +1343,37 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     garde ni propriété à valeur unique en double ni composant imbriqué
     hors `VALARM` (et RFC 9073) dans un VEVENT, et ne lit ni n'écrit le
     lien vers le mail d'origine, propre au poste.
-  - Coût d'une expansion borné sans budget de temps : `calcard-next`
-    parcourt toutes les occurrences possibles de chaque période de la
-    règle depuis le début de la série. Le domaine refuse une règle de
-    plus de 5 000 occurrences possibles par période
-    (`MAX_RULE_CANDIDATES_PER_PERIOD`, majorant tiré des parties
-    `BYxxx`) ; l'adaptateur avance le début d'une série sans `COUNT`
-    jusque peu avant la période, à toutes les fréquences ; une série
-    comptée est bornée par `MAX_RECURRENCE_COUNT`. Une expansion ne
-    parcourt ainsi que quelques périodes de la règle (mesuré en release :
-    2 ms pour une règle annuelle ou mensuelle au seuil datée de l'an 1,
-    50 ms pour une règle horaire à la seconde) ; elle reste calculée sur
-    place dans le cas d'usage, sans `spawn_blocking` ni budget de temps.
+  - Coût du calcul des occurrences borné par série et par passage, par un
+    budget déterministe : `calcard-next` parcourt les occurrences
+    possibles de chaque période de la règle depuis le début de la série,
+    cherche l'occurrence suivante jusqu'à cent mille périodes vides, et
+    avance une règle plus fine que le jour pas à pas jusqu'à la
+    prochaine heure admise. Le domaine refuse une règle de plus de 5 000
+    occurrences possibles par période (`MAX_RULE_CANDIDATES_PER_PERIOD`,
+    majorant tiré des parties `BYxxx`) ; l'adaptateur avance le début
+    d'une série sans `COUNT` jusqu'à au plus `MAX_REBASE_LEAD_SECONDS`
+    (et une période de la règle) avant la période. Le domaine majore le
+    travail du calcul d'un objet sur une période (`expansion_cost`, en
+    pas d'environ 5 ns en release : appel, périodes traversées selon la
+    fréquence, occurrences possibles) ; ce majorant est infini pour une
+    règle dont il ne borne pas l'écart entre deux occurrences (plus fine
+    que le jour avec `BYMONTHDAY`, `BYYEARDAY` ou `BYSETPOS`, ou filtrée
+    par l'heure, la minute, avec un intervalle qui ne divise pas la
+    minute, l'heure). Un passage (vue, page du planning, page de
+    recherche, passage du planificateur des rappels, revalidation d'une
+    occurrence, comptage avant le découpage d'une série) calcule les
+    objets les moins coûteux d'abord tant que la somme de leurs coûts
+    tient dans `MAX_EXPANSION_COST` (20 millions de pas : au plus 0,1 s
+    mesuré en release, règles hostiles de la revue seules ou cumulées
+    comprises ; un agenda ordinaire de mille séries en coûte environ
+    3 millions) ; les autres sont signalés en échec, sans calcul. Une
+    série coûte donc au plus un passage, et un passage au plus son
+    budget. Le calcul d'un passage se fait hors du runtime async
+    (`spawn_blocking`). Une série comptée dense ou très ancienne peut
+    ainsi être en échec : le budget est préféré à la conversion de
+    `COUNT` en `UNTIL` (elle changerait la règle, donc l'aller-retour
+    avec un serveur) et à un budget d'itérations dans `calcard-next`
+    (il faudrait le reprendre à notre compte).
   - Le domaine reçoit les fuseaux par un port : les tests du domaine
     utilisent le faux de `test-support`, avec des fuseaux à changement
     d'heure écrits à la main.

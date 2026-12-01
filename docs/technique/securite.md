@@ -381,10 +381,29 @@ en le complétant (`plan_import`).
   début d'une série sans `COUNT` jusque peu avant la période affichée, à
   toutes les fréquences (au 1er du mois ou de l'année pour une règle
   mensuelle ou annuelle, ses jours tirés du début écrits dans la règle),
-  et une série comptée est bornée par `MAX_RECURRENCE_COUNT` : une
-  expansion ne parcourt que quelques périodes de la règle. Cible de
-  fuzzing `rrule_expand` : début de série et écart avec la période
-  choisis par le fuzzer, délai de libFuzzer de 10 s.
+  et une série comptée est bornée par `MAX_RECURRENCE_COUNT`. Cela ne
+  borne ni une série comptée (calculée depuis son début : 3,6 s pour une
+  règle à la seconde filtrée par l'heure, datée de l'an 1), ni la
+  recherche de l'occurrence suivante (jusqu'à cent mille périodes vides :
+  14 s pour un 30 février à la seconde), ni le cumul des séries d'un
+  passage. Le domaine majore donc le travail du calcul de chaque objet
+  (`expansion_cost`, en pas d'environ 5 ns : appel, périodes traversées
+  selon la fréquence, occurrences possibles), infini pour une règle dont
+  il ne borne pas l'écart entre deux occurrences (plus fine que le jour
+  avec `BYMONTHDAY`, `BYYEARDAY` ou `BYSETPOS`, filtrée par l'heure ou la
+  minute avec un intervalle qui ne divise pas la minute ou l'heure).
+  Chaque passage (vue, page du planning, page de recherche, passage du
+  planificateur des rappels ; revalidation d'une occurrence et comptage
+  avant le découpage d'une série) calcule les objets les moins coûteux
+  d'abord, tant que leur somme tient dans `MAX_EXPANSION_COST` (20
+  millions de pas, environ 0,1 s en release au pire mesuré) ; les autres
+  sont signalés en échec, sans calcul. Le calcul d'un passage se fait
+  hors du runtime async (`spawn_blocking`). Test chronométré des règles
+  de la revue, seules et cumulées : `crates/adapters/calendar/tests/cost.rs`.
+  Cible de fuzzing `rrule_expand` : début de série et écart avec la
+  période (jusqu'à 9 999 ans) choisis par le fuzzer, seuls les objets
+  admis par le budget calculés, délai de libFuzzer de 2 s (une estimation
+  trop basse plante), corpus de départ `fuzz/corpus/rrule_expand/`.
 - Suppression d'un dossier : refusée s'il a un sous-dossier, d'après la
   liste du compte puis un `LIST "<parent><délim>%"` relu juste avant
   `DELETE`, où tout nom illisible ou refusé compte
@@ -699,8 +718,9 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `agent.js`, `oracle.rs` (oracle du fuzzing de l'assainissement) ;
 - agenda : `crates/adapters/calendar/src/` (lecture et écriture
   iCalendar hostile, développement borné des récurrences),
-  `crates/domain/src/calendar/` (bornes, validation d'un événement),
-  `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs` ;
+  `crates/domain/src/calendar/` (bornes, validation d'un événement, coût
+  d'un calcul), `crates/application/src/calendar.rs` (budget d'un
+  passage), `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs` ;
 - `crates/adapters/contacts-io/src/` (lecture et écriture de fichiers
   externes, décodage des photos `photo.rs`),
   `crates/domain/src/contact_import.rs`, `contact_export.rs`,

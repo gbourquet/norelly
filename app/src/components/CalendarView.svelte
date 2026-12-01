@@ -130,6 +130,10 @@
   const hours = Array.from({ length: 24 }, (_, h) => h);
 
   const titleOf = (o: CalendarOccurrence): string => o.title.trim() || m.calendar_no_title();
+  /** Titre lu par les lecteurs d'écran : une invitation en attente de
+   * réponse (hachurée à l'écran) le dit. */
+  const nameOf = (o: CalendarOccurrence): string =>
+    o.pending ? m.calendar_pending_invitation({ title: titleOf(o) }) : titleOf(o);
 
   /** Barres du bandeau : journées entières et événements d'au moins
    * 24 heures. */
@@ -190,7 +194,7 @@
   }
 
   function timedLabel(o: CalendarOccurrence): string {
-    const parts = [titleOf(o), timedRange(o)];
+    const parts = [nameOf(o), timedRange(o)];
     if (o.location.trim() !== "") parts.push(o.location);
     return parts.join(", ");
   }
@@ -199,7 +203,7 @@
     const first = o.start.slice(0, 10);
     let last = o.end.slice(0, 10);
     if (o.end.endsWith("T00:00:00") && last > first) last = addDays(last, -1);
-    const parts = [titleOf(o)];
+    const parts = [nameOf(o)];
     if (last !== first) {
       parts.push(
         m.calendar_event_day_range({
@@ -545,6 +549,7 @@
               >
                 <button
                   class="event-button"
+                  class:pending={bar.occurrence.pending}
                   type="button"
                   title={bandLabel(bar.occurrence)}
                   aria-label={m.event_open({ event: bandLabel(bar.occurrence) })}
@@ -640,6 +645,7 @@
                 <button
                   class="event-button"
                   class:short={height < 45}
+                  class:pending={o.pending}
                   type="button"
                   title={timedLabel(o)}
                   aria-label={m.event_open({ event: timedLabel(o) })}
@@ -1154,5 +1160,14 @@
     height: 10px;
     border-radius: 50%;
     background: var(--color-danger);
+  }
+
+  /* Invitation reçue, en attente de réponse : hachurée. */
+  .event-button.pending {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 6px,
+      color-mix(in srgb, var(--color-surface) 55%, transparent) 6px 12px
+    );
   }
 </style>

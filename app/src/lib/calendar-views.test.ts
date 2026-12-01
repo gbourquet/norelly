@@ -19,6 +19,7 @@ const occurrence = (uid: string, start: string, end: string): CalendarOccurrence
   end,
   all_day: false,
   truncated: false,
+  pending: false,
 });
 
 const iso = (d: CivilDateDto): string =>

@@ -43,6 +43,7 @@ const occurrence = (
   end,
   all_day: false,
   truncated: false,
+  pending: false,
   ...extra,
 });
 

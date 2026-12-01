@@ -8,7 +8,10 @@
   // (parseAgentMessage) et les liens sont confiés au Rust (open_external).
   import ImageOffIcon from "@lucide/svelte/icons/image-off";
   import PaperclipIcon from "@lucide/svelte/icons/paperclip";
-  import type { Api, MessageViewDto } from "../lib/ipc/api";
+  import type { Api, Invitation, MessageViewDto } from "../lib/ipc/api";
+  import { getLocale } from "../lib/paraglide/runtime.js";
+  import { systemTimeZone } from "../lib/calendar-format";
+  import InvitationCard from "./InvitationCard.svelte";
   import type { Shortcut } from "../lib/commands/shortcut";
   import { mailviewUrl, parseAgentMessage } from "../lib/agent";
   import { fileSize } from "../lib/format";
@@ -18,6 +21,7 @@
     api: Pick<
       Api,
       | "openMessage"
+      | "messageInvitation"
       | "allowRemoteImages"
       | "setPreferPlainText"
       | "openExternal"
@@ -30,6 +34,8 @@
   let { message, api, onKey }: Props = $props();
 
   let view = $state<MessageViewDto | null>(null);
+  /** Invitation portée par le message (carte en tête), s'il y en a une. */
+  let invitation = $state<Invitation | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let height = $state(80);
@@ -45,10 +51,24 @@
     }
   }
 
+  /** Carte de l'invitation : facultative, une erreur la laisse absente
+   * (le message reste lisible). */
+  async function loadInvitation(): Promise<void> {
+    const shown = message;
+    try {
+      const card = await api.messageInvitation(shown, systemTimeZone());
+      if (shown === message) invitation = card;
+    } catch {
+      if (shown === message) invitation = null;
+    }
+  }
+
   $effect(() => {
     void message;
     view = null;
+    invitation = null;
     void load();
+    void loadInvitation();
   });
 
   function onMessage(event: MessageEvent): void {
@@ -121,6 +141,9 @@
   {:else if view === null}
     <p class="loading">{m.common_loading()}</p>
   {:else}
+    {#if invitation}
+      <InvitationCard card={invitation} locale={getLocale()} />
+    {/if}
     {#if view.blocked_images > 0}
       <div class="banner" role="status">
         <ImageOffIcon size={16} aria-hidden="true" />

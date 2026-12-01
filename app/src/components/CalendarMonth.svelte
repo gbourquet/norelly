@@ -25,6 +25,10 @@
   const month = $derived(startOfMonth(calendar.anchor).slice(0, 7));
 
   const titleOf = (o: CalendarOccurrence): string => o.title.trim() || m.calendar_no_title();
+  /** Titre lu par les lecteurs d'écran : une invitation en attente de
+   * réponse (hachurée à l'écran) le dit. */
+  const nameOf = (o: CalendarOccurrence): string =>
+    o.pending ? m.calendar_pending_invitation({ title: titleOf(o) }) : titleOf(o);
 
   /** Hauteur d'une semaine et d'une ligne d'événement, mesurées. */
   let weekHeight = $state(0);
@@ -61,7 +65,7 @@
     const first = o.start.slice(0, 10);
     let last = o.end.slice(0, 10);
     if (o.end.endsWith("T00:00:00") && last > first) last = addDays(last, -1);
-    const parts = [titleOf(o)];
+    const parts = [nameOf(o)];
     if (withDay && last === first) parts.push(longDay(first));
     if (last !== first) {
       parts.push(
@@ -132,6 +136,7 @@
             >
               <button
                 class="event-button"
+                class:pending={o.pending}
                 type="button"
                 title={label(o)}
                 aria-label={m.event_open({ event: label(o, true) })}
@@ -370,5 +375,14 @@
     visibility: hidden;
     height: var(--month-row);
     pointer-events: none;
+  }
+
+  /* Invitation reçue, en attente de réponse : hachurée. */
+  .event-button.pending {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 6px,
+      color-mix(in srgb, var(--color-surface) 55%, transparent) 6px 12px
+    );
   }
 </style>

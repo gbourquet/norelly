@@ -80,6 +80,7 @@ import {
   type CalendarEventRefDto,
   type EventDraftDto,
   type EventFromMailDto,
+  type InvitationDto_Serialize,
   type MailLinkDto,
   type EditScopeDto,
   type EventTimeDto,
@@ -206,6 +207,9 @@ export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
 export type { EventFromMailDto, MailLinkDto };
+/** Carte d'une invitation reçue (textes bruts, affichés échappés). */
+export type Invitation = InvitationDto_Serialize;
+export type InvitationParticipant = Invitation["attendees"][number];
 export type CalendarEventDto = CalendarEventDto_Serialize;
 export type RepeatDto = RepeatDto_Serialize;
 export type { CalendarEventRefDto, EventDraftDto };
@@ -696,6 +700,10 @@ export const api = {
    * plus là. */
   findLinkedMail: (link: MailLinkDto): Promise<ConversationDto | null> =>
     unwrap(commands.findLinkedMail(link)),
+  /** Carte de l'invitation portée par le message, heures dans le fuseau
+   * `zone` ; `null` s'il n'en porte pas. */
+  messageInvitation: (message: number, zone: string): Promise<Invitation | null> =>
+    unwrap(commands.messageInvitation(message, zone)),
   /** Occurrence `occurrence` (clé `recurrence_id` d'une occurrence lue) de
    * l'événement `uid`, à sa date, heures dans le fuseau `zone`. */
   getCalendarOccurrence: (

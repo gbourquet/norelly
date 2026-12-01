@@ -139,6 +139,11 @@
           if (event.kind === "folder_changed" || event.kind === "folders_changed") {
             void search.refresh();
           }
+          // Invitations reçues ajoutées à l'agenda : la vue affichée se
+          // relit.
+          if (event.kind === "calendar_changed" && app.view === "calendar") {
+            void calendar.load();
+          }
           // Nouveaux messages : notification si la fenêtre n'a pas le
           // focus (Rust a déjà appliqué les paramètres).
           if (event.kind === "new_mail" && !document.hasFocus()) {

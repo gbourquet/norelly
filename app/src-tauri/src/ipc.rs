@@ -234,6 +234,11 @@ pub enum ErrorCodeDto {
     CalendarExists,
     /// Un agenda principal ne se supprime pas.
     CalendarPrimary,
+    /// La fin d'un événement est avant son début.
+    EventEndBeforeStart,
+    /// Événement d'une série : lecture seule (modifier une série viendra
+    /// plus tard).
+    EventSeriesReadOnly,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -314,6 +319,18 @@ pub enum FieldDto {
     Period,
     /// Fuseau horaire de l'utilisateur.
     TimeZone,
+    /// Événement de l'agenda (UID).
+    Event,
+    /// Titre d'un événement.
+    EventTitle,
+    /// Début et fin d'un événement.
+    EventTimes,
+    /// Lieu d'un événement.
+    EventLocation,
+    /// Description d'un événement.
+    EventDescription,
+    /// Lien de visioconférence d'un événement.
+    EventLink,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -2684,4 +2701,94 @@ pub struct CalendarPlanningDto {
     pub occurrences: Vec<CalendarOccurrenceDto>,
     pub failed: Vec<CalendarObjectRefDto>,
     pub next: Option<String>,
+/// Heure murale saisie (sans fuseau), revalidée par le domaine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+pub struct CivilDateTimeDto {
+    pub date: CivilDateDto,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+/// Début et fin saisis d'un événement : jours compris d'une journée
+/// entière, ou heures murales chacune dans son fuseau IANA.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventTimesInputDto {
+    AllDay {
+        first: CivilDateDto,
+        last: CivilDateDto,
+    },
+    Timed {
+        start: CivilDateTimeDto,
+        start_zone: String,
+        end: CivilDateTimeDto,
+        end_zone: String,
+    },
+}
+
+/// Début et fin d'un événement tels que le dialogue les présente : jours
+/// compris (`AAAA-MM-JJ`) d'une journée entière, ou heures murales
+/// (`AAAA-MM-JJTHH:MM:SS`) chacune dans son fuseau IANA.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventTimesDto {
+    AllDay {
+        first: String,
+        last: String,
+    },
+    Timed {
+        start: String,
+        start_zone: String,
+        end: String,
+        end_zone: String,
+    },
+}
+
+/// Disponibilité pendant un événement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TransparencyDto {
+    /// Occupé.
+    Busy,
+    /// Libre : n'occupe pas le créneau.
+    Free,
+}
+
+/// Événement saisi dans le dialogue (ou la création rapide), revalidé par
+/// le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct EventDraftDto {
+    pub title: String,
+    pub times: EventTimesInputDto,
+    pub location: String,
+    pub description: String,
+    /// Lien de visioconférence (`http` ou `https`), vide sinon.
+    pub conference: String,
+    pub transparency: TransparencyDto,
+}
+
+/// Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
+/// échappés ; liens ouverts par `open_external`, qui les revalide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarEventDto {
+    pub calendar: u32,
+    pub uid: String,
+    pub title: String,
+    pub times: EventTimesDto,
+    pub location: String,
+    pub description: String,
+    pub conference: String,
+    /// Adresse de l'événement (`URL`), vide sinon.
+    pub url: String,
+    pub transparency: TransparencyDto,
+    /// Événement simple : se modifie et se supprime. Sinon (série),
+    /// lecture seule.
+    pub editable: bool,
+}
+
+/// Événement désigné par son agenda et son `UID`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarEventRefDto {
+    pub calendar: u32,
+    pub uid: String,
 }

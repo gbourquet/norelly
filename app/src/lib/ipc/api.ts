@@ -76,6 +76,9 @@ import {
   type CalendarPlanningDto_Serialize,
   type CivilDateDto,
   type PrimaryCalendarNamesDto,
+  type CalendarEventDto,
+  type CalendarEventRefDto,
+  type EventDraftDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -186,6 +189,7 @@ export type { CalendarDto, CalendarOwnerDto, CivilDateDto, PrimaryCalendarNamesD
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
+export type { CalendarEventDto, CalendarEventRefDto, EventDraftDto };
 
 export { IpcFailure } from "../errors";
 
@@ -612,6 +616,29 @@ export const api = {
     zone: string,
     limit: number,
   ): Promise<CalendarPlanning> => unwrap(commands.readCalendarPlanning(from, after, zone, limit)),
+  /** Crée un événement dans l'agenda `calendar` (brouillon revalidé par
+   * Rust) ; renvoie son agenda et son UID. */
+  createCalendarEvent: (calendar: number, draft: EventDraftDto): Promise<CalendarEventRefDto> =>
+    unwrap(commands.createCalendarEvent(calendar, draft)),
+
+  /** Événement `uid` de l'agenda `calendar`, heures dans le fuseau IANA
+   * `zone` de l'utilisateur. */
+  getCalendarEvent: (calendar: number, uid: string, zone: string): Promise<CalendarEventDto> =>
+    unwrap(commands.getCalendarEvent(calendar, uid, zone)),
+
+  /** Modifie l'événement `uid` de l'agenda `calendar` et le range dans
+   * l'agenda `target`. */
+  updateCalendarEvent: (
+    calendar: number,
+    uid: string,
+    target: number,
+    draft: EventDraftDto,
+  ): Promise<CalendarEventRefDto> =>
+    unwrap(commands.updateCalendarEvent(calendar, uid, target, draft)),
+
+  /** Supprime l'événement `uid` de l'agenda `calendar`. */
+  deleteCalendarEvent: (calendar: number, uid: string): Promise<void> =>
+    unwrap(commands.deleteCalendarEvent(calendar, uid)).then(() => undefined),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

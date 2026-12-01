@@ -36,6 +36,9 @@ url = "2.5"
 # écarté : il tire zbus 5, dont des dépendances sont signalées non
 # maintenues (voir deny.toml).
 open = "5.3"
+# UID des événements créés (agenda, ADR-018) : 128 bits aléatoires du
+# système. Déjà au workspace (render, oauth, webdav).
+getrandom.workspace = true
 # Sélecteur de dossier, appelé depuis Rust seulement (aucune permission
 # accordée à l'interface).
 tauri-plugin-dialog = "2.6"

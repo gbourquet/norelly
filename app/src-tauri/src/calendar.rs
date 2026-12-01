@@ -2,7 +2,8 @@
 //! principaux créés d'office, gestion des agendas (créer, renommer,
 //! couleur, afficher ou masquer, supprimer), occurrences d'une période,
 //! planning lu par pages (curseur revalidé par le domaine,
-//! `PlanningCursor::parse`).
+//! `PlanningCursor::parse`) ; événements (créer, lire, modifier,
+//! supprimer) dans [`events`].
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -10,6 +11,8 @@
 //! `LabelColor::parse`, `CalendarId::new`, `AccountId::new`) ;
 //! les refus deviennent des codes, aucun texte destiné à l'utilisateur
 //! (ADR-011).
+
+pub mod events;
 
 use norelly_application::calendar::{
     CalendarFailure, CreateCalendar, EnsurePrimaryCalendars, ManageCalendar, Period,

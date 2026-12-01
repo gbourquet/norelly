@@ -80,6 +80,13 @@ describe("traduction des erreurs IPC", () => {
       "Valeur refusée : nom de l'agenda.",
     );
     expect(errorText(new IpcFailure("not_found", "calendar"))).toBe("Introuvable : agenda.");
+    expect(errorText(new IpcFailure("invalid_input", "event_link"))).toBe(
+      "Valeur refusée : lien de visio.",
+    );
+    expect(errorText(new IpcFailure("event_end_before_start"))).toBe(
+      "La fin de l'événement est avant son début.",
+    );
+    expect(errorText(new IpcFailure("not_found", "event"))).toBe("Introuvable : événement.");
   });
 
   it("explique les refus des listes de diffusion", () => {
@@ -222,6 +229,8 @@ describe("traduction des erreurs IPC", () => {
       card_dav_sync_busy: true,
       calendar_exists: true,
       calendar_primary: true,
+      event_end_before_start: true,
+      event_series_read_only: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {
@@ -272,6 +281,12 @@ describe("traduction des erreurs IPC", () => {
       calendar_color: true,
       period: true,
       time_zone: true,
+      event: true,
+      event_title: true,
+      event_times: true,
+      event_location: true,
+      event_description: true,
+      event_link: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

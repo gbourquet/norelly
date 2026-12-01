@@ -141,6 +141,18 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_period();
     case "time_zone":
       return m.field_time_zone();
+    case "event":
+      return m.field_event();
+    case "event_title":
+      return m.field_event_title();
+    case "event_times":
+      return m.field_event_times();
+    case "event_location":
+      return m.field_event_location();
+    case "event_description":
+      return m.field_event_description();
+    case "event_link":
+      return m.field_event_link();
     case null:
       return "?";
   }
@@ -326,6 +338,10 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_calendar_exists();
     case "calendar_primary":
       return m.err_calendar_primary();
+    case "event_end_before_start":
+      return m.err_event_end_before_start();
+    case "event_series_read_only":
+      return m.err_event_series_read_only();
     case "internal":
       return m.err_internal();
   }

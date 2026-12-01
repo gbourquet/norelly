@@ -22,6 +22,9 @@
 //   (casse, accents, début de mot), dit quand rien n'est trouvé, se
 //   referme par Échap ; « / » y place le curseur ; un clic sur un
 //   résultat ouvre son jour ;
+// - événement répété « Chaque jour » : la fiche dit la répétition ; une
+//   occurrence modifiée seule (« Cet événement »), une autre supprimée
+//   avec les suivantes, puis toute la série (« Tous les événements ») ;
 // - raccourcis en accélérateurs : « 2 » revient à la semaine, Ctrl+1 au
 //   courrier ;
 // - « Courrier » revient aux dossiers ;
@@ -328,6 +331,77 @@ describe("agenda", () => {
     await $('[role="dialog"]').$("button*=Supprimer").click();
     await $('[role="dialog"]').$("button=Oui, supprimer").click();
     await event.waitForExist({ reverse: true, timeout: 10000 });
+  });
+
+  it("crée un événement répété, modifie « cet événement », supprime « les suivants »", async () => {
+    const occurrence = $('button[aria-label^="Ouvrir l\'événement : Réunion quotidienne"]');
+    const exception = $('button[aria-label^="Ouvrir l\'événement : Réunion déplacée"]');
+    /** Dialogue de portée ouvert par-dessus la fiche ou le dialogue. */
+    const scope = (title) => $(`//*[@role="dialog"][.//*[normalize-space()="${title}"]]`);
+
+    await button("Jour").click();
+    await waitFor(async () => (await dayColumns()).length === 1, "un seul jour affiché");
+    // Le nouvel événement est créé aujourd'hui.
+    await button("Aujourd'hui").click();
+    await $("nav").$("button*=Nouvel événement").click();
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed();
+    await dialog.$('input[placeholder="Ajouter un titre"]').setValue("Réunion quotidienne");
+    await dialog
+      .$('//label[span[normalize-space()="Répéter"]]//select')
+      .selectByVisibleText("Chaque jour");
+    await dialog.$("button=Enregistrer").click();
+    await dialog.waitForDisplayed({ reverse: true });
+    await occurrence.waitForDisplayed({ timeout: 10000 });
+
+    // Le lendemain : la deuxième occurrence, modifiée seule.
+    await button("Jour suivant").click();
+    await occurrence.waitForDisplayed({ timeout: 10000 });
+    await occurrence.click();
+    const details = $('[role="dialog"]');
+    await details.waitForDisplayed();
+    await expect(details).toHaveText(expect.stringContaining("Chaque jour"));
+    await details.$("button*=Modifier").click();
+    const edit = $('[role="dialog"]');
+    await expect(edit).toHaveText(expect.stringContaining("Modifier l'événement"));
+    await edit.$('input[placeholder="Ajouter un titre"]').setValue("Réunion déplacée");
+    await edit.$("button=Enregistrer").click();
+    const editScope = scope("Modifier un événement répété");
+    await editScope.waitForDisplayed();
+    await expect(editScope.$('input[value="this"]')).toBeSelected();
+    await editScope.$("button=Enregistrer").click();
+    await exception.waitForDisplayed({ timeout: 10000 });
+    await expect(occurrence).not.toBeExisting();
+
+    // Le surlendemain : supprimer celui-ci et les suivants.
+    await button("Jour suivant").click();
+    await occurrence.waitForDisplayed({ timeout: 10000 });
+    await occurrence.click();
+    await $('[role="dialog"]').$("button*=Supprimer").click();
+    const deleteScope = scope("Supprimer un événement répété");
+    await deleteScope.waitForDisplayed();
+    await deleteScope.$("label*=Cet événement et les suivants").click();
+    await deleteScope.$("button=Supprimer").click();
+    await occurrence.waitForExist({ reverse: true, timeout: 10000 });
+    await button("Jour suivant").click();
+    await expect(occurrence).not.toBeExisting();
+
+    // L'exception de la veille reste ; puis toute la série disparaît.
+    await button("Jour précédent").click();
+    await button("Jour précédent").click();
+    await exception.waitForDisplayed({ timeout: 10000 });
+    await button("Aujourd'hui").click();
+    await occurrence.waitForDisplayed({ timeout: 10000 });
+    await occurrence.click();
+    await $('[role="dialog"]').$("button*=Supprimer").click();
+    const allScope = scope("Supprimer un événement répété");
+    await allScope.waitForDisplayed();
+    await allScope.$("label*=Tous les événements").click();
+    await allScope.$("button=Supprimer").click();
+    await occurrence.waitForExist({ reverse: true, timeout: 10000 });
+    await button("Jour suivant").click();
+    await expect(exception).not.toBeExisting();
+    await button("Semaine").click();
   });
 
   it("raccourcis en accélérateurs, puis retour au courrier", async () => {

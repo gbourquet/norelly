@@ -3,8 +3,8 @@
 [← Back to contents](README.md)
 
 The **calendar** shows your appointments in the same window as your
-messages. It stays on your computer. For now, Norelly shows appointments:
-creating them will come in a future version.
+messages. It stays on your computer. You add your appointments there,
+look at them, change them and delete them.
 
 ## Opening the calendar
 
@@ -58,6 +58,48 @@ starting today. Scroll down the list to see more, or click **Show more**
 at the bottom.
 
 ![The schedule of the calendar](captures/calendar-agenda.png)
+## Adding an appointment
+
+There are two ways:
+
+- **The quickest**: click in the grid, at the time you want (a "+" and
+  the time follow the mouse). Type the title, then press **Enter** or
+  click **Save**. The appointment lasts one hour. For an all-day
+  appointment, click in the **All day** band of that day.
+- **With all the details**: click **New event**, at the top left (or
+  **More options** in the quick add).
+
+![The dialog for a new appointment](captures/calendar-event-dialog.png)
+
+In this dialog, you choose:
+
+- the **title** and the **calendar** to keep the appointment in;
+- the **start** and the **end**: the date and the time. Tick **All day**
+  for a birthday or holidays: then choose the first and the last day.
+  When you change the start, the end follows;
+- the **time zone**, your computer's to begin with. For a trip that
+  changes time zone, tick **Different time zone for the end**;
+- the **location**, the **video call link** (the address of the online
+  meeting, which starts with `https://`) and a **description**;
+- **Busy** or **Free**: a "free" appointment does not make you
+  unavailable.
+
+Click **Save**: the appointment appears in the calendar. If something is
+wrong (the end is before the start, for example), a message explains it
+and nothing you typed is lost.
+
+## Opening, changing or deleting an appointment
+
+Click an appointment: its details open, with the day, the times, the
+calendar, the location and the description.
+
+- **Join video call** opens the video call link in your browser.
+- **Edit** opens the dialog to change whatever you want, including the
+  calendar.
+- **Delete** asks for confirmation before deleting the appointment.
+
+An appointment **that repeats** (every week, for example) can be viewed,
+but cannot be changed or deleted in Norelly yet.
 
 ## Going to a given date
 
@@ -113,4 +155,5 @@ deleted: you can only rename them, change their colour or hide them.
   computer's time zone, appointments are shown at local time.
 - In English, the week starts on Sunday and times use the 12-hour clock.
 - If an appointment cannot be shown, a banner says so above the calendar.
-- Shortcuts: see the [cheat sheet](shortcuts.md#calendar).
+- On the keyboard, **Shift+C** opens a new appointment. Shortcuts: see
+  the [cheat sheet](shortcuts.md#calendar).

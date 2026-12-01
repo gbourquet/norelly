@@ -127,6 +127,7 @@ section (or to the list whose menu is open with a right-click).
 | New calendar | palette |
 | Show the month | `3` |
 | Show the schedule | `4` |
+| New event | `Shift+C` |
 
 `Alt+←` and `Alt+→` go back or forward one week in the **Week** and
 **Schedule** views, one day in the **Day** view, one month in the

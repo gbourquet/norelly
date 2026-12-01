@@ -3,8 +3,8 @@
 [← Retour au sommaire](README.md)
 
 L'**agenda** montre vos rendez-vous dans la même fenêtre que vos messages.
-Il reste sur votre ordinateur. Pour l'instant, Norelly affiche les
-rendez-vous : leur création viendra dans une prochaine version.
+Il reste sur votre ordinateur. Vous y ajoutez vos rendez-vous, les
+consultez, les modifiez et les supprimez.
 
 ## Ouvrir l'agenda
 
@@ -60,6 +60,50 @@ liste, jour par jour, à partir d'aujourd'hui. Faites défiler la liste
 pour voir la suite, ou cliquez sur **Afficher la suite** en bas.
 
 ![Le planning de l'agenda](captures/calendar-agenda.png)
+## Ajouter un rendez-vous
+
+Deux façons de faire :
+
+- **Le plus rapide** : cliquez dans la grille, sur l'heure voulue (un
+  « + » et l'heure suivent la souris). Tapez le titre, puis appuyez sur
+  **Entrée** ou cliquez sur **Enregistrer**. Le rendez-vous dure une
+  heure. Pour un rendez-vous sur la journée entière, cliquez dans le
+  bandeau **Journée entière** du jour voulu.
+- **Avec tous les détails** : cliquez sur **Nouvel événement**, en haut à
+  gauche (ou sur **Plus d'options** dans l'ajout rapide).
+
+![Le dialogue d'un nouveau rendez-vous](captures/calendar-event-dialog.png)
+
+Dans ce dialogue, vous choisissez :
+
+- le **titre** et l'**agenda** où ranger le rendez-vous ;
+- le **début** et la **fin** : la date et l'heure. Cochez **Journée
+  entière** pour un anniversaire ou des congés : choisissez alors le
+  premier et le dernier jour. Quand vous changez le début, la fin suit ;
+- le **fuseau horaire**, celui de votre ordinateur au départ. Pour un
+  voyage qui change de fuseau, cochez **Autre fuseau pour la fin** ;
+- le **lieu**, le **lien de visio** (l'adresse de la réunion en ligne,
+  qui commence par `https://`) et une **description** ;
+- **Occupé** ou **Libre** : un rendez-vous « libre » ne vous rend pas
+  indisponible.
+
+Cliquez sur **Enregistrer** : le rendez-vous apparaît dans l'agenda. Si
+quelque chose ne va pas (la fin est avant le début, par exemple), un
+message l'explique et rien de ce que vous avez saisi n'est perdu.
+
+## Ouvrir, modifier ou supprimer un rendez-vous
+
+Cliquez sur un rendez-vous : sa fiche s'ouvre, avec le jour, les heures,
+l'agenda, le lieu et la description.
+
+- **Rejoindre la visio** ouvre le lien de visio dans votre navigateur.
+- **Modifier** ouvre le dialogue pour changer ce que vous voulez, y
+  compris l'agenda.
+- **Supprimer** demande une confirmation avant de supprimer le
+  rendez-vous.
+
+Un rendez-vous **qui se répète** (chaque semaine, par exemple) se
+consulte, mais ne peut pas encore être modifié ni supprimé dans Norelly.
 
 ## Aller à une date précise
 
@@ -119,4 +163,5 @@ leur couleur ou les masquer.
   24 heures.
 - Si un rendez-vous ne peut pas être affiché, un bandeau le signale
   au-dessus de l'agenda.
-- Raccourcis : voir l'[aide-mémoire](shortcuts.md#agenda).
+- Au clavier, **Maj+C** ouvre un nouveau rendez-vous. Raccourcis : voir
+  l'[aide-mémoire](shortcuts.md#agenda).

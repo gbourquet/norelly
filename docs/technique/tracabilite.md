@@ -854,6 +854,52 @@ Décision : ADR-018.
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (créer,
   masquer, renommer, supprimer) ; capture `calendar-new`.
 
+## Agenda : créer, ouvrir, modifier, supprimer un événement
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement »,
+« Le dialogue d'un événement », « Ouvrir, modifier, supprimer un
+événement »). Décision : ADR-018.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Lien de visio (`CONFERENCE`, RFC 7986), adresse (`URL`) et disponibilité (`TRANSP`) d'un événement : bornés (`MAX_EVENT_LINK_CHARS`), sans caractère de contrôle ; `UID` désignant un événement revalidé (`check_uid`) | `crates/domain/src/calendar/event.rs` |
+| Brouillon (`EventDraft`, `DraftTimes`) : titre et lieu sans blancs autour, description aux fins de ligne `\n`, lien de visio `http` ou `https` seulement (`ExternalLink`), journée entière du premier au dernier jour compris (`DTEND` exclu), fuseau `UTC` écrit en UTC ; création avec l'`UID` reçu et `SEQUENCE` 0 ; modification : même `UID`, `SEQUENCE` + 1, `URL` et propriétés inconnues gardées ; série ou occurrence modifiée en lecture seule (`SeriesReadOnly`) ; heures présentées au dialogue (`draft_times` : UTC et flottant dans le fuseau de l'utilisateur, durée ramenée à une fin) | `crates/domain/src/calendar/edit.rs` |
+| Cas d'usage : créer, lire (`editable`), modifier dans le même agenda ou vers un autre (créé d'abord, puis retiré), supprimer ; une série est refusée sans effet | `crates/application/src/calendar/events.rs` |
+| `UID` d'un nouvel événement : 128 bits aléatoires du système (`getrandom`), tirés par la commande (le domaine ne tire pas d'aléa) | `app/src-tauri/src/calendar/events.rs` (`new_uid`) |
+| Commandes : agenda, `UID`, dates (`Date::new`), heures (`Time::new`), fuseaux (`TimeZoneId::new`, fuseau de l'utilisateur connu) revalidés, puis le domaine ; refus en codes (`event_end_before_start`, `event_series_read_only`, `invalid_input` sur `event_*`, `time_zone`, `calendar` ; `not_found` sur `event` ou `calendar`) | `app/src-tauri/src/calendar/events.rs` (`create_calendar_event`, `get_calendar_event`, `update_calendar_event`, `delete_calendar_event`) |
+| Lecture et écriture iCalendar de `CONFERENCE;VALUE=URI`, `URL`, `TRANSP` (le premier lien de visio ; les autres restent opaques ; `TRANSP` écrit pour « libre » seulement) ; stockage dans le JSON de l'événement, sans migration | `crates/adapters/calendar/src/codec.rs`, `convert.rs`, `crates/adapters/sqlite/src/calendar/record.rs` |
+| Création rapide (créneau à la demi-heure, une heure, titre seul, Entrée), dialogue (durée gardée quand le début change, fuseau de fin distinct), fiche (texte échappé, lien ouvert par `open_external`), suppression confirmée, relecture de la grille après enregistrement | `app/src/lib/event-editor.svelte.ts`, `EventQuickDialog.svelte`, `EventDialog.svelte`, `EventDetailsDialog.svelte`, `CalendarView.svelte` (`onSlot`, `onAllDaySlot`, `onOpen`) |
+| Bouton « Nouvel événement » à la place de « Nouveau message » | `app/src/lib/visible-actions.ts` (`calendarCreateAction`), `Sidebar.svelte` |
+
+### Clés des messages
+
+`event_*`, `cmd_calendar_new_event*`, `field_event*`, `err_event_end_before_start`, `err_event_series_read_only`.
+
+### Commandes
+
+`calendar.new-event` (`Maj+C`).
+
+### Vérifications et compléments
+
+- Domaine : `edit.rs` (création, journée entière, UTC et fuseaux
+  différents, refus, `SEQUENCE`, série en lecture seule, heures du
+  dialogue, aller-retour), `event.rs` (`liens_controles`, `uid_designe`).
+- Contrats : série riche avec lien de visio, adresse et « libre »
+  (`calendar_store_contracts.rs`, faux et SQLite) ; aller-retour
+  iCalendar (`crates/adapters/calendar/tests/contracts.rs`,
+  `visio_adresse_et_disponibilite_lues_et_ecrites`).
+- Cas d'usage : `crates/application/src/calendar/events/tests.rs`.
+- Commandes contre SQLite réel (`app/src-tauri/src/calendar/events/tests.rs`) :
+  créer, lire, déplacer vers un autre agenda, lire dans la période,
+  supprimer ; entrées refusées ; série en lecture seule.
+- Interface : `event-editor.test.ts`, `app-calendar.test.ts`,
+  `visible-actions.test.ts`, `errors.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (dialogue,
+  fiche, modification, suppression, création rapide) ; capture
+  `calendar-event-dialog`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

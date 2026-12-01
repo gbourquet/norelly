@@ -55,8 +55,8 @@ vous avez choisi le mode sombre dans les réglages de Windows ou de Linux.
    brouillon.
 4. [Garder vos contacts](contacts.md) : ajouter, modifier, supprimer un
    contact, lui écrire.
-5. [Consulter votre agenda](calendar.md) : la semaine, un jour, aller à
-   une date.
+5. [Consulter votre agenda](calendar.md) : la semaine, un jour, ajouter,
+   modifier ou supprimer un rendez-vous, aller à une date.
 6. [Que faire quand un message d'erreur s'affiche ?](errors.md)
 7. [Questions fréquentes](faq.md)
 8. [Aide-mémoire des raccourcis clavier](shortcuts.md)

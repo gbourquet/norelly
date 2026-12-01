@@ -14,7 +14,8 @@ l'agenda se lit sans connaître aucun raccourci.
 L'agenda reste **sur l'ordinateur**. On y range ses rendez-vous dans
 plusieurs agendas (travail, famille, sport…), chacun de sa couleur, qu'on
 crée, renomme, colore, masque ou supprime à la souris depuis la liste des
-agendas.
+agendas. On y crée, lit, modifie et supprime ses événements ; la
+modification des événements répétés viendra ensuite.
 
 ## Comportement attendu
 
@@ -162,6 +163,65 @@ agendas.
   leur nombre. Si un événement se répète trop souvent sur la période,
   seules ses premières dates sont affichées et un bandeau le signale.
 
+### Créer un événement
+
+- Un bouton **Nouvel événement**, en haut du panneau de gauche (à la
+  place de « Nouveau message »), est toujours visible quand l'agenda est
+  affiché. Il ouvre le dialogue complet, sur aujourd'hui à l'heure pleine
+  qui suit (ou le premier jour affiché, le matin), pour une heure. Le même
+  geste existe dans la palette de commandes et en raccourci ; depuis le
+  courrier, il ouvre d'abord l'agenda.
+- Au survol de la grille, le créneau sous la souris est repéré (« + »
+  et l'heure). Un **clic sur un créneau libre** propose une **création
+  rapide** : le jour et l'heure choisis (à la demi-heure), pour une heure,
+  et seulement le titre à saisir. **Entrée** ou **Enregistrer**
+  l'enregistre ; **Plus d'options** ouvre le dialogue complet en gardant
+  ce qui a été saisi.
+- Un clic dans le bandeau des journées entières, hors d'un événement,
+  propose de même un événement sur la journée entière de ce jour.
+- Le nouvel événement va dans le premier agenda affiché ; le dialogue
+  permet d'en choisir un autre.
+
+### Le dialogue d'un événement
+
+- Il règle : le **titre** ; l'**agenda** (un agenda de compte est suivi
+  de l'adresse du compte) ; **journée entière** ou non ; le **début** et
+  la **fin** (date, et heure sauf journée entière) ; le **fuseau horaire**
+  (celui de l'ordinateur par défaut), et au besoin un autre fuseau pour la
+  fin (un vol, par exemple) ; le **lieu** ; le **lien de visio** ; la
+  **description** ; la **disponibilité**, **occupé** (par défaut) ou
+  **libre**.
+- Changer le début déplace la fin d'autant : la durée est gardée.
+- Une journée entière va du premier au dernier jour choisis, compris.
+- Un titre vide est accepté (« (Sans titre) » s'affiche).
+- **Enregistrer** ferme le dialogue et la grille montre aussitôt
+  l'événement. Si quelque chose est refusé (fin avant le début, fuseau
+  inconnu, lien de visio qui n'est pas une adresse web, texte trop long),
+  un message l'explique dans le dialogue, sans rien perdre de la saisie.
+- Le lien de visio doit être une adresse web (`https://…` ou `http://…`).
+
+### Ouvrir, modifier, supprimer un événement
+
+- Un clic sur un événement ouvre sa **fiche** : titre, jour et heures (le
+  fuseau est indiqué s'il diffère de celui de l'ordinateur), agenda, lieu,
+  disponibilité, description.
+- Le texte de l'événement (titre, lieu, description) est toujours affiché
+  tel quel, jamais interprété ; la description garde ses retours à la
+  ligne.
+- Un lien de visio s'ouvre dans le navigateur par **Rejoindre la visio** ;
+  l'adresse est affichée à côté. Une page de l'événement, s'il en a une,
+  s'ouvre de même. Un lien qui n'est pas une adresse web sûre n'est pas
+  ouvert.
+- **Modifier** ouvre le dialogue avec les valeurs de l'événement. Changer
+  d'agenda y déplace l'événement.
+- **Supprimer** demande confirmation (« Supprimer cet événement ? ») avant
+  de supprimer ; **Annuler** laisse l'événement en place.
+- Un **événement répété** s'ouvre en lecture seule : la fiche explique
+  qu'il ne peut pas encore être modifié ni supprimé, sans proposer
+  **Modifier** ni **Supprimer**.
+- Un événement disparu entre-temps : la fiche n'affiche qu'un message
+  d'erreur.
+
 ### Mini-calendrier
 
 - Le mini-calendrier, dans le panneau de gauche, montre un mois entier :
@@ -190,7 +250,9 @@ agendas.
 
 ## Hors périmètre (pour l'instant)
 
-- Créer, modifier ou supprimer un événement ; inviter des personnes.
+- Modifier ou supprimer un événement répété ; répéter un événement ;
+  rappels ; déplacer ou redimensionner un événement à la souris ; créer
+  un événement depuis un mail ; inviter des personnes.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
 - Tâches.

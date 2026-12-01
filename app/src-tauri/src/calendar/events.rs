@@ -102,6 +102,7 @@ pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
         },
         mail_link: dto.mail.as_ref().map(link_of).transpose()?,
         repeat: repeat_of(dto.repeat)?,
+        reminders: Vec::new(),
     })
 }
 

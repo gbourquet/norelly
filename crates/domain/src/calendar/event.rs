@@ -12,6 +12,7 @@
 
 use super::mail_link::MailLink;
 use super::recurrence::{RecurrenceEnd, RecurrenceRule};
+use super::reminder::{MAX_REMINDERS_PER_EVENT, Reminder};
 use super::time::{Date, DateTime, Instant, TimeZoneId};
 use super::zone::{TimeZoneError, zoned_instant};
 use crate::ports::TimeZones;
@@ -217,6 +218,8 @@ pub enum EventError {
     RecurringOverride,
     #[error("propriétés inconnues trop volumineuses")]
     OpaqueTooLarge,
+    #[error("plus de {MAX_REMINDERS_PER_EVENT} rappels")]
+    TooManyReminders,
 }
 
 impl From<TimeZoneError> for EventError {
@@ -253,6 +256,9 @@ pub struct EventInput {
     pub recurrence_id: Option<EventTime>,
     /// Mail d'où l'événement a été créé, à rouvrir depuis sa fiche.
     pub mail_link: Option<MailLink>,
+    /// Rappels affichés (`VALARM` `ACTION:DISPLAY`) ; les autres rappels
+    /// (courriel, son) restent dans `extra`.
+    pub reminders: Vec<Reminder>,
     pub extra: OpaqueProperties,
 }
 
@@ -277,6 +283,7 @@ impl EventInput {
             exdates: Vec::new(),
             recurrence_id: None,
             mail_link: None,
+            reminders: Vec::new(),
             extra: OpaqueProperties::default(),
         }
     }
@@ -301,6 +308,7 @@ impl Event {
     ///   un début flottant, UTC sinon ; `RDATE`, `EXDATE` et
     ///   `RECURRENCE-ID` de la forme du début, au plus
     ///   [`MAX_EVENT_EXCEPTIONS`] de chaque ;
+    /// - au plus [`MAX_REMINDERS_PER_EVENT`] rappels ;
     /// - une occurrence modifiée (`RECURRENCE-ID`) n'a ni règle, ni
     ///   `RDATE`, ni `EXDATE`.
     pub fn new(input: EventInput, zones: &impl TimeZones) -> Result<Self, EventError> {
@@ -371,6 +379,9 @@ impl Event {
         }
         if input.rdates.len() > MAX_EVENT_EXCEPTIONS || input.exdates.len() > MAX_EVENT_EXCEPTIONS {
             return Err(EventError::TooManyExceptions);
+        }
+        if input.reminders.len() > MAX_REMINDERS_PER_EVENT {
+            return Err(EventError::TooManyReminders);
         }
         for time in input
             .rdates

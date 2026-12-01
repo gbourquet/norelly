@@ -14,7 +14,8 @@
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
 //! - [`planning`] : prochaines occurrences, lues par pages (curseur) ;
 //! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur) ;
-//! - [`search`] : recherche d'événements (requête, ordre, pages).
+//! - [`search`] : recherche d'événements (requête, ordre, pages) ;
+//! - [`reminder`] : rappels d'un événement, échéances, manqués, report.
 //!
 //! Le domaine ne lit jamais l'horloge ni la base des fuseaux : l'instant
 //! courant est reçu en paramètre, les fuseaux passent par le port
@@ -32,6 +33,7 @@ pub mod object;
 pub mod period;
 pub mod planning;
 pub mod recurrence;
+pub mod reminder;
 pub mod repeat;
 pub mod search;
 pub mod series;

@@ -16,6 +16,7 @@
 use super::event::{Event, EventEnd, EventError, EventInput, EventTime, Transparency};
 use super::mail_link::MailLink;
 use super::object::CalendarObject;
+use super::reminder::Reminder;
 use super::repeat::{Repeat, RepeatView, repeat_view, retimed_rule};
 use super::time::{Date, DateTime, SECONDS_PER_DAY, TimeZoneId};
 use crate::ports::TimeZones;
@@ -50,11 +51,14 @@ pub struct EventDraft {
     /// modification garde le lien de l'événement).
     pub mail_link: Option<MailLink>,
     pub repeat: Repeat,
+    /// Rappels affichés ; remplacent ceux de l'événement modifié (les
+    /// rappels par courriel ou par son, opaques, restent).
+    pub reminders: Vec<Reminder>,
 }
 
 impl EventDraft {
     /// Brouillon d'une création rapide : un titre et des heures, occupé,
-    /// sans autre texte ; répétition gardée (aucune pour un nouvel
+    /// sans autre texte ni rappel ; répétition gardée (aucune pour un nouvel
     /// événement).
     #[must_use]
     pub fn new(title: impl Into<String>, times: DraftTimes) -> Self {
@@ -67,6 +71,7 @@ impl EventDraft {
             transparency: Transparency::Busy,
             mail_link: None,
             repeat: Repeat::Keep,
+            reminders: Vec::new(),
         }
     }
 }
@@ -138,7 +143,7 @@ fn single(input: EventInput, zones: &impl TimeZones) -> Result<CalendarObject, E
 /// Reporte le brouillon sur `input` (copie de `previous`, l'événement
 /// modifié, s'il y en a un) : textes d'une ligne sans blancs autour,
 /// description aux fins de ligne `\n`, lien de visioconférence `http` ou
-/// `https` normalisé, début et fin, répétition.
+/// `https` normalisé, début et fin, répétition, rappels.
 ///
 /// Répétition : `Never` retire règle et dates ajoutées ou retirées ;
 /// `Keep`, ou un choix simple identique à celui de `previous`, garde la
@@ -183,6 +188,7 @@ pub(crate) fn apply(
     input.description = draft.description.replace("\r\n", "\n").replace('\r', "\n");
     input.conference = conference_link(&draft.conference)?;
     input.transparency = draft.transparency;
+    input.reminders = draft.reminders;
     Ok(())
 }
 
@@ -462,6 +468,38 @@ mod tests {
         assert_eq!(
             master(&new_event("x", none, &ZoneTable).unwrap()).conference,
             ""
+        );
+    }
+
+    #[test]
+    fn rappels_du_brouillon() {
+        let ten = Reminder::before_start(10).unwrap();
+        let day = Reminder::before_start(24 * 60).unwrap();
+        let mut with = draft();
+        with.reminders = vec![ten, day];
+        let object = new_event("r", with, &ZoneTable).unwrap();
+        assert_eq!(master(&object).reminders, vec![ten, day]);
+
+        // Modification : les rappels saisis remplacent les anciens, les
+        // rappels opaques restent.
+        let mut stored = master(&object).clone();
+        stored.extra =
+            OpaqueProperties::new("BEGIN:VALARM\r\nACTION:AUDIO\r\nEND:VALARM\r\n".to_owned())
+                .unwrap();
+        let stored = CalendarObject::single(Event::new(stored, &ZoneTable).unwrap()).unwrap();
+        let mut change = draft();
+        change.reminders = vec![day];
+        let edited = edited_event(&stored, change, &ZoneTable).unwrap();
+        assert_eq!(master(&edited).reminders, vec![day]);
+        assert!(master(&edited).extra.as_str().contains("ACTION:AUDIO"));
+        let cleared = edited_event(&stored, draft(), &ZoneTable).unwrap();
+        assert!(master(&cleared).reminders.is_empty());
+
+        let mut many = draft();
+        many.reminders = vec![ten; 11];
+        assert_eq!(
+            new_event("r", many, &ZoneTable),
+            Err(EventEditError::Event(EventError::TooManyReminders))
         );
     }
 

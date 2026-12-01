@@ -18,6 +18,12 @@ pub const MAX_RECURRENCE_COUNT: u32 = 10_000;
 /// Valeurs au plus dans une partie `BYxxx` (366 jours de l'année et
 /// quelques doublons).
 pub const MAX_RULE_PART_VALUES: usize = 400;
+/// Occurrences possibles au plus dans une période de la règle (une année
+/// pour une règle annuelle, un mois, une semaine, un jour, une heure…) :
+/// le calcul les parcourt toutes, même hors de la période demandée. Au
+/// moins une heure de secondes (3600), pour qu'aucune règle plus fine
+/// que le jour ne soit refusée.
+pub const MAX_RULE_CANDIDATES_PER_PERIOD: u64 = 5_000;
 
 /// Fréquence d'une règle (`FREQ`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -113,6 +119,8 @@ pub enum RecurrenceRuleError {
     OrdinalNotAllowed,
     #[error("BYSETPOS sans autre partie BYxxx")]
     SetPosAlone,
+    #[error("plus de {MAX_RULE_CANDIDATES_PER_PERIOD} occurrences possibles par période")]
+    TooDense,
 }
 
 /// Règle saisie ou lue, non validée.
@@ -169,7 +177,8 @@ impl RecurrenceRule {
     /// `BYMONTHDAY` interdit en hebdomadaire, `BYYEARDAY` en quotidien,
     /// hebdomadaire ou mensuel, `BYWEEKNO` hors annuel ; rang de `BYDAY`
     /// seulement en mensuel ou en annuel sans `BYWEEKNO` ; `BYSETPOS`
-    /// accompagné d'une autre partie.
+    /// accompagné d'une autre partie ; au plus
+    /// [`MAX_RULE_CANDIDATES_PER_PERIOD`] occurrences possibles par période.
     pub fn new(input: RecurrenceRuleInput) -> Result<Self, RecurrenceRuleError> {
         use Frequency::{Daily, Monthly, Weekly, Yearly};
         use RecurrenceRuleError::{OrdinalNotAllowed, PartNotAllowed};
@@ -234,6 +243,9 @@ impl RecurrenceRule {
         if !input.by_set_pos.is_empty() && !other_parts {
             return Err(RecurrenceRuleError::SetPosAlone);
         }
+        if candidates_per_period(&input) > MAX_RULE_CANDIDATES_PER_PERIOD {
+            return Err(RecurrenceRuleError::TooDense);
+        }
         Ok(Self(input))
     }
 
@@ -262,6 +274,106 @@ impl RecurrenceRule {
             || !self.0.by_minute.is_empty()
             || !self.0.by_second.is_empty()
     }
+}
+
+/// Majorant des occurrences qu'une période de la règle fait parcourir au
+/// calcul (RFC 5545 § 3.3.10) : jours possibles de la période multipliés
+/// par les heures possibles de chaque jour. Les parties `BYxxx` se
+/// recoupent, chacune majore donc les jours. Une partie absente qui
+/// découle du début de la série (le jour du mois d'une règle mensuelle,
+/// l'heure d'une règle quotidienne) ne donne qu'une valeur. Avec
+/// `BYSETPOS`, seules les positions demandées sont calculées.
+fn candidates_per_period(input: &RecurrenceRuleInput) -> u64 {
+    use Frequency::{Daily, Hourly, Minutely, Monthly, Secondly, Weekly, Yearly};
+    let count = |values: &[u8]| distinct(values).max(1);
+    let (hours, minutes, seconds) = (
+        count(&input.by_hour),
+        count(&input.by_minute),
+        count(&input.by_second),
+    );
+    let times = match input.frequency {
+        Secondly => 1,
+        Minutely => seconds,
+        Hourly => minutes * seconds,
+        Daily | Weekly | Monthly | Yearly => hours * minutes * seconds,
+    };
+
+    let no_day_part = input.by_day.is_empty()
+        && input.by_month_day.is_empty()
+        && input.by_year_day.is_empty()
+        && input.by_week_no.is_empty();
+    let months = distinct(&input.by_month);
+    let days = match input.frequency {
+        Secondly | Minutely | Hourly | Daily => 1,
+        // Sans jour, le jour du début (de la semaine, du mois, de chacun
+        // des mois de l'année).
+        Weekly | Monthly if no_day_part => 1,
+        Yearly if no_day_part => months.max(1),
+        frequency => {
+            let yearly = frequency == Yearly;
+            let mut days: u64 = match frequency {
+                Yearly => 366,
+                Monthly => 31,
+                _ => 7,
+            };
+            if yearly && months > 0 {
+                days = days.min(31 * months);
+            }
+            if !input.by_month_day.is_empty() {
+                let per_month = distinct(&input.by_month_day);
+                days = days.min(if yearly {
+                    per_month * if months == 0 { 12 } else { months }
+                } else {
+                    per_month
+                });
+            }
+            if !input.by_year_day.is_empty() {
+                days = days.min(distinct(&input.by_year_day));
+            }
+            if !input.by_week_no.is_empty() {
+                days = days.min(7 * distinct(&input.by_week_no));
+            }
+            if !input.by_day.is_empty() {
+                let mut by_day: Vec<_> = input
+                    .by_day
+                    .iter()
+                    .map(|d| (d.ordinal, d.weekday))
+                    .collect();
+                by_day.sort_unstable();
+                by_day.dedup();
+                // Un jour classé (`2TU`) une fois par période, ou par mois
+                // d'une règle annuelle limitée à des mois ; sinon chaque
+                // semaine de la période.
+                let per_day = |ranked: bool| match (frequency, ranked) {
+                    (Yearly, true) if months > 0 => months,
+                    (_, true) | (Weekly, _) => 1,
+                    (Monthly, false) => 5,
+                    _ => 53,
+                };
+                let sum: u64 = by_day
+                    .iter()
+                    .map(|(ordinal, _)| per_day(ordinal.is_some()))
+                    .sum();
+                days = days.min(sum);
+            }
+            days
+        }
+    };
+
+    let candidates = days * times;
+    if input.by_set_pos.is_empty() {
+        candidates
+    } else {
+        candidates.min(distinct(&input.by_set_pos))
+    }
+}
+
+/// Nombre de valeurs distinctes.
+fn distinct<T: Ord + Copy>(values: &[T]) -> u64 {
+    let mut values = values.to_vec();
+    values.sort_unstable();
+    values.dedup();
+    u64::try_from(values.len()).unwrap_or(u64::MAX)
 }
 
 /// Valeur signée non nulle de -`max` à `max`.
@@ -531,6 +643,120 @@ mod tests {
             })),
             Err(RecurrenceRuleError::OrdinalNotAllowed)
         );
+    }
+
+    /// Les valeurs de `from` à `to`.
+    fn every<T: TryFrom<i32>>(from: i32, to: i32) -> Vec<T> {
+        (from..=to).filter_map(|v| T::try_from(v).ok()).collect()
+    }
+
+    #[test]
+    fn regles_trop_denses_refusees() {
+        // Chaque seconde de chaque jour de l'année : 31 millions de
+        // calculs par an, depuis le début de la série.
+        assert_eq!(
+            rule(with(Frequency::Yearly, |r| {
+                r.by_year_day = every(1, 366);
+                r.by_hour = every(0, 23);
+                r.by_minute = every(0, 59);
+                r.by_second = every(0, 59);
+            })),
+            Err(RecurrenceRuleError::TooDense)
+        );
+        // Chaque minute de chaque jour du mois.
+        assert_eq!(
+            rule(with(Frequency::Monthly, |r| {
+                r.by_month_day = every(1, 31);
+                r.by_hour = every(0, 23);
+                r.by_minute = every(0, 59);
+            })),
+            Err(RecurrenceRuleError::TooDense)
+        );
+        // Chaque heure de chaque jour de l'année.
+        assert_eq!(
+            rule(with(Frequency::Yearly, |r| {
+                r.by_year_day = every(1, 366);
+                r.by_hour = every(0, 23);
+            })),
+            Err(RecurrenceRuleError::TooDense)
+        );
+        // Chaque seconde de la journée.
+        assert_eq!(
+            rule(with(Frequency::Daily, |r| {
+                r.by_hour = every(0, 23);
+                r.by_minute = every(0, 59);
+                r.by_second = every(0, 59);
+            })),
+            Err(RecurrenceRuleError::TooDense)
+        );
+    }
+
+    #[test]
+    fn regles_denses_mais_usuelles_acceptees() {
+        let ok = |input: RecurrenceRuleInput| {
+            let result = rule(input.clone());
+            assert!(result.is_ok(), "{input:?} : {result:?}");
+        };
+        // Chaque minute de la journée.
+        ok(with(Frequency::Daily, |r| {
+            r.by_hour = every(0, 23);
+            r.by_minute = every(0, 59);
+        }));
+        // Toutes les cinq minutes, toute la semaine.
+        ok(with(Frequency::Weekly, |r| {
+            r.by_day = Weekday::ALL.map(WeekdayNum::every).to_vec();
+            r.by_hour = every(0, 23);
+            r.by_minute = (0..60).step_by(5).collect();
+        }));
+        // Toutes les demi-heures, chaque jour du mois.
+        ok(with(Frequency::Monthly, |r| {
+            r.by_month_day = every(1, 31);
+            r.by_hour = every(0, 23);
+            r.by_minute = vec![0, 30];
+        }));
+        // Chaque jour de l'année, matin et soir.
+        ok(with(Frequency::Yearly, |r| {
+            r.by_year_day = every(1, 366);
+            r.by_hour = vec![8, 20];
+        }));
+        // Le 15 juin, tous les quarts d'heure : un seul jour par an.
+        ok(with(Frequency::Yearly, |r| {
+            r.by_month = vec![6];
+            r.by_month_day = vec![15];
+            r.by_hour = every(0, 23);
+            r.by_minute = vec![0, 15, 30, 45];
+        }));
+        // Chaque mois, toutes les heures : le jour du mois vient du début,
+        // un seul par mois.
+        ok(with(Frequency::Yearly, |r| {
+            r.by_month = every(1, 12);
+            r.by_hour = every(0, 23);
+        }));
+        // Le 2e mardi du mois, toutes les dix minutes.
+        ok(with(Frequency::Monthly, |r| {
+            r.by_day = vec![WeekdayNum::nth(2, Weekday::Tuesday)];
+            r.by_hour = every(0, 23);
+            r.by_minute = (0..60).step_by(10).collect();
+        }));
+        // Chaque seconde d'une heure : une règle plus fine que le jour.
+        ok(with(Frequency::Hourly, |r| {
+            r.by_hour = every(0, 23);
+            r.by_minute = every(0, 59);
+            r.by_second = every(0, 59);
+        }));
+        // Une position choisie parmi beaucoup : seule la position est
+        // calculée.
+        ok(with(Frequency::Yearly, |r| {
+            r.by_year_day = every(1, 366);
+            r.by_hour = every(0, 23);
+            r.by_minute = every(0, 59);
+            r.by_set_pos = vec![1, -1];
+        }));
+        // Des doublons ne comptent qu'une fois.
+        ok(with(Frequency::Daily, |r| {
+            r.by_hour = every(0, 23).into_iter().chain(every(0, 23)).collect();
+            r.by_minute = every(0, 59).into_iter().chain(every(0, 59)).collect();
+        }));
     }
 
     #[test]

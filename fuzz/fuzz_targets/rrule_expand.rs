@@ -1,33 +1,43 @@
 //! Règle de récurrence reçue (RRULE, RDATE, EXDATE, occurrences
 //! modifiées) : développement sans panique ni calcul sans fin, borné en
-//! nombre, ordonné, dans la période demandée.
+//! nombre, ordonné, dans la période demandée. Le délai de libFuzzer
+//! (`-timeout`, nightly.yml) fait d'un calcul trop long un plantage.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use norelly_calendar::{CalcardExpander, ICalendarCodec};
 use norelly_domain::calendar::expansion::{ExpansionRange, OccurrenceLimit};
-use norelly_domain::calendar::time::{Instant, TimeZoneId};
+use norelly_domain::calendar::time::{Date, Instant, SECONDS_PER_DAY, TimeZoneId};
 use norelly_domain::ports::{CalendarCodec, RecurrenceExpander};
 
 fuzz_target!(|bytes: &[u8]| {
-    // Deux octets choisissent la période (un mois entre 1990 et 2100) et
-    // la borne ; le reste complète un VEVENT.
-    let [month, limit, rest @ ..] = bytes else {
+    // Sept octets choisissent le début de la série (an 1 à 9999, mois,
+    // jour), l'écart entre le début et la période (jusqu'à 179 ans, la
+    // période toujours après le début) et la borne ; le reste complète un
+    // VEVENT.
+    let [y1, y2, month, day, d1, d2, limit, rest @ ..] = bytes else {
+        return;
+    };
+    let year = 1 + i32::from(u16::from_be_bytes([*y1, *y2])) % 9999;
+    let month = 1 + month % 12;
+    let day = 1 + day % 31;
+    let Ok(first) = Date::new(year, month, day) else {
         return;
     };
     let lines = String::from_utf8_lossy(rest);
     let ics = format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:fuzz@norelly.test\r\n\
-         DTSTART;TZID=Europe/Paris:20000101T093000\r\nDURATION:PT1H\r\n{lines}\r\n\
-         END:VEVENT\r\nEND:VCALENDAR\r\n"
+         DTSTART;TZID=Europe/Paris:{year:04}{month:02}{day:02}T093000\r\nDURATION:PT1H\r\n\
+         {lines}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
     );
     let Ok(decoded) = ICalendarCodec.decode(ics.as_bytes()) else {
         return;
     };
-    let start = 631_152_000 + i64::from(*month) * 15 * 86_400;
+    let gap = i64::from(u16::from_be_bytes([*d1, *d2]));
+    let start = (first.days_since_epoch() + gap) * SECONDS_PER_DAY;
     let (Ok(from), Ok(to)) = (
         Instant::from_unix_seconds(start),
-        Instant::from_unix_seconds(start + 31 * 86_400),
+        Instant::from_unix_seconds(start + 31 * SECONDS_PER_DAY),
     ) else {
         return;
     };

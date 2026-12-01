@@ -10,6 +10,10 @@
 //! propriétés qu'il ne connaît pas, en données opaques réécrites telles
 //! quelles.
 
+use super::itip::{
+    Attendee, EventStatus, MAX_ATTENDEES, MAX_PARTICIPANT_NAME_CHARS, Organizer, PartStat,
+    ReceivedInvitation, same_address,
+};
 use super::mail_link::MailLink;
 use super::recurrence::{RecurrenceEnd, RecurrenceRule};
 use super::reminder::{MAX_REMINDERS_PER_EVENT, Reminder};
@@ -184,6 +188,8 @@ pub enum EventField {
     Conference,
     /// Adresse de l'événement (`URL`).
     Url,
+    /// Nom d'un organisateur ou d'un participant (`CN`).
+    ParticipantName,
 }
 
 /// Événement refusé.
@@ -221,6 +227,12 @@ pub enum EventError {
     OpaqueTooLarge,
     #[error("plus de {MAX_REMINDERS_PER_EVENT} rappels")]
     TooManyReminders,
+    #[error("plus de {MAX_ATTENDEES} participants")]
+    TooManyAttendees,
+    /// L'adresse sous laquelle l'utilisateur est invité n'est pas celle
+    /// d'un participant.
+    #[error("invité absent des participants")]
+    UnknownInvitee,
 }
 
 impl From<TimeZoneError> for EventError {
@@ -260,6 +272,14 @@ pub struct EventInput {
     /// Rappels affichés (`VALARM` `ACTION:DISPLAY`) ; les autres rappels
     /// (courriel, son) restent dans `extra`.
     pub reminders: Vec<Reminder>,
+    /// Statut (`STATUS`) ; absent s'il n'est pas donné.
+    pub status: Option<EventStatus>,
+    /// Organisateur (`ORGANIZER`) d'une réunion.
+    pub organizer: Option<Organizer>,
+    /// Participants (`ATTENDEE`), au plus [`MAX_ATTENDEES`].
+    pub attendees: Vec<Attendee>,
+    /// Marque d'un événement reçu par invitation, propre au poste.
+    pub invitation: Option<ReceivedInvitation>,
     pub extra: OpaqueProperties,
 }
 
@@ -285,6 +305,10 @@ impl EventInput {
             recurrence_id: None,
             mail_link: None,
             reminders: Vec::new(),
+            status: None,
+            organizer: None,
+            attendees: Vec::new(),
+            invitation: None,
             extra: OpaqueProperties::default(),
         }
     }
@@ -386,6 +410,7 @@ impl Event {
         if input.reminders.len() > MAX_REMINDERS_PER_EVENT {
             return Err(EventError::TooManyReminders);
         }
+        check_participants(&input)?;
         for time in input
             .rdates
             .iter()
@@ -445,6 +470,88 @@ impl Event {
     pub fn is_recurring(&self) -> bool {
         self.0.rule.is_some() || !self.0.rdates.is_empty()
     }
+
+    /// Le même événement marqué reçu par invitation (`invitation`) et lié
+    /// au mail `link`. L'adresse `invitation.invited_as` doit être celle
+    /// d'un participant, sinon elle est oubliée (l'événement reste
+    /// valide).
+    #[must_use]
+    pub fn received(&self, mut invitation: ReceivedInvitation, link: Option<MailLink>) -> Self {
+        let mut input = self.0.clone();
+        if invitation.invited_as.as_ref().is_some_and(|own| {
+            !input
+                .attendees
+                .iter()
+                .any(|a| same_address(&a.address, own))
+        }) {
+            invitation.invited_as = None;
+        }
+        input.invitation = Some(invitation);
+        input.mail_link = link;
+        Self(input)
+    }
+
+    /// Réponse de l'utilisateur à un événement reçu par invitation :
+    /// celle du participant sous l'adresse duquel il est invité, en
+    /// attente (`NeedsAction`) s'il n'y figure pas ; `None` pour un
+    /// événement qui n'est pas une invitation reçue.
+    #[must_use]
+    pub fn invitation_state(&self) -> Option<PartStat> {
+        let invitation = self.0.invitation.as_ref()?;
+        Some(
+            invitation
+                .invited_as
+                .as_ref()
+                .and_then(|own| {
+                    self.0
+                        .attendees
+                        .iter()
+                        .find(|a| same_address(&a.address, own))
+                })
+                .map_or(PartStat::NeedsAction, |a| a.partstat),
+        )
+    }
+
+    /// Invitation reçue à laquelle l'utilisateur n'a pas encore répondu :
+    /// affichée « en attente » dans l'agenda.
+    #[must_use]
+    pub fn is_pending_invitation(&self) -> bool {
+        self.invitation_state() == Some(PartStat::NeedsAction)
+    }
+}
+
+/// Au plus [`MAX_ATTENDEES`] participants ; noms d'organisateur et de
+/// participants d'une ligne, bornés ; l'adresse d'invitation est celle
+/// d'un participant.
+fn check_participants(input: &EventInput) -> Result<(), EventError> {
+    if input.attendees.len() > MAX_ATTENDEES {
+        return Err(EventError::TooManyAttendees);
+    }
+    let names = input
+        .organizer
+        .iter()
+        .map(|o| &o.name)
+        .chain(input.attendees.iter().map(|a| &a.name));
+    for name in names {
+        check_text(
+            EventField::ParticipantName,
+            name,
+            MAX_PARTICIPANT_NAME_CHARS,
+            false,
+        )?;
+    }
+    if let Some(own) = input
+        .invitation
+        .as_ref()
+        .and_then(|i| i.invited_as.as_ref())
+        && !input
+            .attendees
+            .iter()
+            .any(|a| same_address(&a.address, own))
+    {
+        return Err(EventError::UnknownInvitee);
+    }
+    Ok(())
 }
 
 /// `UID` reçu pour désigner un événement (interface, commande) : celui

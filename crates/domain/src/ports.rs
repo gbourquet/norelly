@@ -17,6 +17,7 @@ use crate::auth::{AuthError, AuthMechanism};
 use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar};
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
+use crate::calendar::itip::Method;
 use crate::calendar::object::CalendarObject;
 use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
 use crate::calendar::search::EventQuery;
@@ -1892,6 +1893,16 @@ pub trait CalendarCodec: Send + Sync {
     /// inconnues réécrites ; relu par [`Self::decode`], il rend les mêmes
     /// objets.
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError>;
+
+    /// Message iTIP (RFC 5546) : un VCALENDAR de méthode `method`
+    /// (`METHOD`) portant `object` ; relu par [`Self::decode`], il rend
+    /// cette méthode et cet objet. Les marques propres au poste (lien vers
+    /// un mail, invitation reçue) ne sont jamais écrites.
+    fn encode_itip(
+        &self,
+        method: Method,
+        object: &CalendarObject,
+    ) -> Result<Vec<u8>, CalendarCodecError>;
 }
 
 /// Écriture d'agenda refusée, sans effet.

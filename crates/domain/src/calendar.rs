@@ -9,6 +9,8 @@
 //! - [`object`] : un événement, ou une série et ses occurrences modifiées ;
 //! - [`edit`] : saisie d'un événement simple (création, modification) ;
 //! - [`mail_link`] : événement créé depuis un mail, lien vers ce mail ;
+//! - [`itip`] : invitations par mail (organisateur, participants,
+//!   réponses, méthode iTIP, vérification de l'organisateur, conflits) ;
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
@@ -29,6 +31,7 @@ pub mod cost;
 pub mod edit;
 pub mod event;
 pub mod expansion;
+pub mod itip;
 pub mod mail_link;
 pub mod object;
 pub mod period;

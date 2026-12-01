@@ -1,6 +1,6 @@
 //! Lecture et écriture iCalendar par `calcard-next`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 
 use calcard_next::icalendar::timezone::TzResolver;
@@ -43,6 +43,88 @@ const MAIL_LINK_PROPERTY: &str = "X-NORELLY-MAIL";
 /// `name` est [`MAIL_LINK_PROPERTY`].
 fn is_mail_link(name: &ICalendarProperty) -> bool {
     matches!(name, ICalendarProperty::Other(name) if name.eq_ignore_ascii_case(MAIL_LINK_PROPERTY))
+}
+
+/// Clé d'une propriété qui ne peut figurer qu'une fois dans un VEVENT,
+/// `None` pour une propriété qui peut se répéter. RFC 5545 § 3.6.1 :
+/// `DTSTAMP`, `UID` (obligatoires, une fois) ; `CLASS`, `CREATED`,
+/// `DESCRIPTION`, `DTSTART`, `GEO`, `LAST-MODIFIED`, `LOCATION`,
+/// `ORGANIZER`, `PRIORITY`, `SEQUENCE`, `STATUS`, `SUMMARY`, `TRANSP`,
+/// `URL`, `RECURRENCE-ID` (une fois au plus) ; `RRULE` (« SHOULD NOT »
+/// plus d'une fois : une seconde règle, que le modèle ne garde pas, serait
+/// développée par d'autres clients) ; `DTEND` ou `DURATION`, l'un ou
+/// l'autre, une fois (même clé). RFC 7986 § 5.9 : `COLOR`. Se répètent
+/// légitimement, et ne sont donc pas ici : `ATTACH`, `ATTENDEE`,
+/// `CATEGORIES`, `COMMENT`, `CONTACT`, `EXDATE`, `RDATE`,
+/// `REQUEST-STATUS`, `RELATED-TO`, `RESOURCES`, `CONFERENCE`, `IMAGE`, les
+/// propriétés `X-` et inconnues.
+fn single_valued(name: &ICalendarProperty) -> Option<ICalendarProperty> {
+    use ICalendarProperty as P;
+    match name {
+        P::Duration => Some(P::Dtend),
+        P::Dtstamp
+        | P::Uid
+        | P::Class
+        | P::Created
+        | P::Description
+        | P::Dtstart
+        | P::Geo
+        | P::LastModified
+        | P::Location
+        | P::Organizer
+        | P::Priority
+        | P::Sequence
+        | P::Status
+        | P::Summary
+        | P::Transp
+        | P::Url
+        | P::RecurrenceId
+        | P::Rrule
+        | P::Dtend
+        | P::Color => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// Propriété que le modèle lit et réécrit lui-même : jamais reprise du
+/// texte opaque, où elle doublerait (ou contredirait) celle du modèle.
+/// `CONFERENCE` n'en est pas : seul le premier lien est dans le modèle,
+/// les suivants (téléphone…) restent opaques.
+fn model_owned(name: &ICalendarProperty) -> bool {
+    use ICalendarProperty as P;
+    is_mail_link(name)
+        || matches!(
+            name,
+            P::Uid
+                | P::Dtstart
+                | P::Dtend
+                | P::Duration
+                | P::Sequence
+                | P::RecurrenceId
+                | P::Rrule
+                | P::Rdate
+                | P::Exdate
+                | P::Summary
+                | P::Location
+                | P::Description
+                | P::Url
+                | P::Transp
+        )
+}
+
+/// Sous-composant admis dans un VEVENT (et dans ses sous-composants) :
+/// `VALARM` (RFC 5545 § 3.6.1), `PARTICIPANT`, `VLOCATION`, `VRESOURCE`
+/// (RFC 9073). Un VEVENT, VTODO, VJOURNAL, VFREEBUSY, VTIMEZONE ou
+/// VCALENDAR imbriqué, ou un composant inconnu, est écarté : réécrit, il
+/// ferait lire à d'autres clients un objet que Norelly n'a pas validé.
+fn nestable(kind: &ICalendarComponentType) -> bool {
+    matches!(
+        kind,
+        ICalendarComponentType::VAlarm
+            | ICalendarComponentType::Participant
+            | ICalendarComponentType::VLocation
+            | ICalendarComponentType::VResource
+    )
 }
 
 // ---------------------------------------------------------------------
@@ -195,21 +277,29 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut recurrence_id = None;
     let mut reminders = Vec::new();
     let mut extra = String::new();
+    let mut seen = HashSet::new();
 
     for entry in &component.entries {
+        // Une propriété à valeur unique en double est écartée, ni lue ni
+        // gardée : seule la première compte.
+        if let Some(key) = single_valued(&entry.name)
+            && !seen.insert(key)
+        {
+            continue;
+        }
         let tz_id = entry.tz_id();
         let first = entry.values.first();
         match &entry.name {
-            ICalendarProperty::Uid if uid.is_none() => {
+            ICalendarProperty::Uid => {
                 uid = Some(clean_single_line(&text_of(entry), MAX_EVENT_UID_CHARS));
             }
-            ICalendarProperty::Dtstart if start.is_none() => {
+            ICalendarProperty::Dtstart => {
                 start = Some(read_time(first?, tz_id, resolver)?);
             }
-            ICalendarProperty::Dtend if end.is_none() => {
+            ICalendarProperty::Dtend => {
                 end = Some(EventEnd::At(read_time(first?, tz_id, resolver)?));
             }
-            ICalendarProperty::Duration if end.is_none() => match first? {
+            ICalendarProperty::Duration => match first? {
                 ICalendarValue::Duration(duration) => {
                     end = Some(EventEnd::Duration(read_duration(duration)?));
                 }
@@ -219,13 +309,13 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
                 Some(ICalendarValue::Integer(n)) => sequence = u32::try_from(*n).unwrap_or(0),
                 _ => sequence = 0,
             },
-            ICalendarProperty::Summary if title.is_empty() => {
+            ICalendarProperty::Summary => {
                 title = clean_single_line(&text_of(entry), MAX_EVENT_TITLE_CHARS);
             }
-            ICalendarProperty::Location if location.is_empty() => {
+            ICalendarProperty::Location => {
                 location = clean_single_line(&text_of(entry), MAX_EVENT_LOCATION_CHARS);
             }
-            ICalendarProperty::Description if description.is_empty() => {
+            ICalendarProperty::Description => {
                 description = clean_multi_line(&text_of(entry), MAX_EVENT_DESCRIPTION_CHARS);
             }
             // Le premier lien de visioconférence (RFC 7986) ; les autres
@@ -233,7 +323,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
             ICalendarProperty::Conference if conference.is_empty() => {
                 conference = clean_single_line(&text_of(entry), MAX_EVENT_LINK_CHARS);
             }
-            ICalendarProperty::Url if url.is_empty() => {
+            ICalendarProperty::Url => {
                 url = clean_single_line(&text_of(entry), MAX_EVENT_LINK_CHARS);
             }
             ICalendarProperty::Transp => {
@@ -244,7 +334,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
                     _ => Transparency::Busy,
                 };
             }
-            ICalendarProperty::Rrule if rule.is_none() => match first? {
+            ICalendarProperty::Rrule => match first? {
                 ICalendarValue::RecurrenceRule(value) => rule = Some(read_rule(value)?),
                 _ => return None,
             },
@@ -258,7 +348,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
                     exdates.push(read_time(value, tz_id, resolver)?);
                 }
             }
-            ICalendarProperty::RecurrenceId if recurrence_id.is_none() => {
+            ICalendarProperty::RecurrenceId => {
                 recurrence_id = Some(read_time(first?, tz_id, resolver)?);
             }
             name if is_mail_link(name) => {}
@@ -266,12 +356,15 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
         }
     }
     // Rappels affichés dans le modèle (au plus la borne du domaine) ; les
-    // autres sous-composants restent opaques.
+    // autres sous-composants admis dans un VEVENT restent opaques.
     let mut opaque = Vec::new();
     for id in &component.component_ids {
         let Some(child) = calendar.component_by_id(*id) else {
             continue;
         };
+        if !nestable(&child.component_type) {
+            continue;
+        }
         match read_reminder(child, resolver) {
             Some(reminder) if reminders.len() < MAX_REMINDERS_PER_EVENT => {
                 reminders.push(reminder);
@@ -385,17 +478,20 @@ fn read_trigger(entry: &ICalendarEntry, resolver: &TzResolver<&str>) -> Option<R
 }
 
 /// Écrit les sous-composants `ids` (rappels…) tels quels, sans récursion
-/// (imbrication hostile).
+/// (imbrication hostile) ; ceux qui n'ont pas leur place dans un VEVENT
+/// sont écartés avec leur contenu, à toute profondeur.
 fn write_subcomponents(calendar: &ICalendar, ids: &[u32], out: &mut String) -> std::fmt::Result {
     enum Step<'a> {
         Open(&'a ICalendarComponent),
         Close(&'a ICalendarComponent),
     }
-    let mut stack: Vec<Step<'_>> = ids
-        .iter()
-        .rev()
-        .filter_map(|id| calendar.component_by_id(*id).map(Step::Open))
-        .collect();
+    let open = |id: &u32| {
+        calendar
+            .component_by_id(*id)
+            .filter(|c| nestable(&c.component_type))
+            .map(Step::Open)
+    };
+    let mut stack: Vec<Step<'_>> = ids.iter().rev().filter_map(open).collect();
     while let Some(step) = stack.pop() {
         match step {
             Step::Open(child) => {
@@ -404,13 +500,7 @@ fn write_subcomponents(calendar: &ICalendar, ids: &[u32], out: &mut String) -> s
                     entry.write_to(out)?;
                 }
                 stack.push(Step::Close(child));
-                stack.extend(
-                    child
-                        .component_ids
-                        .iter()
-                        .rev()
-                        .filter_map(|id| calendar.component_by_id(*id).map(Step::Open)),
-                );
+                stack.extend(child.component_ids.iter().rev().filter_map(open));
             }
             Step::Close(child) => write!(out, "END:{}\r\n", child.component_type.as_str())?,
         }
@@ -463,7 +553,10 @@ pub(crate) fn push_event(calendar: &mut ICalendar, input: &EventInput, complete:
 /// Recopie sous le VEVENT `id` les propriétés et sous-composants du texte
 /// opaque `extra`, relu dans un VEVENT d'emballage : seul le contenu de ce
 /// premier VEVENT est repris, si bien qu'un texte opaque ne peut ni fermer
-/// l'événement ni en ouvrir un autre.
+/// l'événement ni en ouvrir un autre. N'en sont repris ni les propriétés
+/// du modèle, ni une propriété à valeur unique déjà présente, ni un
+/// sous-composant qui n'a pas sa place dans un VEVENT : quelle que soit
+/// l'origine du texte opaque, l'événement écrit reste celui du modèle.
 fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
     let wrapped =
         format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n");
@@ -477,7 +570,21 @@ fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
         return;
     };
     if let Some(target) = calendar.components.get_mut(id as usize) {
-        target.entries.extend(event.entries.iter().cloned());
+        let mut seen: HashSet<ICalendarProperty> = target
+            .entries
+            .iter()
+            .filter_map(|entry| single_valued(&entry.name))
+            .collect();
+        target.entries.extend(
+            event
+                .entries
+                .iter()
+                .filter(|entry| {
+                    !model_owned(&entry.name)
+                        && single_valued(&entry.name).is_none_or(|key| seen.insert(key))
+                })
+                .cloned(),
+        );
     }
     let mut queue: VecDeque<(u32, u32)> = event
         .component_ids
@@ -485,7 +592,10 @@ fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
         .map(|child| (*child, id))
         .collect();
     while let Some((source_id, parent)) = queue.pop_front() {
-        let Some(child) = source.component_by_id(source_id) else {
+        let Some(child) = source
+            .component_by_id(source_id)
+            .filter(|c| nestable(&c.component_type))
+        else {
             continue;
         };
         let new_id = u32::try_from(calendar.components.len()).unwrap_or(u32::MAX);

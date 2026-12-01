@@ -522,3 +522,141 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
         written
     );
 }
+
+/// Nombre de lignes de `text` qui commencent par la propriété `name`
+/// (suivie de `:` ou de `;`).
+fn count_property(text: &str, name: &str) -> usize {
+    text.split("\r\n")
+        .filter(|line| {
+            line.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with(':') || rest.starts_with(';'))
+        })
+        .count()
+}
+
+#[test]
+fn doublons_et_composants_imbriques_ecartes() {
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//test//FR\r\n\
+BEGIN:VEVENT\r\n\
+UID:premier@norelly.test\r\nUID:second@norelly.test\r\n\
+DTSTAMP:20250101T000000Z\r\nDTSTAMP:20250202T000000Z\r\n\
+DTSTART:20250602T100000Z\r\nDTSTART:20250603T100000Z\r\n\
+DTEND:20250602T110000Z\r\nDURATION:PT5H\r\nDTEND:20250602T120000Z\r\n\
+SEQUENCE:2\r\nSEQUENCE:9\r\n\
+RRULE:FREQ=DAILY;COUNT=3\r\nRRULE:FREQ=SECONDLY;BYSETPOS=0\r\n\
+SUMMARY:Titre\r\nSUMMARY:Autre titre\r\n\
+LOCATION:Ici\r\nLOCATION:Là\r\n\
+DESCRIPTION:Texte\r\nDESCRIPTION:Autre texte\r\n\
+URL:https://a.example/\r\nURL:https://b.example/\r\n\
+TRANSP:TRANSPARENT\r\nTRANSP:OPAQUE\r\n\
+STATUS:CONFIRMED\r\nSTATUS:CANCELLED\r\n\
+CLASS:PUBLIC\r\nCLASS:PRIVATE\r\n\
+ORGANIZER:mailto:a@a.example\r\nORGANIZER:mailto:b@b.example\r\n\
+PRIORITY:1\r\nPRIORITY:9\r\n\
+CREATED:20250101T000000Z\r\nCREATED:20250102T000000Z\r\n\
+LAST-MODIFIED:20250101T000000Z\r\nLAST-MODIFIED:20250102T000000Z\r\n\
+GEO:1.5;2.5\r\nGEO:3.5;4.5\r\n\
+COLOR:red\r\nCOLOR:blue\r\n\
+ATTENDEE:mailto:x@x.example\r\nATTENDEE:mailto:y@y.example\r\n\
+CATEGORIES:A\r\nCATEGORIES:B\r\n\
+CONFERENCE;VALUE=URI:https://visio.example/1\r\nCONFERENCE;VALUE=URI:tel:+33100000000\r\n\
+BEGIN:VEVENT\r\nUID:intrus@norelly.test\r\nDTSTART:20250101T000000Z\r\nEND:VEVENT\r\n\
+BEGIN:VTODO\r\nUID:tache@norelly.test\r\nEND:VTODO\r\n\
+BEGIN:VTIMEZONE\r\nTZID:Fausse/Zone\r\nEND:VTIMEZONE\r\n\
+BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n\
+BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\n\
+BEGIN:VEVENT\r\nUID:cache@norelly.test\r\nEND:VEVENT\r\nEND:VALARM\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n";
+    let decoded = ICalendarCodec.decode(ics.as_bytes()).unwrap();
+    assert_eq!(decoded.objects.len(), 1);
+    let input = decoded.objects[0].master().unwrap().input();
+    assert_eq!(input.uid, "premier@norelly.test");
+    assert_eq!(input.sequence, 2);
+    assert_eq!(
+        input.end,
+        Some(EventEnd::At(EventTime::Utc(wall(date(2025, 6, 2), 11, 0))))
+    );
+    assert_eq!(input.title, "Titre");
+    assert_eq!(input.transparency, Transparency::Free);
+    assert_eq!(
+        input.extra.as_str(),
+        "DTSTAMP:20250101T000000Z\r\n\
+STATUS:CONFIRMED\r\n\
+CLASS:PUBLIC\r\n\
+ORGANIZER:mailto:a@a.example\r\n\
+PRIORITY:1\r\n\
+CREATED:20250101T000000Z\r\n\
+LAST-MODIFIED:20250101T000000Z\r\n\
+GEO:1.5;2.5\r\n\
+COLOR:red\r\n\
+ATTENDEE:mailto:x@x.example\r\n\
+ATTENDEE:mailto:y@y.example\r\n\
+CATEGORIES:A\r\n\
+CATEGORIES:B\r\n\
+CONFERENCE;VALUE=URI:tel:+33100000000\r\n\
+BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n"
+    );
+
+    let text = String::from_utf8(ICalendarCodec.encode(&decoded.objects).unwrap()).unwrap();
+    for name in [
+        "UID",
+        "DTSTAMP",
+        "DTSTART",
+        "DTEND",
+        "SEQUENCE",
+        "RRULE",
+        "SUMMARY",
+        "LOCATION",
+        "DESCRIPTION",
+        "URL",
+        "TRANSP",
+        "STATUS",
+        "CLASS",
+        "ORGANIZER",
+        "PRIORITY",
+        "CREATED",
+        "LAST-MODIFIED",
+        "GEO",
+        "COLOR",
+    ] {
+        assert_eq!(count_property(&text, name), 1, "{name} : {text}");
+    }
+    assert_eq!(count_property(&text, "DURATION"), 0, "{text}");
+    // VCALENDAR, VEVENT et le rappel sonore.
+    assert_eq!(count_property(&text, "BEGIN"), 3, "{text}");
+    assert!(!text.contains("SECONDLY"), "{text}");
+    for hidden in ["intrus", "tache", "Fausse", "cache@"] {
+        assert!(!text.contains(hidden), "{hidden} : {text}");
+    }
+}
+
+#[test]
+fn opaque_ne_redouble_pas_le_modele_a_l_ecriture() {
+    let mut input = EventInput::new("seul@norelly.test", EventTime::Date(date(2025, 1, 1)));
+    input.title = "Titre".to_owned();
+    input.extra = norelly_domain::calendar::event::OpaqueProperties::new(
+        "UID:autre@norelly.test\r\nDTSTART:20300101T000000Z\r\n\
+RRULE:FREQ=SECONDLY\r\nSUMMARY:Autre\r\nX-NORELLY-MAIL:1/a@b.example\r\n\
+DTSTAMP:20250101T000000Z\r\nDTSTAMP:20250202T000000Z\r\nX-A:1\r\n\
+BEGIN:VTODO\r\nUID:tache@norelly.test\r\nEND:VTODO\r\n\
+BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n"
+            .to_owned(),
+    )
+    .unwrap();
+    let object = CalendarObject::single(Event::new(input, &JiffTimeZones).unwrap()).unwrap();
+    let text = String::from_utf8(ICalendarCodec.encode(&[object]).unwrap()).unwrap();
+    for name in ["UID", "DTSTART", "SUMMARY", "DTSTAMP", "X-A"] {
+        assert_eq!(count_property(&text, name), 1, "{name} : {text}");
+    }
+    for hidden in [
+        "autre@",
+        "SECONDLY",
+        "Autre",
+        "X-NORELLY-MAIL",
+        "tache@",
+        "20250202",
+    ] {
+        assert!(!text.contains(hidden), "{hidden} : {text}");
+    }
+    assert!(text.contains("BEGIN:VALARM\r\nACTION:AUDIO\r\n"), "{text}");
+}

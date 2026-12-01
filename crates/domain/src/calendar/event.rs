@@ -253,6 +253,11 @@ impl From<TimeZoneError> for EventError {
 pub struct EventInput {
     pub uid: String,
     pub sequence: u32,
+    /// Horodatage de cette version (`DTSTAMP`, UTC), tel que reçu : avec
+    /// `sequence`, il ordonne les versions d'une invitation (RFC 5546
+    /// § 2.1.5). Lu seulement : le texte d'origine reste parmi les
+    /// propriétés inconnues, d'où il est réécrit.
+    pub stamp: Option<Instant>,
     pub start: EventTime,
     /// Sans fin : un jour pour une journée entière, une durée nulle sinon.
     pub end: Option<EventEnd>,
@@ -299,6 +304,7 @@ impl EventInput {
         Self {
             uid: uid.into(),
             sequence: 0,
+            stamp: None,
             start,
             end: None,
             title: String::new(),

@@ -282,6 +282,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut start = None;
     let mut end = None;
     let mut sequence = 0;
+    let mut stamp = None;
     let mut title = String::new();
     let mut location = String::new();
     let mut description = String::new();
@@ -334,6 +335,16 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
                 Some(ICalendarValue::Integer(n)) => sequence = u32::try_from(*n).unwrap_or(0),
                 _ => sequence = 0,
             },
+            // Lu dans le modèle et gardé parmi les propriétés inconnues,
+            // d'où il est réécrit ; une heure qui n'est pas en UTC
+            // (contraire à RFC 5545 § 3.8.7.2) ne date pas la version.
+            ICalendarProperty::Dtstamp => {
+                stamp = match first.and_then(|value| read_time(value, tz_id, resolver)) {
+                    Some(EventTime::Utc(utc)) => Some(Instant::from_utc(utc)),
+                    _ => None,
+                };
+                entry.write_to(&mut extra).ok()?;
+            }
             ICalendarProperty::Summary => {
                 title = clean_single_line(&text_of(entry), MAX_EVENT_TITLE_CHARS);
             }
@@ -435,6 +446,7 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     };
     let mut input = EventInput::new(uid?, start);
     input.sequence = sequence;
+    input.stamp = stamp;
     input.end = end;
     input.title = title;
     input.location = location;

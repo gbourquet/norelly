@@ -10,6 +10,7 @@ use norelly_domain::calendar::itip::{
     AttendeeRole, EventStatus, MAX_ATTENDEES, Method, PartStat, ReceivedInvitation,
 };
 use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::ports::CalendarCodec;
 use norelly_test_support::calendar_contracts::{itip_stamp, without_stamp};
 
@@ -196,6 +197,54 @@ fn participants_au_dela_de_la_borne_gardes_opaques() {
     let text = String::from_utf8(written).unwrap();
     // Tous réécrits : ceux du modèle et ceux gardés opaques.
     assert_eq!(text.matches("ATTENDEE").count(), MAX_ATTENDEES + 3 + 5);
+}
+
+#[test]
+fn horodatage_lu_et_garde_pour_la_reecriture() {
+    let stamped = REQUEST.replace(
+        "SEQUENCE:1\r\n",
+        "SEQUENCE:1\r\nDTSTAMP:20250501T120000Z\r\n",
+    );
+    let decoded = ICalendarCodec.decode(stamped.as_bytes()).unwrap();
+    let input = master(&decoded.objects[0]).input();
+    let expected = Instant::from_utc(DateTime::new(
+        Date::new(2025, 5, 1).unwrap(),
+        Time::new(12, 0, 0).unwrap(),
+    ));
+    assert_eq!(input.stamp, Some(expected));
+    assert!(input.extra.as_str().contains("DTSTAMP:20250501T120000Z"));
+
+    // Réécrit avec le même horodatage : relu à l'identique, une seule
+    // fois ; avec un autre (message iTIP sortant), c'est lui qui est relu.
+    let written = ICalendarCodec
+        .encode_itip(Method::Request, &decoded.objects[0], expected)
+        .unwrap();
+    let text = String::from_utf8(written.clone()).unwrap();
+    assert_eq!(text.matches("DTSTAMP").count(), 1, "{text}");
+    assert_eq!(
+        ICalendarCodec.decode(&written).unwrap().objects,
+        decoded.objects
+    );
+    let written = ICalendarCodec
+        .encode_itip(Method::Request, &decoded.objects[0], itip_stamp())
+        .unwrap();
+    let again = ICalendarCodec.decode(&written).unwrap();
+    assert_eq!(master(&again.objects[0]).input().stamp, Some(itip_stamp()));
+    let plain = ICalendarCodec.encode(&decoded.objects).unwrap();
+    assert_eq!(
+        ICalendarCodec.decode(&plain).unwrap().objects,
+        decoded.objects
+    );
+
+    // Sans DTSTAMP, ou en heure locale : pas d'horodatage.
+    let decoded = ICalendarCodec.decode(REQUEST.as_bytes()).unwrap();
+    assert_eq!(master(&decoded.objects[0]).input().stamp, None);
+    let local = REQUEST.replace(
+        "SEQUENCE:1\r\n",
+        "SEQUENCE:1\r\nDTSTAMP:20250501T120000\r\n",
+    );
+    let decoded = ICalendarCodec.decode(local.as_bytes()).unwrap();
+    assert_eq!(master(&decoded.objects[0]).input().stamp, None);
 }
 
 #[test]

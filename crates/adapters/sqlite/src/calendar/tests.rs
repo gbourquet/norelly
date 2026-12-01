@@ -296,6 +296,7 @@ async fn an_event_at_every_domain_bound_is_read_back() -> Result<(), CalendarSto
 
     let mut input = EventInput::new("borne@", zoned(first));
     input.sequence = u32::MAX;
+    input.stamp = Some(Instant::MIN);
     input.end = Some(EventEnd::At(zoned(last)));
     input.title = text(MAX_EVENT_TITLE_CHARS);
     input.location = text(MAX_EVENT_LOCATION_CHARS);

@@ -314,6 +314,9 @@ impl RuleRecord {
 struct EventRecord {
     #[serde(default, skip_serializing_if = "is_zero")]
     sequence: u32,
+    /// Horodatage de la version (`DTSTAMP`), en secondes Unix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<i64>,
     start: TimeRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end: Option<EndRecord>,
@@ -510,6 +513,7 @@ pub(super) fn encode(event: &Event) -> Result<String, StoreError> {
     let input = event.input();
     let record = EventRecord {
         sequence: input.sequence,
+        stamp: input.stamp.map(Instant::unix_seconds),
         start: TimeRecord::of(&input.start),
         end: input.end.as_ref().map(|end| match end {
             EventEnd::At(at) => EndRecord::At(TimeRecord::of(at)),
@@ -560,6 +564,10 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Event, Defe
     let record: EventRecord = serde_json::from_str(data).map_err(|_| Defect::Json)?;
     let mut input = EventInput::new(uid, record.start.into_time()?);
     input.sequence = record.sequence;
+    input.stamp = record
+        .stamp
+        .map(|seconds| Instant::from_unix_seconds(seconds).map_err(|_| Defect::Time))
+        .transpose()?;
     input.end = match record.end {
         None => None,
         Some(EndRecord::At(at)) => Some(EventEnd::At(at.into_time()?)),

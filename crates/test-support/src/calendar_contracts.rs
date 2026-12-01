@@ -1319,8 +1319,9 @@ pub fn itip_stamp() -> Instant {
     Instant::saturating_from_unix_seconds(1_796_117_400)
 }
 
-/// L'objet sans l'horodatage (`DTSTAMP`) gardé parmi ses propriétés
-/// inconnues : il change à chaque message iTIP écrit.
+/// L'objet sans l'horodatage (`DTSTAMP`, lu dans le modèle et gardé
+/// parmi ses propriétés inconnues) : il change à chaque message iTIP
+/// écrit.
 #[must_use]
 pub fn without_stamp(object: &CalendarObject) -> CalendarObject {
     let strip = |event: &Event| {
@@ -1336,6 +1337,7 @@ pub fn without_stamp(object: &CalendarObject) -> CalendarObject {
             })
             .collect();
         input.extra = OpaqueProperties::new(kept).unwrap_or_else(|_| panic!("opaque"));
+        input.stamp = None;
         Event::from_stored(input).unwrap_or_else(|_| panic!("événement"))
     };
     CalendarObject::new(

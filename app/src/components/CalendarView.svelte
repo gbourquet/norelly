@@ -4,7 +4,10 @@
   // ont leur composant. Vues jour et semaine : en-tête des jours, bandeau des
   // événements sur la journée entière, grille des heures avec les
   // événements côte à côte quand ils se chevauchent, ligne de l'heure
-  // actuelle. Tout le texte d'un événement est affiché échappé.
+  // actuelle. Tout le texte d'un événement est affiché échappé. Un clic
+  // sur un créneau libre propose d'y créer un événement (`onSlot`, ou
+  // `onAllDaySlot` dans le bandeau) ; un clic sur un événement l'ouvre
+  // (`onOpen`).
   import { onMount, untrack } from "svelte";
   import CalendarMonth from "./CalendarMonth.svelte";
   import CalendarPlanning from "./CalendarPlanning.svelte";
@@ -31,9 +34,15 @@
     calendar: CalendarState;
     registry: CommandRegistry<C>;
     context: C;
+    /** Clic sur un créneau libre : le jour et les minutes depuis minuit. */
+    onSlot?: (day: string, minutes: number) => void;
+    /** Clic dans le bandeau des journées entières, hors d'un événement. */
+    onAllDaySlot?: (day: string) => void;
+    /** Clic sur un événement. */
+    onOpen?: (occurrence: CalendarOccurrence) => void;
   }
 
-  let { calendar, registry, context }: Props = $props();
+  let { calendar, registry, context, onSlot, onAllDaySlot, onOpen }: Props = $props();
 
   const MINUTES_PER_DAY = 1440;
   /** Heure affichée en haut de la grille à l'ouverture (hors aujourd'hui). */
@@ -147,6 +156,36 @@
 
   const pct = (minutes: number): string => `${(minutes / MINUTES_PER_DAY) * 100}%`;
 
+  /** Pas des créneaux proposés au survol et au clic, en minutes. */
+  const SLOT = 30;
+  /** Heure proposée par un créneau activé au clavier. */
+  const KEYBOARD_MINUTES = 9 * 60;
+
+  /** Créneau survolé : jour et début (minutes depuis minuit). */
+  let hovered = $state<{ day: string; start: number } | null>(null);
+
+  /** Minutes depuis minuit sous le pointeur, dans la colonne d'un jour. */
+  function minutesAt(e: MouseEvent): number {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0;
+    return Math.min(Math.max(Math.floor(ratio * MINUTES_PER_DAY), 0), MINUTES_PER_DAY - 1);
+  }
+
+  function hover(day: string, e: MouseEvent): void {
+    hovered = { day, start: Math.floor(minutesAt(e) / SLOT) * SLOT };
+  }
+
+  function slotClick(day: string, e: MouseEvent): void {
+    // Activé au clavier (sans pointeur) : le matin.
+    onSlot?.(day, e.detail === 0 ? KEYBOARD_MINUTES : minutesAt(e));
+  }
+
+  function clock(minutes: number): string {
+    const h = String(Math.floor(minutes / 60)).padStart(2, "0");
+    const mi = String(minutes % 60).padStart(2, "0");
+    return `2000-01-01T${h}:${mi}:00`;
+  }
+
   let scroller: HTMLDivElement | undefined = $state();
 
   onMount(() => {
@@ -244,6 +283,32 @@
             aria-label={m.calendar_all_day_band()}
             style:--band-rows={Math.max(bandHeight, 1)}
           >
+            {#if onAllDaySlot}
+              {#each days as day, i (day)}
+                <li class="band-slot" style:grid-column={i + 1} style:grid-row="1 / -1">
+                  <button
+                    class="slot-button"
+                    type="button"
+                    tabindex="-1"
+                    title={m.event_create_all_day({
+                      day: formatDay(day, locale, {
+                        weekday: "long",
+                        day: "numeric",
+                        month: "long",
+                      }),
+                    })}
+                    aria-label={m.event_create_all_day({
+                      day: formatDay(day, locale, {
+                        weekday: "long",
+                        day: "numeric",
+                        month: "long",
+                      }),
+                    })}
+                    onclick={() => onAllDaySlot(day)}
+                  ></button>
+                </li>
+              {/each}
+            {/if}
             {#each band as bar (bar.key)}
               {@const color = colorOf(bar.occurrence)}
               <li
@@ -254,10 +319,16 @@
                 style:grid-row={bar.row + 1}
                 style:background={color?.background ?? "var(--color-accent)"}
                 style:color={color?.text ?? "var(--color-text-on-accent)"}
-                title={bandLabel(bar.occurrence)}
-                aria-label={bandLabel(bar.occurrence)}
               >
-                <span class="event-title">{titleOf(bar.occurrence)}</span>
+                <button
+                  class="event-button"
+                  type="button"
+                  title={bandLabel(bar.occurrence)}
+                  aria-label={m.event_open({ event: bandLabel(bar.occurrence) })}
+                  onclick={() => onOpen?.(bar.occurrence)}
+                >
+                  <span class="event-title">{titleOf(bar.occurrence)}</span>
+                </button>
               </li>
             {/each}
           </ul>
@@ -283,6 +354,36 @@
               }),
             })}
           >
+            {#if onSlot}
+              <li class="slots">
+                <button
+                  class="slot-button"
+                  type="button"
+                  tabindex="-1"
+                  aria-label={m.event_create_at({
+                    day: formatDay(column.day, locale, {
+                      weekday: "long",
+                      day: "numeric",
+                      month: "long",
+                    }),
+                    time: formatTime(clock(KEYBOARD_MINUTES), locale),
+                  })}
+                  onmousemove={(e) => hover(column.day, e)}
+                  onmouseleave={() => (hovered = null)}
+                  onclick={(e) => slotClick(column.day, e)}
+                ></button>
+              </li>
+              {#if hovered !== null && hovered.day === column.day}
+                <li
+                  class="ghost"
+                  aria-hidden="true"
+                  style:top={pct(hovered.start)}
+                  style:height={pct(60)}
+                >
+                  + {formatTime(clock(hovered.start), locale)}
+                </li>
+              {/if}
+            {/if}
             {#each column.events as event (event.key)}
               {@const o = event.occurrence}
               {@const place = event.place}
@@ -299,17 +400,24 @@
                 style:width="{((place?.span ?? 1) / (place?.columns ?? 1)) * 100}%"
                 style:background={color?.background ?? "var(--color-accent)"}
                 style:color={color?.text ?? "var(--color-text-on-accent)"}
-                title={timedLabel(o)}
-                aria-label={timedLabel(o)}
               >
-                <span class="event-title">{titleOf(o)}</span>
-                <span class="event-time"
-                  >{m.calendar_event_range({
-                    start: formatTime(o.start, locale),
-                    end: formatTime(o.end, locale),
-                  })}</span
+                <button
+                  class="event-button"
+                  class:short={height < 45}
+                  type="button"
+                  title={timedLabel(o)}
+                  aria-label={m.event_open({ event: timedLabel(o) })}
+                  onclick={() => onOpen?.(o)}
                 >
-                {#if o.location.trim() !== ""}<span class="event-place">{o.location}</span>{/if}
+                  <span class="event-title">{titleOf(o)}</span>
+                  <span class="event-time"
+                    >{m.calendar_event_range({
+                      start: formatTime(o.start, locale),
+                      end: formatTime(o.end, locale),
+                    })}</span
+                  >
+                  {#if o.location.trim() !== ""}<span class="event-place">{o.location}</span>{/if}
+                </button>
               </li>
             {/each}
             {#if today}
@@ -482,7 +590,86 @@
     list-style: none;
   }
 
+  .band-slot {
+    position: relative;
+    z-index: 0;
+    margin: -2px 0;
+  }
+
+  .slots {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+  }
+
+  .slot-button {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: calc(var(--space-6) + var(--space-1));
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  /* Focus rendu au créneau après la création rapide : dans la colonne. */
+  .slot-button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .band-slot .slot-button:hover {
+    background: var(--color-hover);
+  }
+
+  .ghost {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    z-index: 1;
+    padding: 2px var(--space-1);
+    border: var(--border-width) dashed var(--color-accent);
+    border-radius: var(--radius-sm);
+    background: var(--color-selected);
+    color: var(--color-accent);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-bold);
+    pointer-events: none;
+  }
+
+  .event-button {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    text-align: left;
+    overflow: hidden;
+    cursor: pointer;
+  }
+
+  .event-button.short {
+    flex-direction: row;
+    flex-wrap: wrap;
+    column-gap: var(--space-1);
+  }
+
+  .event:hover,
+  .bar:hover {
+    filter: brightness(0.94);
+  }
+
   .bar {
+    position: relative;
+    z-index: 1;
     margin: 0 2px;
     padding: 1px var(--space-2);
     border-radius: var(--radius-sm);
@@ -542,6 +729,7 @@
 
   .event {
     position: absolute;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     gap: 0;

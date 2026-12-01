@@ -5,6 +5,7 @@ import {
   bulkActions,
   calendarListActions,
   calendarToolbar,
+  calendarCreateAction,
   viewSwitchActions,
   contactBulkActions,
   contactMenuActions,
@@ -360,6 +361,12 @@ describe("menu « Aide »", () => {
 });
 
 describe("agenda", () => {
+  it("« Nouvel événement » à la place de « Nouveau message » en mode agenda", () => {
+    const action = calendarCreateAction();
+    expect(action.command).toBe("calendar.new-event");
+    expect(action.label?.()).toBe("Nouvel événement");
+  });
+
   it("bascule Courrier / Agenda en haut du panneau de navigation", () => {
     expect(ids(viewSwitchActions())).toEqual(["mail.open", "calendar.open"]);
   });

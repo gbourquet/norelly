@@ -55,6 +55,10 @@
   import CalendarList from "./components/CalendarList.svelte";
   import CalendarDialog from "./components/CalendarDialog.svelte";
   import DeleteCalendarDialog from "./components/DeleteCalendarDialog.svelte";
+  import EventQuickDialog from "./components/EventQuickDialog.svelte";
+  import EventDialog from "./components/EventDialog.svelte";
+  import EventDetailsDialog from "./components/EventDetailsDialog.svelte";
+  import { systemTimeZone } from "./lib/calendar-format";
   import BookUserIcon from "@lucide/svelte/icons/book-user";
   import { notificationText } from "./lib/notifications";
   import { readerActions } from "./lib/visible-actions";
@@ -64,6 +68,7 @@
     app,
     calendar,
     calendarManager,
+    eventEditor,
     carddav,
     compose,
     contactDeletion,
@@ -450,7 +455,14 @@
 {/if}
 
 {#snippet calendarMain()}
-  <CalendarView {calendar} {registry} context={app.context()} />
+  <CalendarView
+    {calendar}
+    {registry}
+    context={app.context()}
+    onSlot={(day, minutes) => eventEditor.quickCreate(day, minutes)}
+    onAllDaySlot={(day) => eventEditor.quickCreateAllDay(day)}
+    onOpen={(o) => void eventEditor.show(o.calendar, o.uid)}
+  />
 {/snippet}
 
 <ThreePaneLayout wide={app.view === "calendar" ? calendarMain : undefined}>
@@ -987,6 +999,19 @@
     mail.notice = { text: m.lists_notice_deleted({ name }), undoable: false };
     void lists.removed(id);
   }}
+/>
+<EventQuickDialog editor={eventEditor} locale={calendar.locale} />
+<EventDialog
+  editor={eventEditor}
+  calendars={calendar.calendars}
+  accounts={app.accounts}
+  zone={systemTimeZone()}
+/>
+<EventDetailsDialog
+  editor={eventEditor}
+  calendars={calendar.calendars}
+  locale={calendar.locale}
+  zone={systemTimeZone()}
 />
 <ChangePasswordDialog
   open={app.dialog === "change-password"}

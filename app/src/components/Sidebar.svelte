@@ -37,6 +37,7 @@
     folderMenuActions,
     helpMenuActions,
     viewSwitchActions,
+    calendarCreateAction,
     type VisibleAction,
   } from "../lib/visible-actions";
   import CommandMenu from "./CommandMenu.svelte";
@@ -119,6 +120,8 @@
   }
 
   const write = $derived(describe("compose.new"));
+  const createEvent = calendarCreateAction();
+  const newEvent = $derived(describe(createEvent.command, createEvent.label?.()));
   const help = $derived(describe("help.shortcuts"));
   const settings = $derived(describe("settings.open", m.sidebar_settings()));
   const contacts = $derived(describe("contacts.open", m.sidebar_contacts()));
@@ -202,6 +205,16 @@
   </div>
 
   {#if calendarActive && calendarPane}
+    <button
+      class="btn btn-primary write"
+      type="button"
+      title={newEvent?.tooltip}
+      disabled={!newEvent?.enabled}
+      onclick={() => void registry.execute(createEvent.command, context)}
+    >
+      <createEvent.icon size={16} aria-hidden="true" />
+      <span>{newEvent?.label}</span>
+    </button>
     {@render calendarPane()}
   {:else}
     <button

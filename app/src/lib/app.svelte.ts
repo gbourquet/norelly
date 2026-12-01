@@ -30,6 +30,8 @@ import {
 import { SearchState } from "./search.svelte";
 import { CalendarState } from "./calendar.svelte";
 import { CalendarManager } from "./calendar-manage.svelte";
+import { EventEditorState } from "./event-editor.svelte";
+import { systemTimeZone } from "./calendar-format";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
 import type { CalendarDto, CalendarOwnerDto, LabelDto, SitePageDto } from "./ipc/api";
@@ -575,6 +577,15 @@ export const calendar = new CalendarState(api, { locale: () => activeLocale() })
 
 /** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
 export const calendarManager = new CalendarManager(api, calendar);
+/** Événement de l'agenda : création rapide, fiche, dialogue ; la grille
+ * est relue après chaque enregistrement. Un nouvel événement va dans le
+ * premier agenda affiché. */
+export const eventEditor = new EventEditorState(api, {
+  zone: systemTimeZone,
+  defaultCalendar: () =>
+    (calendar.calendars.find((c) => c.visible) ?? calendar.calendars[0])?.id ?? null,
+  onSaved: () => calendar.load(),
+});
 
 /** Étiquettes de chaque compte, relues avec ses dossiers. */
 export const labels = new LabelsState(api);
@@ -1111,6 +1122,23 @@ export function registerAppCommands(): () => void {
       run: async () => {
         await app.showCalendar();
         await calendar.setView("agenda");
+      },
+    }),
+    registry.register({
+      id: "calendar.new-event",
+      title: m.cmd_calendar_new_event(),
+      group: m.group_calendar(),
+      shortcut: "Shift+C",
+      keywords: words(m.cmd_calendar_new_event_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        // Aujourd'hui à l'heure pleine suivante s'il est affiché, sinon le
+        // premier jour affiché, à 9 h.
+        const today = calendar.showsToday;
+        eventEditor.newEvent(
+          today ? calendar.today : (calendar.days[0] ?? calendar.today),
+          today ? calendar.nowMinutes : 8 * 60,
+        );
       },
     }),
     registry.register({

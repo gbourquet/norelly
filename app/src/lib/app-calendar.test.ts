@@ -30,7 +30,7 @@ vi.mock("./ipc/api", () => ({
   },
 }));
 
-const { app, calendar, calendarManager, mail, registerAppCommands, registry } =
+const { app, calendar, calendarManager, eventEditor, mail, registerAppCommands, registry } =
   await import("./app.svelte");
 
 const conversation: ConversationDto = {
@@ -133,6 +133,44 @@ describe("vue Agenda", () => {
   it("raccourcis 3 et 4 : mois et planning", () => {
     expect(registry.get("calendar.month")?.shortcut).toBe("3");
     expect(registry.get("calendar.agenda")?.shortcut).toBe("4");
+  });
+
+  it("« Nouvel événement » ouvre l'agenda et le dialogue, toujours disponible", async () => {
+    const command = registry.get("calendar.new-event");
+    expect(command?.shortcut).toBe("Shift+C");
+    expect(enabled("calendar.new-event")).toBe(true);
+    expect(await run("calendar.new-event")).toBe(true);
+    expect(app.view).toBe("calendar");
+    expect(eventEditor.mode).toBe("edit");
+    expect(eventEditor.editing).toBeNull();
+    expect(eventEditor.form.startDate).toBe(calendar.today);
+    eventEditor.close();
+  });
+
+  it("l'agenda proposé est le premier agenda affiché", async () => {
+    await run("calendar.open");
+    calendar.calendars = [
+      {
+        id: 4,
+        name: "Masqué",
+        color: { background: "#000000", text: "#ffffff" },
+        visible: false,
+        primary: true,
+        owner: { kind: "this_computer" },
+      },
+      {
+        id: 7,
+        name: "Agenda",
+        color: { background: "#000000", text: "#ffffff" },
+        visible: true,
+        primary: true,
+        owner: { kind: "account", account: 1 },
+      },
+    ];
+    await run("calendar.new-event");
+    expect(eventEditor.form.calendar).toBe(7);
+    eventEditor.close();
+    calendar.calendars = [];
   });
 
   it("« Ouvrir le courrier » revient au courrier", async () => {

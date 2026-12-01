@@ -433,6 +433,16 @@ export function calendarListActions(): VisibleAction[] {
   return [{ command: "calendar.new", icon: CalendarPlusIcon, label: m.calendar_new }];
 }
 
+/** Bouton principal du panneau de navigation en mode agenda, à la place
+ * de « Nouveau message » : créer un événement. */
+export function calendarCreateAction(): VisibleAction {
+  return {
+    command: "calendar.new-event",
+    icon: CalendarPlusIcon,
+    label: m.cmd_calendar_new_event,
+  };
+}
+
 /** Menu « Aide » du bas du panneau de navigation : le guide (sur le site),
  * l'aide des raccourcis, puis le site lui-même. */
 export function helpMenuActions(): VisibleAction[] {

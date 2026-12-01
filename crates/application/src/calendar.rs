@@ -29,6 +29,7 @@ use norelly_domain::calendar::period::{PeriodError, local_days};
 use norelly_domain::calendar::planning::{
     OccurrenceKey, PlanningCursor, PlanningPageSize, PlanningScan, PlanningStart,
 };
+use norelly_domain::calendar::reply::hidden_from_agenda;
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
@@ -88,7 +89,10 @@ impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static> ReadPeriod<'_, Q
         floating_zone: &TimeZoneId,
         budget: &mut ExpansionBudget,
     ) -> Result<Period, StoreError> {
-        let objects = self.query.objects_in(range).await?;
+        let mut objects = self.query.objects_in(range).await?;
+        // Une invitation refusée reste stockée (sa réponse), sans être
+        // affichée.
+        objects.retain(|entry| !hidden_from_agenda(&entry.object));
         let costs: Vec<u64> = objects
             .iter()
             .map(|entry| expansion_cost(&entry.object, range))

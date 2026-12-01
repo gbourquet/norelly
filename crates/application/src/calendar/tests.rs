@@ -1,16 +1,20 @@
+use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{
     Calendar, CalendarError, CalendarId, CalendarOwner, primary_calendar,
 };
 use norelly_domain::calendar::event::{Event, EventDuration, EventEnd, EventInput, EventTime};
 use norelly_domain::calendar::expansion::ExpansionRange;
+use norelly_domain::calendar::itip::ReceivedInvitation;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::period::PeriodError;
 use norelly_domain::calendar::planning::{PlanningPageSize, PlanningStart};
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput,
 };
+use norelly_domain::calendar::reply::{Response, answer};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::labels::LabelColor;
+use norelly_test_support::calendar_contracts::sample_invitation;
 use norelly_test_support::calendar_contracts::{
     FakeRecurrenceExpander, FakeTimeZones, RecordingRecurrenceExpander,
 };
@@ -838,5 +842,59 @@ async fn read_planning_shares_one_budget_across_its_windows() -> Result<(), Plan
     let computed = u64::try_from(expander.uids().len()).unwrap_or(u64::MAX);
     assert!(computed <= fits + 4, "{computed} calculs pour {fits}");
     assert!(!page.period.failed.is_empty());
+    Ok(())
+}
+
+/// Invitation reçue par Bob (lundi 2 juin 2025, 10 h à Paris), avec sa
+/// réponse `response` (`None` : en attente).
+pub(crate) fn invitation(response: Option<Response>) -> CalendarObject {
+    let decoded = sample_invitation();
+    let received = decoded.objects[0]
+        .master()
+        .unwrap_or_else(|| panic!("série"))
+        .received(
+            ReceivedInvitation {
+                invited_as: EmailAddress::parse("bob@example.org").ok(),
+            },
+            None,
+        );
+    let object = CalendarObject::single(received).unwrap_or_else(|e| panic!("{e}"));
+    match response {
+        Some(response) => answer(&object, response).unwrap_or_else(|e| panic!("{e}")),
+        None => object,
+    }
+}
+
+#[tokio::test]
+async fn read_period_hides_declined_invitations() -> Result<(), StoreError> {
+    let store = InMemoryCalendarStore::default();
+    let home = calendar(&store, "Maison", true).await;
+    let other = calendar(&store, "Travail", true).await;
+    put(&store, home, invitation(Some(Response::Decline))).await;
+    put(&store, other, invitation(Some(Response::Tentative))).await;
+    put(
+        &store,
+        home,
+        single_event("rdv@", paris(day(2025, 6, 2), 9, 0)),
+    )
+    .await;
+    let period = ReadPeriod {
+        query: &store,
+        expander: &FakeRecurrenceExpander::default(),
+    }
+    .execute(
+        range(utc(day(2025, 6, 2), 0), utc(day(2025, 6, 3), 0)),
+        &paris_zone(),
+    )
+    .await?;
+    let shown: Vec<(&str, CalendarId)> = period
+        .occurrences
+        .iter()
+        .map(|o| {
+            let entry = &period.objects[o.object];
+            (entry.object.uid(), entry.calendar)
+        })
+        .collect();
+    assert_eq!(shown, vec![("rdv@", home), ("revue@norelly.test", other)]);
     Ok(())
 }

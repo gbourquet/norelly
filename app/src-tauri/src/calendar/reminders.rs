@@ -3,9 +3,10 @@
 //! rappels d'un événement entre le domaine et l'IPC.
 //!
 //! Le planificateur tourne dans l'application seulement : aucun
-//! processus résident. Il émet [`ReminderEventDto`] ; l'interface en
-//! compose le texte (titre et heure) et appelle `show_notification`, qui
-//! le revalide (ADR-015). Les clés reçues (agenda, `UID`, début de
+//! processus résident. Il émet [`ReminderEventDto`], dont les
+//! notifications sont décidées par le domaine (séparées ou regroupées) ;
+//! l'interface en compose le texte (titre et heure) et appelle
+//! `show_notification`, qui le revalide (ADR-015). Les clés reçues (agenda, `UID`, début de
 //! l'occurrence), la durée d'un report et le fuseau sont revalidés par le
 //! domaine ; aucun texte destiné à l'utilisateur (ADR-011).
 
@@ -19,7 +20,8 @@ use norelly_calendar::{CalcardExpander, JiffTimeZones};
 use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::event::check_uid;
 use norelly_domain::calendar::reminder::{
-    Reminder, ReminderAnchor, ReminderKey, ReminderTrigger, SnoozeDelay,
+    Reminder, ReminderAnchor, ReminderKey, ReminderNotification, ReminderTrigger, SnoozeDelay,
+    reminder_notifications,
 };
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{StoreError, TimeZones};
@@ -28,7 +30,8 @@ use norelly_sqlite::reminders::SqliteReminderStore;
 use tauri::State;
 
 use crate::ipc::{
-    FieldDto, IpcError, ReminderAlertDto, ReminderDto, ReminderEventDto, ReminderListDto, id32,
+    FieldDto, IpcError, ReminderAlertDto, ReminderDto, ReminderEventDto, ReminderListDto,
+    ReminderNotificationDto, id32,
 };
 use crate::state::AppState;
 
@@ -206,6 +209,27 @@ pub(crate) fn alert_dto(
     })
 }
 
+/// Événement des rappels `views` arrivés ensemble, heures dans le fuseau
+/// `zone` : leurs notifications, séparées ou regroupées selon le domaine ;
+/// `None` si aucun n'est présentable.
+pub(crate) fn event_dto(views: &[ReminderView], zone: &TimeZoneId) -> Option<ReminderEventDto> {
+    let alerts: Vec<ReminderAlertDto> = views
+        .iter()
+        .filter_map(|view| alert_dto(view, zone).ok())
+        .collect();
+    let notifications: Vec<ReminderNotificationDto> = reminder_notifications(alerts)
+        .into_iter()
+        .map(|notification| match notification {
+            ReminderNotification::Single(reminder) => ReminderNotificationDto::Single { reminder },
+            ReminderNotification::Group { first, count } => ReminderNotificationDto::Group {
+                first,
+                count: u32::try_from(count).unwrap_or(u32::MAX),
+            },
+        })
+        .collect();
+    (!notifications.is_empty()).then_some(ReminderEventDto { notifications })
+}
+
 fn list_dto(list: &ReminderList, zone: &TimeZoneId) -> Result<ReminderListDto, IpcError> {
     Ok(ReminderListDto {
         reminders: list
@@ -252,13 +276,8 @@ pub async fn start_reminders(
 ) -> Result<ReminderListDto, IpcError> {
     let control = Arc::clone(&state.reminders.control);
     start_with(&state, &zone, move |views| {
-        let zone = control.zone();
-        let reminders: Vec<ReminderAlertDto> = views
-            .iter()
-            .filter_map(|view| alert_dto(view, &zone).ok())
-            .collect();
-        if !reminders.is_empty() {
-            let _ = tauri_specta::Event::emit(&ReminderEventDto { reminders }, &app);
+        if let Some(event) = event_dto(&views, &control.zone()) {
+            let _ = tauri_specta::Event::emit(&event, &app);
         }
     })
     .await

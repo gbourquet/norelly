@@ -2,10 +2,11 @@
 // présentés au lancement dans un seul panneau, rappels arrivés à
 // échéance notifiés (texte composé ici, dans la langue de l'utilisateur,
 // revalidé par Rust : titre et heure seulement), report et acquittement.
-// Rust décide de tout (échéances, rattrapage borné, plafond) ; aucune
-// avalanche : au-delà de trois rappels à la fois, une seule notification.
+// Rust décide de tout (échéances, rattrapage borné, plafond, regroupement
+// des notifications) ; l'interface compose seulement le texte de chaque
+// notification reçue.
 
-import type { Api, ReminderAlertDto, ReminderEventDto } from "./ipc/api";
+import type { Api, ReminderAlertDto, ReminderEventDto, ReminderNotificationDto } from "./ipc/api";
 import { errorText } from "./errors";
 import { formatDay, formatTime } from "./calendar-format";
 import { m } from "./paraglide/messages.js";
@@ -30,10 +31,6 @@ export interface RemindersOptions {
 /** Reports proposés, en minutes. */
 export const SNOOZE_MINUTES = [5, 10, 15, 60, 1440];
 
-/** Notifications séparées au plus pour des rappels arrivés ensemble ; au
- * delà, une seule. */
-export const MAX_SEPARATE_NOTIFICATIONS = 3;
-
 const DAY: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
 
 /** Libellé d'un report. */
@@ -57,26 +54,25 @@ export function alertWhen(alert: ReminderAlertDto, locale: string): string {
     : m.reminders_at({ day, time: formatTime(alert.start, locale) });
 }
 
-/** Notifications des rappels arrivés ensemble : titre et heure de
- * chacun, ou une seule au-delà de [`MAX_SEPARATE_NOTIFICATIONS`]. */
-export function notificationTexts(
-  alerts: ReminderAlertDto[],
+/** Texte d'une notification décidée par Rust : titre et heure d'un
+ * rappel seul, ou nombre de rappels regroupés et titre du premier. */
+export function notificationText(
+  notification: ReminderNotificationDto,
   locale: string,
-): { title: string; body: string }[] {
-  const first = alerts[0];
-  if (first === undefined) return [];
-  if (alerts.length <= MAX_SEPARATE_NOTIFICATIONS) {
-    return alerts.map((alert) => ({ title: alertTitle(alert), body: alertWhen(alert, locale) }));
+): { title: string; body: string } {
+  if (notification.kind === "single") {
+    return {
+      title: alertTitle(notification.reminder),
+      body: alertWhen(notification.reminder, locale),
+    };
   }
-  return [
-    {
-      title: m.reminders_notification_many({ count: alerts.length }),
-      body: m.reminders_notification_many_body({
-        first: alertTitle(first),
-        others: alerts.length - 1,
-      }),
-    },
-  ];
+  return {
+    title: m.reminders_notification_many({ count: notification.count }),
+    body: m.reminders_notification_many_body({
+      first: alertTitle(notification.first),
+      others: notification.count - 1,
+    }),
+  };
 }
 
 export class RemindersState {
@@ -118,7 +114,8 @@ export class RemindersState {
 
   /** Rappels arrivés à échéance : notifiés, puis présentés. */
   async onDue(event: ReminderEventDto): Promise<void> {
-    for (const { title, body } of notificationTexts(event.reminders, this.#options.locale())) {
+    for (const notification of event.notifications) {
+      const { title, body } = notificationText(notification, this.#options.locale());
       void this.#api.showNotification(title, body).catch(() => undefined);
     }
     await this.refresh();

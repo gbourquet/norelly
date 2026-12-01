@@ -1,11 +1,12 @@
 // Rappels de l'agenda : manqués présentés ensemble au lancement, sans
 // notification ; rappels à échéance notifiés (titre et heure, une seule
-// notification au-delà de trois) ; report et acquittement.
+// notification au-delà de trois, décidé par Rust) ; report et
+// acquittement.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RemindersState,
   alertWhen,
-  notificationTexts,
+  notificationText,
   snoozeLabel,
   type RemindersApi,
 } from "./reminders.svelte";
@@ -62,7 +63,9 @@ describe("rappels", () => {
 
   it("un rappel à échéance est notifié (titre et heure) puis présenté", async () => {
     const { api, state } = setup([{ reminders: [alert("Point budget")], omitted: 0 }]);
-    await state.onDue({ reminders: [alert("Point budget")] });
+    await state.onDue({
+      notifications: [{ kind: "single", reminder: alert("Point budget") }],
+    });
     expect(api.showNotification).toHaveBeenCalledWith(
       "Point budget",
       alertWhen(alert("Point budget"), "fr"),
@@ -71,12 +74,34 @@ describe("rappels", () => {
     expect(state.missed).toBe(false);
   });
 
-  it("au-delà de trois rappels ensemble, une seule notification", () => {
-    const four = ["A", "B", "C", "D"].map((t) => alert(t));
-    expect(notificationTexts(four.slice(0, 3), "fr")).toHaveLength(3);
-    expect(notificationTexts(four, "fr")).toEqual([{ title: "4 rappels", body: "A et 3 autres" }]);
-    expect(notificationTexts([], "fr")).toEqual([]);
-    expect(notificationTexts([alert("  ")], "fr")[0]?.title).toBe("Sans titre");
+  it("affiche exactement les notifications décidées par Rust", async () => {
+    const { api, state } = setup([{ reminders: [alert("A")], omitted: 0 }]);
+    await state.onDue({
+      notifications: [
+        { kind: "single", reminder: alert("A") },
+        { kind: "single", reminder: alert("B") },
+      ],
+    });
+    expect(api.showNotification).toHaveBeenCalledTimes(2);
+    api.showNotification.mockClear();
+    // Rappels regroupés par Rust : une seule notification.
+    await state.onDue({ notifications: [{ kind: "group", first: alert("A"), count: 4 }] });
+    expect(api.showNotification).toHaveBeenCalledTimes(1);
+    expect(api.showNotification).toHaveBeenCalledWith("4 rappels", "A et 3 autres");
+  });
+
+  it("texte d'une notification : seule ou groupée, « Sans titre » si vide", () => {
+    expect(notificationText({ kind: "single", reminder: alert("A") }, "fr")).toEqual({
+      title: "A",
+      body: alertWhen(alert("A"), "fr"),
+    });
+    expect(notificationText({ kind: "group", first: alert("A"), count: 4 }, "fr")).toEqual({
+      title: "4 rappels",
+      body: "A et 3 autres",
+    });
+    expect(notificationText({ kind: "single", reminder: alert("  ") }, "fr").title).toBe(
+      "Sans titre",
+    );
   });
 
   it("texte de l'heure : jour et heure, ou journée entière", () => {

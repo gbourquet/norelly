@@ -2637,10 +2637,12 @@ export type ReminderDto =
 
 /**
  *  Rappels arrivés à échéance pendant que Norelly tourne (nouveaux, ou
- *  fin d'un report) : l'interface les notifie et met sa liste à jour.
+ *  fin d'un report) : les notifications à afficher, regroupées par le
+ *  domaine au-delà de quelques-unes ; l'interface les affiche et met sa
+ *  liste à jour.
  */
 export type ReminderEventDto = {
-	reminders: ReminderAlertDto[],
+	notifications: ReminderNotificationDto[],
 };
 
 /**
@@ -2651,6 +2653,13 @@ export type ReminderListDto = {
 	reminders: ReminderAlertDto[],
 	omitted: number,
 };
+
+/**
+ *  Une notification de rappels, décidée par le domaine : un rappel seul,
+ *  ou plusieurs regroupés (le premier et leur nombre). L'interface n'en
+ *  compose que le texte.
+ */
+export type ReminderNotificationDto = { kind: "single"; reminder: ReminderAlertDto } | { kind: "group"; first: ReminderAlertDto; count: number };
 
 /**  Brouillon du dossier « Brouillons » écrit par un autre client. */
 export type RemoteDraftDto = {

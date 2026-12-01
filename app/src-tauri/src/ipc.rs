@@ -2995,9 +2995,21 @@ pub struct ReminderListDto {
     pub omitted: u32,
 }
 
+/// Une notification de rappels, décidée par le domaine : un rappel seul,
+/// ou plusieurs regroupés (le premier et leur nombre). L'interface n'en
+/// compose que le texte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReminderNotificationDto {
+    Single { reminder: ReminderAlertDto },
+    Group { first: ReminderAlertDto, count: u32 },
+}
+
 /// Rappels arrivés à échéance pendant que Norelly tourne (nouveaux, ou
-/// fin d'un report) : l'interface les notifie et met sa liste à jour.
-#[derive(Debug, Clone, Serialize, Type, tauri_specta::Event)]
+/// fin d'un report) : les notifications à afficher, regroupées par le
+/// domaine au-delà de quelques-unes ; l'interface les affiche et met sa
+/// liste à jour.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
 pub struct ReminderEventDto {
-    pub reminders: Vec<ReminderAlertDto>,
+    pub notifications: Vec<ReminderNotificationDto>,
 }

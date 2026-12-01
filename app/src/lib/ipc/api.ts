@@ -94,6 +94,7 @@ import {
   type ReminderAlertDto,
   type ReminderListDto,
   type ReminderEventDto,
+  type ReminderNotificationDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -218,7 +219,13 @@ export type {
   SimpleRepeatDto,
   WeekdayDto,
 };
-export type { ReminderDto, ReminderAlertDto, ReminderListDto, ReminderEventDto };
+export type {
+  ReminderDto,
+  ReminderAlertDto,
+  ReminderListDto,
+  ReminderEventDto,
+  ReminderNotificationDto,
+};
 
 export { IpcFailure } from "../errors";
 

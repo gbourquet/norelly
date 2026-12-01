@@ -108,6 +108,52 @@ fn rappels_traduits_et_revalides() {
     }
 }
 
+fn view(title: &str, minutes: i64) -> ReminderView {
+    let key = ReminderKey {
+        calendar: CalendarId::new(1).unwrap_or_else(|| panic!("agenda")),
+        uid: format!("{title}@norelly"),
+        occurrence_start: Instant::saturating_from_unix_seconds(1_780_000_000 + minutes * 60),
+    };
+    ReminderView {
+        fire_at: key.occurrence_start,
+        key,
+        title: title.into(),
+        all_day: false,
+    }
+}
+
+#[test]
+fn notifications_decidees_par_le_domaine() {
+    let utc = TimeZoneId::utc();
+    assert_eq!(event_dto(&[], &utc), None);
+    let views: Vec<ReminderView> = ["A", "B", "C", "D"]
+        .iter()
+        .zip(0..)
+        .map(|(title, i)| view(title, i))
+        .collect();
+    let alert = |v: &ReminderView| alert_dto(v, &utc).unwrap_or_else(|e| panic!("{e:?}"));
+    // Jusqu'à trois : une notification par rappel.
+    assert_eq!(
+        event_dto(&views[..3], &utc),
+        Some(ReminderEventDto {
+            notifications: views[..3]
+                .iter()
+                .map(|v| ReminderNotificationDto::Single { reminder: alert(v) })
+                .collect(),
+        })
+    );
+    // Au-delà : une seule, le premier et leur nombre.
+    assert_eq!(
+        event_dto(&views, &utc),
+        Some(ReminderEventDto {
+            notifications: vec![ReminderNotificationDto::Group {
+                first: alert(&views[0]),
+                count: 4,
+            }],
+        })
+    );
+}
+
 #[tokio::test]
 async fn rappels_manques_presentes_au_demarrage_puis_reportes_ou_ignores() {
     let t = test_app().await;

@@ -9,6 +9,7 @@ import CalendarDialog from "./CalendarDialog.svelte";
 import DeleteCalendarDialog from "./DeleteCalendarDialog.svelte";
 import { CommandRegistry } from "../lib/commands/registry";
 import { CalendarManager, type CalendarManageApi } from "../lib/calendar-manage.svelte";
+import { IpcFailure } from "../lib/errors";
 import type { AccountDto, CalendarDto, CalendarOwnerDto } from "../lib/ipc/api";
 
 const LOCAL: CalendarOwnerDto = { kind: "this_computer" };
@@ -100,6 +101,58 @@ describe("liste des agendas", () => {
     expect(created).toHaveBeenCalled();
   });
 
+  /** Ouvre le menu « ⋯ » d'un agenda (bits-ui l'ouvre au pointeur). */
+  async function openMenu(name: string): Promise<HTMLElement> {
+    const label = `Actions de l'agenda « ${name} »`;
+    await fireEvent.pointerDown(screen.getByRole("button", { name: label }), {
+      button: 0,
+      pointerType: "mouse",
+    });
+    return screen.findByRole("menu", { name: label });
+  }
+
+  const entries = (menu: HTMLElement) =>
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((i) => i.textContent?.trim());
+
+  it("le menu d'un agenda principal ne propose pas de le supprimer", async () => {
+    show();
+    expect(entries(await openMenu("Agenda"))).toEqual(["Renommer…", "Changer la couleur…"]);
+  });
+
+  it("le menu d'un autre agenda propose de le renommer, le recolorer, le supprimer", async () => {
+    const { onEdit, onDelete } = show();
+    let menu = await openMenu("Sport");
+    expect(entries(menu)).toEqual(["Renommer…", "Changer la couleur…", "Supprimer…"]);
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Supprimer…" }));
+    expect(onDelete).toHaveBeenCalledWith(calendars[2]);
+    expect(onEdit).not.toHaveBeenCalled();
+    menu = await openMenu("Sport");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Renommer…" }));
+    menu = await openMenu("Sport");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Changer la couleur…" }));
+    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(onEdit).toHaveBeenLastCalledWith(calendars[2]);
+  });
+
+  it("dit pourquoi un agenda n'a pas pu être affiché ou masqué", async () => {
+    const api = fakeApi();
+    api.setCalendarVisible.mockRejectedValueOnce(new IpcFailure("storage"));
+    show(api);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Afficher « Sport »" }));
+    expect((await screen.findByRole("alert")).textContent?.trim()).not.toBe("");
+  });
+
+  it("un agenda masqué est grisé dans la liste", () => {
+    show();
+    const sport = screen.getByRole("checkbox", { name: "Afficher « Sport »" }).closest("li");
+    const agenda = screen.getByRole("checkbox", { name: "Afficher « Agenda »" }).closest("li");
+    expect(sport).toHaveClass("hidden");
+    expect(agenda).not.toHaveClass("hidden");
+  });
+
   it("chaque agenda a son menu « ⋯ »", () => {
     show();
     for (const name of ["Sur cet ordinateur", "Agenda", "Sport"]) {
@@ -162,5 +215,21 @@ describe("suppression d'un agenda", () => {
     await m.startDelete(cal(3, LOCAL));
     render(DeleteCalendarDialog, { open: true, manager: m, onClose: vi.fn() });
     expect(screen.getByText("Son seul événement sera supprimé lui aussi.")).toBeTruthy();
+  });
+
+  it("un échec de la suppression est dit, la confirmation reste ouverte", async () => {
+    const api = fakeApi();
+    api.calendarEventCount.mockResolvedValueOnce(0);
+    api.deleteCalendar.mockRejectedValueOnce(new IpcFailure("storage"));
+    const m = manager(api);
+    await m.startDelete(cal(3, LOCAL, { name: "Sport" }));
+    const onClose = vi.fn();
+    render(DeleteCalendarDialog, { open: true, manager: m, onClose });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Cet agenda ne contient aucun événement.")).toBeTruthy();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Supprimer l'agenda" }));
+    expect((await within(dialog).findByRole("alert")).textContent?.trim()).not.toBe("");
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

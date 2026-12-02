@@ -31,6 +31,11 @@ redevient identique au serveur après toute interruption.
 - Les nouveaux messages de la **boîte de réception** arrivent en quelques
   secondes, sans action de l'utilisateur : le serveur les signale dès leur
   arrivée.
+- Un message de la boîte de réception supprimé depuis un autre logiciel
+  (webmail, téléphone) disparaît de la liste en quelques secondes. Si sa
+  conversation était ouverte, elle se referme et la liste revient, comme
+  après une suppression faite dans Norelly ; ouverte depuis la recherche,
+  elle ne se referme que si elle n'a plus aucun message.
 - Les autres dossiers sont resynchronisés **toutes les 10 minutes**, et à
   la demande (entrée « Synchroniser » du menu « ⋯ » du compte, ou commande
   « Synchroniser le compte sélectionné »).

@@ -300,6 +300,10 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
   réunions à la fois est traitée comme un mail ordinaire.
 - Un compte sans agenda principal garde ses invitations en attente : elles
   entrent dans l'agenda dès qu'il existe.
+- Un afflux d'invitations (par exemple à la première synchronisation d'un
+  compte, ou un envoi massif malveillant) entre dans l'agenda par petits
+  groupes, au fil des synchronisations suivantes : la réception du
+  courrier n'est jamais ralentie par le traitement des invitations.
 - Un message transféré qui contient une invitation n'est pas une
   invitation : seul le message reçu directement compte.
 - Une réunion répétée dont une seule date est déplacée : la carte compare

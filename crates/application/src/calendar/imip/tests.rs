@@ -3,7 +3,7 @@ use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::imip::{itip_recipients, shared_object};
 use norelly_domain::calendar::itip::Attendee;
 use norelly_domain::compose::outbox::OutboxState;
-use norelly_test_support::calendar_contracts::FakeCalendarCodec;
+use norelly_test_support::calendar_contracts::{FakeCalendarCodec, FakeTimeZones};
 use norelly_test_support::compose_contracts::InMemoryComposeStore;
 use norelly_test_support::imip_contracts::{FakeItipComposer, sample_meeting};
 
@@ -193,7 +193,7 @@ async fn seuls_les_participants_ajoutes_sont_invites() {
     dave.rsvp = true;
     input.attendees.push(dave);
     let after = CalendarObject::single(
-        norelly_domain::calendar::event::Event::from_stored(input)
+        norelly_domain::calendar::event::Event::new(input, &FakeTimeZones)
             .unwrap_or_else(|e| panic!("{e}")),
     )
     .unwrap_or_else(|e| panic!("{e}"));

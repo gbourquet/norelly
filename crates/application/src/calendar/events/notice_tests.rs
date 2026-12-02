@@ -86,7 +86,7 @@ fn meeting() -> CalendarObject {
             attendee
         })
         .collect();
-    CalendarObject::single(Event::from_stored(input).unwrap_or_else(|e| panic!("{e}")))
+    CalendarObject::single(Event::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}")))
         .unwrap_or_else(|e| panic!("{e}"))
 }
 

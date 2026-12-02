@@ -6,7 +6,9 @@ use norelly_domain::calendar::itip::{Method, PartStat};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::mailbox::{Correspondent, MailboxId, MailboxRole, Uid};
 use norelly_domain::ports::{MailStore, StoredMessage, SyncBatch};
-use norelly_test_support::calendar_contracts::{FakeCalendarCodec, sample_invitation};
+use norelly_test_support::calendar_contracts::{
+    FakeCalendarCodec, FakeTimeZones, sample_invitation,
+};
 use norelly_test_support::calendar_store_contracts::InMemoryCalendarStore;
 use norelly_test_support::mail_contracts::{InMemoryMailStore, mailbox, sample_message, state};
 
@@ -51,7 +53,7 @@ fn reply(partstat: PartStat) -> DecodedCalendar {
         .retain(|a| a.address == address("bob@example.org"));
     input.attendees[0].partstat = partstat;
     decoded.objects = vec![
-        CalendarObject::single(Event::from_stored(input).unwrap_or_else(|e| panic!("{e}")))
+        CalendarObject::single(Event::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}")))
             .unwrap_or_else(|e| panic!("{e}")),
     ];
     decoded

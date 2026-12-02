@@ -1338,7 +1338,7 @@ pub fn without_stamp(object: &CalendarObject) -> CalendarObject {
             .collect();
         input.extra = OpaqueProperties::new(kept).unwrap_or_else(|_| panic!("opaque"));
         input.stamp = None;
-        Event::from_stored(input).unwrap_or_else(|_| panic!("événement"))
+        Event::new(input, &FakeTimeZones).unwrap_or_else(|_| panic!("événement"))
     };
     CalendarObject::new(
         object.master().map(strip),

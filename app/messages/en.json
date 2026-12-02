@@ -51,6 +51,7 @@
   "message_show_html": "Show HTML",
   "message_show_text": "Show plain text",
   "message_frame_title": "Message content",
+  "message_attachment_unnamed": "Attachment",
   "message_attachments": "Attachments",
   "message_to_download": " · to download",
   "message_open": "Open",

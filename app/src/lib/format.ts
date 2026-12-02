@@ -50,6 +50,11 @@ export function fileSize(bytes: number): string {
   return (units[unit] ?? m.size_gb)({ size });
 }
 
+/** Nom affichable d'une pièce jointe ; libellé traduit si elle n'en a pas. */
+export function attachmentName(a: { name?: string | null }): string {
+  return a.name ?? m.message_attachment_unnamed();
+}
+
 /** Nom affichable d'un correspondant. */
 export function personName(p: { name: string; address: string } | null | undefined): string {
   if (p === null || p === undefined) return m.common_unknown_sender();

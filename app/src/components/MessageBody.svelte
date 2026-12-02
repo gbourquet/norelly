@@ -34,7 +34,7 @@
   } from "../lib/invitation-actions.svelte";
   import type { Shortcut } from "../lib/commands/shortcut";
   import { mailviewUrl, parseAgentMessage } from "../lib/agent";
-  import { fileSize } from "../lib/format";
+  import { attachmentName, fileSize } from "../lib/format";
 
   interface Props {
     message: number;
@@ -374,7 +374,7 @@
         {#each view.attachments as a (a.part)}
           <li>
             <PaperclipIcon size={14} aria-hidden="true" />
-            <span class="name" title={a.media_type}>{a.name}</span>
+            <span class="name" title={a.media_type}>{attachmentName(a)}</span>
             <span class="size">{fileSize(a.size)}{a.available ? "" : m.message_to_download()}</span>
             {#if a.can_open}
               <button class="btn btn-ghost" type="button" onclick={() => attachment(a.part, true)}

@@ -51,6 +51,7 @@
   "message_show_html": "Afficher le HTML",
   "message_show_text": "Afficher en texte brut",
   "message_frame_title": "Contenu du message",
+  "message_attachment_unnamed": "Pièce jointe",
   "message_attachments": "Pièces jointes",
   "message_to_download": " · à télécharger",
   "message_open": "Ouvrir",

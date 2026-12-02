@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "./paraglide/runtime.js";
-import { fileSize, listedName, localUtcOffset, personName, shortDate } from "./format";
+import {
+  attachmentName,
+  fileSize,
+  listedName,
+  localUtcOffset,
+  personName,
+  shortDate,
+} from "./format";
 
 describe("mise en forme", () => {
   it("date courte selon l'ancienneté", () => {
@@ -50,6 +57,14 @@ describe("mise en forme", () => {
 
 describe("mise en forme dans la locale active", () => {
   afterEach(() => setLocale("fr", { reload: false }));
+
+  it("pièce jointe sans nom : libellé traduit", () => {
+    expect(attachmentName({ name: "devis.pdf" })).toBe("devis.pdf");
+    expect(attachmentName({ name: null })).toBe("Pièce jointe");
+    setLocale("en", { reload: false });
+    expect(attachmentName({ name: null })).toBe("Attachment");
+    expect(attachmentName({ name: "invitation.ics" })).toBe("invitation.ics");
+  });
 
   it("suit la langue de l'interface", () => {
     setLocale("en", { reload: false });

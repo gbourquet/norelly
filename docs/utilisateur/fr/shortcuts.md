@@ -140,6 +140,24 @@ n'est pas affiché ; `Ctrl+1` revient au courrier. Dans l'agenda, `/` place
 le curseur dans le champ **Rechercher dans l'agenda** ; `Échap` ferme la
 recherche.
 
+## Invitations
+
+| Action | Raccourci |
+|---|---|
+| Accepter l'invitation | `Maj+A` |
+| Répondre peut-être | `Maj+M` |
+| Refuser l'invitation | `Maj+D` |
+| Proposer un autre horaire | `Maj+P` |
+| Ajouter à l'agenda | `Maj+G` |
+| Retirer de l'agenda | `Maj+R` |
+| Accepter la proposition d'horaire | `Maj+Y` |
+| Refuser la proposition d'horaire | `Maj+N` |
+
+Ces raccourcis agissent sur la carte d'invitation en tête du message
+ouvert, et seulement quand la carte montre le bouton correspondant (par
+exemple **Retirer de l'agenda** seulement pour une annulation). Les mêmes
+actions sont dans le menu **Plus…** du message.
+
 ## Comptes
 
 | Action | Raccourci |

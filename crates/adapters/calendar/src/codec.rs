@@ -15,10 +15,11 @@ use norelly_domain::calendar::codec::{
 };
 use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::event::{
-    Event, EventEnd, EventInput, MAX_EVENT_DESCRIPTION_CHARS, MAX_EVENT_LINK_CHARS,
-    MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, OpaqueProperties, Transparency,
-    clean_multi_line, clean_single_line,
+    Event, EventEnd, EventInput, MAX_EVENT_COMMENT_CHARS, MAX_EVENT_DESCRIPTION_CHARS,
+    MAX_EVENT_LINK_CHARS, MAX_EVENT_LOCATION_CHARS, MAX_EVENT_TITLE_CHARS, OpaqueProperties,
+    Transparency, clean_multi_line, clean_single_line,
 };
+use norelly_domain::calendar::itip::{MAX_ATTENDEES, Method};
 use norelly_domain::calendar::object::{CalendarObject, MAX_OVERRIDES};
 use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
 use norelly_domain::calendar::reminder::{
@@ -29,7 +30,9 @@ use norelly_domain::calendar::time::Instant;
 use crate::JiffTimeZones;
 use crate::convert::{
     alarm_component, event_entries, normalize_until, read_duration, read_rule, read_time,
+    time_entry,
 };
+use crate::itip::{method_entry, read_attendee, read_organizer, read_status};
 
 /// Identifiant du produit écrit dans `PRODID`.
 const PRODUCT_ID: &str = "-//Norelly//Norelly//FR";
@@ -160,6 +163,17 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError
         return Err(CalendarCodecError::TooManyEvents);
     }
 
+    // Méthode iTIP du premier VCALENDAR : un message iTIP n'en porte
+    // qu'un (RFC 6047 § 2.4).
+    let method = calendars.first().and_then(|calendar| {
+        calendar
+            .components
+            .first()?
+            .entries
+            .iter()
+            .find(|entry| entry.name == ICalendarProperty::Method)
+            .and_then(crate::itip::read_method)
+    });
     let mut grouped = Grouped::default();
     for calendar in &calendars {
         let resolver = calendar.build_tz_resolver();
@@ -172,7 +186,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError
             }
         }
     }
-    Ok(grouped.finish())
+    let mut decoded = grouped.finish();
+    decoded.method = method;
+    Ok(decoded)
 }
 
 /// VEVENT directement sous le VCALENDAR.
@@ -241,6 +257,7 @@ impl Grouped {
             }
         }
         DecodedCalendar {
+            method: None,
             objects,
             skipped: self.skipped,
         }
@@ -265,9 +282,11 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut start = None;
     let mut end = None;
     let mut sequence = 0;
+    let mut stamp = None;
     let mut title = String::new();
     let mut location = String::new();
     let mut description = String::new();
+    let mut comment = String::new();
     let mut conference = String::new();
     let mut url = String::new();
     let mut transparency = Transparency::Busy;
@@ -276,6 +295,9 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     let mut exdates = Vec::new();
     let mut recurrence_id = None;
     let mut reminders = Vec::new();
+    let mut status = None;
+    let mut organizer = None;
+    let mut attendees = Vec::new();
     let mut extra = String::new();
     let mut seen = HashSet::new();
 
@@ -313,6 +335,16 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
                 Some(ICalendarValue::Integer(n)) => sequence = u32::try_from(*n).unwrap_or(0),
                 _ => sequence = 0,
             },
+            // Lu dans le modèle et gardé parmi les propriétés inconnues,
+            // d'où il est réécrit ; une heure qui n'est pas en UTC
+            // (contraire à RFC 5545 § 3.8.7.2) ne date pas la version.
+            ICalendarProperty::Dtstamp => {
+                stamp = match first.and_then(|value| read_time(value, tz_id, resolver)) {
+                    Some(EventTime::Utc(utc)) => Some(Instant::from_utc(utc)),
+                    _ => None,
+                };
+                entry.write_to(&mut extra).ok()?;
+            }
             ICalendarProperty::Summary => {
                 title = clean_single_line(&text_of(entry), MAX_EVENT_TITLE_CHARS);
             }
@@ -321,6 +353,15 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
             }
             ICalendarProperty::Description => {
                 description = clean_multi_line(&text_of(entry), MAX_EVENT_DESCRIPTION_CHARS);
+            }
+            // Le premier commentaire (le mot d'une réponse ou d'une
+            // proposition d'horaire) ; les suivants restent en propriétés
+            // inconnues.
+            ICalendarProperty::Comment if comment.is_empty() => {
+                comment = clean_multi_line(&text_of(entry), MAX_EVENT_COMMENT_CHARS);
+                if comment.is_empty() {
+                    entry.write_to(&mut extra).ok()?;
+                }
             }
             // Le premier lien de visioconférence (RFC 7986) ; les autres
             // (téléphone…) restent en propriétés inconnues.
@@ -354,6 +395,21 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
             }
             ICalendarProperty::RecurrenceId => {
                 recurrence_id = Some(read_time(first?, tz_id, resolver)?);
+            }
+            // Statut, organisateur et participants hors du modèle (valeur
+            // inconnue, sans adresse électronique, au-delà de la borne)
+            // restent parmi les propriétés inconnues.
+            ICalendarProperty::Status if read_status(entry).is_some() => {
+                status = read_status(entry);
+            }
+            ICalendarProperty::Organizer if read_organizer(entry).is_some() => {
+                organizer = read_organizer(entry);
+            }
+            ICalendarProperty::Attendee if attendees.len() < MAX_ATTENDEES => {
+                match read_attendee(entry) {
+                    Some(attendee) => attendees.push(attendee),
+                    None => entry.write_to(&mut extra).ok()?,
+                }
             }
             name if is_mail_link(name) => {}
             _ => entry.write_to(&mut extra).ok()?,
@@ -390,10 +446,12 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     };
     let mut input = EventInput::new(uid?, start);
     input.sequence = sequence;
+    input.stamp = stamp;
     input.end = end;
     input.title = title;
     input.location = location;
     input.description = description;
+    input.comment = comment;
     input.conference = conference;
     input.url = url;
     input.transparency = transparency;
@@ -402,6 +460,9 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
     input.exdates = exdates;
     input.recurrence_id = recurrence_id;
     input.reminders = reminders;
+    input.status = status;
+    input.organizer = organizer;
+    input.attendees = attendees;
     input.extra = OpaqueProperties::new(extra).ok()?;
     Some(input)
 }
@@ -620,7 +681,41 @@ fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
     }
 }
 
+/// Message iTIP : un VCALENDAR de méthode `method` portant `object`,
+/// horodaté `stamp`.
+pub(crate) fn encode_itip(
+    method: Method,
+    object: &CalendarObject,
+    stamp: Instant,
+) -> Result<Vec<u8>, CalendarCodecError> {
+    write(Some((method, stamp)), std::slice::from_ref(object))
+}
+
 pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
+    write(None, objects)
+}
+
+/// Horodate le VEVENT `id` de `stamp` (`DTSTAMP`, juste après l'`UID`), à
+/// la place de l'horodatage qu'il portait.
+fn restamp(calendar: &mut ICalendar, id: u32, stamp: Instant) {
+    if let Some(event) = calendar.components.get_mut(id as usize) {
+        event
+            .entries
+            .retain(|entry| entry.name != ICalendarProperty::Dtstamp);
+        let at = usize::from(!event.entries.is_empty());
+        event.entries.insert(
+            at,
+            time_entry(ICalendarProperty::Dtstamp, &EventTime::Utc(stamp.to_utc())),
+        );
+    }
+}
+
+/// Fichier iCalendar portant `objects` ; message iTIP de méthode et
+/// d'horodatage `itip`.
+fn write(
+    itip: Option<(Method, Instant)>,
+    objects: &[CalendarObject],
+) -> Result<Vec<u8>, CalendarCodecError> {
     let events: usize = objects
         .iter()
         .map(|o| usize::from(o.master().is_some()) + o.overrides().len())
@@ -629,9 +724,15 @@ pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCode
         return Err(CalendarCodecError::TooManyEvents);
     }
     let mut calendar = new_calendar();
+    if let (Some((method, _)), Some(root)) = (itip, calendar.components.first_mut()) {
+        root.entries.push(method_entry(method));
+    }
     for object in objects {
         for event in object.master().into_iter().chain(object.overrides()) {
-            push_event(&mut calendar, event.input(), true);
+            let id = push_event(&mut calendar, event.input(), true);
+            if let Some((_, stamp)) = itip {
+                restamp(&mut calendar, id, stamp);
+            }
         }
     }
     calendar.add_missing_timezones();

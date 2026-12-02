@@ -9,9 +9,13 @@
 //! L'`UID` d'un nouvel événement est tiré ici, à l'entrée : le domaine ne
 //! tire pas d'aléa, et cet identifiant n'a de sens qu'à la création.
 
+use norelly_application::account_actor::unix_now;
 use norelly_application::calendar::events::{
     CreateEvent, DeleteEvent, EventFailure, ReadEvent, UpdateEvent,
 };
+use norelly_application::calendar::imip::{ItipSendFailure, MeetingInvitations, SendItip};
+use norelly_calendar::ICalendarCodec;
+use norelly_domain::account::AccountId;
 use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::edit::{
     DraftTimes, EventDraft, EventEditError, draft_times, editable_event,
@@ -19,21 +23,29 @@ use norelly_domain::calendar::edit::{
 use norelly_domain::calendar::event::{
     Event, EventError, EventField, EventTime, Transparency, check_uid,
 };
+use norelly_domain::calendar::imip::{DraftParticipants, ItipMailError};
+use norelly_domain::calendar::itip::{MAX_ATTENDEES, PartStat, same_address};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::repeat::repeat_view;
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
+use norelly_domain::compose::draft::Recipient;
+use norelly_domain::ports::AccountRepository;
 use norelly_domain::ports::{CalendarStoreError, TimeZones};
+use norelly_render::compose::MimeComposer;
+use norelly_sqlite::compose::SqliteComposeStore;
 use tauri::State;
 
 use super::event_time_dto;
 use super::occurrences::{repeat_dto, repeat_of};
 use crate::calendar::from_mail::{link_dto, link_of};
 use crate::calendar::reminders::{reminder_dto, reminder_of};
+use crate::compose::recipients_of;
 
+use crate::calendar::notices::{Organizing, notices, organizing_event};
 use crate::ipc::{
-    CalendarEventDto, CalendarEventRefDto, CivilDateDto, CivilDateTimeDto, ErrorCodeDto,
-    EventDraftDto, EventTimesDto, EventTimesInputDto, FieldDto, IpcError, RepeatDto,
-    TransparencyDto, id32,
+    AttendeeDto, AttendeeNoticeDto, AttendeeResponseDto, CalendarEventDto, CalendarEventRefDto,
+    CivilDateDto, CivilDateTimeDto, ErrorCodeDto, EventDraftDto, EventTimesDto, EventTimesInputDto,
+    FieldDto, IpcError, MeetingDto, RecipientDto, RepeatDto, TransparencyDto, id32,
 };
 use crate::state::AppState;
 
@@ -87,7 +99,26 @@ pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
         .iter()
         .map(reminder_of)
         .collect::<Result<Vec<_>, _>>()?;
-    let times = match dto.times {
+    Ok(EventDraft {
+        title: dto.title,
+        times: times_of(dto.times)?,
+        location: dto.location,
+        description: dto.description,
+        conference: dto.conference,
+        transparency: match dto.transparency {
+            TransparencyDto::Busy => Transparency::Busy,
+            TransparencyDto::Free => Transparency::Free,
+        },
+        mail_link: dto.mail.as_ref().map(link_of).transpose()?,
+        repeat: repeat_of(dto.repeat)?,
+        reminders,
+        participants: None,
+    })
+}
+
+/// Début et fin saisis, dates, heures et fuseaux revalidés.
+pub(super) fn times_of(dto: EventTimesInputDto) -> Result<DraftTimes, IpcError> {
+    Ok(match dto {
         EventTimesInputDto::AllDay { first, last } => DraftTimes::AllDay {
             first: date_of(first)?,
             last: date_of(last)?,
@@ -103,25 +134,95 @@ pub(super) fn draft_of(dto: EventDraftDto) -> Result<EventDraft, IpcError> {
             end: wall_of(end)?,
             end_zone: zone_of(&end_zone)?,
         },
-    };
-    Ok(EventDraft {
-        title: dto.title,
-        times,
-        location: dto.location,
-        description: dto.description,
-        conference: dto.conference,
-        transparency: match dto.transparency {
-            TransparencyDto::Busy => Transparency::Busy,
-            TransparencyDto::Free => Transparency::Free,
-        },
-        mail_link: dto.mail.as_ref().map(link_of).transpose()?,
-        repeat: repeat_of(dto.repeat)?,
-        reminders,
     })
 }
 
+/// Traducteur iCalendar des invitations envoyées, celui de l'assemblage.
+static CODEC: ICalendarCodec = ICalendarCodec;
+
+/// Réunion saisie, revalidée : le compte qui l'organise et envoie les
+/// invitations, ses invités, l'invitation écrite par l'interface.
+struct Meeting {
+    account: AccountId,
+    from: Recipient,
+    participants: DraftParticipants,
+    subject: String,
+    text: String,
+}
+
+impl Meeting {
+    /// Invitations de la réunion, par la file d'envoi du compte.
+    fn invitations<'a>(
+        &'a self,
+        state: &'a AppState,
+    ) -> MeetingInvitations<'a, ICalendarCodec, MimeComposer, SqliteComposeStore> {
+        MeetingInvitations {
+            sender: SendItip {
+                // Le traducteur de l'assemblage (`state::calendar_codec`).
+                codec: &CODEC,
+                composer: &MimeComposer,
+                outbox: &state.mail.compose,
+            },
+            account: self.account,
+            from: self.from.clone(),
+            subject: &self.subject,
+            text: &self.text,
+            now: unix_now(),
+        }
+    }
+}
+
+/// Réunion d'après la saisie : compte connu, invités revalidés par le
+/// domaine (au plus [`MAX_ATTENDEES`]) ; sujet et texte revalidés par
+/// le domaine à la construction de l'invitation.
+async fn meeting_of(state: &AppState, dto: MeetingDto) -> Result<Meeting, IpcError> {
+    if dto.attendees.len() > MAX_ATTENDEES {
+        return Err(IpcError::new(ErrorCodeDto::TooManyRecipients));
+    }
+    let account =
+        AccountId::new(i64::from(dto.account)).map_err(|_| IpcError::invalid(FieldDto::Account))?;
+    let found = state
+        .accounts
+        .get(account)
+        .await
+        .map_err(IpcError::storage)?
+        .ok_or_else(|| IpcError::not_found(FieldDto::Account))?;
+    let from = Recipient::new(found.display_name().as_str(), found.address().clone());
+    let attendees = recipients_of(&dto.attendees)?;
+    Ok(Meeting {
+        account,
+        participants: DraftParticipants {
+            organizer: from.clone(),
+            attendees,
+        },
+        from,
+        subject: dto.subject,
+        text: dto.text,
+    })
+}
+
+/// Invitation refusée ou impossible, en code.
+fn invitation_error(e: ItipSendFailure) -> IpcError {
+    match e {
+        ItipSendFailure::Mail(e) => match e {
+            ItipMailError::NotOrganizer | ItipMailError::NotAttendee => {
+                IpcError::new(ErrorCodeDto::EventNotOrganizer)
+            }
+            ItipMailError::NoRecipient => IpcError::new(ErrorCodeDto::NoRecipient),
+            ItipMailError::TooManyRecipients => IpcError::new(ErrorCodeDto::TooManyRecipients),
+            ItipMailError::UnknownRecipient => IpcError::invalid(FieldDto::Address),
+            ItipMailError::InvalidSubject => IpcError::new(ErrorCodeDto::InvalidSubject),
+            ItipMailError::BodyTooLarge => IpcError::new(ErrorCodeDto::BodyTooLarge),
+            ItipMailError::NoOrganizer => IpcError::invalid(FieldDto::Event),
+        },
+        ItipSendFailure::Store(e) => IpcError::storage(e),
+        ItipSendFailure::Codec(e) => IpcError::internal(e),
+        ItipSendFailure::Build(e) => IpcError::internal(e),
+    }
+}
+
 /// Refus du domaine en code : le champ en cause, ou une erreur propre.
-fn event_error(e: EventError) -> IpcError {
+pub(super) fn event_error(e: EventError) -> IpcError {
     match e {
         EventError::EndBeforeStart => IpcError::new(ErrorCodeDto::EventEndBeforeStart),
         EventError::UnknownTimeZone => IpcError::invalid(FieldDto::TimeZone),
@@ -129,10 +230,11 @@ fn event_error(e: EventError) -> IpcError {
         EventError::TooManyReminders => IpcError::invalid(FieldDto::EventReminders),
         EventError::TooLong(field) | EventError::InvalidCharacter(field) => {
             IpcError::invalid(match field {
-                EventField::Uid => FieldDto::Event,
+                // Les participants ne se saisissent pas : seulement reçus.
+                EventField::Uid | EventField::ParticipantName => FieldDto::Event,
                 EventField::Title => FieldDto::EventTitle,
                 EventField::Location => FieldDto::EventLocation,
-                EventField::Description => FieldDto::EventDescription,
+                EventField::Description | EventField::Comment => FieldDto::EventDescription,
                 EventField::Conference | EventField::Url => FieldDto::EventLink,
             })
         }
@@ -155,6 +257,13 @@ pub(super) fn failure(e: EventFailure) -> IpcError {
             IpcError::invalid(FieldDto::EventLink)
         }
         EventFailure::Edit(EventEditError::Event(e)) => event_error(e),
+        EventFailure::Edit(EventEditError::NotOrganizer) => {
+            IpcError::new(ErrorCodeDto::EventNotOrganizer)
+        }
+        EventFailure::Edit(EventEditError::TooManyAttendees) => {
+            IpcError::new(ErrorCodeDto::TooManyRecipients)
+        }
+        EventFailure::Invitation(e) => invitation_error(e),
         EventFailure::Store(CalendarStoreError::UnknownCalendar) => {
             IpcError::not_found(FieldDto::Calendar)
         }
@@ -162,7 +271,7 @@ pub(super) fn failure(e: EventFailure) -> IpcError {
     }
 }
 
-fn times_dto(times: &DraftTimes) -> EventTimesDto {
+pub(super) fn times_dto(times: &DraftTimes) -> EventTimesDto {
     match times {
         DraftTimes::AllDay { first, last } => EventTimesDto::AllDay {
             first: first.to_string(),
@@ -190,18 +299,35 @@ pub async fn create_calendar_event(
     state: State<'_, AppState>,
     calendar: u32,
     draft: EventDraftDto,
+    meeting: Option<MeetingDto>,
 ) -> Result<CalendarEventRefDto, IpcError> {
     let id = calendar_id(calendar)?;
-    let draft = draft_of(draft)?;
+    let mut draft = draft_of(draft)?;
+    let meeting = match meeting {
+        Some(dto) => Some(meeting_of(&state, dto).await?),
+        None => None,
+    };
     let uid = new_uid()?;
     let services = &state.calendar;
-    CreateEvent {
+    let create = CreateEvent {
         store: &services.store,
         zones: &services.zones,
+    };
+    match meeting {
+        None => {
+            create.execute(id, &uid, draft).await.map_err(failure)?;
+        }
+        Some(meeting) => {
+            draft.participants = Some(meeting.participants.clone());
+            let (_, queued) = create
+                .execute_inviting(id, &uid, draft, &meeting.invitations(&state))
+                .await
+                .map_err(failure)?;
+            if queued.is_some() {
+                state.mail.compose_now(meeting.account).await;
+            }
+        }
     }
-    .execute(id, &uid, draft)
-    .await
-    .map_err(failure)?;
     state.reminders.changed();
     Ok(CalendarEventRefDto { calendar, uid })
 }
@@ -221,7 +347,7 @@ pub(super) fn user_zone(state: &AppState, raw: &str) -> Result<TimeZoneId, IpcEr
 /// Fiche de l'événement `event` de l'objet `object`, heures rendues dans
 /// le fuseau `zone` ; répétition de la série (aucune pour une occurrence
 /// reçue sans sa série) ; `occurrence` : clé de l'occurrence présentée.
-pub(super) fn event_dto(
+pub(super) async fn event_dto(
     state: &AppState,
     calendar: CalendarId,
     view: (&CalendarObject, bool),
@@ -233,6 +359,18 @@ pub(super) fn event_dto(
     let zones = &state.calendar.zones;
     let times = draft_times(event, zone, zones).map_err(event_error)?;
     let input = event.input();
+    let organizer_account = match &input.organizer {
+        Some(organizer) => state
+            .accounts
+            .list()
+            .await
+            .map_err(IpcError::storage)?
+            .iter()
+            .find(|a| same_address(a.address(), &organizer.address))
+            .map(|a| id32(a.id().get()))
+            .transpose()?,
+        None => None,
+    };
     Ok(CalendarEventDto {
         calendar: id32(calendar.get())?,
         uid: object.uid().to_owned(),
@@ -258,6 +396,26 @@ pub(super) fn event_dto(
         repeat: object.master().map_or(RepeatDto::Never, |master| {
             repeat_dto(repeat_view(master, zones))
         }),
+        organizer: input.organizer.as_ref().map(|o| RecipientDto {
+            name: o.name.clone(),
+            address: o.address.to_string(),
+        }),
+        organizer_account,
+        attendees: input
+            .attendees
+            .iter()
+            .map(|a| AttendeeDto {
+                name: a.name.clone(),
+                address: a.address.to_string(),
+                response: match a.partstat {
+                    PartStat::NeedsAction => AttendeeResponseDto::NeedsAction,
+                    PartStat::Accepted => AttendeeResponseDto::Accepted,
+                    PartStat::Declined => AttendeeResponseDto::Declined,
+                    PartStat::Tentative => AttendeeResponseDto::Tentative,
+                    PartStat::Delegated => AttendeeResponseDto::Delegated,
+                },
+            })
+            .collect(),
     })
 }
 
@@ -294,10 +452,14 @@ pub async fn get_calendar_event(
         None,
         &zone,
     )
+    .await
 }
 
 /// Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,
-/// et le range dans l'agenda `target` (le même ou un autre).
+/// et le range dans l'agenda `target` (le même ou un autre). Avec
+/// `notice`, les participants d'une réunion que l'utilisateur organise
+/// sont prévenus : mise à jour à tous, annulation aux participants
+/// retirés ; sans, seuls les participants ajoutés reçoivent l'invitation.
 #[tauri::command]
 #[specta::specta]
 pub async fn update_calendar_event(
@@ -306,19 +468,71 @@ pub async fn update_calendar_event(
     uid: String,
     target: u32,
     draft: EventDraftDto,
+    meeting: Option<MeetingDto>,
+    notice: Option<AttendeeNoticeDto>,
 ) -> Result<CalendarEventRefDto, IpcError> {
     let id = calendar_id(calendar)?;
     let target_id = calendar_id(target)?;
     let checked = uid_of(&uid)?;
-    let draft = draft_of(draft)?;
+    let mut draft = draft_of(draft)?;
+    let meeting = match meeting {
+        Some(dto) => Some(meeting_of(&state, dto).await?),
+        None => None,
+    };
     let services = &state.calendar;
-    UpdateEvent {
+    let update = UpdateEvent {
         store: &services.store,
         zones: &services.zones,
+    };
+    let notifying = organizing_event(&state, (id, checked), notice.as_ref()).await?;
+    match (meeting, notifying) {
+        (meeting, Some((organizer, texts))) => {
+            let organizer = match meeting {
+                Some(meeting) => {
+                    draft.participants = Some(meeting.participants);
+                    Organizing {
+                        account: meeting.account,
+                        from: meeting.from,
+                    }
+                }
+                None => organizer,
+            };
+            let account = organizer.account;
+            let (_, queued) = update
+                .execute_notifying(
+                    (id, checked),
+                    target_id,
+                    draft,
+                    &notices(&state, organizer, texts),
+                )
+                .await
+                .map_err(failure)?;
+            if !queued.is_empty() {
+                state.mail.compose_now(account).await;
+            }
+        }
+        (None, None) => {
+            update
+                .execute(id, checked, target_id, draft)
+                .await
+                .map_err(failure)?;
+        }
+        (Some(meeting), None) => {
+            draft.participants = Some(meeting.participants.clone());
+            let (_, queued) = update
+                .execute_inviting(
+                    (id, checked),
+                    target_id,
+                    draft,
+                    &meeting.invitations(&state),
+                )
+                .await
+                .map_err(failure)?;
+            if queued.is_some() {
+                state.mail.compose_now(meeting.account).await;
+            }
+        }
     }
-    .execute(id, checked, target_id, draft)
-    .await
-    .map_err(failure)?;
     state.reminders.changed();
     Ok(CalendarEventRefDto {
         calendar: target,
@@ -326,25 +540,41 @@ pub async fn update_calendar_event(
     })
 }
 
-/// Supprime l'événement `uid` de l'agenda `calendar`.
+/// Supprime l'événement `uid` de l'agenda `calendar`. Avec `notice`, les
+/// participants d'une réunion que l'utilisateur organise reçoivent
+/// l'annulation.
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_calendar_event(
     state: State<'_, AppState>,
     calendar: u32,
     uid: String,
+    notice: Option<AttendeeNoticeDto>,
 ) -> Result<(), IpcError> {
     let id = calendar_id(calendar)?;
     let uid = uid_of(&uid)?;
-    DeleteEvent {
+    let delete = DeleteEvent {
         store: &state.calendar.store,
+    };
+    match organizing_event(&state, (id, uid), notice.as_ref()).await? {
+        Some((organizer, texts)) => {
+            let account = organizer.account;
+            let queued = delete
+                .execute_notifying(id, uid, &notices(&state, organizer, texts))
+                .await
+                .map_err(failure)?;
+            if !queued.is_empty() {
+                state.mail.compose_now(account).await;
+            }
+        }
+        None => delete.execute(id, uid).await.map_err(failure)?,
     }
-    .execute(id, uid)
-    .await
-    .map_err(failure)?;
     state.reminders.changed();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod meeting_tests;

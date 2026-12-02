@@ -532,6 +532,15 @@ fn reuse_body(
             params![target, source],
         )
         .map_err(store_error)?;
+        // L'invitation portée par le message suit son corps, à appliquer.
+        tx.execute(
+            "INSERT OR REPLACE INTO message_invitations \
+             (message_id, method, uid, icalendar, applied) \
+             SELECT ?1, method, uid, icalendar, 0 FROM message_invitations \
+             WHERE message_id = ?2",
+            params![target, source],
+        )
+        .map_err(store_error)?;
         tx.commit().map_err(store_error)?;
         return Ok(true);
     }

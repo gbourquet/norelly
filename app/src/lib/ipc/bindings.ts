@@ -440,7 +440,7 @@ export const commands = {
 	 *  Crée un événement dans l'agenda `calendar` d'après le brouillon ;
 	 *  renvoie son agenda et son `UID`, tiré au hasard.
 	 */
-	createCalendarEvent: (calendar: number, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar_event", { calendar, draft })),
+	createCalendarEvent: (calendar: number, draft: EventDraftDto_Deserialize, meeting: MeetingDto | null) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar_event", { calendar, draft, meeting })),
 	/**
 	 *  Événement `uid` de l'agenda `calendar`, heures UTC et flottantes
 	 *  rendues dans le fuseau IANA `zone` de l'utilisateur. Une série est lue
@@ -450,11 +450,18 @@ export const commands = {
 	getCalendarEvent: (calendar: number, uid: string, zone: string) => typedError<CalendarEventDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_calendar_event", { calendar, uid, zone })),
 	/**
 	 *  Modifie l'événement `uid` de l'agenda `calendar` d'après le brouillon,
-	 *  et le range dans l'agenda `target` (le même ou un autre).
+	 *  et le range dans l'agenda `target` (le même ou un autre). Avec
+	 *  `notice`, les participants d'une réunion que l'utilisateur organise
+	 *  sont prévenus : mise à jour à tous, annulation aux participants
+	 *  retirés ; sans, seuls les participants ajoutés reçoivent l'invitation.
 	 */
-	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft })),
-	/**  Supprime l'événement `uid` de l'agenda `calendar`. */
-	deleteCalendarEvent: (calendar: number, uid: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid })),
+	updateCalendarEvent: (calendar: number, uid: string, target: number, draft: EventDraftDto_Deserialize, meeting: MeetingDto | null, notice: AttendeeNoticeDto | null) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_event", { calendar, uid, target, draft, meeting, notice })),
+	/**
+	 *  Supprime l'événement `uid` de l'agenda `calendar`. Avec `notice`, les
+	 *  participants d'une réunion que l'utilisateur organise reçoivent
+	 *  l'annulation.
+	 */
+	deleteCalendarEvent: (calendar: number, uid: string, notice: AttendeeNoticeDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid, notice })),
 	/**
 	 *  Préremplit le dialogue d'un nouvel événement d'après le message
 	 *  `message` : titre (sujet sans préfixes), description (citation du
@@ -466,6 +473,46 @@ export const commands = {
 	 *  événement ; `None` si le mail n'est plus là (supprimé), sans erreur.
 	 */
 	findLinkedMail: (link: MailLinkDto) => typedError<ConversationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("find_linked_mail", { link })),
+	/**
+	 *  Carte de l'invitation portée par le message `message`, heures dans le
+	 *  fuseau `zone` de l'utilisateur ; `None` s'il n'en porte pas.
+	 */
+	messageInvitation: (message: number, zone: string) => typedError<InvitationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("message_invitation", { message, zone })),
+	/**
+	 *  Ajoute à l'agenda principal du compte l'événement de l'invitation du
+	 *  message `message`, quand sa carte le propose ; renvoie l'agenda où il
+	 *  entre.
+	 */
+	addInvitationToCalendar: (message: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("add_invitation_to_calendar", { message })),
+	/**
+	 *  Retire de l'agenda l'événement (ou les occurrences) qu'annule
+	 *  l'invitation du message `message`, quand sa carte le propose.
+	 */
+	removeCancelledEvent: (message: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("remove_cancelled_event", { message })),
+	/**
+	 *  Accepte la proposition d'horaire portée par le message `message` : la
+	 *  réunion prend l'horaire proposé et tous les participants reçoivent la
+	 *  mise à jour, de sujet `subject` et de texte lisible `text` (écrits par
+	 *  l'interface, ADR-011).
+	 */
+	acceptCounter: (message: number, subject: string, text: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("accept_counter", { message, subject, text })),
+	/**
+	 *  Refuse la proposition d'horaire portée par le message `message` : le
+	 *  participant reçoit le refus (sujet `subject`, texte `text`).
+	 */
+	declineCounter: (message: number, subject: string, text: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("decline_counter", { message, subject, text })),
+	/**
+	 *  Répond `response` à l'invitation du message `message` ; envoie le
+	 *  message de réponse `reply` à l'organisateur, ou rien (`None` : réponse
+	 *  silencieuse). La carte et l'agenda se relisent ensuite.
+	 */
+	respondToInvitation: (message: number, response: InvitationResponseDto, reply: InvitationReplyDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("respond_to_invitation", { message, response, reply })),
+	/**
+	 *  Propose un autre horaire à l'organisateur de l'invitation du message
+	 *  `message` : le message `COUNTER` part par la file d'envoi du compte
+	 *  qui l'a reçue, la proposition reste visible sur la carte.
+	 */
+	proposeNewTime: (message: number, proposal: CounterProposalDto) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("propose_new_time", { message, proposal })),
 	/**
 	 *  Occurrence `occurrence` de l'événement `uid` de l'agenda `calendar`,
 	 *  pour sa fiche et le dialogue : à sa date, heures rendues dans le fuseau
@@ -480,12 +527,12 @@ export const commands = {
 	 *  fuseau `zone` de l'utilisateur. Renvoie l'événement modifié : la
 	 *  nouvelle série pour « celui-ci et les suivants ».
 	 */
-	updateCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto, target: number, zone: string, draft: EventDraftDto_Deserialize) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_occurrence", { calendar, uid, choice, target, zone, draft })),
+	updateCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto, target: number, zone: string, draft: EventDraftDto_Deserialize, notice: AttendeeNoticeDto | null) => typedError<CalendarEventRefDto, IpcError_Serialize>(__TAURI_INVOKE("update_calendar_occurrence", { calendar, uid, choice, target, zone, draft, notice })),
 	/**
 	 *  Supprime l'occurrence choisie de l'événement `uid` de l'agenda
 	 *  `calendar`, seule, avec les suivantes, ou toute la série.
 	 */
-	deleteCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_occurrence", { calendar, uid, choice })),
+	deleteCalendarOccurrence: (calendar: number, uid: string, choice: OccurrenceScopeDto, notice: AttendeeNoticeDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_occurrence", { calendar, uid, choice, notice })),
 	/**
 	 *  Démarre les rappels dans le fuseau IANA `zone` de l'utilisateur (une
 	 *  fois ; un nouvel appel change seulement le fuseau) et rend les
@@ -694,10 +741,17 @@ export type AddOAuthAccountInput_Serialize = {
 };
 
 /**  Pièce jointe d'un message ouvert. */
-export type AttachmentDto = {
+export type AttachmentDto = AttachmentDto_Serialize | AttachmentDto_Deserialize;
+
+/**  Pièce jointe d'un message ouvert. */
+export type AttachmentDto_Deserialize = {
 	/**  Chemin de partie (`1.2`), identifiant pour l'ouverture. */
 	part: string,
-	name: string,
+	/**
+	 *  Nom annoncé, ou dérivé du type ; `None` si la pièce n'en a pas
+	 *  (libellé traduit par l'interface, ADR-011).
+	 */
+	name?: string | null,
 	media_type: string,
 	/**  Taille en octets (bornée à 4 Gio). */
 	size: number,
@@ -706,6 +760,53 @@ export type AttachmentDto = {
 	/**  Faux pour un type exécutable : enregistrement seulement. */
 	can_open: boolean,
 };
+
+/**  Pièce jointe d'un message ouvert. */
+export type AttachmentDto_Serialize = {
+	/**  Chemin de partie (`1.2`), identifiant pour l'ouverture. */
+	part: string,
+	/**
+	 *  Nom annoncé, ou dérivé du type ; `None` si la pièce n'en a pas
+	 *  (libellé traduit par l'interface, ADR-011).
+	 */
+	name: string | null,
+	media_type: string,
+	/**  Taille en octets (bornée à 4 Gio). */
+	size: number,
+	/**  Faux si elle reste à télécharger. */
+	available: boolean,
+	/**  Faux pour un type exécutable : enregistrement seulement. */
+	can_open: boolean,
+};
+
+/**  Participant d'une réunion. */
+export type AttendeeDto = {
+	/**  Nom affiché ; vide : l'adresse seule. */
+	name: string,
+	address: string,
+	response: AttendeeResponseDto,
+};
+
+/**
+ *  Prévenir les participants d'une réunion modifiée ou supprimée par son
+ *  organisateur : sujets et textes lisibles des messages, écrits par
+ *  l'interface dans la langue de l'utilisateur (ADR-011), revalidés par
+ *  le domaine (`ItipMail::new`).
+ */
+export type AttendeeNoticeDto = {
+	/**  Mise à jour (`REQUEST`). */
+	update_subject: string,
+	update_text: string,
+	/**  Annulation (`CANCEL`). */
+	cancel_subject: string,
+	cancel_text: string,
+};
+
+/**  Réponse d'un participant à une invitation. */
+export type AttendeeResponseDto = "needs_action" | "accepted" | "declined" | "tentative" | "delegated";
+
+/**  Rôle d'un participant. */
+export type AttendeeRoleDto = "chair" | "required" | "optional" | "non_participant";
 
 export type BodyModeDto = "html" | "text" | "empty";
 
@@ -767,6 +868,16 @@ export type CalendarEventDto_Deserialize = {
 	 */
 	occurrence?: EventTimeDto | null,
 	repeat: RepeatDto_Deserialize,
+	/**  Organisateur d'une réunion ; `None` : événement personnel. */
+	organizer?: RecipientDto | null,
+	/**
+	 *  Compte de l'utilisateur qui organise la réunion (adresse de
+	 *  l'organisateur) ; `None` : organisée par quelqu'un d'autre, ou
+	 *  événement personnel.
+	 */
+	organizer_account?: number | null,
+	/**  Participants d'une réunion, avec leur réponse. */
+	attendees: AttendeeDto[],
 };
 
 /**
@@ -802,6 +913,16 @@ export type CalendarEventDto_Serialize = {
 	 */
 	occurrence: EventTimeDto | null,
 	repeat: RepeatDto_Serialize,
+	/**  Organisateur d'une réunion ; `None` : événement personnel. */
+	organizer: RecipientDto | null,
+	/**
+	 *  Compte de l'utilisateur qui organise la réunion (adresse de
+	 *  l'organisateur) ; `None` : organisée par quelqu'un d'autre, ou
+	 *  événement personnel.
+	 */
+	organizer_account: number | null,
+	/**  Participants d'une réunion, avec leur réponse. */
+	attendees: AttendeeDto[],
 };
 
 /**  Événement désigné par son agenda et son `UID`. */
@@ -850,6 +971,11 @@ export type CalendarOccurrenceDto_Deserialize = {
 	 *  par la borne du domaine.
 	 */
 	truncated: boolean,
+	/**
+	 *  Invitation reçue à laquelle l'utilisateur n'a pas encore répondu :
+	 *  affichée « en attente » (hachurée).
+	 */
+	pending: boolean,
 };
 
 /**
@@ -874,6 +1000,11 @@ export type CalendarOccurrenceDto_Serialize = {
 	 *  par la borne du domaine.
 	 */
 	truncated: boolean,
+	/**
+	 *  Invitation reçue à laquelle l'utilisateur n'a pas encore répondu :
+	 *  affichée « en attente » (hachurée).
+	 */
+	pending: boolean,
 };
 
 /**
@@ -1599,6 +1730,71 @@ export type CorrespondentDto_Serialize = {
 	contact_badge: boolean,
 };
 
+/**
+ *  Proposition d'un autre horaire, vérifiée en Rust (participant connu,
+ *  réunion organisée par le compte). Texte brut, affiché échappé ;
+ *  heures murales dans le fuseau de l'utilisateur.
+ */
+export type CounterDto = CounterDto_Serialize | CounterDto_Deserialize;
+
+/**
+ *  Proposition d'un autre horaire, vérifiée en Rust (participant connu,
+ *  réunion organisée par le compte). Texte brut, affiché échappé ;
+ *  heures murales dans le fuseau de l'utilisateur.
+ */
+export type CounterDto_Deserialize = {
+	/**  Le participant qui propose. */
+	proposer: ParticipantDto,
+	/**  L'expéditeur est attesté par le serveur du compte. */
+	authenticated: boolean,
+	/**  Horaire actuel de la réunion ; `None` s'il n'a pu être calculé. */
+	current_start?: string | null,
+	current_end?: string | null,
+	/**  Mot du participant ; vide s'il n'y en a pas. */
+	comment: string,
+	state: CounterStateDto,
+};
+
+/**
+ *  Proposition d'un autre horaire, vérifiée en Rust (participant connu,
+ *  réunion organisée par le compte). Texte brut, affiché échappé ;
+ *  heures murales dans le fuseau de l'utilisateur.
+ */
+export type CounterDto_Serialize = {
+	/**  Le participant qui propose. */
+	proposer: ParticipantDto,
+	/**  L'expéditeur est attesté par le serveur du compte. */
+	authenticated: boolean,
+	/**  Horaire actuel de la réunion ; `None` s'il n'a pu être calculé. */
+	current_start: string | null,
+	current_end: string | null,
+	/**  Mot du participant ; vide s'il n'y en a pas. */
+	comment: string,
+	state: CounterStateDto,
+};
+
+/**
+ *  Autre horaire proposé pour une invitation reçue : horaire saisi,
+ *  commentaire facultatif, sujet et texte lisible du message (écrits par
+ *  l'interface dans la langue de l'utilisateur), revalidés par le
+ *  domaine.
+ */
+export type CounterProposalDto = {
+	times: EventTimesInputDto,
+	comment: string,
+	subject: string,
+	text: string,
+};
+
+/**  Où en est une proposition d'horaire reçue. */
+export type CounterStateDto = 
+/**  À accepter ou à refuser. */
+"pending" | "accepted" | "declined" | 
+/**  La réunion a changé depuis la proposition. */
+"outdated" | 
+/**  Proposition sur une réunion qui se répète : affichée seulement. */
+"unsupported";
+
 /**  Serveur découvert. */
 export type DiscoveredServerDto = {
 	server: ServerDto,
@@ -2010,6 +2206,23 @@ export type ErrorCodeDto =
 "event_series_read_only" | 
 /**  Une occurrence seule ne change pas d'agenda. */
 "event_occurrence_move" | 
+/**
+ *  Réunion organisée par quelqu'un d'autre (ou par un autre compte) :
+ *  ses participants ne se modifient pas ici.
+ */
+"event_not_organizer" | 
+/**
+ *  L'action proposée sur la carte d'une invitation ne l'est plus
+ *  (l'agenda a changé depuis l'affichage de la carte).
+ */
+"invitation_action_unavailable" | 
+/**  Le compte n'a pas d'agenda principal. */
+"calendar_no_primary" | 
+/**
+ *  Proposition d'horaire déjà acceptée ou refusée, dépassée par une
+ *  modification de la réunion, ou sur une réunion qui se répète.
+ */
+"counter_not_pending" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -2079,6 +2292,9 @@ export type EventFromMailDto_Serialize = {
 	/**  Absent si le mail n'a pas de `Message-ID`. */
 	mail: MailLinkDto | null,
 };
+
+/**  Statut d'un événement. */
+export type EventStatusDto = "tentative" | "confirmed" | "cancelled";
 
 /**
  *  Début d'une occurrence dans sa série (`RECURRENCE-ID`), sous la forme
@@ -2251,7 +2467,9 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Rappels d'un événement. */
 "event_reminders" | 
 /**  Rappel dû désigné (occurrence, durée du report). */
-"reminder";
+"reminder" | 
+/**  Commentaire d'une réponse à une invitation. */
+"invitation_comment";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -2337,6 +2555,265 @@ export type ImportRejectionDto = {
 };
 
 /**
+ *  Ce qui a changé depuis la version précédente d'une invitation, avec
+ *  la valeur précédente (texte brut, affiché échappé).
+ */
+export type InvitationChangeDto = InvitationChangeDto_Serialize | InvitationChangeDto_Deserialize;
+
+/**
+ *  Ce qui a changé depuis la version précédente d'une invitation, avec
+ *  la valeur précédente (texte brut, affiché échappé).
+ */
+export type InvitationChangeDto_Deserialize = { kind: "title"; previous: string } | 
+/**
+ *  Horaire précédent, heures murales dans le fuseau de l'utilisateur
+ *  (`None` : illisible) ; fin absente pour une occurrence comparée à
+ *  sa série.
+ */
+{ kind: "time"; previous_start?: string | null; previous_end?: string | null; all_day: boolean } | { kind: "repeat" } | { kind: "location"; previous: string } | { kind: "description" } | { kind: "conference"; previous: string };
+
+/**
+ *  Ce qui a changé depuis la version précédente d'une invitation, avec
+ *  la valeur précédente (texte brut, affiché échappé).
+ */
+export type InvitationChangeDto_Serialize = { kind: "title"; previous: string } | 
+/**
+ *  Horaire précédent, heures murales dans le fuseau de l'utilisateur
+ *  (`None` : illisible) ; fin absente pour une occurrence comparée à
+ *  sa série.
+ */
+{ kind: "time"; previous_start: string | null; previous_end: string | null; all_day: boolean } | { kind: "repeat" } | { kind: "location"; previous: string } | { kind: "description" } | { kind: "conference"; previous: string };
+
+/**  Événement de l'agenda en conflit avec une invitation. */
+export type InvitationConflictDto = {
+	calendar: number,
+	uid: string,
+	title: string,
+	/**  Heures murales dans le fuseau de l'utilisateur. */
+	start: string,
+	end: string,
+};
+
+/**
+ *  Carte d'une invitation reçue, en tête du message qui la porte. Textes
+ *  bruts, affichés échappés ; heures murales dans le fuseau de
+ *  l'utilisateur.
+ */
+export type InvitationDto = InvitationDto_Serialize | InvitationDto_Deserialize;
+
+/**
+ *  Carte d'une invitation reçue, en tête du message qui la porte. Textes
+ *  bruts, affichés échappés ; heures murales dans le fuseau de
+ *  l'utilisateur.
+ */
+export type InvitationDto_Deserialize = {
+	method: ItipMethodDto,
+	uid: string,
+	title: string,
+	location: string,
+	/**
+	 *  Début et fin de la première occurrence ; `None` si elle n'a pu être
+	 *  calculée (fuseau inconnu, série refusée).
+	 */
+	start?: string | null,
+	end?: string | null,
+	all_day: boolean,
+	/**  L'événement se répète. */
+	recurring: boolean,
+	status?: EventStatusDto | null,
+	organizer?: ParticipantDto | null,
+	attendees: ParticipantDto[],
+	organizer_check: OrganizerCheckDto,
+	/**
+	 *  Réponse de l'utilisateur ; `None` s'il ne figure pas parmi les
+	 *  participants.
+	 */
+	own?: PartStatDto | null,
+	/**  L'événement dans l'agenda du compte, s'il y est. */
+	in_calendar?: CalendarEventRefDto | null,
+	/**  Il y est en attente de réponse. */
+	pending: boolean,
+	conflicts: InvitationConflictDto[],
+	/**
+	 *  L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
+	 *  décidé en Rust (`respondable`).
+	 */
+	respondable: boolean,
+	/**
+	 *  Il pourrait y répondre, mais l'invitation est plus récente que
+	 *  l'agenda sans y avoir été appliquée : réponses indisponibles, la
+	 *  carte l'explique (décidé en Rust, `responses_withheld`).
+	 */
+	responses_withheld: boolean,
+	/**
+	 *  Adresse à qui partirait la réponse (l'organisateur de
+	 *  l'événement), montrée près des boutons de réponse.
+	 */
+	reply_to?: string | null,
+	/**
+	 *  « Prévenir l'organisateur » proposé coché : faux pour une
+	 *  invitation douteuse (décidé en Rust, `notify_by_default`).
+	 */
+	notify_by_default: boolean,
+	/**
+	 *  Commentaire envoyé avec la dernière réponse ; vide sans
+	 *  commentaire.
+	 */
+	response_comment: string,
+	/**
+	 *  L'invitation au regard de l'agenda : version, changements, action
+	 *  proposée (décidés en Rust).
+	 */
+	review: InvitationReviewDto_Deserialize,
+	/**
+	 *  Proposition d'un autre horaire reçue par l'organisateur (méthode
+	 *  `counter`, participant connu de la réunion) ; l'horaire proposé est
+	 *  `start`, `end`.
+	 */
+	counter?: CounterDto_Deserialize | null,
+	/**  Dernier autre horaire proposé par l'utilisateur à l'organisateur. */
+	sent_counter?: SentCounterDto | null,
+};
+
+/**
+ *  Carte d'une invitation reçue, en tête du message qui la porte. Textes
+ *  bruts, affichés échappés ; heures murales dans le fuseau de
+ *  l'utilisateur.
+ */
+export type InvitationDto_Serialize = {
+	method: ItipMethodDto,
+	uid: string,
+	title: string,
+	location: string,
+	/**
+	 *  Début et fin de la première occurrence ; `None` si elle n'a pu être
+	 *  calculée (fuseau inconnu, série refusée).
+	 */
+	start: string | null,
+	end: string | null,
+	all_day: boolean,
+	/**  L'événement se répète. */
+	recurring: boolean,
+	status: EventStatusDto | null,
+	organizer: ParticipantDto | null,
+	attendees: ParticipantDto[],
+	organizer_check: OrganizerCheckDto,
+	/**
+	 *  Réponse de l'utilisateur ; `None` s'il ne figure pas parmi les
+	 *  participants.
+	 */
+	own: PartStatDto | null,
+	/**  L'événement dans l'agenda du compte, s'il y est. */
+	in_calendar: CalendarEventRefDto | null,
+	/**  Il y est en attente de réponse. */
+	pending: boolean,
+	conflicts: InvitationConflictDto[],
+	/**
+	 *  L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
+	 *  décidé en Rust (`respondable`).
+	 */
+	respondable: boolean,
+	/**
+	 *  Il pourrait y répondre, mais l'invitation est plus récente que
+	 *  l'agenda sans y avoir été appliquée : réponses indisponibles, la
+	 *  carte l'explique (décidé en Rust, `responses_withheld`).
+	 */
+	responses_withheld: boolean,
+	/**
+	 *  Adresse à qui partirait la réponse (l'organisateur de
+	 *  l'événement), montrée près des boutons de réponse.
+	 */
+	reply_to: string | null,
+	/**
+	 *  « Prévenir l'organisateur » proposé coché : faux pour une
+	 *  invitation douteuse (décidé en Rust, `notify_by_default`).
+	 */
+	notify_by_default: boolean,
+	/**
+	 *  Commentaire envoyé avec la dernière réponse ; vide sans
+	 *  commentaire.
+	 */
+	response_comment: string,
+	/**
+	 *  L'invitation au regard de l'agenda : version, changements, action
+	 *  proposée (décidés en Rust).
+	 */
+	review: InvitationReviewDto_Serialize,
+	/**
+	 *  Proposition d'un autre horaire reçue par l'organisateur (méthode
+	 *  `counter`, participant connu de la réunion) ; l'horaire proposé est
+	 *  `start`, `end`.
+	 */
+	counter: CounterDto_Serialize | null,
+	/**  Dernier autre horaire proposé par l'utilisateur à l'organisateur. */
+	sent_counter: SentCounterDto | null,
+};
+
+/**  Action proposée sur la carte d'une invitation. */
+export type InvitationProposalDto = "nothing" | 
+/**  « Ajouter à l'agenda » (`add_invitation_to_calendar`). */
+"add_to_calendar" | 
+/**  « Retirer de l'agenda » (`remove_cancelled_event`). */
+"remove_from_calendar";
+
+/**
+ *  Message de réponse à l'organisateur : sujet et texte écrits par
+ *  l'interface dans la langue de l'utilisateur (ADR-011), commentaire
+ *  facultatif saisi ; revalidés par le domaine.
+ */
+export type InvitationReplyDto = {
+	subject: string,
+	text: string,
+	comment: string,
+};
+
+/**  Réponse à une invitation. */
+export type InvitationResponseDto = "accept" | 
+/**  Peut-être. */
+"tentative" | "decline";
+
+/**  Lecture d'une invitation au regard de l'agenda. */
+export type InvitationReviewDto = InvitationReviewDto_Serialize | InvitationReviewDto_Deserialize;
+
+/**  Lecture d'une invitation au regard de l'agenda. */
+export type InvitationReviewDto_Deserialize = {
+	standing: InvitationStandingDto,
+	proposal: InvitationProposalDto,
+	/**
+	 *  Mise à jour d'une invitation dont une version précédente est
+	 *  connue.
+	 */
+	is_update: boolean,
+	changes: InvitationChangeDto_Deserialize[],
+};
+
+/**  Lecture d'une invitation au regard de l'agenda. */
+export type InvitationReviewDto_Serialize = {
+	standing: InvitationStandingDto,
+	proposal: InvitationProposalDto,
+	/**
+	 *  Mise à jour d'une invitation dont une version précédente est
+	 *  connue.
+	 */
+	is_update: boolean,
+	changes: InvitationChangeDto_Serialize[],
+};
+
+/**  L'invitation comparée à l'agenda. */
+export type InvitationStandingDto = 
+/**  L'événement n'est pas dans l'agenda. */
+"absent" | 
+/**  L'agenda montre cette version. */
+"current" | 
+/**
+ *  Plus récente que l'agenda, pas appliquée (ne vient pas de
+ *  l'organisateur connu de l'événement).
+ */
+"not_applied" | 
+/**  L'agenda montre une version plus récente. */
+"outdated";
+
+/**
  *  Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
  *  technique brut facultatif (réponse d'un serveur, erreur du système),
  *  affiché tel quel et jamais traduit. Sans secret.
@@ -2364,6 +2841,9 @@ export type IpcError_Serialize = {
 	field: FieldDto | null,
 	detail: string | null,
 };
+
+/**  Méthode iTIP d'une invitation reçue. */
+export type ItipMethodDto = "publish" | "request" | "reply" | "add" | "cancel" | "refresh" | "counter" | "decline_counter";
 
 /**  Étiquette proposée par le menu « Étiqueter… ». */
 export type LabelChoiceDto = LabelChoiceDto_Serialize | LabelChoiceDto_Deserialize;
@@ -2479,6 +2959,21 @@ export type MailLinkDto = {
 };
 
 /**
+ *  Réunion saisie dans le dialogue d'un événement : le compte qui
+ *  organise et envoie les invitations, les invités (revalidés par le
+ *  domaine), et l'invitation écrite par l'interface dans la langue de
+ *  l'utilisateur (ADR-011) : sujet et texte lisible par les clients qui
+ *  ne comprennent pas les invitations.
+ */
+export type MeetingDto = {
+	account: number,
+	/**  Invités ; vide : l'événement n'est plus une réunion. */
+	attendees: RecipientDto[],
+	subject: string,
+	text: string,
+};
+
+/**
  *  Message ouvert : métadonnées du rendu (le document lui-même est servi
  *  par `mailview://`).
  */
@@ -2494,7 +2989,7 @@ export type MessageViewDto_Deserialize = {
 	notice?: BodyNoticeDto | null,
 	has_html: boolean,
 	blocked_images: number,
-	attachments: AttachmentDto[],
+	attachments: AttachmentDto_Deserialize[],
 };
 
 /**
@@ -2507,7 +3002,7 @@ export type MessageViewDto_Serialize = {
 	notice: BodyNoticeDto | null,
 	has_html: boolean,
 	blocked_images: number,
-	attachments: AttachmentDto[],
+	attachments: AttachmentDto_Serialize[],
 };
 
 /**  Fournisseur OAuth. */
@@ -2529,6 +3024,20 @@ export type OccurrenceScopeDto = {
 	scope: EditScopeDto,
 };
 
+/**
+ *  Confiance dans l'organisateur d'une invitation, décidée en Rust
+ *  d'après l'expéditeur authentifié du message.
+ */
+export type OrganizerCheckDto = 
+/**  L'expéditeur est l'organisateur, attesté par le serveur. */
+"authenticated" | 
+/**  L'expéditeur est l'organisateur, sans attestation. */
+"unverified" | 
+/**  L'expéditeur n'est pas l'organisateur annoncé : à signaler. */
+"mismatch" | 
+/**  Expéditeur falsifié selon le serveur : à signaler. */
+"forged";
+
 /**  Message de la file d'envoi. */
 export type OutboxItemDto = {
 	id: number,
@@ -2541,6 +3050,22 @@ export type OutboxItemDto = {
 
 /**  État d'un message de la file d'envoi. */
 export type OutboxStateDto = { state: "queued"; not_before: number } | { state: "sending" } | { state: "sent" } | { state: "failed"; failure: SendFailureDto };
+
+/**  Réponse d'un participant. */
+export type PartStatDto = "needs_action" | "accepted" | "declined" | "tentative" | "delegated";
+
+/**
+ *  Organisateur ou participant d'une invitation (texte brut, affiché
+ *  échappé).
+ */
+export type ParticipantDto = {
+	name: string,
+	address: string,
+	role: AttendeeRoleDto,
+	partstat: PartStatDto,
+	/**  C'est l'utilisateur (adresse du compte). */
+	is_self: boolean,
+};
 
 /**
  *  Noms des agendas principaux, dans la langue de l'utilisateur
@@ -2842,6 +3367,15 @@ export type SenderAuthDto =
  */
 "unknown";
 
+/**
+ *  Autre horaire proposé par l'utilisateur, tel que le dialogue le
+ *  présente, et son refus éventuel par l'organisateur.
+ */
+export type SentCounterDto = {
+	times: EventTimesDto,
+	declined: boolean,
+};
+
 /**  Serveur (affichage et saisie). */
 export type ServerDto = {
 	host: string,
@@ -2936,7 +3470,12 @@ export type SyncEventDto_Deserialize = { kind: "folder_changed"; account: number
  */
 { kind: "sync_progress"; account: number; done: number; total: number } | 
 /**  Connexion perdue : catégorie et détail technique brut éventuel. */
-{ kind: "offline"; account: number; failure: FailureKindDto; detail?: string | null };
+{ kind: "offline"; account: number; failure: FailureKindDto; detail?: string | null } | 
+/**
+ *  L'agenda du compte a changé (invitations reçues ajoutées) : la vue
+ *  de l'agenda se relit.
+ */
+{ kind: "calendar_changed"; account: number };
 
 /**  Événement de synchronisation relayé à l'interface. */
 export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; mailbox: number } | { kind: "folders_changed"; account: number } | { kind: "online"; account: number } | 
@@ -2952,7 +3491,12 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
  */
 { kind: "sync_progress"; account: number; done: number; total: number } | 
 /**  Connexion perdue : catégorie et détail technique brut éventuel. */
-{ kind: "offline"; account: number; failure: FailureKindDto; detail: string | null };
+{ kind: "offline"; account: number; failure: FailureKindDto; detail: string | null } | 
+/**
+ *  L'agenda du compte a changé (invitations reçues ajoutées) : la vue
+ *  de l'agenda se relit.
+ */
+{ kind: "calendar_changed"; account: number };
 
 /**  Disponibilité pendant un événement. */
 export type TransparencyDto = 

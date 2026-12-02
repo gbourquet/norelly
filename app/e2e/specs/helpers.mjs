@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import tls from "node:tls";
 import { promisify } from "node:util";
-import { $, browser, expect } from "@wdio/globals";
+import { $, $$, browser, expect } from "@wdio/globals";
 
 export const password = process.env.NORELLY_E2E_PASSWORD ?? "";
 export const address = "norelly@norelly.test";
@@ -26,7 +26,10 @@ export async function addTestAccount() {
   await $("#smtp-username").setValue("norelly");
   await $("button=Tester et ajouter").click();
   // Certificats autosignés : confiance explicite si l'exception n'existe pas déjà.
-  const entry = $(`span=${address}`);
+  // L'entrée du compte est cherchée dans la liste des comptes : l'adresse
+  // peut aussi s'afficher ailleurs (expéditeur ou participant d'un message
+  // déjà synchronisé).
+  const entry = $('nav ul[aria-label="Comptes"]').$(`span=${address}`);
   for (let i = 0; i < 2; i++) {
     const trust = $("button=Faire confiance à ce serveur");
     await browser.waitUntil(
@@ -96,6 +99,58 @@ export async function removeTestAccount() {
   await confirm.waitForDisplayed();
   await confirm.click();
   await $("p=Aucun compte pour l'instant.").waitForDisplayed({ timeout: 20000 });
+}
+
+/**
+ * Remet l'application dans l'état où un scénario la trouve, même après un
+ * scénario interrompu : dialogues ouverts refermés (sinon leur voile
+ * intercepte tous les clics suivants), courrier affiché, compte de test
+ * supprimé s'il existe. Les données gardées d'un fichier de scénarios à
+ * l'autre (même profil) ne doivent pas contenir ce compte : le fichier
+ * suivant l'ajoute à nouveau.
+ */
+export async function resetToMail() {
+  const openDialogs = () => $$('[role="dialog"][data-state="open"]');
+  for (let i = 0; i < 5 && (await openDialogs()).length > 0; i++) {
+    await browser.keys("Escape");
+    await browser.pause(300);
+  }
+  const toolbar = $('[role="toolbar"][aria-label="Navigation dans l\'agenda"]');
+  if (await toolbar.isExisting()) {
+    await $("nav").$("button=Courrier").click();
+    await toolbar.waitForExist({ reverse: true, timeout: 10000 });
+  }
+  if (await $(`aria/Actions du compte ${address}`).isExisting()) await removeTestAccount();
+}
+
+/**
+ * Clique sur `target` une fois que rien n'en couvre le centre (un
+ * dialogue qui se referme reste un instant dans la page, avec son voile).
+ * L'élément est d'abord amené au milieu de sa zone de défilement, hors des
+ * en-têtes fixes. Si un autre élément le couvre toujours, l'erreur le
+ * nomme.
+ */
+export async function clickUncovered(target) {
+  const element = await target;
+  await element.waitForDisplayed({ timeout: 10000 });
+  let cover = "";
+  try {
+    await browser.waitUntil(
+      async () => {
+        cover = await browser.execute((el) => {
+          el.scrollIntoView({ block: "center", inline: "nearest" });
+          const r = el.getBoundingClientRect();
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return top === null || el.contains(top) ? "" : top.outerHTML.slice(0, 300);
+        }, element);
+        return cover === "";
+      },
+      { timeout: 10000, interval: 200 },
+    );
+  } catch {
+    throw new Error(`élément couvert par : ${cover}`);
+  }
+  await element.click();
 }
 
 /** Dépose des messages bruts dans la boîte de réception d'un utilisateur
@@ -223,6 +278,19 @@ export async function mailpitMessages() {
 export async function mailpitMessage(id) {
   const response = await fetch(`${mailpit}/api/v1/message/${id}`);
   return response.json();
+}
+
+/** Message reçu par Mailpit, brut (en-têtes et parties MIME). */
+export async function mailpitRaw(id) {
+  const response = await fetch(`${mailpit}/api/v1/message/${id}/raw`);
+  return response.text();
+}
+
+/** Partie `partId` d'un message reçu par Mailpit, décodée (base64,
+ * quoted-printable). */
+export async function mailpitPart(id, partId) {
+  const response = await fetch(`${mailpit}/api/v1/message/${id}/part/${partId}`);
+  return response.text();
 }
 
 /** En-têtes transmis d'un message reçu par Mailpit (nom → valeurs). */

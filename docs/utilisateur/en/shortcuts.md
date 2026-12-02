@@ -138,6 +138,24 @@ section (or to the list whose menu is open with a right-click).
 shown; `Ctrl+1` goes back to your mail. In the calendar, `/` puts the
 cursor in the **Search the calendar** box; `Esc` closes the search.
 
+## Invitations
+
+| Action | Shortcut |
+|---|---|
+| Accept invitation | `Shift+A` |
+| Reply maybe | `Shift+M` |
+| Decline invitation | `Shift+D` |
+| Propose a new time | `Shift+P` |
+| Add to calendar | `Shift+G` |
+| Remove from calendar | `Shift+R` |
+| Accept proposed time | `Shift+Y` |
+| Decline proposed time | `Shift+N` |
+
+These shortcuts apply to the invitation card at the top of the open
+message, and only when the card shows the matching button (for example,
+**Remove from calendar** only on a cancellation). The same actions are in
+the message's **More…** menu.
+
 ## Accounts
 
 | Action | Shortcut |

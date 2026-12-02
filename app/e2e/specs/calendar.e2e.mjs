@@ -51,6 +51,7 @@ import {
   addTestAccount,
   appendMessages,
   barAction,
+  clickUncovered,
   openContextMenu,
   openMenu,
   removeTestAccount,
@@ -329,7 +330,8 @@ describe("agenda", () => {
 
     const event = openEvent("Point budget");
     await event.waitForDisplayed({ timeout: 10000 });
-    await event.click();
+    // Le dialogue refermé reste un instant dans la page, son voile aussi.
+    await clickUncovered(event);
     const details = dialog("Point budget");
     await details.waitForDisplayed();
     await expect(details).toHaveText(expect.stringContaining("Salle 2"));

@@ -160,6 +160,164 @@ ${body}
   });
 }
 
+/** Invitations des captures, dans la langue de la capture : la réunion
+ * d'Alice (organisatrice et expéditrice), la même envoyée par un tiers,
+ * une répétition déplacée, la réunion organisée par le compte, à laquelle
+ * Paul propose un autre horaire. */
+export const invitations = {
+  fr: {
+    meeting: "Conseil d'école",
+    location: "École Jules-Ferry – salle 3",
+    spoof: "Point budget urgent",
+    spoofFrom: "Service planning <planning@exemple.net>",
+    moved: "Répétition de la chorale",
+    movedSubject: "Invitation mise à jour : Répétition de la chorale",
+    roomBefore: "Salle Jaune",
+    roomAfter: "Salle Bleue",
+    organized: "Préparation de la kermesse",
+    proposalSubject: "Paul propose un autre horaire",
+    proposalComment: "Plutôt l'après-midi, si possible",
+  },
+  en: {
+    meeting: "School council",
+    location: "Jules Verne School – room 3",
+    spoof: "Urgent budget review",
+    spoofFrom: "Scheduling desk <planning@exemple.net>",
+    moved: "Choir rehearsal",
+    movedSubject: "Updated invitation: Choir rehearsal",
+    roomBefore: "Yellow room",
+    roomAfter: "Blue room",
+    organized: "Summer fair planning",
+    proposalSubject: "Paul proposes a new time",
+    proposalComment: "Afternoon would suit me better, if possible",
+  },
+}[lang];
+
+/** Heure iCalendar UTC (`AAAAMMJJTHHMMSSZ`) dans `days` jours à `hour` h,
+ * jours comptés depuis le passage (le conteneur est à l'heure UTC). */
+export function icalUtc(days, hour) {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + days);
+  d.setUTCHours(hour, 0, 0, 0);
+  return d
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}/, "");
+}
+
+/**
+ * Mail iTIP de méthode `method` (texte lisible et `text/calendar` en
+ * alternatives, comme Google), envoyé par `from` (authentifié par le
+ * serveur du compte), dont l'événement est décrit par les lignes `vevent`.
+ * Message-ID préfixé `capture-<langue>-invitation-` : retrouvé pour le
+ * retirer de la boîte après les captures.
+ */
+export function itipMail({ id, from, subject, method = "REQUEST", vevent, minute = 0 }) {
+  const domain = from.replace(/^.*@([^>]+)>?$/, "$1");
+  const date = new Date(Date.UTC(2026, 10, 5, 10, minute, 0)).toUTCString().replace("GMT", "+0000");
+  return `Authentication-Results: mx.norelly.test; dmarc=pass header.from=${domain}
+From: ${from}
+To: ${content.name} <${address}>
+Subject: ${subject}
+Date: ${date}
+Message-ID: <capture-${lang}-invitation-${id}@norelly.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=utf-8
+
+${subject}
+--alt
+Content-Type: text/calendar; charset=utf-8; method=${method}
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Norelly//captures//FR
+METHOD:${method}
+BEGIN:VEVENT
+${vevent.join("\n")}
+END:VEVENT
+END:VCALENDAR
+--alt--
+`;
+}
+
+/** Organisatrice et participants des invitations d'Alice : Alice, le
+ * compte (sans réponse), Paul (accepte), Jeanne ou Jane (peut-être). */
+function guests() {
+  const [, paul, other] = content.contacts;
+  return [
+    "ORGANIZER;CN=Alice Martin:mailto:alice@norelly.test",
+    "ATTENDEE;CN=Alice Martin;ROLE=CHAIR;PARTSTAT=ACCEPTED:mailto:alice@norelly.test",
+    `ATTENDEE;CN=${content.name};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${address}`,
+    `ATTENDEE;CN=${paul[0]} ${paul[1]};PARTSTAT=ACCEPTED:mailto:${paul[2]}`,
+    `ATTENDEE;CN=${other[0]} ${other[1]};PARTSTAT=TENTATIVE:mailto:${other[2]}`,
+  ];
+}
+
+/** Invitation d'Alice, aujourd'hui de 12 h à 13 h (à côté du déjeuner de
+ * l'agenda), envoyée par `from` (Alice elle-même par défaut). */
+export function meetingInvitation(id, title, from = "Alice Martin <alice@norelly.test>") {
+  return itipMail({
+    id,
+    from,
+    subject: msg("invitation_label", { title }),
+    vevent: [
+      `UID:capture-${lang}-${id}@norelly.test`,
+      `DTSTAMP:${icalUtc(0, 8)}`,
+      `DTSTART:${icalUtc(0, 12)}`,
+      `DTEND:${icalUtc(0, 13)}`,
+      `SUMMARY:${title}`,
+      `LOCATION:${invitations.location}`,
+      ...guests(),
+    ],
+  });
+}
+
+/** Version `sequence` de la répétition d'Alice, dans une semaine (hors de
+ * la semaine capturée), à 18 h + `shift`, dans la salle `room`. */
+export function movedInvitation(sequence, shift, room, subject) {
+  return itipMail({
+    id: `moved-${sequence}`,
+    from: "Alice Martin <alice@norelly.test>",
+    subject,
+    minute: sequence + 1,
+    vevent: [
+      `UID:capture-${lang}-moved@norelly.test`,
+      `SEQUENCE:${sequence}`,
+      `DTSTAMP:${icalUtc(0, 6 + sequence)}`,
+      `DTSTART:${icalUtc(7, 18 + shift)}`,
+      `DTEND:${icalUtc(7, 19 + shift)}`,
+      `SUMMARY:${invitations.moved}`,
+      `LOCATION:${room}`,
+      ...guests(),
+    ],
+  });
+}
+
+/** Proposition (`METHOD:COUNTER`) de Paul sur la réunion `uid` du compte :
+ * dans trois jours, de 14 h à 15 h, avec un mot. */
+export function proposalMail(uid) {
+  return itipMail({
+    id: "proposal",
+    from: content.messages[1][0],
+    subject: invitations.proposalSubject,
+    method: "COUNTER",
+    minute: 10,
+    vevent: [
+      `UID:${uid}`,
+      `DTSTAMP:${icalUtc(0, 8)}`,
+      `DTSTART:${icalUtc(3, 14)}`,
+      `DTEND:${icalUtc(3, 15)}`,
+      `SUMMARY:${invitations.organized}`,
+      `COMMENT:${invitations.proposalComment}`,
+      `ORGANIZER:mailto:${address}`,
+      `ATTENDEE;PARTSTAT=TENTATIVE:mailto:${content.contacts[1][2]}`,
+    ],
+  });
+}
+
 /** Enregistre une capture de la fenêtre. */
 export async function capture(name) {
   // Laisse le temps aux transitions (focus, ouverture des fenêtres).

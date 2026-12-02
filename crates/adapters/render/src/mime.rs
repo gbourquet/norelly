@@ -13,6 +13,7 @@ use mail_parser::{Message, MessageParser, MessagePart, MimeHeaders, PartType};
 use norelly_domain::fetch_policy::{
     MAX_MIME_DEPTH, MAX_MIME_PARTS, MimePart, PartPath, attachment_name, mime_token,
 };
+use norelly_domain::reading::attachment_file_name;
 
 /// Taille maximale d'un message analysé (au-delà : seuls les en-têtes
 /// sont exploités).
@@ -38,8 +39,10 @@ pub enum Source<'a> {
 pub struct Attachment {
     /// Chemin de partie IMAP (identifiant).
     pub path: PartPath,
-    /// Nom annoncé, assaini pour l'affichage.
-    pub name: String,
+    /// Nom annoncé (assaini pour l'affichage) ou dérivé du type MIME ;
+    /// `None` si la pièce n'en a pas (l'interface affiche un libellé
+    /// traduit).
+    pub name: Option<String>,
     /// Type MIME assaini (`application/pdf`).
     pub media_type: String,
     /// Taille décodée (ou annoncée pour une partie différée), en octets.
@@ -77,7 +80,8 @@ impl ParsedBody {
 pub struct PartContent {
     pub bytes: Vec<u8>,
     pub media_type: String,
-    pub name: String,
+    /// Comme [`Attachment::name`].
+    pub name: Option<String>,
 }
 
 fn parse(raw: &[u8]) -> Option<Message<'_>> {
@@ -144,14 +148,18 @@ fn leaf_paths(message: &Message<'_>) -> Vec<(u32, PartPath)> {
     out
 }
 
+/// Nom d'une partie : annoncé, sinon dérivé de son type (domaine).
+pub(crate) fn name_of(part: &MessagePart<'_>) -> Option<String> {
+    attachment_file_name(
+        part.attachment_name().map(attachment_name),
+        &media_type(part),
+    )
+}
+
 fn attachment_of(part: &MessagePart<'_>, path: PartPath) -> Attachment {
     Attachment {
         path,
-        name: part
-            .attachment_name()
-            .map(attachment_name)
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| norelly_domain::reading::DEFAULT_FILE_NAME.to_owned()),
+        name: name_of(part),
         media_type: media_type(part),
         size: u64::try_from(part.len()).unwrap_or(u64::MAX),
         content_id: part.content_id().and_then(normalize_cid),
@@ -229,11 +237,7 @@ fn deferred_attachment(path: &PartPath, structure: Option<&MimePart>) -> Attachm
     };
     Attachment {
         path: path.clone(),
-        name: name
-            .as_deref()
-            .map(attachment_name)
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| norelly_domain::reading::DEFAULT_FILE_NAME.to_owned()),
+        name: attachment_file_name(name.as_deref().map(attachment_name), &media_type),
         media_type,
         size: u64::from(size),
         content_id: None,
@@ -323,6 +327,40 @@ pub fn parse_body(source: &Source<'_>, structure: Option<&MimePart>) -> ParsedBo
     }
 }
 
+/// Partie iCalendar (`text/calendar`, `application/ics`) : celle d'une
+/// invitation reçue par mail (RFC 6047).
+fn is_calendar(part: &MessagePart<'_>) -> bool {
+    matches!(
+        media_type(part).as_str(),
+        "text/calendar" | "application/ics"
+    )
+}
+
+/// Contenu décodé de la première partie iCalendar téléchargée du
+/// message (alternative du corps ou pièce jointe), dans l'ordre des
+/// parties ; `None` s'il n'y en a pas.
+#[must_use]
+pub fn calendar_content(source: &Source<'_>) -> Option<Vec<u8>> {
+    match source {
+        Source::Full(raw) => {
+            let message = parse(raw)?;
+            leaf_paths(&message)
+                .into_iter()
+                .filter_map(|(id, _)| message.part(id))
+                .find(|part| is_calendar(part))
+                .map(|part| part.contents().to_vec())
+        }
+        Source::Partial { header, parts, .. } => parts.iter().find_map(|(_, entity)| {
+            let bytes = entity_bytes(header, entity);
+            let message = parse(&bytes)?;
+            message
+                .part(0)
+                .filter(|part| is_calendar(part))
+                .map(|part| part.contents().to_vec())
+        }),
+    }
+}
+
 /// Contenu décodé d'une partie, `None` si elle n'existe pas (ou n'est pas
 /// téléchargée).
 #[must_use]
@@ -333,11 +371,7 @@ pub fn part_content(source: &Source<'_>, path: &PartPath) -> Option<PartContent>
             _ => part.contents().to_vec(),
         },
         media_type: media_type(part),
-        name: part
-            .attachment_name()
-            .map(attachment_name)
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| norelly_domain::reading::DEFAULT_FILE_NAME.to_owned()),
+        name: name_of(part),
     };
     match source {
         Source::Full(raw) => {
@@ -420,7 +454,8 @@ JVBERi0xLjQK\r\n\
             ]
         );
         assert_eq!(
-            body.attachments[1].name, "../../rapport.pdf",
+            body.attachments[1].name.as_deref(),
+            Some("../../rapport.pdf"),
             "affichage seulement"
         );
         assert_eq!(body.content_ids().get("logo@x"), Some(&path("1.2")));
@@ -431,6 +466,74 @@ JVBERi0xLjQK\r\n\
         let pdf = part_content(&Source::Full(MIXED), &path("2"));
         assert_eq!(pdf.map(|p| p.bytes), Some(b"%PDF-1.4\n".to_vec()));
         assert!(part_content(&Source::Full(MIXED), &path("9")).is_none());
+    }
+
+    /// Invitation (partie iCalendar sans nom) et pièce sans nom d'un type
+    /// sans nom connu.
+    const UNNAMED: &[u8] = b"From: a@b.c\r\n\
+Content-Type: multipart/mixed; boundary=\"b\"\r\n\
+\r\n\
+--b\r\n\
+Content-Type: text/plain\r\n\
+\r\n\
+Corps\r\n\
+--b\r\n\
+Content-Type: text/calendar; method=REQUEST\r\n\
+Content-Disposition: attachment\r\n\
+\r\n\
+BEGIN:VCALENDAR\r\n\
+END:VCALENDAR\r\n\
+--b\r\n\
+Content-Type: application/pdf\r\n\
+Content-Disposition: attachment\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+JVBERi0xLjQK\r\n\
+--b--\r\n";
+
+    #[test]
+    fn unnamed_parts_are_named_after_their_type_or_left_unnamed() {
+        let body = parse_body(&Source::Full(UNNAMED), None);
+        let names: Vec<(String, Option<&str>)> = body
+            .attachments
+            .iter()
+            .map(|a| (a.path.to_string(), a.name.as_deref()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("2".to_owned(), Some("invitation.ics")),
+                ("3".to_owned(), None)
+            ]
+        );
+        let ics = part_content(&Source::Full(UNNAMED), &path("2"));
+        assert_eq!(ics.and_then(|c| c.name).as_deref(), Some("invitation.ics"));
+        let pdf = part_content(&Source::Full(UNNAMED), &path("3"));
+        assert_eq!(pdf.map(|c| c.name), Some(None));
+    }
+
+    #[test]
+    fn unnamed_deferred_parts_are_named_after_their_type_or_left_unnamed() {
+        let header = b"From: a@b.c\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n";
+        let leaf = |media_type: &str, subtype: &str| MimePart::Leaf {
+            media_type: media_type.into(),
+            subtype: subtype.into(),
+            size: 10_000_000,
+            disposition: Disposition::Attachment,
+            filename: None,
+        };
+        let structure = MimePart::Multipart {
+            subtype: "mixed".into(),
+            parts: vec![leaf("application", "ics"), leaf("application", "pdf")],
+        };
+        let source = Source::Partial {
+            header,
+            parts: Vec::new(),
+            deferred: vec![path("1"), path("2")],
+        };
+        let body = parse_body(&source, Some(&structure));
+        let names: Vec<Option<&str>> = body.attachments.iter().map(|a| a.name.as_deref()).collect();
+        assert_eq!(names, [Some("invitation.ics"), None]);
     }
 
     #[test]
@@ -477,8 +580,8 @@ JVBERi0xLjQK\r\n\
         assert_eq!(body.attachments.len(), 1);
         let film = &body.attachments[0];
         assert_eq!(
-            (film.name.as_str(), film.size, film.available),
-            ("film.mp4", 90_000_000, false)
+            (film.name.as_deref(), film.size, film.available),
+            (Some("film.mp4"), 90_000_000, false)
         );
         assert!(part_content(&source, &path("2")).is_none());
     }

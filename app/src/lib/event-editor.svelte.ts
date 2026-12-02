@@ -18,10 +18,14 @@
 
 import type {
   Api,
+  AttendeeNoticeDto,
   CalendarEventDto,
   EventDraftDto,
   EventTimeDto,
   MailLinkDto,
+  MeetingDto,
+  RecipientDto,
+  RecipientSuggestion,
   ReminderDto,
 } from "./ipc/api";
 import { MAX_REMINDERS, defaultReminders, nextReminder, reminderOfKey } from "./event-reminders";
@@ -29,7 +33,10 @@ import { addDays, daysBetween, parseIsoDate } from "./calendar-dates";
 import { errorText } from "./errors";
 import { formatDay, formatTime } from "./calendar-format";
 import { m } from "./paraglide/messages.js";
+import { invitationSubject, invitationText, noticeOf } from "./meeting";
+import { getLocale } from "./paraglide/runtime.js";
 import { ScopeQuestion, type EditScope } from "./recurring-scope.svelte";
+import { NoticeQuestion, notifiable } from "./attendee-notice.svelte";
 import {
   emptyRepeat,
   repeatFormOf,
@@ -78,6 +85,11 @@ export interface EventForm {
   repeat: RepeatForm;
   /** Rappels (au plus dix, revalidés par Rust). */
   reminders: ReminderDto[];
+  /** Invités d'une réunion (adresses relues par Rust). */
+  attendees: RecipientDto[];
+  /** Compte qui envoie les invitations ; `null` : celui proposé d'après
+   * l'agenda. */
+  sender: number | null;
 }
 
 export interface EventEditorOptions {
@@ -92,6 +104,20 @@ export interface EventEditorOptions {
   onSaved: () => Promise<void> | void;
   /** Rouvre le mail d'origine dans le courrier ; faux s'il n'est plus là. */
   openMail?: (link: MailLinkDto) => Promise<boolean>;
+  /** Réunions : invités et invitations ; absent, le dialogue n'en
+   * propose pas. */
+  meeting?: MeetingOptions;
+}
+
+/** Réunions organisées depuis le dialogue. */
+export interface MeetingOptions {
+  /** Lecture d'une adresse saisie et suggestions, par Rust. */
+  api: Pick<Api, "parseRecipient" | "suggestContacts">;
+  /** Compte proposé pour envoyer les invitations d'un événement de
+   * l'agenda `calendar` ; `null` sans compte. */
+  defaultSender: (calendar: number | null) => number | null;
+  /** Langue de l'invitation (celle de l'interface). */
+  locale: () => string;
 }
 
 /** Durée par défaut d'un nouvel événement, en minutes. */
@@ -143,6 +169,8 @@ function emptyForm(): EventForm {
     mail: null,
     repeat: emptyRepeat(),
     reminders: [],
+    attendees: [],
+    sender: null,
   };
 }
 
@@ -162,6 +190,8 @@ export function formOf(event: CalendarEventDto): EventForm {
       times.kind === "all_day" ? times.first : times.start.slice(0, 10),
     ),
     reminders: event.reminders.map((r) => ({ ...r })),
+    attendees: event.attendees.map((a) => ({ name: a.name, address: a.address })),
+    sender: event.organizer_account,
   };
   if (times.kind === "all_day") {
     return {
@@ -314,9 +344,15 @@ export class EventEditorState {
   /** Question « cet événement / celui-ci et les suivants / tous » posée
    * avant de modifier ou supprimer une occurrence. */
   readonly scope = new ScopeQuestion();
+  /** Question « Prévenir les participants ? » d'une réunion organisée. */
+  readonly notice = new NoticeQuestion();
+  /** Adresses proposées pendant la saisie d'un invité. */
+  attendeeSuggestions = $state<RecipientSuggestion[]>([]);
   /** Répétition saisie à l'ouverture du dialogue (pour savoir si elle a
    * changé). */
   #openedRepeat = "";
+  /** Numéro de la dernière demande de suggestions d'invités. */
+  #attendeeQuery = 0;
 
   constructor(api: EventEditorApi, options: EventEditorOptions) {
     this.#api = api;
@@ -333,6 +369,102 @@ export class EventEditorState {
   get occurrence(): EventTimeDto | null {
     const event = this.event;
     return event !== null && event.repeat.kind !== "never" ? event.occurrence : null;
+  }
+
+  /** Le dialogue propose d'inviter : nouvel événement, événement
+   * personnel ou réunion organisée par l'un des comptes (pas une
+   * occurrence seule, ni une invitation reçue). */
+  get canInvite(): boolean {
+    if (this.#options.meeting === undefined) return false;
+    if (this.editing === null) return true;
+    const event = this.event;
+    return (
+      event !== null &&
+      this.occurrence === null &&
+      (event.organizer === null || event.organizer_account !== null)
+    );
+  }
+
+  /** Organisateur d'une invitation reçue (participants en lecture
+   * seule) ; `null` sinon. */
+  get organizerName(): string | null {
+    const organizer = this.event?.organizer ?? null;
+    if (this.editing === null || organizer === null || this.event?.organizer_account !== null) {
+      return null;
+    }
+    return organizer.name || organizer.address;
+  }
+
+  /** Compte qui envoie les invitations : celui choisi, sinon celui
+   * proposé d'après l'agenda ; `null` sans compte. */
+  get sender(): number | null {
+    return this.form.sender ?? this.#options.meeting?.defaultSender(this.form.calendar) ?? null;
+  }
+
+  /** Compte figé : réunion déjà organisée par ce compte. */
+  get senderLocked(): boolean {
+    return this.editing !== null && (this.event?.organizer_account ?? null) !== null;
+  }
+
+  /** Ajoute l'invité saisi, relu par Rust ; `false` s'il est refusé ou
+   * déjà invité. */
+  async addAttendee(raw: string): Promise<boolean> {
+    const meeting = this.#options.meeting;
+    if (meeting === undefined || raw.trim() === "") return false;
+    let read: RecipientDto;
+    try {
+      read = await meeting.api.parseRecipient(raw);
+    } catch {
+      return false;
+    }
+    const address = read.address.toLowerCase();
+    if (this.form.attendees.some((a) => a.address.toLowerCase() === address)) return false;
+    this.form.attendees.push({ name: read.name, address: read.address });
+    this.attendeeSuggestions = [];
+    return true;
+  }
+
+  removeAttendee(index: number): void {
+    this.form.attendees.splice(index, 1);
+  }
+
+  /** Suggestions pour la saisie `text`, du compte qui envoie ; une réponse
+   * périmée (saisie poursuivie) est ignorée. */
+  async queryAttendees(text: string): Promise<void> {
+    const ticket = ++this.#attendeeQuery;
+    const account = this.sender;
+    const meeting = this.#options.meeting;
+    if (meeting === undefined || account === null || text.trim() === "") {
+      this.attendeeSuggestions = [];
+      return;
+    }
+    let found: RecipientSuggestion[] = [];
+    try {
+      found = await meeting.api.suggestContacts(account, text);
+    } catch {
+      // Suggestions indisponibles : la saisie reste possible.
+    }
+    if (ticket === this.#attendeeQuery) this.attendeeSuggestions = found;
+  }
+
+  /** Réunion envoyée avec l'enregistrement : invités, compte et
+   * invitation écrite dans la langue de l'interface ; `null` sans réunion
+   * (aucun invité, ni avant ni maintenant ; invitation reçue ; occurrence
+   * seule) ; `undefined` si aucun compte ne peut envoyer les invitations. */
+  #meeting(): MeetingDto | null | undefined {
+    const options = this.#options.meeting;
+    if (options === undefined || !this.canInvite) return null;
+    const before = this.editing === null ? 0 : (this.event?.attendees.length ?? 0);
+    if (this.form.attendees.length === 0 && before === 0) return null;
+    const account = this.sender;
+    if (account === null) return undefined;
+    const locale = options.locale();
+    return {
+      account,
+      attendees: this.form.attendees.map((a) => ({ name: a.name, address: a.address })),
+      subject: invitationSubject(this.form, locale),
+      text: invitationText(this.form, locale),
+    };
   }
 
   /** Choisit la répétition dans la liste « Répéter ». */
@@ -490,11 +622,18 @@ export class EventEditorState {
     this.mode = "edit";
   }
 
-  /** Bouton Supprimer de la fiche : confirmation, ou pour une occurrence
-   * la question de portée (qui vaut confirmation). */
+  /** Langue des messages envoyés : celle de l'interface. */
+  #locale(): string {
+    return this.#options.meeting?.locale() ?? getLocale();
+  }
+
+  /** Bouton Supprimer de la fiche : confirmation ; pour une occurrence la
+   * question de portée, pour une réunion organisée la question « Prévenir
+   * les participants ? » (qui valent confirmation). */
   askDelete(): void {
     if (!this.canEdit) return;
-    if (this.occurrence !== null) void this.remove();
+    // La question « Prévenir les participants ? » vaut confirmation.
+    if (this.occurrence !== null || notifiable(this.event)) void this.remove();
     else this.confirmingDelete = true;
   }
 
@@ -535,15 +674,38 @@ export class EventEditorState {
     }
     const editing = this.editing;
     const occurrence = editing === null ? null : this.occurrence;
+    const meeting = this.#meeting();
+    if (meeting === undefined) {
+      this.error = m.event_no_sender();
+      return false;
+    }
     let scope: EditScope | null = null;
     if (occurrence !== null) {
       scope = await this.scope.ask("edit", this.#editScopes(calendar));
       if (scope === null) return false;
     }
+    let notice: AttendeeNoticeDto | null = null;
+    if (editing !== null && notifiable(this.event)) {
+      const choice = await this.notice.ask("edit");
+      if (choice === null) return false;
+      if (choice === "send") notice = noticeOf(this.form, this.#locale());
+    }
     this.busy = true;
     this.error = null;
     try {
-      if (editing === null) await this.#api.createCalendarEvent(calendar, draft);
+      if (editing === null && meeting !== null)
+        await this.#api.createCalendarEvent(calendar, draft, meeting);
+      else if (editing === null) await this.#api.createCalendarEvent(calendar, draft);
+      else if (occurrence !== null && scope !== null && notice !== null)
+        await this.#api.updateCalendarOccurrence(
+          editing.calendar,
+          editing.uid,
+          { occurrence, scope },
+          calendar,
+          this.#options.zone(),
+          draft,
+          notice,
+        );
       else if (occurrence !== null && scope !== null)
         await this.#api.updateCalendarOccurrence(
           editing.calendar,
@@ -552,6 +714,23 @@ export class EventEditorState {
           calendar,
           this.#options.zone(),
           draft,
+        );
+      else if (notice !== null)
+        await this.#api.updateCalendarEvent(
+          editing.calendar,
+          editing.uid,
+          calendar,
+          draft,
+          meeting,
+          notice,
+        );
+      else if (meeting !== null)
+        await this.#api.updateCalendarEvent(
+          editing.calendar,
+          editing.uid,
+          calendar,
+          draft,
+          meeting,
         );
       else await this.#api.updateCalendarEvent(editing.calendar, editing.uid, calendar, draft);
       this.close();
@@ -576,14 +755,29 @@ export class EventEditorState {
       scope = await this.scope.ask("delete");
       if (scope === null) return false;
     }
+    let notice: AttendeeNoticeDto | null = null;
+    if (notifiable(event)) {
+      const choice = await this.notice.ask("delete");
+      if (choice === null) return false;
+      if (choice === "send") notice = noticeOf(formOf(event), this.#locale());
+    }
     this.busy = true;
     this.error = null;
     try {
-      if (occurrence !== null && scope !== null)
+      if (occurrence !== null && scope !== null && notice !== null)
+        await this.#api.deleteCalendarOccurrence(
+          event.calendar,
+          event.uid,
+          { occurrence, scope },
+          notice,
+        );
+      else if (occurrence !== null && scope !== null)
         await this.#api.deleteCalendarOccurrence(event.calendar, event.uid, {
           occurrence,
           scope,
         });
+      else if (notice !== null)
+        await this.#api.deleteCalendarEvent(event.calendar, event.uid, notice);
       else await this.#api.deleteCalendarEvent(event.calendar, event.uid);
       this.close();
       await this.#options.onSaved();

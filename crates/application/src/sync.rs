@@ -22,6 +22,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::calendar::invitations::{INVITATION_READ_TIMEOUT, InvitationReader, read_invitation};
 use norelly_domain::account::AccountId;
 use norelly_domain::connection::ConnectionError;
 use norelly_domain::fetch_policy::MimePart;
@@ -30,9 +31,9 @@ use norelly_domain::gmail::BodyReuse;
 use norelly_domain::mailbox::{MailboxId, MailboxName, classify_mailboxes};
 use norelly_domain::notify::{NewMail, new_mail};
 use norelly_domain::ports::{
-    BlobStore, FetchedBody, MAX_FETCH_BATCH, MailStore, PendingBody, PendingOpStore,
-    RemoteMailboxSession, SearchTextExtractor, StoreError, StoredBody, StoredMailbox,
-    StoredMessage, SyncBatch,
+    BlobStore, FetchedBody, InvitationStore, MAX_FETCH_BATCH, MailStore, PendingBody,
+    PendingOpStore, RemoteMailboxSession, SearchTextExtractor, StoreError, StoredBody,
+    StoredMailbox, StoredMessage, SyncBatch,
 };
 use norelly_domain::sync::{
     ServerQuery, ServerReport, SyncError, SyncExtensions, SyncPlan, needs_uid_list, plan,
@@ -203,9 +204,13 @@ pub struct SyncAccount<'a, M, B> {
     /// Texte cherchable des corps téléchargés (extrait hors du fil
     /// asynchrone, en temps borné).
     pub text: Arc<dyn SearchTextExtractor>,
+    /// Lecture des invitations des corps téléchargés (hors du fil
+    /// asynchrone, en temps borné), liées ensuite à leur message ; `None`
+    /// : aucune invitation lue.
+    pub invitations: Option<InvitationReader>,
 }
 
-impl<M: MailStore + PendingOpStore, B: BlobStore> SyncAccount<'_, M, B> {
+impl<M: MailStore + PendingOpStore + InvitationStore, B: BlobStore> SyncAccount<'_, M, B> {
     /// Liste des boîtes : lue sur le serveur, classée, enregistrée.
     pub async fn sync_folders<S: RemoteMailboxSession>(
         &self,
@@ -480,10 +485,22 @@ impl<M: MailStore + PendingOpStore, B: BlobStore> SyncAccount<'_, M, B> {
                     TEXT_EXTRACTION_TIMEOUT,
                 )
                 .await;
+                let invitation = match &self.invitations {
+                    Some(reader) => {
+                        read_invitation(reader, &body, structure.as_ref(), INVITATION_READ_TIMEOUT)
+                            .await
+                    }
+                    None => None,
+                };
                 let body = store_fetched(self.blobs, self.account, body, fetch).await?;
                 self.store
                     .set_body(mailbox, uid, &body, Some(&text))
                     .await?;
+                if let Some(invitation) = invitation {
+                    self.store
+                        .record_invitation(mailbox, uid, &invitation)
+                        .await?;
+                }
                 done += 1;
                 progressed = true;
             }

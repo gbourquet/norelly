@@ -10,9 +10,15 @@
 //! par le budget du passage, se fait hors du runtime async
 //! ([`off_runtime`]).
 
+pub mod counter;
 pub mod events;
 pub mod from_mail;
+pub mod imip;
+pub mod invitations;
+pub mod notices;
+pub mod proposal;
 pub mod reminders;
+pub mod reply;
 pub mod search;
 
 use norelly_domain::account::{Account, AccountId};

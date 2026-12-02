@@ -24,6 +24,8 @@ getrandom.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# Suite de contrat des messages iMIP (ItipComposer).
+norelly-test-support.workspace = true
 proptest.workspace = true
 sha2.workspace = true
 

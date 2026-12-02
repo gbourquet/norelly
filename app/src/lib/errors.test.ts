@@ -232,6 +232,10 @@ describe("traduction des erreurs IPC", () => {
       event_end_before_start: true,
       event_series_read_only: true,
       event_occurrence_move: true,
+      event_not_organizer: true,
+      invitation_action_unavailable: true,
+      calendar_no_primary: true,
+      counter_not_pending: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {
@@ -291,6 +295,7 @@ describe("traduction des erreurs IPC", () => {
       event_repeat: true,
       event_reminders: true,
       reminder: true,
+      invitation_comment: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

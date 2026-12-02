@@ -22,6 +22,10 @@
   const groups = $derived(planningDays(calendar.planning, calendar.planningFrom));
 
   const titleOf = (o: CalendarOccurrence): string => o.title.trim() || m.calendar_no_title();
+  /** Titre lu par les lecteurs d'écran : une invitation en attente de
+   * réponse (hachurée à l'écran) le dit. */
+  const nameOf = (o: CalendarOccurrence): string =>
+    o.pending ? m.calendar_pending_invitation({ title: titleOf(o) }) : titleOf(o);
 
   function colorOf(o: CalendarOccurrence): string {
     return calendar.calendarOf(o.calendar)?.color.background ?? "var(--color-accent)";
@@ -48,7 +52,7 @@
 
   /** Libellé du bouton d'un événement : titre, jour, quand, lieu. */
   function label(o: CalendarOccurrence, heading: string): string {
-    const parts = [titleOf(o), heading, when(o)];
+    const parts = [nameOf(o), heading, when(o)];
     if (o.location.trim() !== "") parts.push(o.location);
     return m.event_open({ event: parts.join(", ") });
   }
@@ -82,6 +86,7 @@
               <li class="event">
                 <button
                   class="event-button"
+                  class:pending={o.pending}
                   type="button"
                   aria-label={label(o, heading)}
                   onclick={() => onOpen?.(o)}
@@ -231,5 +236,14 @@
     margin: 0;
     color: var(--color-text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  /* Invitation reçue, en attente de réponse : hachurée. */
+  .event-button.pending {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 6px,
+      color-mix(in srgb, var(--color-surface) 55%, transparent) 6px 12px
+    );
   }
 </style>

@@ -240,6 +240,17 @@ pub enum ErrorCodeDto {
     EventSeriesReadOnly,
     /// Une occurrence seule ne change pas d'agenda.
     EventOccurrenceMove,
+    /// Réunion organisée par quelqu'un d'autre (ou par un autre compte) :
+    /// ses participants ne se modifient pas ici.
+    EventNotOrganizer,
+    /// L'action proposée sur la carte d'une invitation ne l'est plus
+    /// (l'agenda a changé depuis l'affichage de la carte).
+    InvitationActionUnavailable,
+    /// Le compte n'a pas d'agenda principal.
+    CalendarNoPrimary,
+    /// Proposition d'horaire déjà acceptée ou refusée, dépassée par une
+    /// modification de la réunion, ou sur une réunion qui se répète.
+    CounterNotPending,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -338,6 +349,8 @@ pub enum FieldDto {
     EventReminders,
     /// Rappel dû désigné (occurrence, durée du report).
     Reminder,
+    /// Commentaire d'une réponse à une invitation.
+    InvitationComment,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -1166,6 +1179,11 @@ pub enum SyncEventDto {
         failure: FailureKindDto,
         detail: Option<String>,
     },
+    /// L'agenda du compte a changé (invitations reçues ajoutées) : la vue
+    /// de l'agenda se relit.
+    CalendarChanged {
+        account: u32,
+    },
 }
 
 /// Événement de la rédaction relayé à l'interface.
@@ -1600,7 +1618,9 @@ pub struct ConversationMessageDto {
 pub struct AttachmentDto {
     /// Chemin de partie (`1.2`), identifiant pour l'ouverture.
     pub part: String,
-    pub name: String,
+    /// Nom annoncé, ou dérivé du type ; `None` si la pièce n'en a pas
+    /// (libellé traduit par l'interface, ADR-011).
+    pub name: Option<String>,
     pub media_type: String,
     /// Taille en octets (bornée à 4 Gio).
     pub size: u32,
@@ -2700,6 +2720,9 @@ pub struct CalendarOccurrenceDto {
     /// D'autres occurrences de la série sur la période ont été écartées
     /// par la borne du domaine.
     pub truncated: bool,
+    /// Invitation reçue à laquelle l'utilisateur n'a pas encore répondu :
+    /// affichée « en attente » (hachurée).
+    pub pending: bool,
 }
 
 /// Objet d'agenda impossible à développer (fuseau inconnu, série
@@ -2709,6 +2732,277 @@ pub struct CalendarObjectRefDto {
     pub calendar: u32,
     pub uid: String,
     pub title: String,
+}
+
+/// Méthode iTIP d'une invitation reçue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ItipMethodDto {
+    Publish,
+    Request,
+    Reply,
+    Add,
+    Cancel,
+    Refresh,
+    Counter,
+    DeclineCounter,
+}
+
+/// Réponse d'un participant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PartStatDto {
+    NeedsAction,
+    Accepted,
+    Declined,
+    Tentative,
+    Delegated,
+}
+
+/// Rôle d'un participant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AttendeeRoleDto {
+    Chair,
+    Required,
+    Optional,
+    NonParticipant,
+}
+
+/// Statut d'un événement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum EventStatusDto {
+    Tentative,
+    Confirmed,
+    Cancelled,
+}
+
+/// Confiance dans l'organisateur d'une invitation, décidée en Rust
+/// d'après l'expéditeur authentifié du message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OrganizerCheckDto {
+    /// L'expéditeur est l'organisateur, attesté par le serveur.
+    Authenticated,
+    /// L'expéditeur est l'organisateur, sans attestation.
+    Unverified,
+    /// L'expéditeur n'est pas l'organisateur annoncé : à signaler.
+    Mismatch,
+    /// Expéditeur falsifié selon le serveur : à signaler.
+    Forged,
+}
+
+/// Organisateur ou participant d'une invitation (texte brut, affiché
+/// échappé).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ParticipantDto {
+    pub name: String,
+    pub address: String,
+    pub role: AttendeeRoleDto,
+    pub partstat: PartStatDto,
+    /// C'est l'utilisateur (adresse du compte).
+    pub is_self: bool,
+}
+
+/// Événement de l'agenda en conflit avec une invitation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InvitationConflictDto {
+    pub calendar: u32,
+    pub uid: String,
+    pub title: String,
+    /// Heures murales dans le fuseau de l'utilisateur.
+    pub start: String,
+    pub end: String,
+}
+
+/// Carte d'une invitation reçue, en tête du message qui la porte. Textes
+/// bruts, affichés échappés ; heures murales dans le fuseau de
+/// l'utilisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InvitationDto {
+    pub method: ItipMethodDto,
+    pub uid: String,
+    pub title: String,
+    pub location: String,
+    /// Début et fin de la première occurrence ; `None` si elle n'a pu être
+    /// calculée (fuseau inconnu, série refusée).
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub all_day: bool,
+    /// L'événement se répète.
+    pub recurring: bool,
+    pub status: Option<EventStatusDto>,
+    pub organizer: Option<ParticipantDto>,
+    pub attendees: Vec<ParticipantDto>,
+    pub organizer_check: OrganizerCheckDto,
+    /// Réponse de l'utilisateur ; `None` s'il ne figure pas parmi les
+    /// participants.
+    pub own: Option<PartStatDto>,
+    /// L'événement dans l'agenda du compte, s'il y est.
+    pub in_calendar: Option<CalendarEventRefDto>,
+    /// Il y est en attente de réponse.
+    pub pending: bool,
+    pub conflicts: Vec<InvitationConflictDto>,
+    /// L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
+    /// décidé en Rust (`respondable`).
+    pub respondable: bool,
+    /// Il pourrait y répondre, mais l'invitation est plus récente que
+    /// l'agenda sans y avoir été appliquée : réponses indisponibles, la
+    /// carte l'explique (décidé en Rust, `responses_withheld`).
+    pub responses_withheld: bool,
+    /// Adresse à qui partirait la réponse (l'organisateur de
+    /// l'événement), montrée près des boutons de réponse.
+    pub reply_to: Option<String>,
+    /// « Prévenir l'organisateur » proposé coché : faux pour une
+    /// invitation douteuse (décidé en Rust, `notify_by_default`).
+    pub notify_by_default: bool,
+    /// Commentaire envoyé avec la dernière réponse ; vide sans
+    /// commentaire.
+    pub response_comment: String,
+    /// L'invitation au regard de l'agenda : version, changements, action
+    /// proposée (décidés en Rust).
+    pub review: InvitationReviewDto,
+    /// Proposition d'un autre horaire reçue par l'organisateur (méthode
+    /// `counter`, participant connu de la réunion) ; l'horaire proposé est
+    /// `start`, `end`.
+    pub counter: Option<CounterDto>,
+    /// Dernier autre horaire proposé par l'utilisateur à l'organisateur.
+    pub sent_counter: Option<SentCounterDto>,
+}
+
+/// L'invitation comparée à l'agenda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitationStandingDto {
+    /// L'événement n'est pas dans l'agenda.
+    Absent,
+    /// L'agenda montre cette version.
+    Current,
+    /// Plus récente que l'agenda, pas appliquée (ne vient pas de
+    /// l'organisateur connu de l'événement).
+    NotApplied,
+    /// L'agenda montre une version plus récente.
+    Outdated,
+}
+
+/// Action proposée sur la carte d'une invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitationProposalDto {
+    Nothing,
+    /// « Ajouter à l'agenda » (`add_invitation_to_calendar`).
+    AddToCalendar,
+    /// « Retirer de l'agenda » (`remove_cancelled_event`).
+    RemoveFromCalendar,
+}
+
+/// Ce qui a changé depuis la version précédente d'une invitation, avec
+/// la valeur précédente (texte brut, affiché échappé).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InvitationChangeDto {
+    Title {
+        previous: String,
+    },
+    /// Horaire précédent, heures murales dans le fuseau de l'utilisateur
+    /// (`None` : illisible) ; fin absente pour une occurrence comparée à
+    /// sa série.
+    Time {
+        previous_start: Option<String>,
+        previous_end: Option<String>,
+        all_day: bool,
+    },
+    Repeat,
+    Location {
+        previous: String,
+    },
+    Description,
+    Conference {
+        previous: String,
+    },
+}
+
+/// Lecture d'une invitation au regard de l'agenda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InvitationReviewDto {
+    pub standing: InvitationStandingDto,
+    pub proposal: InvitationProposalDto,
+    /// Mise à jour d'une invitation dont une version précédente est
+    /// connue.
+    pub is_update: bool,
+    pub changes: Vec<InvitationChangeDto>,
+}
+
+/// Où en est une proposition d'horaire reçue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CounterStateDto {
+    /// À accepter ou à refuser.
+    Pending,
+    Accepted,
+    Declined,
+    /// La réunion a changé depuis la proposition.
+    Outdated,
+    /// Proposition sur une réunion qui se répète : affichée seulement.
+    Unsupported,
+}
+
+/// Proposition d'un autre horaire, vérifiée en Rust (participant connu,
+/// réunion organisée par le compte). Texte brut, affiché échappé ;
+/// heures murales dans le fuseau de l'utilisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CounterDto {
+    /// Le participant qui propose.
+    pub proposer: ParticipantDto,
+    /// L'expéditeur est attesté par le serveur du compte.
+    pub authenticated: bool,
+    /// Horaire actuel de la réunion ; `None` s'il n'a pu être calculé.
+    pub current_start: Option<String>,
+    pub current_end: Option<String>,
+    /// Mot du participant ; vide s'il n'y en a pas.
+    pub comment: String,
+    pub state: CounterStateDto,
+}
+
+/// Réponse à une invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitationResponseDto {
+    Accept,
+    /// Peut-être.
+    Tentative,
+    Decline,
+}
+
+/// Message de réponse à l'organisateur : sujet et texte écrits par
+/// l'interface dans la langue de l'utilisateur (ADR-011), commentaire
+/// facultatif saisi ; revalidés par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct InvitationReplyDto {
+    pub subject: String,
+    pub text: String,
+    pub comment: String,
+}
+
+/// Autre horaire proposé par l'utilisateur, tel que le dialogue le
+/// présente, et son refus éventuel par l'organisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SentCounterDto {
+    pub times: EventTimesDto,
+    pub declined: bool,
+}
+
+/// Autre horaire proposé pour une invitation reçue : horaire saisi,
+/// commentaire facultatif, sujet et texte lisible du message (écrits par
+/// l'interface dans la langue de l'utilisateur), revalidés par le
+/// domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct CounterProposalDto {
+    pub times: EventTimesInputDto,
+    pub comment: String,
+    pub subject: String,
+    pub text: String,
 }
 
 /// Occurrences d'une période des agendas affichés, par début, puis fin.
@@ -2845,6 +3139,62 @@ pub struct CalendarEventDto {
     /// `None` : l'événement, ou toute la série.
     pub occurrence: Option<EventTimeDto>,
     pub repeat: RepeatDto,
+    /// Organisateur d'une réunion ; `None` : événement personnel.
+    pub organizer: Option<RecipientDto>,
+    /// Compte de l'utilisateur qui organise la réunion (adresse de
+    /// l'organisateur) ; `None` : organisée par quelqu'un d'autre, ou
+    /// événement personnel.
+    pub organizer_account: Option<u32>,
+    /// Participants d'une réunion, avec leur réponse.
+    pub attendees: Vec<AttendeeDto>,
+}
+
+/// Réponse d'un participant à une invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AttendeeResponseDto {
+    NeedsAction,
+    Accepted,
+    Declined,
+    Tentative,
+    Delegated,
+}
+
+/// Participant d'une réunion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AttendeeDto {
+    /// Nom affiché ; vide : l'adresse seule.
+    pub name: String,
+    pub address: String,
+    pub response: AttendeeResponseDto,
+}
+
+/// Réunion saisie dans le dialogue d'un événement : le compte qui
+/// organise et envoie les invitations, les invités (revalidés par le
+/// domaine), et l'invitation écrite par l'interface dans la langue de
+/// l'utilisateur (ADR-011) : sujet et texte lisible par les clients qui
+/// ne comprennent pas les invitations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct MeetingDto {
+    pub account: u32,
+    /// Invités ; vide : l'événement n'est plus une réunion.
+    pub attendees: Vec<RecipientDto>,
+    pub subject: String,
+    pub text: String,
+}
+
+/// Prévenir les participants d'une réunion modifiée ou supprimée par son
+/// organisateur : sujets et textes lisibles des messages, écrits par
+/// l'interface dans la langue de l'utilisateur (ADR-011), revalidés par
+/// le domaine (`ItipMail::new`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AttendeeNoticeDto {
+    /// Mise à jour (`REQUEST`).
+    pub update_subject: String,
+    pub update_text: String,
+    /// Annulation (`CANCEL`).
+    pub cancel_subject: String,
+    pub cancel_text: String,
 }
 
 /// Événement désigné par son agenda et son `UID`.

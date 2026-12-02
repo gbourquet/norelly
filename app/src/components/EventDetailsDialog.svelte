@@ -20,7 +20,9 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import MailIcon from "@lucide/svelte/icons/mail";
-  import type { CalendarDto } from "../lib/ipc/api";
+  import UsersIcon from "@lucide/svelte/icons/users";
+  import type { AttendeeResponseDto, CalendarDto } from "../lib/ipc/api";
+  import { guests, responseCounts } from "../lib/attendee-notice.svelte";
   import { eventWhen, type EventEditorState } from "../lib/event-editor.svelte";
   import { reminderLabel } from "../lib/event-reminders";
 
@@ -44,6 +46,23 @@
     const start = times.kind === "all_day" ? times.first : times.start.slice(0, 10);
     return repeatSummary(event.repeat, start, locale);
   });
+  const attendees = $derived(event === null ? [] : guests(event));
+  const counts = $derived(event === null ? null : responseCounts(event));
+
+  /** Réponse d'un participant, en toutes lettres. */
+  function responseText(response: AttendeeResponseDto): string {
+    switch (response) {
+      case "accepted":
+        return m.event_response_accepted();
+      case "tentative":
+        return m.event_response_tentative();
+      case "declined":
+        return m.event_response_declined();
+      default:
+        return m.event_response_waiting();
+    }
+  }
+
   const otherZone = $derived.by(() => {
     const times = event?.times;
     if (times?.kind !== "timed") return null;
@@ -166,6 +185,24 @@
           {/if}
         </dd>
       </div>
+      {#if attendees.length > 0 && counts !== null}
+        <div class="line">
+          <dt><UsersIcon size={16} aria-label={m.event_field_attendees()} /></dt>
+          <dd>
+            <span>{m.event_responses(counts)}</span>
+            <ul class="attendees" aria-label={m.event_field_attendees()}>
+              {#each attendees as attendee (attendee.address)}
+                <li>
+                  {m.event_attendee_response({
+                    attendee: attendee.name || attendee.address,
+                    response: responseText(attendee.response),
+                  })}
+                </li>
+              {/each}
+            </ul>
+          </dd>
+        </div>
+      {/if}
     </dl>
 
     {#if event.description.trim() !== ""}
@@ -244,6 +281,18 @@
     gap: var(--space-2);
     margin: 0;
     overflow-wrap: anywhere;
+  }
+
+  .attendees {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
   }
 
   .swatch {

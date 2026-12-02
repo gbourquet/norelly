@@ -65,6 +65,10 @@ sur l'application ; ouvrir liens et pièces jointes sans danger.
   chemin, pas de nom réservé par Windows, pas de caractère invisible ni de
   caractère qui inverse le sens d'écriture, ce qui démasque un `exe.pdf`
   déguisé), 200 octets au plus.
+- **Pièce jointe sans nom** : une invitation est présentée sous le nom
+  `invitation.ics` ; une autre pièce sans nom apparaît comme « Pièce
+  jointe » (dans la langue de l'interface) et s'enregistre sous le nom
+  `document`, le même quelle que soit la langue.
 - **Ouverture directe** réservée aux types sans danger (documents sans
   macros, images, texte, sons, vidéos) ; tout le reste s'enregistre
   seulement.

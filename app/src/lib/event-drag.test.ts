@@ -27,6 +27,9 @@ const meeting: CalendarEventDto = {
   editable: true,
   occurrence: null,
   repeat: { kind: "never" },
+  organizer: null,
+  organizer_account: null,
+  attendees: [],
   reminders: [{ kind: "relative", seconds: -600, from_end: false }],
 };
 
@@ -40,6 +43,7 @@ const shown: CalendarOccurrence = {
   end: "2026-12-02T10:30:00",
   all_day: false,
   truncated: false,
+  pending: false,
 };
 
 const key: EventTimeDto = { kind: "utc", utc: "2026-12-02T08:00:00Z" };

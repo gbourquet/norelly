@@ -10,6 +10,10 @@
 //! propriétés qu'il ne connaît pas, en données opaques réécrites telles
 //! quelles.
 
+use super::itip::{
+    Attendee, EventStatus, MAX_ATTENDEES, MAX_PARTICIPANT_NAME_CHARS, Organizer,
+    PARTICIPANT_NAME_FORBIDDEN, PartStat, ReceivedInvitation, same_address,
+};
 use super::mail_link::MailLink;
 use super::recurrence::{RecurrenceEnd, RecurrenceRule};
 use super::reminder::{MAX_REMINDERS_PER_EVENT, Reminder};
@@ -17,6 +21,8 @@ use super::time::{Date, DateTime, Instant, TimeZoneId};
 use super::zone::{TimeZoneError, zoned_instant};
 use crate::connection::is_format_char;
 use crate::ports::TimeZones;
+
+mod changes;
 
 /// Longueur maximale d'un `UID`, en caractères.
 pub const MAX_EVENT_UID_CHARS: usize = 1000;
@@ -26,6 +32,8 @@ pub const MAX_EVENT_TITLE_CHARS: usize = 1000;
 pub const MAX_EVENT_LOCATION_CHARS: usize = 1000;
 /// Longueur maximale d'une description, en caractères.
 pub const MAX_EVENT_DESCRIPTION_CHARS: usize = 100_000;
+/// Longueur maximale d'un commentaire (`COMMENT`), en caractères.
+pub const MAX_EVENT_COMMENT_CHARS: usize = 10_000;
 /// Longueur maximale d'un lien (visioconférence, adresse), en caractères.
 pub const MAX_EVENT_LINK_CHARS: usize = 2048;
 /// Dates ajoutées (`RDATE`) ou retirées (`EXDATE`) au plus, chacune.
@@ -161,6 +169,35 @@ impl OpaqueProperties {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Les mêmes propriétés sans leurs rappels (`VALARM`) : chaque ligne
+    /// de `BEGIN:VALARM` à son `END:` (casse indifférente, sous-composants
+    /// compris) est retirée. Une ligne repliée (qui commence par une
+    /// espace) continue la précédente : elle n'ouvre ni ne ferme rien.
+    #[must_use]
+    pub fn without_alarms(&self) -> Self {
+        let starts = |line: &str, prefix: &str| {
+            line.get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        };
+        let mut kept = String::with_capacity(self.0.len());
+        let mut depth = 0_usize;
+        for line in self.0.split_inclusive('\n') {
+            let content = line.trim_end_matches(['\r', '\n']);
+            if depth == 0 {
+                if content.eq_ignore_ascii_case("BEGIN:VALARM") {
+                    depth = 1;
+                } else {
+                    kept.push_str(line);
+                }
+            } else if starts(content, "BEGIN:") {
+                depth += 1;
+            } else if starts(content, "END:") {
+                depth -= 1;
+            }
+        }
+        Self(kept)
+    }
 }
 
 /// Disponibilité pendant l'événement (`TRANSP`, RFC 5545 § 3.8.2.7).
@@ -184,6 +221,10 @@ pub enum EventField {
     Conference,
     /// Adresse de l'événement (`URL`).
     Url,
+    /// Nom d'un organisateur ou d'un participant (`CN`).
+    ParticipantName,
+    /// Commentaire (`COMMENT`).
+    Comment,
 }
 
 /// Événement refusé.
@@ -221,6 +262,12 @@ pub enum EventError {
     OpaqueTooLarge,
     #[error("plus de {MAX_REMINDERS_PER_EVENT} rappels")]
     TooManyReminders,
+    #[error("plus de {MAX_ATTENDEES} participants")]
+    TooManyAttendees,
+    /// L'adresse sous laquelle l'utilisateur est invité n'est pas celle
+    /// d'un participant.
+    #[error("invité absent des participants")]
+    UnknownInvitee,
 }
 
 impl From<TimeZoneError> for EventError {
@@ -237,6 +284,11 @@ impl From<TimeZoneError> for EventError {
 pub struct EventInput {
     pub uid: String,
     pub sequence: u32,
+    /// Horodatage de cette version (`DTSTAMP`, UTC), tel que reçu : avec
+    /// `sequence`, il ordonne les versions d'une invitation (RFC 5546
+    /// § 2.1.5). Lu seulement : le texte d'origine reste parmi les
+    /// propriétés inconnues, d'où il est réécrit.
+    pub stamp: Option<Instant>,
     pub start: EventTime,
     /// Sans fin : un jour pour une journée entière, une durée nulle sinon.
     pub end: Option<EventEnd>,
@@ -260,6 +312,18 @@ pub struct EventInput {
     /// Rappels affichés (`VALARM` `ACTION:DISPLAY`) ; les autres rappels
     /// (courriel, son) restent dans `extra`.
     pub reminders: Vec<Reminder>,
+    /// Statut (`STATUS`) ; absent s'il n'est pas donné.
+    pub status: Option<EventStatus>,
+    /// Organisateur (`ORGANIZER`) d'une réunion.
+    pub organizer: Option<Organizer>,
+    /// Participants (`ATTENDEE`), au plus [`MAX_ATTENDEES`].
+    pub attendees: Vec<Attendee>,
+    /// Marque d'un événement reçu par invitation, propre au poste.
+    pub invitation: Option<ReceivedInvitation>,
+    /// Commentaire (`COMMENT`, le premier) : le mot d'une réponse ou d'une
+    /// proposition d'horaire (iTIP) ; vide s'il n'y en a pas. Les suivants
+    /// restent dans `extra`.
+    pub comment: String,
     pub extra: OpaqueProperties,
 }
 
@@ -271,6 +335,7 @@ impl EventInput {
         Self {
             uid: uid.into(),
             sequence: 0,
+            stamp: None,
             start,
             end: None,
             title: String::new(),
@@ -285,6 +350,11 @@ impl EventInput {
             recurrence_id: None,
             mail_link: None,
             reminders: Vec::new(),
+            status: None,
+            organizer: None,
+            attendees: Vec::new(),
+            invitation: None,
+            comment: String::new(),
             extra: OpaqueProperties::default(),
         }
     }
@@ -355,6 +425,12 @@ impl Event {
             false,
         )?;
         check_text(EventField::Url, &input.url, MAX_EVENT_LINK_CHARS, false)?;
+        check_text(
+            EventField::Comment,
+            &input.comment,
+            MAX_EVENT_COMMENT_CHARS,
+            true,
+        )?;
 
         let kind = input.start.kind();
         check_known_zone(&input.start, zones)?;
@@ -386,6 +462,7 @@ impl Event {
         if input.reminders.len() > MAX_REMINDERS_PER_EVENT {
             return Err(EventError::TooManyReminders);
         }
+        check_participants(&input)?;
         for time in input
             .rdates
             .iter()
@@ -419,6 +496,17 @@ impl Event {
         Self(input)
     }
 
+    /// Le même événement sans ses marques propres au poste (lien vers un
+    /// mail, invitation reçue) : toujours valide, elles n'entrent dans
+    /// aucune autre règle.
+    #[must_use]
+    pub fn without_local_marks(&self) -> Self {
+        let mut input = self.0.clone();
+        input.mail_link = None;
+        input.invitation = None;
+        Self(input)
+    }
+
     #[must_use]
     pub fn uid(&self) -> &str {
         &self.0.uid
@@ -445,6 +533,93 @@ impl Event {
     pub fn is_recurring(&self) -> bool {
         self.0.rule.is_some() || !self.0.rdates.is_empty()
     }
+
+    /// Le même événement marqué reçu par invitation (`invitation`) et lié
+    /// au mail `link`. L'adresse `invitation.invited_as` doit être celle
+    /// d'un participant, sinon elle est oubliée (l'événement reste
+    /// valide).
+    #[must_use]
+    pub fn received(&self, mut invitation: ReceivedInvitation, link: Option<MailLink>) -> Self {
+        let mut input = self.0.clone();
+        if invitation.invited_as.as_ref().is_some_and(|own| {
+            !input
+                .attendees
+                .iter()
+                .any(|a| same_address(&a.address, own))
+        }) {
+            invitation.invited_as = None;
+        }
+        input.invitation = Some(invitation);
+        input.mail_link = link;
+        Self(input)
+    }
+
+    /// Réponse de l'utilisateur à un événement reçu par invitation :
+    /// celle du participant sous l'adresse duquel il est invité, en
+    /// attente (`NeedsAction`) s'il n'y figure pas ; `None` pour un
+    /// événement qui n'est pas une invitation reçue.
+    #[must_use]
+    pub fn invitation_state(&self) -> Option<PartStat> {
+        let invitation = self.0.invitation.as_ref()?;
+        Some(
+            invitation
+                .invited_as
+                .as_ref()
+                .and_then(|own| {
+                    self.0
+                        .attendees
+                        .iter()
+                        .find(|a| same_address(&a.address, own))
+                })
+                .map_or(PartStat::NeedsAction, |a| a.partstat),
+        )
+    }
+
+    /// Invitation reçue à laquelle l'utilisateur n'a pas encore répondu :
+    /// affichée « en attente » dans l'agenda.
+    #[must_use]
+    pub fn is_pending_invitation(&self) -> bool {
+        self.invitation_state() == Some(PartStat::NeedsAction)
+    }
+}
+
+/// Au plus [`MAX_ATTENDEES`] participants ; noms d'organisateur et de
+/// participants d'une ligne, bornés, sans guillemet ni circonflexe
+/// ([`PARTICIPANT_NAME_FORBIDDEN`] ; un nom saisi ou reçu passe par
+/// [`super::itip::participant_name`]) ; l'adresse d'invitation est celle
+/// d'un participant.
+fn check_participants(input: &EventInput) -> Result<(), EventError> {
+    if input.attendees.len() > MAX_ATTENDEES {
+        return Err(EventError::TooManyAttendees);
+    }
+    let names = input
+        .organizer
+        .iter()
+        .map(|o| &o.name)
+        .chain(input.attendees.iter().map(|a| &a.name));
+    for name in names {
+        check_text(
+            EventField::ParticipantName,
+            name,
+            MAX_PARTICIPANT_NAME_CHARS,
+            false,
+        )?;
+        if name.contains(PARTICIPANT_NAME_FORBIDDEN) {
+            return Err(EventError::InvalidCharacter(EventField::ParticipantName));
+        }
+    }
+    if let Some(own) = input
+        .invitation
+        .as_ref()
+        .and_then(|i| i.invited_as.as_ref())
+        && !input
+            .attendees
+            .iter()
+            .any(|a| same_address(&a.address, own))
+    {
+        return Err(EventError::UnknownInvitee);
+    }
+    Ok(())
 }
 
 /// `UID` reçu pour désigner un événement (interface, commande) : celui
@@ -925,6 +1100,21 @@ pub(crate) mod tests {
         let mut lines = meeting();
         lines.description = "Ordre du jour :\n\t- budget".to_owned();
         assert!(check(lines).is_ok());
+        let mut comment = meeting();
+        comment.comment = "Plutôt jeudi ?\nMerci".to_owned();
+        assert!(check(comment).is_ok());
+        let mut comment = meeting();
+        comment.comment = "a".repeat(MAX_EVENT_COMMENT_CHARS + 1);
+        assert_eq!(
+            check(comment),
+            Err(EventError::TooLong(EventField::Comment))
+        );
+        let mut comment = meeting();
+        comment.comment = "a\u{202E}b".to_owned();
+        assert_eq!(
+            check(comment),
+            Err(EventError::InvalidCharacter(EventField::Comment))
+        );
         let mut escape = meeting();
         escape.description = "a\u{1b}[31m".to_owned();
         assert_eq!(

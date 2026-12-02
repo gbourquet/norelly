@@ -32,6 +32,7 @@ import { CalendarState } from "./calendar.svelte";
 import { CalendarSearchState } from "./calendar-search.svelte";
 import { CalendarManager } from "./calendar-manage.svelte";
 import { EventEditorState } from "./event-editor.svelte";
+import { defaultSender } from "./meeting";
 import { RemindersState } from "./reminders.svelte";
 import { EventDrag } from "./event-drag.svelte";
 import { systemTimeZone } from "./calendar-format";
@@ -50,6 +51,11 @@ import { UpdatesState } from "./updates.svelte";
 import type { ConversationMessage } from "./ipc/api";
 import { failureLabel } from "./outbox";
 import type { PersonKind } from "./visible-actions";
+import {
+  INVITATION_COMMANDS,
+  invitationActions,
+  type InvitationAction,
+} from "./invitation-actions.svelte";
 import { m } from "./paraglide/messages.js";
 import { errorText } from "./errors";
 import { activeLocale } from "./i18n";
@@ -603,6 +609,13 @@ export const eventEditor = new EventEditorState(api, {
   defaultReminder: () => settings.current?.default_reminder_minutes ?? null,
   onSaved: () => calendar.load(),
   openMail: (link) => openLinkedMail(link),
+  // Réunions : invitations envoyées par le compte de l'agenda (sinon le
+  // premier compte), dans la langue de l'interface.
+  meeting: {
+    api,
+    defaultSender: (id) => defaultSender(id, calendar.calendars, app.accounts),
+    locale: () => activeLocale(),
+  },
 });
 
 /** Déplacer et redimensionner un événement à la souris dans les vues jour
@@ -766,6 +779,17 @@ async function openSitePage(page: SitePageDto): Promise<void> {
   } catch (e) {
     mail.notice = { text: errorText(e), undoable: false };
   }
+}
+
+/** Messages de la conversation ouverte, dans l'ordre. */
+function openedMessageIds(): number[] {
+  return mail.messages.map((message) => message.id);
+}
+
+/** Actions que propose la carte d'invitation visée dans la conversation
+ * ouverte (celle du dernier message ouvert qui en propose). */
+export function openedInvitationActions(): InvitationAction[] {
+  return invitationActions.available(openedMessageIds());
 }
 
 /** Commandes de base de l'application. Renvoie la fonction de retrait. */
@@ -1249,6 +1273,48 @@ export function registerAppCommands(): () => void {
       when: (ctx) => (ctx.reading ? mail.messages.length > 0 : ctx.hasTargets && ctx.marked === 0),
       run: () => createEventFromMessage(),
     }),
+    ...(
+      [
+        ["accept", m.cmd_invitation_accept, m.cmd_invitation_accept_keywords],
+        ["maybe", m.cmd_invitation_maybe, m.cmd_invitation_maybe_keywords],
+        ["decline", m.cmd_invitation_decline, m.cmd_invitation_decline_keywords],
+        ["propose-time", m.cmd_invitation_propose_time, m.cmd_invitation_propose_time_keywords],
+        [
+          "add-to-calendar",
+          m.cmd_invitation_add_to_calendar,
+          m.cmd_invitation_add_to_calendar_keywords,
+        ],
+        [
+          "remove-from-calendar",
+          m.cmd_invitation_remove_from_calendar,
+          m.cmd_invitation_remove_from_calendar_keywords,
+        ],
+        [
+          "accept-proposal",
+          m.cmd_invitation_accept_proposal,
+          m.cmd_invitation_accept_proposal_keywords,
+        ],
+        [
+          "decline-proposal",
+          m.cmd_invitation_decline_proposal,
+          m.cmd_invitation_decline_proposal_keywords,
+        ],
+      ] as const
+    ).map(([action, title, keywords]) =>
+      registry.register({
+        id: INVITATION_COMMANDS[action].id,
+        title: title(),
+        group: m.group_invitations(),
+        shortcut: INVITATION_COMMANDS[action].shortcut,
+        keywords: words(keywords()),
+        // Seulement quand la carte d'un message de la conversation ouverte
+        // propose l'action (d'après Rust) ; lancée sur cette carte.
+        when: (ctx) => ctx.reading && openedInvitationActions().includes(action),
+        run: async () => {
+          await invitationActions.run(openedMessageIds(), action);
+        },
+      }),
+    ),
     registry.register({
       id: "contacts.open",
       title: m.cmd_contacts(),

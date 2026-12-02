@@ -79,7 +79,16 @@ import {
   type CalendarEventDto_Serialize,
   type CalendarEventRefDto,
   type EventDraftDto,
+  type MeetingDto,
+  type AttendeeNoticeDto,
+  type AttendeeDto,
+  type AttendeeResponseDto,
   type EventFromMailDto,
+  type InvitationDto_Serialize,
+  type InvitationReplyDto,
+  type InvitationResponseDto,
+  type CounterProposalDto,
+  type EventTimesInputDto,
   type MailLinkDto,
   type EditScopeDto,
   type EventTimeDto,
@@ -206,9 +215,14 @@ export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
 export type { EventFromMailDto, MailLinkDto };
+/** Carte d'une invitation reçue (textes bruts, affichés échappés). */
+export type Invitation = InvitationDto_Serialize;
+export type InvitationParticipant = Invitation["attendees"][number];
+export type { CounterProposalDto, EventTimesInputDto };
 export type CalendarEventDto = CalendarEventDto_Serialize;
 export type RepeatDto = RepeatDto_Serialize;
 export type { CalendarEventRefDto, EventDraftDto };
+export type { AttendeeDto, AttendeeResponseDto, AttendeeNoticeDto, MeetingDto };
 export type {
   EditScopeDto,
   EventTimeDto,
@@ -663,9 +677,13 @@ export const api = {
     limit: number,
   ): Promise<CalendarPlanning> => unwrap(commands.searchCalendarEvents(query, zone, after, limit)),
   /** Crée un événement dans l'agenda `calendar` (brouillon revalidé par
-   * Rust) ; renvoie son agenda et son UID. */
-  createCalendarEvent: (calendar: number, draft: EventDraftDto): Promise<CalendarEventRefDto> =>
-    unwrap(commands.createCalendarEvent(calendar, draft)),
+   * Rust) ; renvoie son agenda et son UID. Réunion `meeting` : ses
+   * invités reçoivent l'invitation, envoyée par la file du compte. */
+  createCalendarEvent: (
+    calendar: number,
+    draft: EventDraftDto,
+    meeting: MeetingDto | null = null,
+  ): Promise<CalendarEventRefDto> => unwrap(commands.createCalendarEvent(calendar, draft, meeting)),
 
   /** Événement `uid` de l'agenda `calendar`, heures dans le fuseau IANA
    * `zone` de l'utilisateur. */
@@ -673,18 +691,29 @@ export const api = {
     unwrap(commands.getCalendarEvent(calendar, uid, zone)),
 
   /** Modifie l'événement `uid` de l'agenda `calendar` et le range dans
-   * l'agenda `target`. */
+   * l'agenda `target`. Réunion `meeting` : ses invités ajoutés reçoivent
+   * l'invitation ; absente, organisateur et participants restent.
+   * Avec `notice`, les participants d'une réunion que l'utilisateur
+   * organise sont prévenus (mise à jour à tous, annulation aux retirés). */
   updateCalendarEvent: (
     calendar: number,
     uid: string,
     target: number,
     draft: EventDraftDto,
+    meeting: MeetingDto | null = null,
+    notice: AttendeeNoticeDto | null = null,
   ): Promise<CalendarEventRefDto> =>
-    unwrap(commands.updateCalendarEvent(calendar, uid, target, draft)),
+    unwrap(commands.updateCalendarEvent(calendar, uid, target, draft, meeting, notice)),
 
-  /** Supprime l'événement `uid` de l'agenda `calendar`. */
-  deleteCalendarEvent: (calendar: number, uid: string): Promise<void> =>
-    unwrap(commands.deleteCalendarEvent(calendar, uid)).then(() => undefined),
+  /** Supprime l'événement `uid` de l'agenda `calendar` ; avec `notice`, les
+   * participants d'une réunion que l'utilisateur organise reçoivent
+   * l'annulation. */
+  deleteCalendarEvent: (
+    calendar: number,
+    uid: string,
+    notice: AttendeeNoticeDto | null = null,
+  ): Promise<void> =>
+    unwrap(commands.deleteCalendarEvent(calendar, uid, notice)).then(() => undefined),
 
   /** Préremplissage d'un événement créé depuis le message `message` :
    * titre, citation (précédée de `attribution`, dans la langue de
@@ -696,6 +725,38 @@ export const api = {
    * plus là. */
   findLinkedMail: (link: MailLinkDto): Promise<ConversationDto | null> =>
     unwrap(commands.findLinkedMail(link)),
+  /** Carte de l'invitation portée par le message, heures dans le fuseau
+   * `zone` ; `null` s'il n'en porte pas. */
+  messageInvitation: (message: number, zone: string): Promise<Invitation | null> =>
+    unwrap(commands.messageInvitation(message, zone)),
+  /** Ajoute à l'agenda principal du compte l'événement de l'invitation du
+   * message `message`, quand sa carte le propose ; l'agenda où il entre. */
+  addInvitationToCalendar: (message: number): Promise<number> =>
+    unwrap(commands.addInvitationToCalendar(message)),
+  /** Retire de l'agenda l'événement (ou l'occurrence) qu'annule
+   * l'invitation du message `message`, quand sa carte le propose. */
+  removeCancelledEvent: (message: number): Promise<void> =>
+    unwrap(commands.removeCancelledEvent(message)).then(() => undefined),
+  /** Accepte la proposition d'horaire du message : la réunion est
+   * déplacée et tous les participants reçoivent la mise à jour (sujet et
+   * texte lisible écrits par l'interface). */
+  acceptCounter: (message: number, subject: string, text: string): Promise<null> =>
+    unwrap(commands.acceptCounter(message, subject, text)),
+  /** Refuse la proposition d'horaire du message : le participant reçoit le
+   * refus. */
+  declineCounter: (message: number, subject: string, text: string): Promise<null> =>
+    unwrap(commands.declineCounter(message, subject, text)),
+  /** Répond à l'invitation du message (Rust la relit et décide) ; envoie
+   * `reply` à l'organisateur, ou rien (`null` : réponse silencieuse). */
+  respondToInvitation: (
+    message: number,
+    response: InvitationResponseDto,
+    reply: InvitationReplyDto | null,
+  ): Promise<null> => unwrap(commands.respondToInvitation(message, response, reply)),
+  /** Propose un autre horaire à l'organisateur de l'invitation du message
+   * `message` (horaire revalidé en Rust, message mis en file d'envoi). */
+  proposeNewTime: (message: number, proposal: CounterProposalDto): Promise<void> =>
+    unwrap(commands.proposeNewTime(message, proposal)).then(() => undefined),
   /** Occurrence `occurrence` (clé `recurrence_id` d'une occurrence lue) de
    * l'événement `uid`, à sa date, heures dans le fuseau `zone`. */
   getCalendarOccurrence: (
@@ -717,8 +778,9 @@ export const api = {
     target: number,
     zone: string,
     draft: EventDraftDto,
+    notice: AttendeeNoticeDto | null = null,
   ): Promise<CalendarEventRefDto> =>
-    unwrap(commands.updateCalendarOccurrence(calendar, uid, choice, target, zone, draft)),
+    unwrap(commands.updateCalendarOccurrence(calendar, uid, choice, target, zone, draft, notice)),
 
   /** Supprime l'occurrence `occurrence` de l'événement `uid`, seule, avec
    * les suivantes ou toute la série (`scope`). */
@@ -726,8 +788,9 @@ export const api = {
     calendar: number,
     uid: string,
     choice: { occurrence: EventTimeDto; scope: EditScopeDto },
+    notice: AttendeeNoticeDto | null = null,
   ): Promise<void> =>
-    unwrap(commands.deleteCalendarOccurrence(calendar, uid, choice)).then(() => undefined),
+    unwrap(commands.deleteCalendarOccurrence(calendar, uid, choice, notice)).then(() => undefined),
   /** Démarre les rappels dans le fuseau IANA `zone` (une fois ; ensuite
    * le fuseau seul change) ; rend les rappels à présenter, manqués
    * compris. */

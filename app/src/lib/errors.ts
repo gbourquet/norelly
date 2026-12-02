@@ -159,6 +159,8 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_event_reminders();
     case "reminder":
       return m.field_reminder();
+    case "invitation_comment":
+      return m.field_invitation_comment();
     case null:
       return "?";
   }
@@ -350,6 +352,14 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_event_series_read_only();
     case "event_occurrence_move":
       return m.err_event_occurrence_move();
+    case "event_not_organizer":
+      return m.err_event_not_organizer();
+    case "invitation_action_unavailable":
+      return m.err_invitation_action_unavailable();
+    case "calendar_no_primary":
+      return m.err_calendar_no_primary();
+    case "counter_not_pending":
+      return m.err_counter_not_pending();
     case "internal":
       return m.err_internal();
   }

@@ -40,7 +40,7 @@ use crate::ipc::{
     RemoteDraftDto, SavedDraftDto, SendFailureDto, date_dto, id32,
 };
 
-fn recipients_of(list: &[RecipientDto]) -> Result<Vec<Recipient>, IpcError> {
+pub(crate) fn recipients_of(list: &[RecipientDto]) -> Result<Vec<Recipient>, IpcError> {
     list.iter()
         .map(|r| {
             EmailAddress::parse(&r.address)

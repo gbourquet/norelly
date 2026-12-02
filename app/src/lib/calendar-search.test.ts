@@ -21,6 +21,7 @@ const result = (n: number): CalendarOccurrence => ({
   end: `2026-12-${String(n).padStart(2, "0")}T11:00:00`,
   all_day: false,
   truncated: false,
+  pending: false,
 });
 
 type Call = { query: string; zone: string; after: string | null; limit: number };

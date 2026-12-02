@@ -5,6 +5,9 @@
 // `prefers-color-scheme: dark`). Même compte, mêmes messages et même
 // taille de fenêtre que la capture `inbox` claire (shared.mjs).
 //
+// Puis la carte d'une invitation reçue (`invitation-card-dark`), même
+// invitation que la capture `invitation-card` claire.
+//
 // Les messages déposés dans la boîte Dovecot de la capture en sont retirés
 // à la fin : captures.e2e.mjs la retrouve vide et la remplit à son tour.
 import { $, browser, expect } from "@wdio/globals";
@@ -14,7 +17,9 @@ import {
   capture,
   captureWindowSize,
   content,
+  invitations,
   lang,
+  meetingInvitation,
   msg,
   rawMessages,
   user,
@@ -46,5 +51,20 @@ describe(`capture en thème sombre (${lang})`, () => {
     await $(`span=${content.messages[0][1]}`).waitForDisplayed({ timeout: 90000 });
     await $(`span=${content.messages.at(-1)[1]}`).waitForDisplayed({ timeout: 60000 });
     await capture("inbox-dark");
+  });
+
+  it("carte d'une invitation", async () => {
+    // Déposée après la capture de la boîte : elle n'y figure pas.
+    await appendMessages([meetingInvitation("meeting", invitations.meeting)], user);
+    const subject = msg("invitation_label", { title: invitations.meeting });
+    const row = $(`//*[@role="option"][.//span[normalize-space()="${subject}"]]`);
+    await row.waitForDisplayed({ timeout: 90000 });
+    await row.click();
+    const card = $(`section[aria-label="${subject}"]`);
+    await card.waitForDisplayed({ timeout: 30000 });
+    await expect(card).toHaveText(expect.stringContaining(msg("invitation_pending")), {
+      wait: 30000,
+    });
+    await capture("invitation-card-dark");
   });
 });

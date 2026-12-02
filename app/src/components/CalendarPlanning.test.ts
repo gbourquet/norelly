@@ -27,6 +27,7 @@ const occurrence = (
   end,
   all_day: false,
   truncated: false,
+  pending: false,
   ...extra,
 });
 
@@ -247,5 +248,16 @@ describe("planning", () => {
     );
     expect(onOpen).toHaveBeenLastCalledWith(leave);
     expect(calendar.view).toBe("agenda");
+  });
+
+  it("une invitation en attente de réponse est signalée, hachurée", async () => {
+    const invited = occurrence("Revue", "2026-12-03T09:00:00", "2026-12-03T10:00:00", {
+      pending: true,
+    });
+    await show([page([invited])]);
+    const button = within(eventsOf("jeudi 3 décembre")).getByRole("button", {
+      name: "Ouvrir l'événement : Revue (invitation en attente de réponse), jeudi 3 décembre, 9:00 – 10:00",
+    });
+    expect(button.classList.contains("pending")).toBe(true);
   });
 });

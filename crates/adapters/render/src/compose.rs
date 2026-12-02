@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 use lettre::address::Envelope;
 use lettre::message::header::{self, ContentType};
 use lettre::message::{Attachment, Mailbox, Mailboxes, Message, MultiPart, SinglePart};
-use mail_parser::{HeaderValue, MessageParser, MimeHeaders};
+use mail_parser::{HeaderValue, MessageParser};
 use norelly_domain::address::EmailAddress;
 use norelly_domain::compose::ReplySource;
 use norelly_domain::compose::draft::{
@@ -28,8 +28,8 @@ use norelly_domain::compose::draft::{
 };
 use norelly_domain::mailbox::{Correspondent, MAX_ADDRESSES, MessageHeaders, RawHeaders};
 use norelly_domain::ports::{
-    ComposeBuildError, ComposedAttachment, ComposedMessage, Composition, MessageComposer,
-    OutgoingMessage,
+    ComposeBuildError, ComposedAttachment, ComposedMessage, Composition, ITIP_FILE_NAME,
+    ItipComposer, ItipComposition, MessageComposer, OutgoingMessage,
 };
 use norelly_domain::reading::safe_file_name;
 
@@ -565,6 +565,70 @@ fn pairs(list: &[(String, String)]) -> Vec<(&str, &str)> {
     list.iter().map(|(n, a)| (n.as_str(), a.as_str())).collect()
 }
 
+/// Message iMIP (RFC 6047), voir [`ItipComposer::compose_itip`] : le
+/// fichier iCalendar part deux fois, en alternative du texte (que lisent
+/// Outlook et Apple) et en pièce jointe (que lit Gmail, et que garde un
+/// client qui ne comprend pas les invitations). Les noms et le sujet
+/// viennent du domaine, assainis ; `lettre` encode le sujet, les noms et
+/// les parties (lignes longues ou non ASCII).
+pub fn build_itip(c: &ItipComposition) -> Result<ComposedMessage, BuildError> {
+    let mail = &c.mail;
+    let from = mailbox(mail.from())?;
+    let to: Vec<Mailbox> = mail.to().iter().map(mailbox).collect::<Result<_, _>>()?;
+    let recipients: Vec<lettre::Address> = to.iter().map(|m| m.email.clone()).collect();
+    let envelope = Envelope::new(Some(from.email.clone()), recipients).map_err(mime_error)?;
+    let date =
+        SystemTime::UNIX_EPOCH + Duration::from_secs(u64::try_from(c.date).unwrap_or_default());
+    let message_id = new_message_id(mail.from().address())?;
+    let calendar_type = ContentType::parse(&format!(
+        "text/calendar; charset=utf-8; method={}",
+        mail.method().as_str()
+    ))
+    .map_err(mime_error)?;
+    let file_type = ContentType::parse(&format!("application/ics; name=\"{ITIP_FILE_NAME}\""))
+        .map_err(mime_error)?;
+    let body = MultiPart::mixed()
+        .multipart(
+            MultiPart::alternative()
+                .singlepart(SinglePart::plain(mail.text().to_owned()))
+                .singlepart(
+                    SinglePart::builder()
+                        .header(calendar_type)
+                        .body(c.icalendar.clone()),
+                ),
+        )
+        .singlepart(
+            Attachment::new(ITIP_FILE_NAME.to_owned()).body(c.icalendar.clone(), file_type),
+        );
+    let message = Message::builder()
+        .from(from)
+        .header(header::To::from(to.into_iter().collect::<Mailboxes>()))
+        .subject(mail.subject().to_owned())
+        .date(date)
+        .message_id(Some(format!("<{message_id}>")))
+        .envelope(envelope)
+        .multipart(body)
+        .map_err(mime_error)?;
+    let raw = message.formatted();
+    Ok(ComposedMessage {
+        outgoing: OutgoingMessage {
+            from: mail.from().address().to_string(),
+            recipients: mail.to().iter().map(|r| r.address().to_string()).collect(),
+            raw: raw.clone(),
+        },
+        local_copy: raw,
+    })
+}
+
+impl ItipComposer for MimeComposer {
+    fn compose_itip(
+        &self,
+        composition: &ItipComposition,
+    ) -> Result<ComposedMessage, ComposeBuildError> {
+        build_itip(composition)
+    }
+}
+
 /// Implémentation du port [`MessageComposer`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MimeComposer;
@@ -605,13 +669,9 @@ impl MessageComposer for MimeComposer {
                 return Err(ComposeError::AttachmentsTooLarge);
             }
             found.push(ComposedAttachment {
-                // Nom d'affichage, puis sans chemin ni caractère réservé.
-                file_name: safe_file_name(
-                    &part
-                        .attachment_name()
-                        .map(norelly_domain::fetch_policy::attachment_name)
-                        .unwrap_or_default(),
-                ),
+                // Nom d'affichage (ou dérivé du type), puis sans chemin ni
+                // caractère réservé ; à défaut, le nom neutre du domaine.
+                file_name: safe_file_name(&crate::mime::name_of(part).unwrap_or_default()),
                 content_type: crate::mime::media_type(part),
                 bytes: contents.to_vec(),
             });

@@ -22,10 +22,11 @@ use norelly_domain::calendar::time::{Date, DateTime, Time, TimeZoneId, Weekday};
 use tauri::State;
 
 use super::events::{calendar_id, draft_of, event_dto, failure, new_uid, uid_of, user_zone};
+use super::notices::{notices, organizing_event};
 use crate::ipc::{
-    CalendarEventDto, CalendarEventRefDto, CivilDateDto, EditScopeDto, EventDraftDto, EventTimeDto,
-    FieldDto, IpcError, OccurrenceScopeDto, RepeatDto, RepeatEndDto, RepeatFrequencyDto,
-    RepeatInputDto, RuleFrequencyDto, SimpleRepeatDto, WeekdayDto,
+    AttendeeNoticeDto, CalendarEventDto, CalendarEventRefDto, CivilDateDto, EditScopeDto,
+    EventDraftDto, EventTimeDto, FieldDto, IpcError, OccurrenceScopeDto, RepeatDto, RepeatEndDto,
+    RepeatFrequencyDto, RepeatInputDto, RuleFrequencyDto, SimpleRepeatDto, WeekdayDto,
 };
 use crate::state::AppState;
 
@@ -228,6 +229,7 @@ pub async fn get_calendar_occurrence(
         Some(&key),
         &zone,
     )
+    .await
 }
 
 /// Modifie l'occurrence choisie de l'événement `uid` de l'agenda
@@ -238,6 +240,8 @@ pub async fn get_calendar_occurrence(
 /// nouvelle série pour « celui-ci et les suivants ».
 #[tauri::command]
 #[specta::specta]
+// Arguments nommés d'une commande IPC, chacun revalidé ici.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_calendar_occurrence(
     state: State<'_, AppState>,
     calendar: u32,
@@ -246,6 +250,7 @@ pub async fn update_calendar_occurrence(
     target: u32,
     zone: String,
     draft: EventDraftDto,
+    notice: Option<AttendeeNoticeDto>,
 ) -> Result<CalendarEventRefDto, IpcError> {
     let id = calendar_id(calendar)?;
     let target_id = calendar_id(target)?;
@@ -255,25 +260,36 @@ pub async fn update_calendar_occurrence(
     let draft = draft_of(draft)?;
     let split_uid = new_uid()?;
     let services = &state.calendar;
-    let change = UpdateOccurrence {
+    let update = UpdateOccurrence {
         store: &services.store,
         zones: &services.zones,
         expander: &services.expander,
-    }
-    .execute(
-        id,
-        checked,
-        OccurrenceUpdate {
-            key: &key,
-            scope: scope_of(choice.scope),
-            target: target_id,
-            draft,
-            split_uid: &split_uid,
-            user_zone: &zone,
-        },
-    )
-    .await
-    .map_err(failure)?;
+    };
+    let request = OccurrenceUpdate {
+        key: &key,
+        scope: scope_of(choice.scope),
+        target: target_id,
+        draft,
+        split_uid: &split_uid,
+        user_zone: &zone,
+    };
+    let change = match organizing_event(&state, (id, checked), notice.as_ref()).await? {
+        Some((organizer, texts)) => {
+            let account = organizer.account;
+            let (change, queued) = update
+                .execute_notifying(id, checked, request, &notices(&state, organizer, texts))
+                .await
+                .map_err(failure)?;
+            if !queued.is_empty() {
+                state.mail.compose_now(account).await;
+            }
+            change
+        }
+        None => update
+            .execute(id, checked, request)
+            .await
+            .map_err(failure)?,
+    };
     state.reminders.changed();
     Ok(match change.split {
         Some(split) => CalendarEventRefDto {
@@ -302,19 +318,34 @@ pub async fn delete_calendar_occurrence(
     calendar: u32,
     uid: String,
     choice: OccurrenceScopeDto,
+    notice: Option<AttendeeNoticeDto>,
 ) -> Result<(), IpcError> {
     let id = calendar_id(calendar)?;
     let uid = uid_of(&uid)?;
     let key = key_of(&choice.occurrence)?;
+    let scope = scope_of(choice.scope);
     let services = &state.calendar;
-    DeleteOccurrence {
+    let delete = DeleteOccurrence {
         store: &services.store,
         zones: &services.zones,
         expander: &services.expander,
+    };
+    match organizing_event(&state, (id, uid), notice.as_ref()).await? {
+        Some((organizer, texts)) => {
+            let account = organizer.account;
+            let queued = delete
+                .execute_notifying((id, uid), &key, scope, &notices(&state, organizer, texts))
+                .await
+                .map_err(failure)?;
+            if !queued.is_empty() {
+                state.mail.compose_now(account).await;
+            }
+        }
+        None => delete
+            .execute(id, uid, &key, scope)
+            .await
+            .map_err(failure)?,
     }
-    .execute(id, uid, &key, scope_of(choice.scope))
-    .await
-    .map_err(failure)?;
     state.reminders.changed();
     Ok(())
 }

@@ -116,6 +116,49 @@ async fn primary_names_are_revalidated() {
 }
 
 #[tokio::test]
+async fn a_pending_invitation_is_marked_in_the_period() {
+    use norelly_domain::calendar::itip::ReceivedInvitation;
+    let t = test_app().await;
+    let calendar = this_computer(&t).await;
+    let plain = single_event("rdv", paris(date(2026, 12, 2), 9, 30));
+    store(&t, calendar, &plain).await;
+    let invited = plain
+        .master()
+        .unwrap_or_else(|| panic!("événement"))
+        .clone()
+        .into_input();
+    let mut invited = invited;
+    invited.uid = "invitation".into();
+    invited.invitation = Some(ReceivedInvitation::default());
+    let invited =
+        Event::new(invited, &norelly_calendar::JiffTimeZones).unwrap_or_else(|e| panic!("{e}"));
+    store(
+        &t,
+        calendar,
+        &CalendarObject::single(invited).unwrap_or_else(|e| panic!("{e}")),
+    )
+    .await;
+    let week = read_calendar_period(
+        t.state(),
+        day(2026, 11, 30),
+        day(2026, 12, 7),
+        "Europe/Paris".into(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut pending: Vec<(String, bool)> = week
+        .occurrences
+        .iter()
+        .map(|o| (o.uid.clone(), o.pending))
+        .collect();
+    pending.sort();
+    assert_eq!(
+        pending,
+        [("invitation".to_owned(), true), ("rdv".to_owned(), false)]
+    );
+}
+
+#[tokio::test]
 async fn a_week_is_read_in_the_user_time_zone() {
     let t = test_app().await;
     let calendar = this_computer(&t).await;
@@ -167,6 +210,7 @@ async fn a_week_is_read_in_the_user_time_zone() {
                 end: "2026-12-02T10:30:00".into(),
                 all_day: false,
                 truncated: false,
+                pending: false,
             },
             CalendarOccurrenceDto {
                 calendar: id,
@@ -178,6 +222,7 @@ async fn a_week_is_read_in_the_user_time_zone() {
                 end: "2026-12-04T00:00:00".into(),
                 all_day: true,
                 truncated: false,
+                pending: false,
             },
         ]
     );

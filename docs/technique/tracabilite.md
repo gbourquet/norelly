@@ -165,6 +165,7 @@ Fiche : [lecture.md](../fonctionnel/lecture.md).
 | Liens ouverts : schémas `http`, `https`, `mailto` uniquement, 2048 caractères au plus | `crates/domain/src/reading.rs` (`MAX_LINK_LEN`) |
 | Images distantes : autorisation par adresse `From` (falsifiable : protège du pistage, pas de l'usurpation) | `reading.rs`, ADR-004 |
 | Nom de fichier assaini : séparateurs, `..`, noms réservés Windows (ports aux chiffres en exposant `COM¹`, `LPT³`… compris), caractères de contrôle et de sens d'écriture (`exe.pdf` déguisé), 200 octets au plus | `reading.rs` (`safe_file_name`) |
+| Pièce sans nom annoncé : nom dérivé de son type quand il est connu (`text/calendar`, `application/ics` → `invitation.ics`), sinon aucun nom (`AttachmentDto::name` à `null`) et libellé traduit par l'interface ; un fichier que Rust doit nommer malgré tout (enregistrement, pièce d'un message transféré, nom inutilisable après assainissement) prend le nom neutre `document`, le même dans les deux langues (ADR-011) | `reading.rs` (`attachment_file_name`, `UNNAMED_FILE_NAME`), `crates/adapters/render/src/mime.rs` (`name_of`), `compose.rs` (`forwarded_attachments`), `app/src-tauri/src/reading.rs` (`attachment_dto`), `app/src/lib/format.ts` (`attachmentName`) |
 | Ouverture directe réservée à une liste blanche d'extensions (documents sans macros, images matricielles, texte, sons, vidéos) ; tout le reste s'enregistre seulement | `reading.rs` (`OPENABLE_EXTENSIONS`, `is_unsafe_to_open`) |
 | Enregistrement : création exclusive dans le dossier choisi, jamais d'écrasement ni de lien suivi | `app/src-tauri/src/reading.rs`, ADR-004 |
 | HTML assaini par liste blanche (`ammonia`), CSS assaini (`@import`, `url()` externes retirés), `cid:` → `mailpart://`, images distantes → espace réservé ou `remote-img://` | `crates/adapters/render/src/sanitize.rs`, `css.rs` ; vecteurs hostiles `crates/adapters/render/tests/hostile_html.rs` ; fuzzing `fuzz/fuzz_targets/sanitize_html.rs`, oracle `crates/adapters/render/src/oracle.rs` (balises actives, attributs `on…`, adresses `javascript:`, `vbscript:` et `data:` hors image matricielle, adresses d'image et de lien inattendues, sortie analysée comme par le tokeniseur HTML) |
@@ -179,7 +180,7 @@ Fiche : [lecture.md](../fonctionnel/lecture.md).
 
 ### Clés des messages
 
-`message_images_blocked`, `message_show_images`, `message_show_text`, `message_show_html`, `message_open`, `message_save`, `message_saved_as`, `err_link_refused`, `err_executable_attachment`, `message_unreadable`.
+`message_images_blocked`, `message_show_images`, `message_show_text`, `message_show_html`, `message_open`, `message_save`, `message_saved_as`, `message_attachment_unnamed`, `err_link_refused`, `err_executable_attachment`, `message_unreadable`.
 
 ### Commandes
 
@@ -989,8 +990,8 @@ un mail »). Décision : ADR-018.
   `visible-actions.test.ts`, `docs.test.ts`.
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (« Plus… »
   → « Créer un événement », « Ouvrir le mail d'origine », clic droit).
-- Les correspondants du mail ne deviennent pas des participants : le
-  modèle d'événement n'en a pas encore (epic des invitations).
+- Les correspondants du mail ne deviennent pas des participants de
+  l'événement créé (inviter des personnes n'est pas encore possible).
 
 ## Agenda : événements répétés dans l'interface
 
@@ -1113,6 +1114,165 @@ occurrence, revalidée par le domaine).
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (Échap
   pendant le glisser, déplacé d'une heure, bord bas tiré d'une heure,
   clic qui ouvre toujours la fiche).
+
+## Agenda : invitations par mail
+
+Fiche : [invitations.md](../fonctionnel/invitations.md). Décisions :
+ADR-018 (modèle calqué sur iCalendar, traducteur `calcard-next`,
+entrées hostiles bornées) ; décision du mainteneur du 2026-11-30 : une
+invitation reçue entre dans l'agenda dès réception, en attente ; décision
+du mainteneur à la revue de sécurité : seulement si elle n'est pas
+douteuse ni rangée dans les indésirables, la corbeille ou les envoyés,
+jamais avec les rappels de l'expéditeur, et aucun message ne modifie une
+réunion organisée par le compte.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Modèle iTIP : méthode (`Method`), réponse (`PartStat`, inconnue → `NEEDS-ACTION`), rôle (`AttendeeRole`, inconnu → `REQ-PARTICIPANT`), statut (`EventStatus`), organisateur et participants désignés par une adresse validée, nom d'une ligne borné, paramètres inconnus opaques bornés ; au plus `MAX_ATTENDEES` participants dans le modèle ; marque locale d'invitation reçue (`ReceivedInvitation`, adresse de l'utilisateur parmi les participants, jamais écrite en iCalendar) ; état d'invitation (`Event::invitation_state`, `is_pending_invitation`) | `crates/domain/src/calendar/itip.rs`, `event.rs` (`check_participants`, `received`) |
+| Utilisateur parmi les participants (`own_attendee`, adresses sans casse), organisateur vérifié d'après l'expéditeur et `SenderAuth` (`check_organizer` : `Forged`, `Mismatch`, `Unverified`, `Authenticated`) | `crates/domain/src/calendar/itip.rs` |
+| Message iTIP : une méthode et un seul objet (`ItipMessage`), texte d'origine borné (`RawInvitation`, `MAX_INVITATION_BYTES`) ; effet sur l'agenda (`effect_of` : `REQUEST` d'un événement absent → ajouté marqué reçu et lié au mail, sans les rappels de l'expéditeur (`mark`, `Event::without_reminders`, `OpaqueProperties::without_alarms`), seulement si `added_on_receipt` (organisateur non douteux, boîte ni indésirables, ni corbeille, ni envoyés : `Reception::mailbox`) et sauf version plus ancienne déjà reçue ; jamais rien pour `REQUEST`, `CANCEL`, `DECLINECOUNTER` d'une réunion organisée par le compte (`organized_by_own`) ; mise à jour et annulation : voir plus bas ; sinon rien) ; conflit (`conflicts`, `Slot::overlaps` : autre `UID`, occupé, ni annulé ni refusé) ; marques locales retirées avant partage (`without_local_marks`) | `crates/domain/src/calendar/itip.rs` |
+| `METHOD` lu au décodage (`DecodedCalendar::method`) et écrit (`CalendarCodec::encode_itip`) ; `ORGANIZER`, `ATTENDEE`, `STATUS` dans le modèle, paramètres inconnus gardés dans une propriété relue dans un VEVENT d'emballage ; organisateur ou participant sans adresse électronique, statut inconnu, participants au-delà de la borne gardés opaques | `crates/adapters/calendar/src/itip.rs`, `codec.rs`, `convert.rs` |
+| Partie iCalendar d'un corps (`text/calendar` ou `application/ics`, alternative ou pièce jointe, message complet ou partiel), bornée | `crates/adapters/render/src/calendar_part.rs` (port `CalendarPartExtractor`), `mime.rs` (`calendar_content`) |
+| Lien message ↔ invitation (port `InvitationStore`, relu avec le rôle de la boîte du message, `MessageInvitation::mailbox_role` ; état « appliquée » gardé quand la même invitation est enregistrée de nouveau), recopié avec un corps Gmail réutilisé ; objet d'un `UID` dans les agendas d'un compte (`CalendarQuery::account_object`, principal d'abord) ; JSON des participants et de la marque d'invitation | `crates/adapters/sqlite/src/invitations.rs`, `mail.rs` (`reuse_body`), `calendar.rs`, `calendar/record.rs`, migration 33 |
+| Lecture de l'invitation d'un corps téléchargé hors du runtime, en temps borné (`read_invitation`), à la synchronisation (`SyncAccount::fetch_bodies`) ; application à l'agenda principal du compte (`ApplyReceivedInvitations`, sans agenda principal : en attente) ; carte d'un message (`ReadMessageInvitation` : organisateur vérifié, réponse de l'utilisateur, objet dans l'agenda, première occurrence, conflits des agendas affichés, au plus `MAX_SHOWN_CONFLICTS`) | `crates/application/src/calendar/invitations.rs`, `sync.rs`, `account_actor.rs` (`ActorConfig::invitations`) |
+| Commande `message_invitation` (message et fuseau revalidés), invitations appliquées après chaque changement de dossier synchronisé, événement `calendar_changed` ; traducteur et lecteur d'invitations choisis dans `state.rs` ; occurrences « en attente » (`CalendarOccurrenceDto::pending`) | `app/src-tauri/src/calendar/invitations.rs`, `mail.rs`, `state.rs`, `calendar.rs` (`period_dto`), `ipc.rs` (`InvitationDto`) |
+| Versions d'une invitation ordonnées par `SEQUENCE` puis `DTSTAMP` (`Revision`, `freshness` : une occurrence `RECURRENCE-ID` comparée à son occurrence modifiée, sinon à la série) ; seul l'organisateur connu modifie ou annule (`from_known_organizer` : même organisateur que l'événement de l'agenda, vérification sans doute) ; mise à jour plus récente appliquée (`updated` : objet entier ou seulement les occurrences désignées, rappels de l'utilisateur gardés et jamais ceux de l'expéditeur, réponse gardée à `SEQUENCE` égale) ; annulation pas plus ancienne : marqué annulé (`cancelled`), retrait proposé (`removal` : objet entier, ou occurrence retirée et date exclue) ; changements avec la valeur précédente (`changes`, `previous_version` : l'agenda s'il est plus ancien, sinon la dernière invitation reçue plus ancienne) ; état et action proposée (`review` : `Standing`, `Proposal`, aucune action sur une réunion du compte) | `crates/domain/src/calendar/itip/updates.rs`, `itip.rs` (`effect_of`, `Reception`) |
+| `DTSTAMP` lu dans le modèle (`EventInput::stamp`, UTC seulement) et gardé dans le JSON (clé `stamp`) ; texte d'origine réécrit tel quel, remplacé par l'horodatage du message dans un message iTIP écrit | `crates/adapters/calendar/src/codec.rs`, `crates/adapters/sqlite/src/calendar/record.rs` |
+| Invitations d'un même `UID` reçues par le compte (`InvitationStore::uid_invitations`, du dernier message au premier, bornées à `HISTORY_LIMIT`) ; mise à jour ou annulation appliquée à la synchronisation (`ApplyReceivedInvitations`) ; carte complétée (`InvitationCard::review`) ; actions proposées revalidées par le domaine avant d'agir (`AddInvitationToCalendar`, `RemoveCancelledEvent` : refus `NotProposed`) | `crates/adapters/sqlite/src/invitations.rs`, `crates/application/src/calendar/invitations.rs` |
+| Coût borné des invitations reçues (message hostile, flot de messages) : historique relu pour une requête seulement, requêtes seules, au plus `MAX_HISTORY_BYTES` octets cumulés, une trop grande sautée (`history_to_read`) ; au plus `MAX_INVITATIONS_PER_PASS` invitations décidées par passe et par compte, les suivantes à la passe d'après ; relecture d'une invitation hors du runtime en au plus `INVITATION_READ_TIMEOUT` (`decode_off_runtime`, illisible au-delà) ; passes d'application dans une tâche à part de la boucle qui relaie les événements de synchronisation, une à la fois, déclenchements fusionnés (`passes`, `PassTrigger`) | `crates/domain/src/calendar/itip/updates.rs`, `itip.rs`, `crates/application/src/calendar/invitations.rs`, `crates/application/src/passes.rs`, `app/src-tauri/src/mail.rs` |
+| Commandes `add_invitation_to_calendar` et `remove_cancelled_event` (message revalidé, action refusée si elle n'est plus proposée : `invitation_action_unavailable` ; compte sans agenda principal : `calendar_no_primary`) ; lecture dans `InvitationDto::review` (heures précédentes dans le fuseau de l'utilisateur) | `app/src-tauri/src/calendar/invitation_actions.rs`, `invitations.rs` (`review_dto`), `ipc.rs` |
+| Carte d'une mise à jour ou d'une annulation : marque « Mise à jour », changements avec la valeur précédente, état de l'agenda (à jour, version plus récente, non appliquée, absent, marqué annulé), boutons « Ajouter à l'agenda » et « Retirer de l'agenda » quand Rust les propose | `app/src/lib/invitation.ts` (`invitationBadge`, `changeLines`, `reviewNote`), `InvitationCard.svelte`, `MessageBody.svelte` |
+| Carte en tête du message (titre, quand, lieu, organisateur, participants, conflits, avertissement, état) prête à recevoir des boutons (`actions`) et un état propre à la méthode (`children`) ; invitations en attente hachurées et nommées dans la semaine, le jour, le mois et le planning ; vue relue sur `calendar_changed` | `app/src/lib/invitation.ts`, `app/src/components/InvitationCard.svelte`, `MessageBody.svelte`, `CalendarView.svelte`, `CalendarMonth.svelte`, `CalendarPlanning.svelte`, `App.svelte` |
+| Répondre : on répond à une demande d'un autre organisateur où l'on figure (`can_respond`) ; réponse (`Response` → `PARTSTAT`) de l'utilisateur sous l'adresse où il est invité, série et occurrences modifiées, `SEQUENCE` inchangée (`answer`) ; réponse gardée avec le message (`RecordedResponse` : réponse et commentaire envoyé, `Response::as_str`/`parse`) ; réponse montrée sur la carte : celle de l'agenda, sinon celle gardée avec le message, sinon celle de l'invitation (`own_response`) ; réponses retenues pour une version plus récente que l'agenda mais pas appliquée (`responses_withheld`, `respondable`) ; une invitation refusée depuis le message n'est plus proposée à l'ajout (`proposal_after_response`) ; destinataire de la réponse (`reply_to`) et « Prévenir l'organisateur » décoché d'office pour une invitation douteuse (`notify_by_default`) ; objet du `REPLY` avec l'utilisateur seul parmi les participants et son commentaire en `COMMENT` (`reply_object`, `ReplyComment` borné, sans contrôle ni mise en forme invisible) ; message à l'organisateur depuis l'adresse d'invitation (`reply_mail`, via `ItipMail`) | `crates/domain/src/calendar/reply.rs` |
+| Cas d'usage : invitation du message relue, réponse refusée pour une version non appliquée (`Unavailable`), réponse enregistrée dans l'agenda du compte (Accepter, Peut-être : ajoutée à l'agenda principal si absente, depuis l'invitation du message ; Refuser : l'événement est supprimé de l'agenda, sans agenda principal requis), gardée avec le message (`InvitationResponseStore::record_invitation_response`), `REPLY` construit avant l'écriture puis mis en file d'envoi du compte, ou réponse silencieuse (`RespondToInvitation`) ; carte avec la réponse de l'agenda ou celle gardée avec le message (`ReadMessageInvitation`, `InvitationCard::recorded`) ; mise à jour d'une réunion refusée pas remise d'office dans l'agenda (version plus ancienne connue, `effect_of`), proposée à l'ajout sur sa carte | `crates/application/src/calendar/reply.rs`, `invitations.rs` |
+| Réponse gardée avec le message (port `InvitationResponseStore`, table `invitation_responses`, supprimée avec le message ; ligne illisible écartée et journalisée sans son contenu) ; contrat `invitation_response_contract` (faux et SQLite) | `crates/adapters/sqlite/src/invitations.rs`, `crates/test-support/src/mail_contracts.rs`, migration 35 |
+| Sujet d'un message iTIP (réponse, proposition, invitation, annulation, refus de proposition) tronqué à `MAX_SUBJECT_CHARS` et terminé par « … » (`bounded_subject`), jamais refusé pour sa longueur ; caractère de contrôle toujours refusé | `crates/domain/src/calendar/imip.rs` |
+| Commande `respond_to_invitation` (message revalidé, commentaire revalidé avant tout effet ; codes `invitation_action_unavailable`, `calendar_no_primary`, champ `invitation_comment`), envoi réveillé ; carte : `respondable` et `responses_withheld` décidés en Rust, réponse de l'utilisateur parmi les participants, `reply_to`, `notify_by_default`, `response_comment` | `app/src-tauri/src/calendar/invitation_reply.rs`, `invitations.rs`, `ipc.rs` |
+| Boutons Accepter, Peut-être, Refuser sur la carte (réponse choisie marquée, `aria-pressed`), commentaire facultatif, « Prévenir l'organisateur » (valeur par défaut donnée par Rust) et adresse à qui part la réponse, commentaire envoyé rappelé ; explication quand les réponses sont retenues ; sujet et texte de la réponse écrits dans la langue de l'utilisateur ; état « Refusée », hors de l'agenda compris | `app/src/components/InvitationResponse.svelte`, `MessageBody.svelte`, `InvitationCard.svelte`, `app/src/lib/invitation.ts` (`replyTexts`, `chosenResponse`, `calendarState`, `replyRecipientNote`, `withheldNote`, `sentCommentNote`) |
+| Proposer un autre horaire (`COUNTER`) : participant d'une invitation reçue, organisée par un autre, non annulée, horaire différent ; objet du message à l'horaire proposé, l'utilisateur seul participant, `SEQUENCE` de l'invitation, commentaire facultatif validé comme celui d'une réponse (`ReplyComment`, porté par le `COMMENT` du modèle) ; dernière proposition retenue sur la marque locale (`SentCounter`, remplacée par la suivante), agenda inchangé ; refus reçu (`DECLINECOUNTER`, effet de `effect_of`) retenu seulement s'il vient de l'organisateur connu (`from_known_organizer`), de `SEQUENCE` à jour, sur une proposition pas encore refusée ; proposition gardée par une mise à jour mineure (même `SEQUENCE`), oubliée par une nouvelle version ; horaire présenté comme une saisie (`counter_times`) | `crates/domain/src/calendar/proposal.rs` (`propose_new_time`, `counter_declined`, `counter_times`), `itip.rs` (`ReceivedInvitation::counter`, `effect_of`), `itip/updates.rs` (`replacing`) |
+| Envoi par la file du compte qui a reçu l'invitation (`ProposeNewTime` : message `COUNTER` par `ItipMail` et `SendItip`, puis proposition retenue dans l'agenda) ; refus appliqué à la synchronisation (`ApplyReceivedInvitations`, effet `Replace`) ; proposition gardée dans le JSON de l'événement (`CounterRecord`) | `crates/application/src/calendar/proposal.rs`, `invitations.rs`, `crates/adapters/sqlite/src/calendar/record.rs` |
+| Commande `propose_new_time` (message, horaire et textes revalidés ; refus en codes ; envoi réveillé) ; proposition sur la carte (`InvitationDto::sent_counter`) | `app/src-tauri/src/calendar/invitations.rs`, `events.rs` (`times_of`), `ipc.rs` (`CounterProposalDto`, `SentCounterDto`) |
+| Bouton « Proposer un autre horaire » sur la carte (invitation de l'agenda, autre organisateur, non annulée), dialogue prérempli avec l'horaire prévu (jour, heures ou journée entière, commentaire), horaire identique refusé avant l'envoi, texte lisible du message (horaire proposé, horaire prévu, commentaire) pour les agendas qui ignorent les propositions ; proposition envoyée ou refusée rappelée sur la carte | `app/src/lib/counter-proposal.svelte.ts`, `app/src/components/ProposeTimeDialog.svelte`, `MessageBody.svelte` |
+
+| Message iTIP sortant, toute méthode (`ItipMail` : qui envoie selon la méthode, `sender_role` ; destinataires dans l'événement, sans doublon ni l'expéditeur, au plus `MAX_RECIPIENTS` ; sujet d'une ligne, texte borné) ; objet partagé sans marques du poste ni rappels (`shared_object`) ; destinataires par défaut (`itip_recipients`) ; réunion organisée (`organize` : `ORGANIZER` = compte, `ATTENDEE` requis `RSVP=TRUE`, réponses gardées, autre organisateur refusé, noms nettoyés par `participant_name`) ; nom d'organisateur ou de participant sans guillemet ni circonflexe (`participant_name` pour un nom saisi ou reçu, refus dans `check_participants`) : il ne peut pas ajouter de paramètre à la ligne `ORGANIZER`/`ATTENDEE` écrite ; participants ajoutés à inviter (`invited_attendees`) | `crates/domain/src/calendar/imip.rs`, `edit.rs` (`EventDraft::participants`) |
+| `DTSTAMP` de l'envoi écrit dans chaque VEVENT d'un message iTIP, à la place de celui reçu (`encode_itip(method, object, stamp)`) | `crates/adapters/calendar/src/codec.rs` |
+| Message iMIP : `multipart/mixed` [`multipart/alternative` [texte, `text/calendar; method=…`], `invite.ics`], `Message-ID` aléatoire, enveloppe = destinataires, copie pour Envoyés identique (port `ItipComposer`) | `crates/adapters/render/src/compose.rs` (`build_itip`) |
+| Envoi par la file du compte (`SendItip`) ; invitations préparées avant l'enregistrement d'une réunion et mises en file après (`MeetingInvitations`, `CreateEvent`/`UpdateEvent::execute_inviting`) | `crates/application/src/calendar/imip.rs`, `events.rs` |
+| Commandes `create_calendar_event` et `update_calendar_event` avec une réunion (`MeetingDto` : compte, invités revalidés, sujet et texte écrits par l'interface) ; organisateur, compte organisateur et participants de la fiche (`CalendarEventDto`) ; code `EventNotOrganizer` | `app/src-tauri/src/calendar/events.rs`, `ipc.rs` |
+| Champ « Participants » (suggestions du compte qui envoie), « Envoyer les invitations depuis » (compte de l'agenda par défaut, figé pour une réunion existante), invitation écrite dans la langue de l'interface, participants d'une invitation reçue en lecture seule | `app/src/lib/event-editor.svelte.ts`, `meeting.ts`, `EventDialog.svelte`, `app.svelte.ts` |
+| Réponse reçue par l'organisateur (`replied` : `REPLY`, utilisateur organisateur, expéditeur seul et non falsifié qui est le participant, participant déjà connu ; réponse à la série reportée sur ses occurrences modifiées, à une occurrence sur l'occurrence modifiée de même clé) | `crates/domain/src/calendar/itip/replies.rs` |
+| Réponses appliquées à la réunion de l'organisateur après chaque synchronisation (`ApplyReceivedInvitations`) | `crates/application/src/calendar/invitations.rs` |
+| Prévenir les participants (`notifiable` ; `update_notices` : `REQUEST` à tous, nouvelle série d'un découpage, `CANCEL` aux retirés ; `deletion_notices` : `CANCEL` de la réunion, d'une occurrence seule (`RECURRENCE-ID`) ou série écourtée ; `cancelled` : `STATUS:CANCELLED`, `SEQUENCE` + 1) ; changement d'horaire prévenu (`rescheduled`, `rescheduled_change` : début, journée entière, fin comparés en instants, répétition, date d'une occurrence ; événement par événement) : chaque participant hors l'organisateur repasse `NEEDS-ACTION`, `RSVP=TRUE` (`Event::awaiting_responses`), dans l'objet enregistré et envoyé ; modification mineure : réponses gardées ; découpage : série écourtée inchangée, nouvelle série comparée à l'occurrence découpée | `crates/domain/src/calendar/notices.rs`, `event.rs`, `object.rs` |
+| Messages préparés avant l'enregistrement et mis en file après (`AttendeeNotices`, `execute_notifying` de `UpdateEvent`, `DeleteEvent`, `UpdateOccurrence`, `DeleteOccurrence`) | `crates/application/src/calendar/notices.rs`, `events.rs` |
+| Argument `notice` (`AttendeeNoticeDto` : sujets et textes écrits par l'interface) de `update_calendar_event`, `delete_calendar_event`, `update_calendar_occurrence`, `delete_calendar_occurrence` ; compte organisateur retrouvé d'après l'organisateur, demande ignorée sinon | `app/src-tauri/src/calendar/notices.rs`, `events.rs`, `occurrences.rs`, `ipc.rs` |
+| Question « Prévenir les participants ? » à l'enregistrement et à la suppression d'une réunion organisée (elle vaut confirmation de la suppression) ; mise à jour et annulation écrites dans la langue de l'interface ; décompte et réponse de chaque participant sur la fiche | `app/src/lib/attendee-notice.svelte.ts`, `meeting.ts` (`noticeOf`), `event-editor.svelte.ts`, `AttendeeNoticeDialog.svelte`, `EventDetailsDialog.svelte`, `App.svelte` |
+| Actions des cartes en commandes du registre (groupe « Invitations ») : accepter, peut-être, refuser, proposer un autre horaire, ajouter à l'agenda, retirer de l'agenda, accepter ou refuser une proposition, chacune avec son raccourci (`Maj` + une lettre) ; disponibles seulement quand la carte du message ouvert les propose (`cardActions`, d'après le DTO décidé par Rust ; carte visée : celle du dernier message ouvert qui en propose) ; mêmes effets que les boutons de la carte (infobulle « Libellé — Touche »), aussi dans « Plus… » de la conversation | `app/src/lib/invitation-actions.svelte.ts`, `app.svelte.ts` (`registerAppCommands`, `openedInvitationActions`), `visible-actions.ts` (`readerActions`, `invitationMenuActions`), `MessageBody.svelte`, `InvitationResponse.svelte`, `CounterInvitation.svelte` ; tests `invitation-actions.test.ts`, `app-invitation-actions.test.ts`, `visible-actions.test.ts`, `InvitationResponse.test.ts`, `CounterInvitation.test.ts`, `docs.test.ts` |
+
+### Clés des messages
+
+`invitation_*` (carte et réponse, dont `invitation_change_*`,
+`invitation_badge_update`, `invitation_add_to_calendar*`,
+`invitation_remove_from_calendar*`), `calendar_pending_invitation` (nom
+lu d'une invitation en attente), `imip_*` (sujet et texte d'une
+invitation envoyée), `event_field_attendees`, `event_field_sender`,
+`event_invitations_note`, `event_no_sender`, `event_organized_by`,
+`err_event_not_organizer`, `err_invitation_action_unavailable`,
+`err_calendar_no_primary`, `notice_*` (question « Prévenir les
+participants ? »), `event_responses`, `event_response_*`,
+`event_attendee_response`, `field_invitation_comment`,
+`counter_*` (proposition d'un autre horaire).
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/itip/tests.rs`,
+  `crates/domain/src/calendar/itip/updates/tests.rs` (versions, organisateur
+  connu, mise à jour, occurrence, annulation, retrait, changements, carte),
+  `crates/domain/src/calendar/reply/tests.rs` (réponse),
+  `crates/domain/src/calendar/proposal/tests.rs` (proposition, refus reçu).
+- Réponse : `crates/application/src/calendar/reply/tests.rs` (envoi,
+  réponse silencieuse, changement d'avis, ajout à l'agenda, refus),
+  invitation refusée masquée (`read_period_hides_declined_invitations`,
+  `declined_invitations_are_not_found`, `invitation_refusee_sans_rappel`),
+  `app/src-tauri/src/calendar/invitation_reply/tests.rs` (REPLY en file
+  d'envoi contre SQLite réel, codes).
+- Contrats : `calendar_codec_itip_contract` (faux et adaptateur),
+  `invitation_store_contract` (faux et SQLite), `account_object` dans
+  `calendar_store_contract`, invitation recopiée dans
+  `gmail_body_reuse_contract`.
+- Traducteur : `crates/adapters/calendar/tests/itip.rs` (méthode,
+  paramètres inconnus, participants hors modèle, nom hostile, borne).
+- Extraction : `crates/adapters/render/src/calendar_part/tests.rs`.
+- Cas d'usage : `crates/application/src/calendar/invitations/tests.rs`,
+  `crates/application/src/sync/tests.rs`
+  (`invitations_received_are_linked_to_their_message`).
+- Commandes contre SQLite réel : `app/src-tauri/src/calendar/invitations/tests.rs`,
+  `a_pending_invitation_is_marked_in_the_period`,
+  `app/src-tauri/src/calendar/invitation_actions/tests.rs` (ajout, retrait,
+  annulation d'un autre expéditeur, carte d'une mise à jour).
+- Interface : `invitation.test.ts`, `counter-proposal.test.ts`,
+  `CalendarPlanning.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/invitations.e2e.mjs`.
+- Invitations envoyées : domaine `crates/domain/src/calendar/imip/tests.rs`,
+  `edit.rs` (réunion) ; contrat `itip_composer_contract` (faux et
+  `lettre`, `crates/adapters/render/tests/imip.rs`, relu par
+  l'extracteur des invitations reçues) ; interopérabilité sur des
+  invitations Google et Outlook `crates/adapters/calendar/tests/imip_interop.rs` ;
+  cas d'usage `crates/application/src/calendar/imip/tests.rs`,
+  `events/meeting_tests.rs` ; Mailpit
+  `crates/application/tests/integration_imip.rs` ; commandes
+  `app/src-tauri/src/calendar/events/meeting_tests.rs` ; interface
+  `meeting.test.ts`, `event-editor-meeting.test.ts`,
+  `EventDialogMeeting.test.ts` ; scénario « organiser une réunion » de
+  `invitations.e2e.mjs`.
+- Mises à jour et annulations reçues : scénario « mises à jour et
+  annulations reçues » de `invitations.e2e.mjs`.
+- Une mise à jour d'un événement retiré par l'utilisateur ne l'y remet
+  pas d'office : la carte propose de l'ajouter. Une annulation marque
+  l'événement annulé sans le supprimer : la carte propose de le retirer.
+- Réponses et participants prévenus : domaine
+  `crates/domain/src/calendar/itip/replies/tests.rs`,
+  `crates/domain/src/calendar/notices/tests.rs` ; cas d'usage
+  `invitations/reply_tests.rs`, `events/notice_tests.rs` ; commandes
+  `app/src-tauri/src/calendar/notices/tests.rs` ; interface
+  `attendee-notice.test.ts`, `meeting.test.ts`,
+  `event-editor-notice.test.ts`, `AttendeeNoticeDialog.test.ts`,
+  `EventDetailsDialog.test.ts` ; scénario « suivre les réponses,
+  prévenir les participants » de `invitations.e2e.mjs`.
+- Une réponse ou une proposition d'horaire reçue vise la réunion que le
+  compte organise où qu'elle soit rangée : dans ses agendas d'abord,
+  sinon dans ceux de cet ordinateur (agenda proposé par défaut) ; que le
+  compte l'organise est vérifié par le domaine (`organized_object`,
+  `crates/application/src/calendar/invitations.rs` ; cas d'usage
+  `invitations/reply_tests.rs`, `counter/tests.rs`).
+- Les réponses des participants restent dans la boîte de réception
+  (ni rangées ni marquées lues).
+- Une invitation dont l'expéditeur n'est pas l'organisateur entre quand
+  même dans l'agenda, comme dans Gmail ; la carte l'avertit.
+
+### Proposition d'un autre horaire reçue (organisateur)
+
+| Règle | Où |
+|---|---|
+| Commentaire (`COMMENT`, le premier) dans le modèle de l'événement, borné et contrôlé comme une description, lu et réécrit par le traducteur, gardé par le stockage | `crates/domain/src/calendar/event.rs` (`EventInput::comment`, `MAX_EVENT_COMMENT_CHARS`), `crates/adapters/calendar/src/codec.rs`, `convert.rs`, `crates/adapters/sqlite/src/calendar/record.rs` |
+| Seul un participant connu propose (`check_attendee_sender` : un seul expéditeur, non falsifié, parmi les participants de la réunion de l'agenda) ; seul l'organisateur traite (`review_counter` : réunion organisée par une adresse du compte) ; état (`CounterState` : à traiter, acceptée, refusée, dépassée par une `SEQUENCE` plus récente, série ou occurrence affichée seulement) ; acceptée, la réunion prend l'horaire proposé, `SEQUENCE` + 1, chaque participant (hors l'organisateur) doit répondre de nouveau (`accepted_counter`, par la règle commune `notices::rescheduled`) ; une seule fois (`ensure_pending`) | `crates/domain/src/calendar/counter.rs` |
+| Suite donnée gardée avec le message (port `CounterDecisionStore`, table `counter_decisions`, supprimée avec le message) | `crates/adapters/sqlite/src/invitations.rs`, migration 34 |
+| Accepter : `REQUEST` à tous les participants ; refuser : `DECLINECOUNTER` au participant ; messages construits par le compositeur iTIP générique avant tout enregistrement (`AnswerCounter`) ; carte du message avec la proposition et l'horaire actuel (`ReadMessageInvitation`, `CounterView`) | `crates/application/src/calendar/counter.rs`, `invitations.rs` |
+| Commandes `accept_counter`, `decline_counter` (message revalidé, sujet et texte écrits par l'interface, erreurs en codes dont `counter_not_pending`, envoi réveillé) ; `InvitationDto::counter` | `app/src-tauri/src/calendar/invitations.rs`, `ipc.rs` (`CounterDto`, `CounterStateDto`) |
+| Carte « Proposition d'un autre horaire » : qui propose, horaire proposé et actuel, message du participant, état ; boutons visibles « Accepter la proposition » et « Refuser » tant qu'elle est à traiter ; sujet et texte lisible des messages dans la langue de l'utilisateur ; avertissement d'une proposition non reconnue | `app/src/lib/invitation-counter.ts`, `invitation.ts` (`organizerWarning`), `app/src/components/CounterInvitation.svelte`, `MessageBody.svelte` |
+
+Clés des messages : `proposal_*`, `err_counter_not_pending`.
+
+Vérifications : `crates/domain/src/calendar/counter/tests.rs`,
+`counter_decision_contract` (faux et SQLite),
+`crates/adapters/calendar/tests/itip.rs`
+(`commentaire_lu_dans_le_modele_et_reecrit`),
+`crates/application/src/calendar/counter/tests.rs`,
+`app/src-tauri/src/calendar/invitations/tests.rs`,
+`invitation-counter.test.ts`, `invitation.test.ts`, scénario
+« proposition d'un autre horaire reçue » de
+`app/e2e/specs/invitations.e2e.mjs`.
 
 ## Notifications des nouveaux messages
 

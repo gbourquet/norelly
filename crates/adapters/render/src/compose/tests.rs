@@ -517,6 +517,28 @@ fn forwarded_attachments_are_decoded_with_safe_names() {
     assert_eq!(found[1].content_type, "image/png");
 }
 
+/// Pièce transférée sans nom : nommée d'après son type s'il est connu,
+/// sinon sous le nom neutre (le message envoyé en exige un).
+#[test]
+fn forwarded_unnamed_attachments_are_named_after_their_type() {
+    let raw = b"From: Alice <alice@example.com>\r\nSubject: Invitation\r\n\
+        Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+        --b\r\nContent-Type: text/plain\r\n\r\nVoici.\r\n\
+        --b\r\nContent-Type: text/calendar; method=REQUEST\r\n\
+        Content-Disposition: attachment\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n\
+        --b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n\
+        --b--\r\n";
+    let found = MimeComposer
+        .forwarded_attachments(raw)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let names: Vec<&str> = found.iter().map(|a| a.file_name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["invitation.ics", norelly_domain::reading::UNNAMED_FILE_NAME]
+    );
+}
+
 #[test]
 fn messages_without_attachments_forward_nothing() {
     assert!(

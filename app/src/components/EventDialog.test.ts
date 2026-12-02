@@ -54,6 +54,9 @@ const meeting: CalendarEventDto = {
   editable: true,
   occurrence: null,
   repeat: { kind: "never" },
+  organizer: null,
+  organizer_account: null,
+  attendees: [],
 };
 
 type Created = { calendar: number; uid: string };

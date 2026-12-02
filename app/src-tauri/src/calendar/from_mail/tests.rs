@@ -153,6 +153,7 @@ async fn an_event_keeps_the_link_to_its_mail() {
         t.state(),
         calendar,
         draft(Some(link(&t, "<m1@example.com>"))),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -163,13 +164,13 @@ async fn an_event_keeps_the_link_to_its_mail() {
 
     // Lien revalidé par le domaine.
     assert_eq!(
-        code(create_calendar_event(t.state(), calendar, draft(Some(link(&t, "a b")))).await),
+        code(create_calendar_event(t.state(), calendar, draft(Some(link(&t, "a b"))), None).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Message))
     );
     let mut no_account = link(&t, "m1@example.com");
     no_account.account = 0;
     assert_eq!(
-        code(create_calendar_event(t.state(), calendar, draft(Some(no_account))).await),
+        code(create_calendar_event(t.state(), calendar, draft(Some(no_account)), None).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Account))
     );
 }

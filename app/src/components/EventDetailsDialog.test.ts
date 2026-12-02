@@ -44,6 +44,9 @@ const meeting: CalendarEventDto = {
   editable: true,
   occurrence: null,
   repeat: { kind: "never" },
+  organizer: null,
+  organizer_account: null,
+  attendees: [],
 };
 
 function setup(
@@ -274,5 +277,50 @@ describe("fiche d'un événement", () => {
       "La fin de l'événement est avant son début.",
     );
     expect(within(dialog).queryByRole("button", { name: "Modifier" })).toBeNull();
+  });
+});
+
+describe("réponses des participants", () => {
+  const organized: CalendarEventDto = {
+    ...meeting,
+    organizer: { name: "Alice", address: "alice@example.com" },
+    organizer_account: 7,
+    attendees: [
+      { name: "Alice", address: "alice@example.com", response: "accepted" },
+      { name: "Bob", address: "bob@example.org", response: "accepted" },
+      { name: "", address: "carol@example.net", response: "declined" },
+      { name: "Dave", address: "dave@example.com", response: "tentative" },
+      { name: "Erin", address: "erin@example.com", response: "needs_action" },
+    ],
+  };
+
+  it("décompte et réponse de chacun, l'organisateur à part", async () => {
+    const { dialog } = await open(organized);
+    const d = within(dialog);
+    expect(d.getByText("Réponses : 1 oui, 1 peut-être, 1 non, 1 sans réponse")).toBeInTheDocument();
+    const list = d.getByRole("list", { name: "Participants" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((i) => i.textContent?.trim()),
+    ).toEqual([
+      "Bob : a accepté",
+      "carol@example.net : a refusé",
+      "Dave : peut-être",
+      "Erin : sans réponse",
+    ]);
+  });
+
+  it("événement sans participant : rien", async () => {
+    const { dialog } = await open();
+    expect(within(dialog).queryByRole("list", { name: "Participants" })).toBeNull();
+    expect(within(dialog).queryByText(/^Réponses :/)).toBeNull();
+  });
+
+  it("réunion organisée : Supprimer pose la question de prévenir", async () => {
+    const { dialog, editor } = await open(organized);
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Supprimer" }));
+    expect(editor.notice.open).toBe(true);
+    expect(within(dialog).queryByRole("alertdialog")).toBeNull();
   });
 });

@@ -627,6 +627,37 @@ impl CalendarQuery for SqliteCalendarStore {
             .await?;
         Ok(assemble(rows).pop().map(|entry| entry.object))
     }
+
+    async fn account_object(
+        &self,
+        account: AccountId,
+        uid: &str,
+    ) -> Result<Option<CalendarEntry>, StoreError> {
+        let uid = uid.to_owned();
+        let rows = self
+            .db
+            .read(move |c| {
+                event_rows(
+                    c,
+                    "WITH found (id) AS ( \
+                         SELECT o.id FROM calendars c \
+                         JOIN calendar_objects o ON o.calendar_id = c.id AND o.uid = ?2 \
+                         WHERE c.account_id = ?1 \
+                         ORDER BY c.is_primary DESC, c.id LIMIT 1 \
+                     ) \
+                     SELECT o.id, o.calendar_id, o.uid, e.position, \
+                         CASE WHEN octet_length(e.data) <= ?3 THEN e.data END, e.extra, \
+                         octet_length(e.data) > ?3 \
+                     FROM found \
+                     JOIN calendar_objects o ON o.id = found.id \
+                     JOIN calendar_events e ON e.object_id = o.id \
+                     ORDER BY e.position",
+                    params![account.get(), uid, max_event_data_bytes()],
+                )
+            })
+            .await?;
+        Ok(assemble(rows).pop())
+    }
 }
 
 #[cfg(test)]

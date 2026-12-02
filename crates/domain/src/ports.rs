@@ -16,9 +16,13 @@ use crate::address::EmailAddress;
 use crate::auth::{AuthError, AuthMechanism};
 use crate::calendar::agenda::{Calendar, CalendarId, CalendarName, StoredCalendar};
 use crate::calendar::codec::{CalendarCodecError, DecodedCalendar};
+use crate::calendar::counter::CounterDecision;
 use crate::calendar::expansion::{Expansion, ExpansionError, ExpansionRange, OccurrenceLimit};
+use crate::calendar::imip::ItipMail;
+use crate::calendar::itip::{Method, RawInvitation};
 use crate::calendar::object::CalendarObject;
 use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
+use crate::calendar::reply::RecordedResponse;
 use crate::calendar::search::EventQuery;
 use crate::calendar::time::{DateTime, Instant, TimeZoneId};
 use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
@@ -1602,6 +1606,36 @@ pub trait MessageComposer: Send + Sync {
     fn quote_html(&self, text: &str, attribution: &str) -> String;
 }
 
+/// Nom du fichier iCalendar joint à un message iTIP, celui qu'emploient
+/// Google et Outlook.
+pub const ITIP_FILE_NAME: &str = "invite.ics";
+
+/// Message iTIP à construire (iMIP, RFC 6047).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItipComposition {
+    pub mail: ItipMail,
+    /// Fichier iCalendar du message ([`CalendarCodec::encode_itip`]).
+    pub icalendar: Vec<u8>,
+    /// Date, secondes Unix.
+    pub date: i64,
+}
+
+/// Construction MIME des messages iTIP (adaptateur `render`).
+pub trait ItipComposer: Send + Sync {
+    /// Message iMIP lisible par Gmail, Outlook et Apple : `From`
+    /// (l'expéditeur), `To` (les destinataires), sujet, date,
+    /// `Message-ID` aléatoire ; corps `multipart/mixed` portant un
+    /// `multipart/alternative` (le texte lisible en `text/plain`, puis le
+    /// fichier iCalendar en `text/calendar; method=<METHOD>`) et le même
+    /// fichier joint ([`ITIP_FILE_NAME`], `application/ics`). Enveloppe :
+    /// l'expéditeur et les destinataires ; copie locale (Envoyés)
+    /// identique au message transmis.
+    fn compose_itip(
+        &self,
+        composition: &ItipComposition,
+    ) -> Result<ComposedMessage, ComposeBuildError>;
+}
+
 /// Suggestions au plus, quelle que soit la demande.
 pub const MAX_CONTACT_SUGGESTIONS: usize = 20;
 
@@ -1892,6 +1926,19 @@ pub trait CalendarCodec: Send + Sync {
     /// inconnues réécrites ; relu par [`Self::decode`], il rend les mêmes
     /// objets.
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError>;
+
+    /// Message iTIP (RFC 5546) : un VCALENDAR de méthode `method`
+    /// (`METHOD`) portant `object`, chaque événement horodaté de l'envoi
+    /// `stamp` (`DTSTAMP`, à la place de celui qu'il portait) ; relu par
+    /// [`Self::decode`], il rend cette méthode et cet objet (l'horodatage
+    /// gardé parmi les propriétés inconnues). Les marques propres au poste
+    /// (lien vers un mail, invitation reçue) ne sont jamais écrites.
+    fn encode_itip(
+        &self,
+        method: Method,
+        object: &CalendarObject,
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError>;
 }
 
 /// Écriture d'agenda refusée, sans effet.
@@ -2019,6 +2066,16 @@ pub trait CalendarQuery: Send + Sync {
         calendar: CalendarId,
         uid: &str,
     ) -> impl Future<Output = Result<Option<CalendarObject>, StoreError>> + Send;
+
+    /// Objet `uid` dans les agendas du compte `account`, affichés ou
+    /// masqués (l'événement d'une invitation reçue par ce compte) : celui
+    /// de l'agenda principal d'abord, sinon du premier agenda créé ;
+    /// `None` s'il n'y est pas.
+    fn account_object(
+        &self,
+        account: AccountId,
+        uid: &str,
+    ) -> impl Future<Output = Result<Option<CalendarEntry>, StoreError>> + Send;
 }
 
 /// Index plein texte des événements de l'agenda (ADR-003, ADR-018), tenu
@@ -2550,6 +2607,124 @@ pub trait SearchTextExtractor: fmt::Debug + Send + Sync {
     /// au texte, sans scripts ni styles ; pièces jointes exclues), au plus
     /// [`MAX_INDEXED_TEXT_CHARS`] caractères ; vide s'il est illisible.
     fn searchable_text(&self, body: &FetchedBody, structure: Option<&MimePart>) -> String;
+}
+
+/// Partie iCalendar d'un corps téléchargé (adaptateur `render`) : une
+/// invitation reçue par mail (iMIP, RFC 6047). Appelé de façon synchrone
+/// par les cas d'usage, hors du runtime async et en temps borné.
+pub trait CalendarPartExtractor: fmt::Debug + Send + Sync {
+    /// Contenu décodé de la première partie `text/calendar` (ou
+    /// `application/ics`) du message, qu'elle soit une alternative du
+    /// corps ou une pièce jointe ; `None` s'il n'y en a pas, si elle n'est
+    /// pas téléchargée ou si elle dépasse
+    /// [`crate::calendar::itip::MAX_INVITATION_BYTES`] octets.
+    fn calendar_part(&self, body: &FetchedBody, structure: Option<&MimePart>) -> Option<Vec<u8>>;
+}
+
+/// Invitation reçue, avec le message qui la porte : de quoi la vérifier
+/// (expéditeur, authentification) et la relier à l'agenda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageInvitation {
+    pub message: MessageId,
+    pub account: AccountId,
+    /// Rôle de la boîte où se trouve le message (une invitation rangée
+    /// dans les indésirables n'entre pas d'elle-même dans l'agenda).
+    pub mailbox_role: MailboxRole,
+    /// Expéditeurs (`From`) du message.
+    pub from: Vec<Correspondent>,
+    pub sender_auth: SenderAuth,
+    /// `Message-ID` du message, sans chevrons, s'il en a un.
+    pub message_id: Option<String>,
+    pub invitation: RawInvitation,
+}
+
+/// Lien entre un message reçu et l'invitation qu'il porte (son texte
+/// iCalendar d'origine, sa méthode et son `UID`), enregistré à la
+/// synchronisation du corps ; supprimé avec le message. Une invitation
+/// est « appliquée » une fois son effet sur l'agenda décidé.
+pub trait InvitationStore: Send + Sync {
+    /// Lie au message `uid` de `mailbox` l'invitation `invitation` (en
+    /// remplaçant celle qu'il portait, à appliquer de nouveau si elle en
+    /// diffère : méthode, `UID` ou texte) ; `false` si le message est
+    /// inconnu.
+    fn record_invitation(
+        &self,
+        mailbox: MailboxId,
+        uid: Uid,
+        invitation: &RawInvitation,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Invitation du message `message`, s'il en porte une.
+    fn message_invitation(
+        &self,
+        message: MessageId,
+    ) -> impl Future<Output = Result<Option<MessageInvitation>, StoreError>> + Send;
+
+    /// Invitations du compte `account` pas encore appliquées, au plus
+    /// `limit`, dans l'ordre de leur enregistrement.
+    fn unapplied_invitations(
+        &self,
+        account: AccountId,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<MessageInvitation>, StoreError>> + Send;
+
+    /// Invitations du compte `account` pour l'événement `uid` (versions
+    /// successives, annulation, copies d'un même mail), au plus `limit`,
+    /// du dernier message reçu au premier.
+    fn uid_invitations(
+        &self,
+        account: AccountId,
+        uid: &str,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<MessageInvitation>, StoreError>> + Send;
+
+    /// Marque l'invitation du message `message` comme appliquée (sans
+    /// effet si elle n'existe pas).
+    fn mark_invitation_applied(
+        &self,
+        message: MessageId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
+/// Suite donnée par l'organisateur à une proposition d'horaire reçue
+/// (iTIP `COUNTER`), gardée avec le message qui la porte et supprimée
+/// avec lui.
+pub trait CounterDecisionStore: Send + Sync {
+    /// Suite donnée à la proposition du message `message`, s'il y en a
+    /// une.
+    fn counter_decision(
+        &self,
+        message: MessageId,
+    ) -> impl Future<Output = Result<Option<CounterDecision>, StoreError>> + Send;
+
+    /// Garde la suite `decision` de la proposition du message `message`
+    /// (en remplaçant la précédente) ; `false` si le message est inconnu.
+    fn record_counter_decision(
+        &self,
+        message: MessageId,
+        decision: CounterDecision,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+}
+
+/// Réponse de l'utilisateur à une invitation reçue (Accepter, Peut-être,
+/// Refuser) et commentaire envoyé avec elle, gardés avec le message qui
+/// porte l'invitation et supprimés avec lui : une invitation refusée
+/// quitte l'agenda, sa réponse reste montrée sur la carte du message.
+pub trait InvitationResponseStore: Send + Sync {
+    /// Réponse donnée à l'invitation du message `message`, s'il y en a
+    /// une.
+    fn invitation_response(
+        &self,
+        message: MessageId,
+    ) -> impl Future<Output = Result<Option<RecordedResponse>, StoreError>> + Send;
+
+    /// Garde la réponse `response` à l'invitation du message `message`
+    /// (en remplaçant la précédente) ; `false` si le message est inconnu.
+    fn record_invitation_response(
+        &self,
+        message: MessageId,
+        response: &RecordedResponse,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 /// Index plein texte des messages locaux (fonctionne hors ligne).

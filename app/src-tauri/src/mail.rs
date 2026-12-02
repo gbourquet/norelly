@@ -28,6 +28,7 @@ use norelly_domain::reading::RemoteContent;
 use norelly_keyring::SystemSecretStore;
 use norelly_render::compose::MimeComposer;
 use norelly_render::{PartContent, Protocols, RenderNotice, RenderRequest, Rendered, Source};
+use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_sqlite::compose::SqliteComposeStore;
 use norelly_sqlite::contacts::SqliteContactBook;
 use norelly_sqlite::mail::SqliteMailStore;
@@ -91,6 +92,9 @@ pub struct MailServices {
     clients: Mutex<BTreeMap<AccountId, ActorClient>>,
     /// Derniers rendus : (message, décision images, texte brut) → rendu.
     rendered: Mutex<VecDeque<(RenderKey, Arc<Rendered>)>>,
+    /// Agendas, où les invitations reçues entrent après chaque
+    /// synchronisation.
+    calendars: SqliteCalendarStore,
 }
 
 impl MailServices {
@@ -120,6 +124,7 @@ impl MailServices {
             actors: tokio::sync::Mutex::new(BTreeMap::new()),
             clients: Mutex::new(BTreeMap::new()),
             rendered: Mutex::new(VecDeque::new()),
+            calendars: SqliteCalendarStore::new(db.clone()),
         }
     }
 
@@ -150,6 +155,7 @@ impl MailServices {
             Arc::new(norelly_render::search_text::MimeTextExtractor),
             ActorConfig {
                 policy: settings.fetch_policy(),
+                invitations: Some(crate::state::invitation_reader()),
                 ..ActorConfig::default()
             },
         );
@@ -160,6 +166,35 @@ impl MailServices {
         let advised = account.clone();
         let exception_store = exceptions.clone();
         let contacts = contacts.clone();
+        // Invitations reçues appliquées à l'agenda dans une tâche à part :
+        // la boucle de relais ne fait que la déclencher, une passe à la
+        // fois, déclenchements fusionnés.
+        let (invitations, apply_passes) = {
+            let mail_store = Arc::clone(&self.store);
+            let calendars = self.calendars.clone();
+            let account = account.clone();
+            let relay = app.clone();
+            norelly_application::passes::passes(move || {
+                let mail_store = Arc::clone(&mail_store);
+                let calendars = calendars.clone();
+                let account = account.clone();
+                let relay = relay.clone();
+                async move {
+                    if crate::calendar::invitations::apply_received(
+                        &mail_store,
+                        &calendars,
+                        &account,
+                    )
+                    .await
+                        > 0
+                        && let Ok(id) = crate::ipc::id32(account.id().get())
+                    {
+                        let _ = SyncEventDto::CalendarChanged { account: id }.emit(&relay);
+                    }
+                }
+            })
+        };
+        tauri::async_runtime::spawn(apply_passes);
         tauri::async_runtime::spawn(async move {
             loop {
                 match events.recv().await {
@@ -195,6 +230,14 @@ impl MailServices {
                         };
                         if let Some(dto) = SyncEventDto::from_advised_event(&event, advice) {
                             let _ = dto.emit(&relay);
+                        }
+                        // Corps téléchargés : les invitations reçues entrent
+                        // dans l'agenda du compte, en attente de réponse.
+                        if matches!(
+                            event,
+                            SyncEvent::FolderChanged { .. } | SyncEvent::FoldersChanged { .. }
+                        ) {
+                            invitations.trigger();
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {

@@ -59,6 +59,7 @@
   import EventDialog from "./components/EventDialog.svelte";
   import EventDetailsDialog from "./components/EventDetailsDialog.svelte";
   import RecurringScopeDialog from "./components/RecurringScopeDialog.svelte";
+  import AttendeeNoticeDialog from "./components/AttendeeNoticeDialog.svelte";
   import RemindersDialog from "./components/RemindersDialog.svelte";
   import { systemTimeZone } from "./lib/calendar-format";
   import BookUserIcon from "@lucide/svelte/icons/book-user";
@@ -90,6 +91,7 @@
     lists,
     mail,
     moveAccount,
+    openedInvitationActions,
     searchLabel,
     openSelectedHit,
     registerAppCommands,
@@ -138,6 +140,11 @@
           // Résultats affichés tenus à jour (index local modifié).
           if (event.kind === "folder_changed" || event.kind === "folders_changed") {
             void search.refresh();
+          }
+          // Invitations reçues ajoutées à l'agenda : la vue affichée se
+          // relit.
+          if (event.kind === "calendar_changed" && app.view === "calendar") {
+            void calendar.load();
           }
           // Nouveaux messages : notification si la fenêtre n'a pas le
           // focus (Rust a déjà appliqué les paramètres).
@@ -620,7 +627,11 @@
           {/if}
         {/snippet}
         {#snippet toolbar()}
-          {@const actions = readerActions(mail.opened, app.context().person)}
+          {@const actions = readerActions(
+            mail.opened,
+            app.context().person,
+            openedInvitationActions(),
+          )}
           <ActionBar
             primary={actions.primary}
             more={actions.more}
@@ -1031,6 +1042,7 @@
   zone={systemTimeZone()}
 />
 <RecurringScopeDialog question={eventEditor.scope} />
+<AttendeeNoticeDialog question={eventEditor.notice} />
 <RemindersDialog
   {reminders}
   locale={calendar.locale}

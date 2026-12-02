@@ -207,6 +207,8 @@ describe("décalage appliqué à la saisie de l'événement", () => {
     mail: null,
     repeat: emptyRepeat(),
     reminders: [],
+    attendees: [],
+    sender: null,
     ...patch,
   });
 

@@ -9,6 +9,12 @@
 //! - [`object`] : un événement, ou une série et ses occurrences modifiées ;
 //! - [`edit`] : saisie d'un événement simple (création, modification) ;
 //! - [`mail_link`] : événement créé depuis un mail, lien vers ce mail ;
+//! - [`reply`] : réponse de l'utilisateur à une invitation reçue ;
+//! - [`itip`] : invitations par mail (organisateur, participants,
+//!   réponses, méthode iTIP, vérification de l'organisateur, conflits) ;
+//! - [`counter`] : proposition d'un autre horaire reçue par
+//!   l'organisateur, acceptée ou refusée ;
+//! - [`proposal`] : proposer un autre horaire à l'organisateur, refus reçu ;
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
@@ -26,16 +32,22 @@
 pub mod agenda;
 pub mod codec;
 pub mod cost;
+pub mod counter;
 pub mod edit;
 pub mod event;
 pub mod expansion;
+pub mod imip;
+pub mod itip;
 pub mod mail_link;
+pub mod notices;
 pub mod object;
 pub mod period;
 pub mod planning;
+pub mod proposal;
 pub mod recurrence;
 pub mod reminder;
 pub mod repeat;
+pub mod reply;
 pub mod search;
 pub mod series;
 pub mod time;

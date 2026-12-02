@@ -514,7 +514,10 @@ pub struct InvitationReview {
 
 /// Lecture de l'invitation `message`, d'organisateur vérifié `check`,
 /// sur un agenda où l'objet de même `UID` est `existing`, `history`
-/// étant les autres invitations reçues pour ce `UID` :
+/// étant les autres invitations reçues pour ce `UID` et `own` les
+/// adresses du compte :
+/// - aucune action n'est proposée sur une réunion que l'utilisateur
+///   organise ([`organized_by_own`]) ;
 /// - une requête absente de l'agenda est proposée à l'ajout, sauf si une
 ///   version plus récente a déjà été reçue ;
 /// - une annulation de l'organisateur connu, pas plus ancienne que
@@ -526,6 +529,7 @@ pub fn review(
     existing: Option<&CalendarObject>,
     check: OrganizerCheck,
     history: &[ItipMessage],
+    own: &[EmailAddress],
 ) -> InvitationReview {
     let standing = match existing.map(|e| freshness(message.object(), e)) {
         None => Standing::Absent,
@@ -536,6 +540,7 @@ pub fn review(
     let request = message.method() == Method::Request;
     let previous = previous_version(message, existing, history).filter(|_| request);
     let proposal = match (message.method(), existing) {
+        _ if organized_by_own(message, existing, own) => Proposal::Nothing,
         (Method::Request, None) if !newer_version_known(message, history) => {
             Proposal::AddToCalendar
         }

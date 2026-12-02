@@ -253,7 +253,7 @@ fn invitation_douteuse_pas_ajoutee_d_elle_meme_mais_proposee() {
             "{check:?}"
         );
         assert_eq!(
-            updates::review(&message, None, check, &[]).proposal,
+            updates::review(&message, None, check, &[], &own).proposal,
             updates::Proposal::AddToCalendar,
             "{check:?}"
         );

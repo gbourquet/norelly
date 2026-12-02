@@ -398,6 +398,41 @@ fn reunion_de_l_utilisateur_ni_modifiee_ni_annulee_par_un_message() {
 }
 
 #[test]
+fn carte_d_une_reunion_de_l_utilisateur_sans_action_proposee() {
+    let own = own();
+    let mine = single(own_meeting(1));
+    let mut later = own_meeting(2);
+    later.stamp = stamp(200);
+    // Annulation qui se fait passer pour Bob : pas de retrait proposé.
+    let cancel = itip(Method::Cancel, single(later.clone()));
+    assert_eq!(
+        review(
+            &cancel,
+            Some(&mine),
+            OrganizerCheck::Authenticated,
+            &[],
+            &own
+        )
+        .proposal,
+        Proposal::Nothing
+    );
+    // Copie d'une invitation envoyée par Bob, réunion retirée de son
+    // agenda : pas d'ajout proposé comme une invitation reçue.
+    let copy = itip(Method::Request, single(later));
+    assert_eq!(
+        review(&copy, None, OrganizerCheck::Unverified, &[], &own).proposal,
+        Proposal::Nothing
+    );
+    // La même annulation reçue par un participant reste proposée.
+    let alice = single(meeting(1, 100));
+    let theirs = itip(Method::Cancel, single(meeting(2, 200)));
+    assert_eq!(
+        review(&theirs, Some(&alice), OrganizerCheck::Unverified, &[], &own).proposal,
+        Proposal::RemoveFromCalendar
+    );
+}
+
+#[test]
 fn mise_a_jour_mineure_garde_la_reponse() {
     let existing = in_calendar(&single(meeting(1, 100)), PartStat::Accepted);
     let mut later = meeting(1, 200);
@@ -657,6 +692,7 @@ fn carte_d_une_mise_a_jour_appliquee_ou_depassee() {
         Some(&existing),
         OrganizerCheck::Unverified,
         &history,
+        &own(),
     );
     assert_eq!(card.standing, Standing::Current);
     assert_eq!(card.proposal, Proposal::Nothing);
@@ -673,13 +709,14 @@ fn carte_d_une_mise_a_jour_appliquee_ou_depassee() {
         Some(&existing),
         OrganizerCheck::Unverified,
         &history,
+        &own(),
     );
     assert_eq!(card.standing, Standing::Outdated);
     assert_eq!(card.proposal, Proposal::Nothing);
     assert!(!card.is_update);
     // Pas encore appliquée : changements depuis l'agenda.
     let old = in_calendar(&single(meeting(1, 100)), PartStat::Accepted);
-    let card = review(&update, Some(&old), OrganizerCheck::Mismatch, &[]);
+    let card = review(&update, Some(&old), OrganizerCheck::Mismatch, &[], &own());
     assert_eq!(card.standing, Standing::NotApplied);
     assert_eq!(card.changes.len(), 1);
 }
@@ -694,6 +731,7 @@ fn carte_proposant_l_ajout_ou_le_retrait() {
         None,
         OrganizerCheck::Unverified,
         std::slice::from_ref(&original),
+        &own(),
     );
     assert_eq!(card.standing, Standing::Absent);
     assert_eq!(card.proposal, Proposal::AddToCalendar);
@@ -703,6 +741,7 @@ fn carte_proposant_l_ajout_ou_le_retrait() {
         None,
         OrganizerCheck::Unverified,
         std::slice::from_ref(&update),
+        &own(),
     );
     assert_eq!(card.proposal, Proposal::Nothing);
 
@@ -710,21 +749,41 @@ fn carte_proposant_l_ajout_ou_le_retrait() {
     // l'événement est dans l'agenda.
     let cancel = itip(Method::Cancel, single(meeting(3, 300)));
     let existing = in_calendar(&single(meeting(2, 200)), PartStat::Accepted);
-    let card = review(&cancel, Some(&existing), OrganizerCheck::Unverified, &[]);
+    let card = review(
+        &cancel,
+        Some(&existing),
+        OrganizerCheck::Unverified,
+        &[],
+        &own(),
+    );
     assert_eq!(card.proposal, Proposal::RemoveFromCalendar);
     assert!(!card.is_update);
     assert!(card.changes.is_empty());
     assert_eq!(
-        review(&cancel, Some(&existing), OrganizerCheck::Forged, &[]).proposal,
+        review(
+            &cancel,
+            Some(&existing),
+            OrganizerCheck::Forged,
+            &[],
+            &own()
+        )
+        .proposal,
         Proposal::Nothing
     );
     assert_eq!(
-        review(&cancel, None, OrganizerCheck::Unverified, &[]).proposal,
+        review(&cancel, None, OrganizerCheck::Unverified, &[], &own()).proposal,
         Proposal::Nothing
     );
     let newer = in_calendar(&single(meeting(4, 400)), PartStat::Accepted);
     assert_eq!(
-        review(&cancel, Some(&newer), OrganizerCheck::Unverified, &[]).proposal,
+        review(
+            &cancel,
+            Some(&newer),
+            OrganizerCheck::Unverified,
+            &[],
+            &own()
+        )
+        .proposal,
         Proposal::Nothing
     );
 }

@@ -472,6 +472,7 @@ where
             in_calendar.as_ref().map(|e| &e.object),
             organizer,
             &others,
+            &own_addresses,
         );
         // La réponse de l'utilisateur est celle enregistrée dans l'agenda
         // (elle change quand il répond), sinon celle de l'invitation.
@@ -690,6 +691,7 @@ where
         existing.as_ref().map(|e| &e.object),
         organizer_check(&itip, &item),
         &others,
+        &own,
     );
     Ok(Situation {
         item,

@@ -159,7 +159,8 @@ nouveau message ; l'agenda suit, comme dans Gmail ou Outlook.
 - **Ses propres réunions.** Un message ne modifie ni n'annule jamais une
   réunion que l'utilisateur organise, même s'il semble venir de lui (la
   copie d'une invitation qu'il a envoyée, ou un message qui se fait passer
-  pour lui) : seul l'utilisateur change ses réunions.
+  pour lui) : seul l'utilisateur change ses réunions. La carte d'un tel
+  message ne propose ni de l'ajouter ni de la retirer de l'agenda.
 - Si l'agenda a changé entre l'affichage de la carte et le clic sur un
   bouton, l'action est refusée avec un message, et la carte est à jour à
   la prochaine ouverture.

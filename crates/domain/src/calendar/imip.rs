@@ -200,13 +200,7 @@ impl ItipMail {
 /// affichés, propres à l'utilisateur.
 #[must_use]
 pub fn shared_object(object: &CalendarObject) -> CalendarObject {
-    let share = |event: &Event| {
-        let mut input = event.input().clone();
-        input.mail_link = None;
-        input.invitation = None;
-        input.reminders.clear();
-        Event::from_stored(input).unwrap_or_else(|_| event.clone())
-    };
+    let share = |event: &Event| event.without_local_marks().without_reminders();
     CalendarObject::new(
         object.master().map(share),
         object.overrides().iter().map(share).collect(),

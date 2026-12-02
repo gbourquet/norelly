@@ -20,7 +20,7 @@ use super::{
     ItipMessage, Method, OrganizerCheck, ReceivedInvitation, main_event, own_attendee, same_address,
 };
 use crate::address::EmailAddress;
-use crate::calendar::event::{Event, EventEnd, EventInput, EventTime};
+use crate::calendar::event::{Event, EventEnd, EventTime};
 use crate::calendar::itip::EventStatus;
 use crate::calendar::mail_link::MailLink;
 use crate::calendar::object::CalendarObject;
@@ -158,32 +158,25 @@ fn replacing(
     let Some(previous) = previous else {
         return marked;
     };
-    let mut input = marked.input().clone();
-    input.reminders = previous.input().reminders.clone();
-    let minor = input.sequence == previous.input().sequence;
-    if minor
-        && let Some(invitation) = input.invitation.as_mut()
-        && let Some(before) = previous.input().invitation.as_ref()
-    {
-        invitation.counter.clone_from(&before.counter);
+    let mut event = marked.with_reminders_of(previous);
+    if event.input().sequence != previous.input().sequence {
+        return event;
     }
-    if minor
-        && let Some(answer) = previous.invitation_state()
-        && let Some(invited_as) = input.invitation.as_ref().and_then(|i| i.invited_as.clone())
+    if let Some(before) = previous.input().invitation.as_ref()
+        && let Some(marked) = event.with_counter(before.counter.clone())
     {
-        for attendee in &mut input.attendees {
-            if same_address(&attendee.address, &invited_as) {
-                attendee.partstat = answer;
-            }
-        }
+        event = marked;
     }
-    rebuilt(input).unwrap_or(marked)
-}
-
-/// Un événement déjà validé, modifié sans toucher à ce que ses règles
-/// contrôlent au-delà de ce qui est revalidé ici.
-fn rebuilt(input: EventInput) -> Option<Event> {
-    Event::from_stored(input).ok()
+    if let Some(answer) = previous.invitation_state()
+        && let Some(invited_as) = event
+            .input()
+            .invitation
+            .as_ref()
+            .and_then(|i| i.invited_as.clone())
+    {
+        event = event.with_partstat(&invited_as, answer);
+    }
+    event
 }
 
 /// L'objet `existing` mis à jour par la requête `message` : remplacé en
@@ -226,14 +219,15 @@ pub fn updated(
 }
 
 /// `event` annulé, à la version `revision` s'il est plus ancien.
-fn cancelled_event(event: &Event, revision: Revision) -> Option<Event> {
-    let mut input = event.input().clone();
-    input.status = Some(EventStatus::Cancelled);
+fn cancelled_event(event: &Event, revision: Revision) -> Event {
+    let cancelled = event.with_status(EventStatus::Cancelled);
     if Revision::of(event) < revision {
-        input.sequence = revision.sequence;
-        input.stamp = revision.stamp;
+        cancelled
+            .with_sequence(revision.sequence)
+            .with_stamp(revision.stamp)
+    } else {
+        cancelled
     }
-    rebuilt(input)
 }
 
 /// L'objet `existing` après l'annulation `message` : tout l'objet annulé
@@ -250,15 +244,12 @@ pub fn cancelled(
     let incoming = message.object();
     let revision = Revision::of(main_event(incoming)?);
     if incoming.master().is_some() {
-        let master = match existing.master() {
-            Some(master) => Some(cancelled_event(master, revision)?),
-            None => None,
-        };
+        let master = existing.master().map(|m| cancelled_event(m, revision));
         let overrides = existing
             .overrides()
             .iter()
             .map(|o| cancelled_event(o, revision))
-            .collect::<Option<Vec<_>>>()?;
+            .collect();
         return CalendarObject::new(master, overrides).ok();
     }
     let mut overrides = existing.overrides().to_vec();
@@ -268,8 +259,8 @@ pub fn cancelled(
             .iter_mut()
             .find(|o| o.recurrence_id() == event.recurrence_id())
         {
-            Some(slot) => *slot = cancelled_event(slot, revision)?,
-            None => overrides.push(cancelled_event(&mark(event, own, link), revision)?),
+            Some(slot) => *slot = cancelled_event(slot, revision),
+            None => overrides.push(cancelled_event(&mark(event, own, link), revision)),
         }
     }
     CalendarObject::new(existing.master().cloned(), overrides).ok()
@@ -308,18 +299,10 @@ pub fn removal(existing: &CalendarObject, message: &ItipMessage) -> Removal {
         .cloned()
         .collect();
     let master = match existing.master() {
-        Some(master) if master.is_recurring() => {
-            let mut input = master.input().clone();
-            for key in &keys {
-                if key.kind() == input.start.kind() && !input.exdates.contains(key) {
-                    input.exdates.push((*key).clone());
-                }
-            }
-            match rebuilt(input) {
-                Some(master) => Some(master),
-                None => return Removal::Nothing,
-            }
-        }
+        Some(master) if master.is_recurring() => match master.excluding(incoming.overrides()) {
+            Ok(master) => Some(master),
+            Err(_) => return Removal::Nothing,
+        },
         other => other.cloned(),
     };
     if master.is_none() && overrides.is_empty() {

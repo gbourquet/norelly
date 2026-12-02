@@ -4,7 +4,7 @@ use super::*;
 use crate::calendar::codec::DecodedCalendar;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
 use crate::calendar::event::{EventEnd, EventInput};
-use crate::calendar::itip::{Attendee, ItipMessage, Organizer, PartStat};
+use crate::calendar::itip::{Attendee, ItipMessage, Organizer, PartStat, ReceivedInvitation};
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
 use crate::calendar::reply::ReplyComment;
 use crate::calendar::time::{DateTime, TimeZoneId};
@@ -436,6 +436,21 @@ fn horaire_propose_presente_comme_une_saisie() {
             first: day(2025, 6, 5),
             last: day(2025, 6, 6),
         }
+    );
+}
+
+#[test]
+fn horaire_propose_invalide_refuse() {
+    let paris_zone = TimeZoneId::new("Europe/Paris").unwrap();
+    // Fin avant le début, dans un fuseau : refusée comme une saisie.
+    let backwards = SentCounter {
+        start: at(wall(day(2025, 6, 5), 15, 0)),
+        end: at(wall(day(2025, 6, 5), 14, 0)),
+        declined: false,
+    };
+    assert_eq!(
+        counter_times(&backwards, &paris_zone, &ZoneTable),
+        Err(EventError::EndBeforeStart)
     );
 }
 

@@ -23,9 +23,7 @@
 use super::edit::{DraftTimes, draft_bounds, draft_times};
 use super::event::{Event, EventEnd, EventError, EventInput, EventTime};
 use super::itip::updates::from_known_organizer;
-use super::itip::{
-    EventStatus, ItipMessage, Method, OrganizerCheck, ReceivedInvitation, main_event, same_address,
-};
+use super::itip::{EventStatus, ItipMessage, Method, OrganizerCheck, main_event, same_address};
 use super::object::CalendarObject;
 use super::repeat::retimed_rule;
 use super::reply::ReplyComment;
@@ -168,20 +166,12 @@ pub fn counter_times(
 ) -> Result<DraftTimes, EventError> {
     let mut input = EventInput::new("contre-proposition", counter.start.clone());
     input.end = Some(EventEnd::At(counter.end.clone()));
-    draft_times(&Event::from_stored(input)?, user_zone, zones)
+    draft_times(&Event::new(input, zones)?, user_zone, zones)
 }
 
 /// L'objet dont l'événement principal retient la proposition `counter`.
 fn with_counter(object: &CalendarObject, counter: Option<SentCounter>) -> Option<CalendarObject> {
-    let mark = |event: &Event| {
-        let mut input = event.input().clone();
-        let invitation = input.invitation.take()?;
-        input.invitation = Some(ReceivedInvitation {
-            counter: counter.clone(),
-            ..invitation
-        });
-        Event::from_stored(input).ok()
-    };
+    let mark = |event: &Event| event.with_counter(counter.clone());
     match object.master() {
         Some(master) => CalendarObject::new(Some(mark(master)?), object.overrides().to_vec()).ok(),
         None => {

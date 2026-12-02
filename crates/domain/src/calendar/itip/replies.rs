@@ -98,25 +98,12 @@ fn answer_of(answer: &Event, sender: &EmailAddress) -> Option<PartStat> {
 /// Reporte la réponse `partstat` du participant `who` dans `event`, s'il
 /// y figure ; `true` si l'événement change.
 fn set_partstat(event: &mut Event, who: &EmailAddress, partstat: PartStat) -> bool {
-    let mut input = event.input().clone();
-    let Some(attendee) = input
-        .attendees
-        .iter_mut()
-        .find(|a| same_address(&a.address, who))
-    else {
-        return false;
-    };
-    if attendee.partstat == partstat {
+    let updated = event.with_partstat(who, partstat);
+    if updated == *event {
         return false;
     }
-    attendee.partstat = partstat;
-    match Event::from_stored(input) {
-        Ok(updated) => {
-            *event = updated;
-            true
-        }
-        Err(_) => false,
-    }
+    *event = updated;
+    true
 }
 
 #[cfg(test)]

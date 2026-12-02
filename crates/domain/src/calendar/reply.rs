@@ -140,13 +140,7 @@ fn map_events(
 pub fn answer(object: &CalendarObject, response: Response) -> Result<CalendarObject, ReplyError> {
     let own = invited_as(object).ok_or(ReplyError::NotInvited)?.clone();
     map_events(object, |event| {
-        let mut input = event.input().clone();
-        for attendee in &mut input.attendees {
-            if same_address(&attendee.address, &own) {
-                attendee.partstat = response.partstat();
-            }
-        }
-        Some(Event::from_stored(input).unwrap_or_else(|_| event.clone()))
+        Some(event.with_partstat(&own, response.partstat()))
     })
 }
 
@@ -166,13 +160,7 @@ pub fn reply_object(
 ) -> Result<CalendarObject, ReplyError> {
     let own = invited_as(answered).ok_or(ReplyError::NotInvited)?.clone();
     map_events(answered, |event| {
-        let mut input = event.input().clone();
-        input.attendees.retain(|a| same_address(&a.address, &own));
-        if input.attendees.is_empty() {
-            return None;
-        }
-        input.comment = comment.as_str().to_owned();
-        Some(Event::from_stored(input).unwrap_or_else(|_| event.clone()))
+        Some(event.only_attendee(&own)?.with_comment(comment))
     })
 }
 

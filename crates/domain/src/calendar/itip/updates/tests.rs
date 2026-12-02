@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::calendar::codec::DecodedCalendar;
+use crate::calendar::event::EventInput;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
 use crate::calendar::itip::{Attendee, InvitationEffect, Organizer, PartStat, effect_of};
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};

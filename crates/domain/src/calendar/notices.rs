@@ -137,10 +137,9 @@ pub fn deletion_notices(before: &CalendarObject, deletion: Deletion<'_>) -> Vec<
 /// `SEQUENCE` au moins `sequence` (celle de la série qui reste).
 fn cancelled_occurrence(occurrence: &Event, sequence: u32) -> Option<CalendarObject> {
     occurrence.recurrence_id()?;
-    let mut input = occurrence.input().clone();
-    input.status = Some(EventStatus::Cancelled);
-    input.sequence = sequence.max(input.sequence.saturating_add(1));
-    let event = Event::from_stored(input).ok()?;
+    let event = occurrence
+        .with_status(EventStatus::Cancelled)
+        .with_sequence(sequence.max(occurrence.input().sequence.saturating_add(1)));
     CalendarObject::new(None, vec![event]).ok()
 }
 
@@ -149,10 +148,9 @@ fn cancelled_occurrence(occurrence: &Event, sequence: u32) -> Option<CalendarObj
 #[must_use]
 pub fn cancelled(object: &CalendarObject) -> CalendarObject {
     let cancel = |event: &Event| {
-        let mut input = event.input().clone();
-        input.status = Some(EventStatus::Cancelled);
-        input.sequence = input.sequence.saturating_add(1);
-        Event::from_stored(input).unwrap_or_else(|_| event.clone())
+        event
+            .with_status(EventStatus::Cancelled)
+            .with_sequence(event.input().sequence.saturating_add(1))
     };
     CalendarObject::new(
         object.master().map(cancel),

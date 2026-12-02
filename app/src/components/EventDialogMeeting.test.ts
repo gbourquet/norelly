@@ -104,6 +104,16 @@ function setup(event: CalendarEventDto = received) {
 }
 
 describe("dialogue d'un événement : réunion", () => {
+  it("« Participants » est présenté comme les autres champs : libellé au-dessus", async () => {
+    const { editor } = setup();
+    editor.newEvent("2026-12-07", 9 * 60);
+    await screen.findByRole("dialog", { name: "Nouvel événement" });
+    // La colonne étroite du libellé de la rédaction (« À », « Cc »)
+    // tronquerait « Participants » sous la saisie.
+    const guests = screen.getByRole("combobox", { name: "Participants" });
+    expect(guests.closest(".field")?.classList.contains("stacked")).toBe(true);
+  });
+
   it("un invité saisi fait apparaître le compte qui envoie les invitations", async () => {
     const { api, editor } = setup();
     editor.newEvent("2026-12-07", 9 * 60);

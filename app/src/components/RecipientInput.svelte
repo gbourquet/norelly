@@ -23,6 +23,10 @@
     onAddList?: (id: number) => Promise<boolean>;
     onRemove: (index: number) => void;
     onQuery: (text: string) => void;
+    /** Libellé au-dessus de la saisie, comme les champs d'un formulaire
+     * (dialogue d'un événement), plutôt que dans la colonne étroite de la
+     * rédaction (« À », « Cc »). */
+    stacked?: boolean;
   }
 
   let {
@@ -34,6 +38,7 @@
     onAddList = async () => false,
     onRemove,
     onQuery,
+    stacked = false,
   }: Props = $props();
 
   /** Proposition : une liste à déplier, ou une personne. */
@@ -99,7 +104,7 @@
   }
 </script>
 
-<div class="field">
+<div class="field" class:stacked>
   <label for={id}>{label}</label>
   <div class="chips">
     {#each recipients as r, i (r.address)}
@@ -183,6 +188,24 @@
     grid-template-columns: 4rem 1fr;
     align-items: center;
     gap: var(--space-2);
+  }
+
+  .field.stacked {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
+
+  .stacked ul {
+    left: 0;
+  }
+
+  /* Même cadre que les autres saisies du formulaire (`.input`). */
+  .stacked .chips {
+    min-height: 30px;
+    padding: var(--space-1) var(--space-2);
+    border-color: var(--color-border-strong);
+    border-radius: var(--radius);
+    background: var(--color-bg);
   }
 
   .chips {

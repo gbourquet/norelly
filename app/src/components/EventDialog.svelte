@@ -97,6 +97,7 @@
     {#if editor.canInvite && accounts.length > 0}
       <div class="meeting">
         <RecipientInput
+          stacked
           label={m.event_field_attendees()}
           recipients={form.attendees}
           suggestions={editor.attendeeSuggestions}

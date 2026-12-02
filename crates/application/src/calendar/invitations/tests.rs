@@ -1049,3 +1049,134 @@ async fn commentaire_invalide_refuse_sans_envoi() {
             .is_empty()
     );
 }
+
+// ---------------------------------------------------------------------
+// Coût borné de l'application des invitations
+// ---------------------------------------------------------------------
+
+/// Traducteur qui compte ses lectures, chacune retardée de `delay`.
+struct CountingCodec {
+    inner: Arc<dyn CalendarCodec>,
+    decoded: Arc<std::sync::atomic::AtomicUsize>,
+    delay: Duration,
+}
+
+impl CountingCodec {
+    fn real(delay: Duration) -> (Arc<dyn CalendarCodec>, Arc<std::sync::atomic::AtomicUsize>) {
+        let decoded = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let codec = Arc::new(Self {
+            inner: Arc::new(norelly_calendar::ICalendarCodec),
+            decoded: Arc::clone(&decoded),
+            delay,
+        });
+        (codec, decoded)
+    }
+}
+
+impl CalendarCodec for CountingCodec {
+    fn decode(
+        &self,
+        bytes: &[u8],
+    ) -> Result<
+        norelly_domain::calendar::codec::DecodedCalendar,
+        norelly_domain::calendar::codec::CalendarCodecError,
+    > {
+        self.decoded
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(self.delay);
+        self.inner.decode(bytes)
+    }
+
+    fn encode(
+        &self,
+        objects: &[CalendarObject],
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode(objects)
+    }
+
+    fn encode_itip(
+        &self,
+        method: Method,
+        object: &CalendarObject,
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_itip(method, object, stamp)
+    }
+}
+
+impl World {
+    /// Ajoute les messages 4 à `last` de la boîte de réception.
+    async fn more_messages(&self, last: u32) {
+        self.mail
+            .apply_sync(
+                self.inbox,
+                &SyncBatch {
+                    reset: false,
+                    removed: vec![],
+                    flag_changes: vec![],
+                    new: (4..=last)
+                        .map(|n| message_from(n, "alice@example.com"))
+                        .collect(),
+                    state: state(1, 2, last + 1),
+                },
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    async fn unapplied(&self) -> usize {
+        self.mail
+            .unapplied_invitations(self.account, 1_000)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .len()
+    }
+}
+
+#[tokio::test]
+async fn relecture_trop_longue_d_une_invitation_abandonnee() {
+    let (codec, decoded) = CountingCodec::real(Duration::from_millis(500));
+    let raw = RawInvitation::new(Method::Request, UID, SAMPLE_INVITATION.as_bytes().to_vec())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let started = std::time::Instant::now();
+    let read = decode_within(&codec, &raw, Duration::from_millis(20))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read, None);
+    assert!(started.elapsed() < Duration::from_millis(400));
+    assert_eq!(decoded.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn annulations_relues_sans_leur_historique() {
+    let (codec, decoded) = CountingCodec::real(Duration::ZERO);
+    let world = World {
+        codec,
+        ..World::new().await
+    };
+    world.calendar(true).await;
+    for n in 1..=3 {
+        world.record(n, Method::Cancel, &cancel()).await;
+    }
+    world.apply().await;
+    // Une lecture par annulation : l'historique ne sert qu'aux requêtes.
+    assert_eq!(decoded.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert_eq!(world.unapplied().await, 0);
+}
+
+#[tokio::test]
+async fn invitations_appliquees_par_passes_bornees() {
+    use norelly_domain::calendar::itip::MAX_INVITATIONS_PER_PASS;
+    let world = World::new().await;
+    world.calendar(true).await;
+    let last = u32::try_from(MAX_INVITATIONS_PER_PASS + 1).unwrap_or_else(|e| panic!("{e}"));
+    world.more_messages(last).await;
+    for n in 1..=last {
+        world.invite(n).await;
+    }
+    assert_eq!(world.apply().await, 1);
+    // Le reste attend la passe suivante.
+    assert_eq!(world.unapplied().await, 1);
+    assert_eq!(world.apply().await, 0);
+    assert_eq!(world.unapplied().await, 0);
+}

@@ -34,11 +34,12 @@ use norelly_domain::calendar::event::Event;
 use norelly_domain::calendar::expansion::{ExpansionRange, OccurrenceLimit, OccurrenceSource};
 use norelly_domain::calendar::itip::replies::replied;
 use norelly_domain::calendar::itip::updates::{
-    InvitationReview, Proposal, Removal, removal, review,
+    InvitationReview, Proposal, Removal, history_to_read, needs_history, removal, review,
 };
 use norelly_domain::calendar::itip::{
-    Attendee, InvitationEffect, ItipMessage, Method, OrganizerCheck, RawInvitation, Reception,
-    Slot, check_organizer, conflicts, effect_of, main_event, own_attendee, received_object,
+    Attendee, InvitationEffect, ItipMessage, MAX_INVITATIONS_PER_PASS, Method, OrganizerCheck,
+    RawInvitation, Reception, Slot, check_organizer, conflicts, effect_of, main_event,
+    own_attendee, received_object,
 };
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::{CalendarObject, SPAN_MARGIN_DAYS};
@@ -57,11 +58,9 @@ use super::{CalendarFailure, ReadPeriod, off_runtime};
 /// hostile) ; au-delà, le message est gardé comme un mail ordinaire.
 pub const INVITATION_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Invitations appliquées par lot.
-const APPLY_BATCH: usize = 50;
-
-/// Autres invitations d'un même événement relues au plus (versions
-/// précédentes, copies) : chacune est relue par le traducteur.
+/// Autres invitations d'un même événement lues au plus (versions
+/// précédentes, copies) : relues par le traducteur dans la limite de
+/// `MAX_HISTORY_BYTES` octets cumulés (`history_to_read`).
 const HISTORY_LIMIT: usize = 10;
 
 /// Conflits au plus montrés sur la carte d'une invitation.
@@ -127,21 +126,40 @@ pub async fn read_invitation(
     }
 }
 
-/// Relit l'invitation hors du runtime async.
+/// Relit l'invitation hors du runtime async, en au plus
+/// [`INVITATION_READ_TIMEOUT`] (`None` au-delà, comme une invitation
+/// devenue illisible).
 pub(crate) async fn decode_off_runtime(
     codec: &Arc<dyn CalendarCodec>,
     raw: &RawInvitation,
 ) -> Result<Option<ItipMessage>, StoreError> {
+    decode_within(codec, raw, INVITATION_READ_TIMEOUT).await
+}
+
+/// Relit l'invitation hors du runtime async, en au plus `timeout`.
+async fn decode_within(
+    codec: &Arc<dyn CalendarCodec>,
+    raw: &RawInvitation,
+    timeout: Duration,
+) -> Result<Option<ItipMessage>, StoreError> {
     let codec = Arc::clone(codec);
     let raw = raw.clone();
-    tokio::task::spawn_blocking(move || InvitationReader::decode(&*codec, &raw))
-        .await
-        .map_err(|e| StoreError(format!("lecture de l'invitation interrompue : {e}")))
+    let task = tokio::task::spawn_blocking(move || InvitationReader::decode(&*codec, &raw));
+    match tokio::time::timeout(timeout, task).await {
+        Ok(read) => {
+            read.map_err(|e| StoreError(format!("lecture de l'invitation interrompue : {e}")))
+        }
+        Err(_) => {
+            tracing::warn!("relecture de l'invitation trop longue : ignorée");
+            Ok(None)
+        }
+    }
 }
 
 /// Les autres invitations reçues par le compte `account` pour l'événement
 /// de `message` (au plus [`HISTORY_LIMIT`]), sauf celle du message
-/// `except` ; celles devenues illisibles sont écartées.
+/// `except`, qui comptent pour en décider ([`history_to_read`] : coût
+/// borné) ; celles devenues illisibles sont écartées.
 async fn history<I: InvitationStore>(
     invitations: &I,
     codec: &Arc<dyn CalendarCodec>,
@@ -149,14 +167,19 @@ async fn history<I: InvitationStore>(
     message: &ItipMessage,
     except: MessageId,
 ) -> Result<Vec<ItipMessage>, StoreError> {
-    let mut found = Vec::new();
-    for item in invitations
+    if !needs_history(message.method()) {
+        return Ok(Vec::new());
+    }
+    let others: Vec<RawInvitation> = invitations
         .uid_invitations(account, message.uid(), HISTORY_LIMIT)
         .await?
-    {
-        if item.message != except
-            && let Some(other) = decode_off_runtime(codec, &item.invitation).await?
-        {
+        .into_iter()
+        .filter(|item| item.message != except)
+        .map(|item| item.invitation)
+        .collect();
+    let mut found = Vec::new();
+    for raw in history_to_read(message.method(), &others) {
+        if let Some(other) = decode_off_runtime(codec, raw).await? {
             found.push(other);
         }
     }
@@ -175,7 +198,8 @@ fn organizer_check(message: &ItipMessage, item: &MessageInvitation) -> Organizer
 }
 
 /// Cas d'usage : applique à l'agenda du compte les invitations reçues
-/// pas encore appliquées (à lancer après chaque synchronisation).
+/// pas encore appliquées (à lancer après chaque synchronisation, hors de
+/// la boucle qui relaie ses événements : voir `crate::passes`).
 pub struct ApplyReceivedInvitations<'a, I, S> {
     pub invitations: &'a I,
     pub calendars: &'a S,
@@ -190,104 +214,102 @@ impl<I, S> fmt::Debug for ApplyReceivedInvitations<'_, I, S> {
 }
 
 impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitations<'_, I, S> {
-    /// Applique les invitations du compte `account`, d'adresses `own` ;
-    /// renvoie le nombre d'événements ajoutés à l'agenda ou modifiés. Sans
-    /// agenda principal du compte, les invitations restent à appliquer.
+    /// Applique au plus [`MAX_INVITATIONS_PER_PASS`] invitations du
+    /// compte `account`, d'adresses `own`, les suivantes attendant la
+    /// passe d'après ; renvoie le nombre d'événements ajoutés à l'agenda
+    /// ou modifiés. Sans agenda principal du compte, les invitations
+    /// restent à appliquer.
     pub async fn execute(
         &self,
         account: AccountId,
         own: &[EmailAddress],
     ) -> Result<usize, CalendarFailure> {
         let mut added = 0;
-        loop {
-            let pending = self
-                .invitations
-                .unapplied_invitations(account, APPLY_BATCH)
-                .await?;
-            if pending.is_empty() {
-                return Ok(added);
-            }
-            for item in pending {
-                if let Some(message) = decode_off_runtime(&self.codec, &item.invitation).await? {
-                    let existing = self
-                        .calendars
-                        .account_object(account, message.uid())
-                        .await?;
-                    if message.method() == Method::Reply {
-                        if let Some(entry) = existing
-                            && let Some(updated) =
-                                replied(&entry.object, &message, own, &item.from, item.sender_auth)
-                        {
-                            match self
-                                .calendars
-                                .replace_object(entry.calendar, &updated)
-                                .await
-                            {
-                                Ok(()) => added += 1,
-                                // Retiré de l'agenda entre-temps.
-                                Err(CalendarStoreError::UnknownObject) => {}
-                                Err(e) => return Err(e.into()),
-                            }
-                        }
-                        self.invitations
-                            .mark_invitation_applied(item.message)
-                            .await?;
-                        continue;
-                    }
-                    let link = item
-                        .message_id
-                        .as_deref()
-                        .and_then(|id| MailLink::new(account, id).ok());
-                    let earlier = if existing.is_none() {
-                        history(
-                            self.invitations,
-                            &self.codec,
-                            account,
-                            &message,
-                            item.message,
-                        )
-                        .await?
-                    } else {
-                        Vec::new()
-                    };
-                    let effect = effect_of(
-                        &message,
-                        existing.as_ref().map(|e| &e.object),
-                        &Reception {
-                            own,
-                            link: link.as_ref(),
-                            mailbox: item.mailbox_role,
-                            organizer: organizer_check(&message, &item),
-                            history: &earlier,
-                        },
-                    );
-                    match (effect, existing) {
-                        (InvitationEffect::Add(object), _) => {
-                            let Some(primary) = self.primary(account).await? else {
-                                return Ok(added);
-                            };
-                            match self.calendars.create_object(primary, &object).await {
-                                Ok(()) => added += 1,
-                                Err(CalendarStoreError::DuplicateUid) => {}
-                                Err(e) => return Err(e.into()),
-                            }
-                        }
-                        (InvitationEffect::Replace(object), Some(entry)) => {
-                            match self.calendars.replace_object(entry.calendar, &object).await {
-                                Ok(()) => added += 1,
-                                // Retiré de l'agenda entre-temps.
-                                Err(CalendarStoreError::UnknownObject) => {}
-                                Err(e) => return Err(e.into()),
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                self.invitations
-                    .mark_invitation_applied(item.message)
+        let pending = self
+            .invitations
+            .unapplied_invitations(account, MAX_INVITATIONS_PER_PASS)
+            .await?;
+        for item in pending {
+            if let Some(message) = decode_off_runtime(&self.codec, &item.invitation).await? {
+                let existing = self
+                    .calendars
+                    .account_object(account, message.uid())
                     .await?;
+                if message.method() == Method::Reply {
+                    if let Some(entry) = existing
+                        && let Some(updated) =
+                            replied(&entry.object, &message, own, &item.from, item.sender_auth)
+                    {
+                        match self
+                            .calendars
+                            .replace_object(entry.calendar, &updated)
+                            .await
+                        {
+                            Ok(()) => added += 1,
+                            // Retiré de l'agenda entre-temps.
+                            Err(CalendarStoreError::UnknownObject) => {}
+                            Err(e) => return Err(e.into()),
+                        }
+                    }
+                    self.invitations
+                        .mark_invitation_applied(item.message)
+                        .await?;
+                    continue;
+                }
+                let link = item
+                    .message_id
+                    .as_deref()
+                    .and_then(|id| MailLink::new(account, id).ok());
+                let earlier = if existing.is_none() {
+                    history(
+                        self.invitations,
+                        &self.codec,
+                        account,
+                        &message,
+                        item.message,
+                    )
+                    .await?
+                } else {
+                    Vec::new()
+                };
+                let effect = effect_of(
+                    &message,
+                    existing.as_ref().map(|e| &e.object),
+                    &Reception {
+                        own,
+                        link: link.as_ref(),
+                        mailbox: item.mailbox_role,
+                        organizer: organizer_check(&message, &item),
+                        history: &earlier,
+                    },
+                );
+                match (effect, existing) {
+                    (InvitationEffect::Add(object), _) => {
+                        let Some(primary) = self.primary(account).await? else {
+                            return Ok(added);
+                        };
+                        match self.calendars.create_object(primary, &object).await {
+                            Ok(()) => added += 1,
+                            Err(CalendarStoreError::DuplicateUid) => {}
+                            Err(e) => return Err(e.into()),
+                        }
+                    }
+                    (InvitationEffect::Replace(object), Some(entry)) => {
+                        match self.calendars.replace_object(entry.calendar, &object).await {
+                            Ok(()) => added += 1,
+                            // Retiré de l'agenda entre-temps.
+                            Err(CalendarStoreError::UnknownObject) => {}
+                            Err(e) => return Err(e.into()),
+                        }
+                    }
+                    _ => {}
+                }
             }
+            self.invitations
+                .mark_invitation_applied(item.message)
+                .await?;
         }
+        Ok(added)
     }
 
     async fn primary(&self, account: AccountId) -> Result<Option<CalendarId>, StoreError> {

@@ -29,6 +29,7 @@ use norelly_domain::calendar::itip::{
     Attendee, AttendeeRole, EventStatus, Method, Organizer, OrganizerCheck, PartStat, same_address,
 };
 use norelly_domain::calendar::proposal::{ProposalError, counter_times};
+use norelly_domain::calendar::reply;
 use norelly_domain::calendar::time::{Instant, SECONDS_PER_DAY, TimeZoneId};
 use norelly_domain::ports::{AccountRepository, InvitationStore, MessageId, TimeZones};
 use norelly_render::compose::MimeComposer;
@@ -364,11 +365,34 @@ pub(crate) fn invitation_dto(
                 dto
             })
             .collect(),
-        respondable: norelly_domain::calendar::reply::can_respond(
+        respondable: reply::respondable(
             card.message.method(),
             card.message.object(),
             own.map(std::slice::from_ref).unwrap_or_default(),
+            card.review.standing,
         ),
+        responses_withheld: reply::responses_withheld(
+            card.message.method(),
+            card.message.object(),
+            own.map(std::slice::from_ref).unwrap_or_default(),
+            card.review.standing,
+        ),
+        // La réponse part à l'organisateur de l'objet auquel elle
+        // s'applique : celui de l'agenda, sinon celui de l'invitation.
+        reply_to: card
+            .in_calendar
+            .as_ref()
+            .map_or_else(
+                || reply::reply_to(card.message.object()),
+                |entry| reply::reply_to(&entry.object),
+            )
+            .map(ToString::to_string),
+        notify_by_default: reply::notify_by_default(card.organizer),
+        response_comment: card
+            .recorded
+            .as_ref()
+            .map(|r| r.comment.as_str().to_owned())
+            .unwrap_or_default(),
         organizer_check: check_dto(card.organizer),
         own: card.own.as_ref().map(|a| partstat_dto(a.partstat)),
         in_calendar: card

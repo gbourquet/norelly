@@ -108,6 +108,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0032_rappels.sql")),
         M::up(include_str!("../migrations/0033_invitations.sql")),
         M::up(include_str!("../migrations/0034_propositions_horaire.sql")),
+        M::up(include_str!("../migrations/0035_reponses_invitations.sql")),
     ])
 }
 
@@ -818,6 +819,10 @@ mod tests {
         // v34 : la suite donnée à une proposition d'horaire, sur le premier
         // message.
         "INSERT INTO counter_decisions (message_id, decision) VALUES (1, 'declined');",
+        // v35 : la réponse de l'utilisateur à l'invitation du premier
+        // message.
+        "INSERT INTO invitation_responses (message_id, response, comment) \
+         VALUES (1, 'declined', 'En congés');",
     ];
 
     /// Montée vers la version 31 : les événements déjà présents sont

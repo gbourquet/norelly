@@ -3,7 +3,8 @@
 use super::*;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
 use crate::calendar::event::{Event, EventEnd, EventInput};
-use crate::calendar::itip::{Attendee, Organizer, ReceivedInvitation};
+use crate::calendar::itip::updates::{Proposal, Standing};
+use crate::calendar::itip::{Attendee, Organizer, OrganizerCheck, ReceivedInvitation};
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
 
 const UID: &str = "revue@norelly";
@@ -183,27 +184,104 @@ fn seul_un_invite_repond() {
 }
 
 #[test]
-fn invitation_refusee_masquee_de_l_agenda() {
-    assert!(!hidden_from_agenda(&invitation()));
-    for (response, hidden) in [
-        (Response::Accept, false),
-        (Response::Tentative, false),
-        (Response::Decline, true),
-    ] {
-        let answered = answer(&invitation(), response).unwrap();
-        assert_eq!(hidden_from_agenda(&answered), hidden, "{response:?}");
+fn reponse_gardee_avec_le_message() {
+    for response in Response::ALL {
+        assert_eq!(Response::parse(response.as_str()), Some(response));
     }
-    // Une réponse changée de nouveau la fait réapparaître.
-    let declined = answer(&invitation(), Response::Decline).unwrap();
-    assert!(!hidden_from_agenda(
-        &answer(&declined, Response::Accept).unwrap()
+    assert_eq!(Response::Decline.as_str(), "declined");
+    assert_eq!(Response::parse("inconnue"), None);
+}
+
+#[test]
+fn reponse_de_l_utilisateur_sur_la_carte() {
+    let bob = [address("bob@example.org")];
+    let partstat = |in_calendar: Option<&CalendarObject>, recorded: Option<Response>| {
+        own_response(&invitation(), in_calendar, recorded, &bob).map(|a| a.partstat)
+    };
+    // Celle de l'invitation, sans réponse.
+    assert_eq!(partstat(None, None), Some(PartStat::NeedsAction));
+    // Refusée : l'événement a quitté l'agenda, la réponse gardée avec le
+    // message reste affichée.
+    assert_eq!(
+        partstat(None, Some(Response::Decline)),
+        Some(PartStat::Declined)
+    );
+    // Dans l'agenda : celle qui y est enregistrée.
+    let accepted = answer(&invitation(), Response::Accept).unwrap();
+    assert_eq!(
+        partstat(Some(&accepted), Some(Response::Decline)),
+        Some(PartStat::Accepted)
+    );
+    // Pas parmi les participants.
+    assert_eq!(
+        own_response(
+            &invitation(),
+            None,
+            Some(Response::Accept),
+            &[address("dave@example.com")]
+        ),
+        None
+    );
+}
+
+#[test]
+fn pas_de_reponse_a_une_mise_a_jour_non_appliquee() {
+    let object = CalendarObject::single(Event::new(meeting(), &ZoneTable).unwrap()).unwrap();
+    let bob = [address("bob@example.org")];
+    for standing in [Standing::Absent, Standing::Current, Standing::Outdated] {
+        assert!(
+            respondable(Method::Request, &object, &bob, standing),
+            "{standing:?}"
+        );
+        assert!(!responses_withheld(
+            Method::Request,
+            &object,
+            &bob,
+            standing
+        ));
+    }
+    // Plus récente que l'agenda sans venir de l'organisateur connu : la
+    // réponse s'appliquerait à la version de l'agenda, pas à celle
+    // montrée ; elle est retenue.
+    assert!(!respondable(
+        Method::Request,
+        &object,
+        &bob,
+        Standing::NotApplied
     ));
-    // Un événement qui n'est pas une invitation reçue reste affiché, même
-    // si l'utilisateur y figure comme ayant refusé.
+    assert!(responses_withheld(
+        Method::Request,
+        &object,
+        &bob,
+        Standing::NotApplied
+    ));
+    // Sans invitation à laquelle répondre, rien n'est retenu.
+    assert!(!responses_withheld(
+        Method::Cancel,
+        &object,
+        &bob,
+        Standing::NotApplied
+    ));
+}
+
+#[test]
+fn destinataire_de_la_reponse_et_envoi_par_defaut() {
+    let answered = answer(&invitation(), Response::Accept).unwrap();
+    let mail = reply_mail(&answered, "Bob", "s", "t", &ReplyComment::default()).unwrap();
+    assert_eq!(
+        reply_to(&answered).map(ToString::to_string),
+        Some(mail.to()[0].address().to_string())
+    );
     let mut input = meeting();
-    input.attendees[1].partstat = PartStat::Declined;
-    let own = CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap();
-    assert!(!hidden_from_agenda(&own));
+    input.organizer = None;
+    let orphan = CalendarObject::single(received(input, Some("bob@example.org"))).unwrap();
+    assert_eq!(reply_to(&orphan), None);
+    // Invitation douteuse : l'organisateur n'est prévenu que si
+    // l'utilisateur le décide.
+    assert!(notify_by_default(OrganizerCheck::Authenticated));
+    assert!(notify_by_default(OrganizerCheck::Unverified));
+    assert!(!notify_by_default(OrganizerCheck::Mismatch));
+    assert!(!notify_by_default(OrganizerCheck::Forged));
 }
 
 #[test]
@@ -343,4 +421,25 @@ fn on_repond_a_une_demande_ou_l_on_est_invite_par_quelqu_un_d_autre() {
     input.organizer = None;
     let orphan = CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap();
     assert!(!can_respond(Method::Request, &orphan, &bob));
+}
+
+#[test]
+fn invitation_refusee_pas_proposee_a_l_ajout() {
+    // Refusée depuis ce message : on change d'avis en y répondant, pas
+    // en l'ajoutant en attente de réponse.
+    assert_eq!(
+        proposal_after_response(Proposal::AddToCalendar, Some(Response::Decline)),
+        Proposal::Nothing
+    );
+    for recorded in [None, Some(Response::Accept), Some(Response::Tentative)] {
+        assert_eq!(
+            proposal_after_response(Proposal::AddToCalendar, recorded),
+            Proposal::AddToCalendar,
+            "{recorded:?}"
+        );
+    }
+    assert_eq!(
+        proposal_after_response(Proposal::RemoveFromCalendar, Some(Response::Decline)),
+        Proposal::RemoveFromCalendar
+    );
 }

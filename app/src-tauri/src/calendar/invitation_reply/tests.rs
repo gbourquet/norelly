@@ -6,7 +6,7 @@ use norelly_test_support::calendar_contracts::SAMPLE_INVITATION;
 use super::*;
 use crate::calendar::ensure_primary_calendars;
 use crate::calendar::invitations::message_invitation;
-use crate::ipc::{PartStatDto, PrimaryCalendarNamesDto};
+use crate::ipc::{OrganizerCheckDto, PartStatDto, PrimaryCalendarNamesDto};
 use crate::test_app::{TestApp, test_app};
 
 const UID: &str = "point@norelly.test";
@@ -100,6 +100,13 @@ async fn accepting_records_the_answer_and_queues_the_reply() {
         .unwrap_or_else(|e| panic!("{e:?}"))
         .unwrap_or_else(|| panic!("carte"));
     assert!(card.respondable);
+    assert!(!card.responses_withheld);
+    // La réponse partirait à l'organisateur du fichier, montré sur la
+    // carte ; l'expéditeur n'est pas cet organisateur : l'organisateur
+    // n'est prévenu que si l'utilisateur le décide.
+    assert_eq!(card.reply_to.as_deref(), Some("carol@example.net"));
+    assert_eq!(card.organizer_check, OrganizerCheckDto::Mismatch);
+    assert!(!card.notify_by_default);
 
     respond_to_invitation(
         t.state(),
@@ -145,13 +152,60 @@ async fn accepting_records_the_answer_and_queues_the_reply() {
 }
 
 #[tokio::test]
-async fn declining_silently_keeps_the_answer_without_sending() {
+async fn declining_removes_the_event_and_keeps_the_answer_on_the_card() {
+    let t = test_app().await;
+    let message = invite(&t, UID, FROM_CAROL).await;
+    let in_agenda = || async {
+        t.state()
+            .calendar
+            .store
+            .account_object(t.account, UID)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    respond_to_invitation(t.state(), message, InvitationResponseDto::Accept, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(in_agenda().await.is_some());
+
+    respond_to_invitation(
+        t.state(),
+        message,
+        InvitationResponseDto::Decline,
+        Some(reply("En congés")),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    // L'événement quitte l'agenda ; la carte montre le refus et le
+    // commentaire envoyé.
+    assert!(in_agenda().await.is_none());
+    let card = message_invitation(t.state(), message, "Europe/Paris".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.own, Some(PartStatDto::Declined));
+    assert_eq!(card.response_comment, "En congés");
+    assert!(card.in_calendar.is_none());
+    assert!(card.respondable);
+
+    // On change d'avis, sans prévenir : l'événement revient.
+    respond_to_invitation(t.state(), message, InvitationResponseDto::Tentative, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        own_response(&t, message).await,
+        Some(PartStatDto::Tentative)
+    );
+    assert!(in_agenda().await.is_some());
+}
+
+#[tokio::test]
+async fn declining_silently_sends_nothing_and_the_card_shows_it() {
     let t = test_app().await;
     let message = invite(&t, UID, FROM_CAROL).await;
     respond_to_invitation(t.state(), message, InvitationResponseDto::Decline, None)
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(own_response(&t, message).await, Some(PartStatDto::Declined));
     assert!(
         t.state()
             .mail
@@ -161,24 +215,17 @@ async fn declining_silently_keeps_the_answer_without_sending() {
             .unwrap_or_else(|e| panic!("{e}"))
             .is_empty()
     );
-    // Gardée, mais absente des vues de l'agenda.
-    let entry = t
-        .state()
-        .calendar
-        .store
-        .account_object(t.account, UID)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(entry.is_some());
-
-    // La réponse se change.
-    respond_to_invitation(t.state(), message, InvitationResponseDto::Tentative, None)
-        .await
-        .unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(
-        own_response(&t, message).await,
-        Some(PartStatDto::Tentative)
+    // Hors de l'agenda, la réponse gardée avec le message reste montrée.
+    assert!(
+        t.state()
+            .calendar
+            .store
+            .account_object(t.account, UID)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_none()
     );
+    assert_eq!(own_response(&t, message).await, Some(PartStatDto::Declined));
 }
 
 #[tokio::test]

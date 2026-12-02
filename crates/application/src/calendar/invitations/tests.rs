@@ -1133,6 +1133,29 @@ impl World {
     }
 }
 
+impl World {
+    /// Répond `response` à l'invitation du message `message`, sans
+    /// prévenir l'organisateur.
+    async fn respond(
+        &self,
+        message: MessageId,
+        response: norelly_domain::calendar::reply::Response,
+    ) -> Result<crate::calendar::reply::Responded, crate::calendar::reply::RespondFailure> {
+        crate::calendar::reply::RespondToInvitation {
+            invitations: &self.mail,
+            calendars: &self.calendars,
+            decoder: self.codec.clone(),
+            sender: SendItip {
+                codec: &norelly_calendar::ICalendarCodec,
+                composer: &FakeItipComposer,
+                outbox: &InMemoryComposeStore::default(),
+            },
+        }
+        .execute(message, &[address("bob@example.org")], response, None, 1)
+        .await
+    }
+}
+
 #[tokio::test]
 async fn relecture_trop_longue_d_une_invitation_abandonnee() {
     let (codec, decoded) = CountingCodec::real(Duration::from_millis(500));
@@ -1179,4 +1202,57 @@ async fn invitations_appliquees_par_passes_bornees() {
     assert_eq!(world.unapplied().await, 1);
     assert_eq!(world.apply().await, 0);
     assert_eq!(world.unapplied().await, 0);
+}
+
+#[tokio::test]
+async fn reunion_refusee_carte_refusee_et_mise_a_jour_pas_remise_dans_l_agenda() {
+    use norelly_domain::calendar::reply::Response;
+    let world = World::real().await;
+    world.calendar(true).await;
+    let request = world.record(1, Method::Request, SAMPLE_INVITATION).await;
+    world.apply().await;
+    world
+        .respond(request, Response::Decline)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(world.entry().await, None);
+    // La carte montre toujours le refus.
+    let card = world.card(request).await.unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.own.map(|a| a.partstat), Some(PartStat::Declined));
+    assert_eq!(card.recorded.map(|r| r.response), Some(Response::Decline));
+    // On change d'avis en y répondant, pas en l'ajoutant en attente.
+    assert_eq!(card.review.proposal, Proposal::Nothing);
+    assert!(matches!(
+        world.add(request).await,
+        Err(InvitationActionFailure::NotProposed)
+    ));
+
+    // Une mise à jour de la réunion refusée : pas remise d'office dans
+    // l'agenda, la carte propose de l'ajouter.
+    let update = world.record(3, Method::Request, &moved_request()).await;
+    assert_eq!(world.apply().await, 0);
+    assert_eq!(world.entry().await, None);
+    let card = world.card(update).await.unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.review.proposal, Proposal::AddToCalendar);
+}
+
+#[tokio::test]
+async fn pas_de_reponse_a_une_mise_a_jour_non_appliquee() {
+    use norelly_domain::calendar::reply::Response;
+    let world = World::real().await;
+    world.calendar(true).await;
+    world.record(1, Method::Request, SAMPLE_INVITATION).await;
+    world.apply().await;
+    // Une version plus récente envoyée par un autre que l'organisateur :
+    // pas appliquée ; y répondre accepterait la version de l'agenda, pas
+    // l'horaire montré.
+    let forged = world.record(2, Method::Request, &moved_request()).await;
+    world.apply().await;
+    let card = world.card(forged).await.unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.review.standing, Standing::NotApplied);
+    assert_eq!(
+        world.respond(forged, Response::Accept).await,
+        Err(crate::calendar::reply::RespondFailure::Unavailable)
+    );
+    assert!(world.event().await.is_pending_invitation());
 }

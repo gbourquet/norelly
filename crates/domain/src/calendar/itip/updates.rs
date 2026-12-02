@@ -490,6 +490,18 @@ pub enum Standing {
     Outdated,
 }
 
+/// L'invitation `message` comparée à l'objet de même `UID` de l'agenda,
+/// `existing`.
+#[must_use]
+pub fn standing(message: &ItipMessage, existing: Option<&CalendarObject>) -> Standing {
+    match existing.map(|e| freshness(message.object(), e)) {
+        None => Standing::Absent,
+        Some(Freshness::Newer) => Standing::NotApplied,
+        Some(Freshness::Same) => Standing::Current,
+        Some(Freshness::Older) => Standing::Outdated,
+    }
+}
+
 /// Action proposée sur la carte d'une invitation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Proposal {
@@ -531,12 +543,7 @@ pub fn review(
     history: &[ItipMessage],
     own: &[EmailAddress],
 ) -> InvitationReview {
-    let standing = match existing.map(|e| freshness(message.object(), e)) {
-        None => Standing::Absent,
-        Some(Freshness::Newer) => Standing::NotApplied,
-        Some(Freshness::Same) => Standing::Current,
-        Some(Freshness::Older) => Standing::Outdated,
-    };
+    let standing = standing(message, existing);
     let request = message.method() == Method::Request;
     let previous = previous_version(message, existing, history).filter(|_| request);
     let proposal = match (message.method(), existing) {

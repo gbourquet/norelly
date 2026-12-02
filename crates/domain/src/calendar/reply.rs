@@ -7,8 +7,14 @@
 //!   l'agenda (série et occurrences modifiées) ; elle peut être changée
 //!   ensuite. La `SEQUENCE` ne change pas : seul l'organisateur la fait
 //!   avancer ;
-//! - une invitation refusée reste dans l'agenda, pour garder la réponse,
-//!   mais n'y est plus affichée ([`hidden_from_agenda`]) ;
+//! - refuser retire l'événement de l'agenda ; la réponse est gardée avec
+//!   le message ([`RecordedResponse`]), pour être montrée sur la carte
+//!   ([`own_response`]) et changée ensuite ;
+//! - pas de réponse à une invitation plus récente que l'agenda mais pas
+//!   appliquée ([`responses_withheld`]) ;
+//! - le message de réponse part à l'organisateur de l'objet
+//!   ([`reply_to`]), montré sur la carte ; pour une invitation douteuse,
+//!   il n'est pas proposé de le prévenir ([`notify_by_default`]) ;
 //! - le message de réponse ([`reply_mail`]) part à l'organisateur, depuis
 //!   l'adresse où l'utilisateur est invité, et ne porte que lui parmi les
 //!   participants ([`reply_object`]), avec son commentaire facultatif
@@ -16,7 +22,10 @@
 
 use super::event::{Event, MAX_EVENT_COMMENT_CHARS, has_hidden_format};
 use super::imip::{ItipMail, ItipMailError, itip_recipients};
-use super::itip::{Method, PartStat, main_event, own_attendee, same_address};
+use super::itip::updates::{Proposal, Standing};
+use super::itip::{
+    Attendee, Method, OrganizerCheck, PartStat, main_event, own_attendee, same_address,
+};
 use super::object::CalendarObject;
 use crate::address::EmailAddress;
 use crate::compose::draft::Recipient;
@@ -46,6 +55,29 @@ impl Response {
             Self::Decline => PartStat::Declined,
         }
     }
+
+    /// Code stable du stockage.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accept => "accepted",
+            Self::Tentative => "tentative",
+            Self::Decline => "declined",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == raw)
+    }
+}
+
+/// Réponse de l'utilisateur gardée avec le message de l'invitation, et
+/// le commentaire envoyé avec elle (vide sans message de réponse).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedResponse {
+    pub response: Response,
+    pub comment: ReplyComment,
 }
 
 /// Réponse refusée.
@@ -144,11 +176,87 @@ pub fn answer(object: &CalendarObject, response: Response) -> Result<CalendarObj
     })
 }
 
-/// Invitation refusée par l'utilisateur : gardée dans l'agenda, elle n'y
-/// est plus affichée (ni vues, ni planning, ni recherche, ni rappels).
+/// Réponse de l'utilisateur montrée sur la carte de l'invitation
+/// `invitation`, d'adresses `own` : celle enregistrée dans l'événement de
+/// l'agenda `in_calendar` s'il y est, sinon la réponse `recorded` gardée
+/// avec le message (une invitation refusée a quitté l'agenda), sinon
+/// celle de l'invitation ; `None` si l'utilisateur n'est pas parmi les
+/// participants.
 #[must_use]
-pub fn hidden_from_agenda(object: &CalendarObject) -> bool {
-    main_event(object).is_some_and(|e| e.invitation_state() == Some(PartStat::Declined))
+pub fn own_response(
+    invitation: &CalendarObject,
+    in_calendar: Option<&CalendarObject>,
+    recorded: Option<Response>,
+    own: &[EmailAddress],
+) -> Option<Attendee> {
+    if let Some(recorded) = in_calendar
+        .and_then(main_event)
+        .and_then(|event| own_attendee(&event.input().attendees, own))
+    {
+        return Some(recorded.clone());
+    }
+    let mut attendee = own_attendee(&main_event(invitation)?.input().attendees, own)?.clone();
+    if let Some(response) = recorded {
+        attendee.partstat = response.partstat();
+    }
+    Some(attendee)
+}
+
+/// Action proposée sur la carte d'une invitation (`proposal`), compte
+/// tenu de la réponse `recorded` gardée avec son message : une invitation
+/// refusée n'est pas proposée à l'ajout (on change d'avis en y
+/// répondant).
+#[must_use]
+pub fn proposal_after_response(proposal: Proposal, recorded: Option<Response>) -> Proposal {
+    match (proposal, recorded) {
+        (Proposal::AddToCalendar, Some(Response::Decline)) => Proposal::Nothing,
+        _ => proposal,
+    }
+}
+
+/// Les réponses sont retenues pour l'invitation de méthode `method`
+/// portant `object`, à laquelle l'utilisateur d'adresses `own` pourrait
+/// répondre, quand elle est plus récente que l'agenda sans y avoir été
+/// appliquée (`standing`, organisateur inconnu ou douteux) : la réponse
+/// s'appliquerait à la version de l'agenda, pas à celle montrée.
+#[must_use]
+pub fn responses_withheld(
+    method: Method,
+    object: &CalendarObject,
+    own: &[EmailAddress],
+    standing: Standing,
+) -> bool {
+    standing == Standing::NotApplied && can_respond(method, object, own)
+}
+
+/// L'utilisateur peut répondre à l'invitation ([`can_respond`]) et sa
+/// réponse n'est pas retenue ([`responses_withheld`]).
+#[must_use]
+pub fn respondable(
+    method: Method,
+    object: &CalendarObject,
+    own: &[EmailAddress],
+    standing: Standing,
+) -> bool {
+    can_respond(method, object, own) && standing != Standing::NotApplied
+}
+
+/// Adresse à qui part la réponse : l'organisateur de l'objet.
+#[must_use]
+pub fn reply_to(object: &CalendarObject) -> Option<&EmailAddress> {
+    main_event(object)?
+        .input()
+        .organizer
+        .as_ref()
+        .map(|o| &o.address)
+}
+
+/// « Prévenir l'organisateur » est proposé coché, sauf pour une
+/// invitation douteuse (`check`) : la réponse partirait à une adresse
+/// que l'expéditeur du message a pu choisir.
+#[must_use]
+pub const fn notify_by_default(check: OrganizerCheck) -> bool {
+    !check.warns()
 }
 
 /// Objet d'une réponse : chaque événement où l'utilisateur figure, avec

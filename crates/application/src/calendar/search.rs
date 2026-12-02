@@ -8,7 +8,6 @@
 use norelly_domain::calendar::cost::{ExpansionBudget, expansion_cost};
 use norelly_domain::calendar::expansion::{ExpansionError, Occurrence, OccurrenceLimit};
 use norelly_domain::calendar::object::CalendarObject;
-use norelly_domain::calendar::reply::hidden_from_agenda;
 use norelly_domain::calendar::search::{
     EventQuery, EventSearchCursor, EventSearchKey, EventSearchPageSize, EventSearchStart,
     EventTiming, MAX_EVENT_SEARCH_MATCHES, past_windows, search_page, upcoming_windows,
@@ -53,12 +52,10 @@ impl<I: CalendarSearchIndex, X: RecurrenceExpander + Clone + 'static> SearchEven
             return Ok(EventSearchPage::default());
         }
         let now = start.now();
-        let mut objects = self
+        let objects = self
             .index
             .search_events(query, now, MAX_EVENT_SEARCH_MATCHES)
             .await?;
-        // Une invitation refusée n'est pas trouvée.
-        objects.retain(|entry| !hidden_from_agenda(&entry.object));
         // Un objet coûte toutes les périodes qu'il peut parcourir.
         let costs: Vec<u64> = objects
             .iter()

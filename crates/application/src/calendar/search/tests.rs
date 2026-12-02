@@ -113,46 +113,6 @@ fn winter(d: Date, h: u8) -> Instant {
 }
 
 #[tokio::test]
-async fn declined_invitations_are_not_found() -> Result<(), StoreError> {
-    use norelly_domain::address::EmailAddress;
-    use norelly_domain::calendar::itip::{Attendee, Organizer, ReceivedInvitation};
-    use norelly_domain::calendar::reply::{Response, answer};
-    let store = InMemoryCalendarStore::default();
-    let agenda = calendar(&store).await;
-    let address = |raw: &str| EmailAddress::parse(raw).unwrap_or_else(|e| panic!("{e}"));
-    let invited = |uid: &str, response: Response| {
-        let mut input = EventInput::new(uid, paris(day(2025, 6, 20), 10, 0));
-        input.end = hour();
-        input.title = "Atelier".to_owned();
-        input.organizer = Some(Organizer::new(address("alice@example.com")));
-        input.attendees = vec![Attendee::new(address("bob@example.org"))];
-        let received = event(input).received(
-            ReceivedInvitation::new(Some(address("bob@example.org"))),
-            None,
-        );
-        answer(&object(Some(received), vec![]), response).unwrap_or_else(|e| panic!("{e}"))
-    };
-    put(&store, agenda, invited("refusee@", Response::Decline)).await;
-    put(&store, agenda, invited("acceptee@", Response::Accept)).await;
-    let page = SearchEvents {
-        index: &store,
-        expander: &FakeRecurrenceExpander::default(),
-    }
-    .execute(
-        &query("atelier"),
-        EventSearchStart::First(utc(day(2025, 6, 11), 10)),
-        EventSearchPageSize::new(50),
-        &zone(),
-    )
-    .await?;
-    assert_eq!(
-        results(&page),
-        vec![("acceptee@".to_owned(), summer(day(2025, 6, 20), 10))]
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn results_come_upcoming_first_then_past_one_per_series() -> Result<(), StoreError> {
     let store = InMemoryCalendarStore::default();
     let agenda = calendar(&store).await;

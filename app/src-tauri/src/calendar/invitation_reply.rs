@@ -4,7 +4,7 @@
 //!
 //! L'interface ne désigne que le message (revalidé par `MessageId::new`) :
 //! Rust relit l'invitation qu'il porte et décide si l'utilisateur peut y
-//! répondre (`can_respond`). La réponse part du compte qui a reçu
+//! répondre (`respondable`). La réponse part du compte qui a reçu
 //! l'invitation ; son sujet et son texte, écrits par l'interface (ADR-011),
 //! et le commentaire saisi sont revalidés par le domaine (`ItipMail::new`,
 //! `ReplyComment::new`).

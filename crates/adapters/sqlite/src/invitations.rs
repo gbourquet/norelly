@@ -1,5 +1,8 @@
 //! Invitations reçues par mail, liées à leur message
-//! ([`InvitationStore`], table `message_invitations`).
+//! ([`InvitationStore`], table `message_invitations`), suite donnée à une
+//! proposition d'horaire ([`CounterDecisionStore`], `counter_decisions`)
+//! et réponse de l'utilisateur ([`InvitationResponseStore`],
+//! `invitation_responses`).
 //!
 //! Une invitation est relue avec le message qui la porte (compte,
 //! expéditeur, authentification, `Message-ID`) ; une ligne illisible
@@ -9,9 +12,11 @@
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::counter::CounterDecision;
 use norelly_domain::calendar::itip::{Method, RawInvitation};
+use norelly_domain::calendar::reply::{RecordedResponse, ReplyComment, Response};
 use norelly_domain::mailbox::{Correspondent, MailboxId, MailboxRole, Uid};
 use norelly_domain::ports::{
-    CounterDecisionStore, InvitationStore, MessageId, MessageInvitation, StoreError,
+    CounterDecisionStore, InvitationResponseStore, InvitationStore, MessageId, MessageInvitation,
+    StoreError,
 };
 use norelly_domain::sender_auth::SenderAuth;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -266,6 +271,63 @@ impl CounterDecisionStore for SqliteMailStore {
                      SELECT id, ?2 FROM messages WHERE id = ?1 \
                      ON CONFLICT (message_id) DO UPDATE SET decision = excluded.decision",
                     params![message.get(), decision.as_str()],
+                )
+                .map(|changed| changed > 0)
+                .map_err(store_error)
+            })
+            .await
+    }
+}
+
+impl InvitationResponseStore for SqliteMailStore {
+    async fn invitation_response(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<RecordedResponse>, StoreError> {
+        let raw: Option<(String, String)> = self
+            .db()
+            .read(move |c| {
+                c.query_row(
+                    "SELECT response, comment FROM invitation_responses WHERE message_id = ?1",
+                    params![message.get()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(store_error)
+            })
+            .await?;
+        Ok(raw.and_then(|(response, comment)| {
+            let recorded = Response::parse(&response).and_then(|response| {
+                Some(RecordedResponse {
+                    response,
+                    comment: ReplyComment::new(&comment).ok()?,
+                })
+            });
+            if recorded.is_none() {
+                tracing::warn!(
+                    message = message.get(),
+                    "réponse à une invitation illisible écartée"
+                );
+            }
+            recorded
+        }))
+    }
+
+    async fn record_invitation_response(
+        &self,
+        message: MessageId,
+        response: &RecordedResponse,
+    ) -> Result<bool, StoreError> {
+        let code = response.response.as_str();
+        let comment = response.comment.as_str().to_owned();
+        self.db()
+            .run(move |c| {
+                c.execute(
+                    "INSERT INTO invitation_responses (message_id, response, comment) \
+                     SELECT id, ?2, ?3 FROM messages WHERE id = ?1 \
+                     ON CONFLICT (message_id) DO UPDATE SET \
+                     response = excluded.response, comment = excluded.comment",
+                    params![message.get(), code, comment],
                 )
                 .map(|changed| changed > 0)
                 .map_err(store_error)

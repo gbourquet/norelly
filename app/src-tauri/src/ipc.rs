@@ -2843,8 +2843,21 @@ pub struct InvitationDto {
     pub pending: bool,
     pub conflicts: Vec<InvitationConflictDto>,
     /// L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
-    /// décidé en Rust (`can_respond`).
+    /// décidé en Rust (`respondable`).
     pub respondable: bool,
+    /// Il pourrait y répondre, mais l'invitation est plus récente que
+    /// l'agenda sans y avoir été appliquée : réponses indisponibles, la
+    /// carte l'explique (décidé en Rust, `responses_withheld`).
+    pub responses_withheld: bool,
+    /// Adresse à qui partirait la réponse (l'organisateur de
+    /// l'événement), montrée près des boutons de réponse.
+    pub reply_to: Option<String>,
+    /// « Prévenir l'organisateur » proposé coché : faux pour une
+    /// invitation douteuse (décidé en Rust, `notify_by_default`).
+    pub notify_by_default: bool,
+    /// Commentaire envoyé avec la dernière réponse ; vide sans
+    /// commentaire.
+    pub response_comment: String,
     /// L'invitation au regard de l'agenda : version, changements, action
     /// proposée (décidés en Rust).
     pub review: InvitationReviewDto,

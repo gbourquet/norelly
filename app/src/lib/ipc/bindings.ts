@@ -2611,9 +2611,30 @@ export type InvitationDto_Deserialize = {
 	conflicts: InvitationConflictDto[],
 	/**
 	 *  L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
-	 *  décidé en Rust (`can_respond`).
+	 *  décidé en Rust (`respondable`).
 	 */
 	respondable: boolean,
+	/**
+	 *  Il pourrait y répondre, mais l'invitation est plus récente que
+	 *  l'agenda sans y avoir été appliquée : réponses indisponibles, la
+	 *  carte l'explique (décidé en Rust, `responses_withheld`).
+	 */
+	responses_withheld: boolean,
+	/**
+	 *  Adresse à qui partirait la réponse (l'organisateur de
+	 *  l'événement), montrée près des boutons de réponse.
+	 */
+	reply_to?: string | null,
+	/**
+	 *  « Prévenir l'organisateur » proposé coché : faux pour une
+	 *  invitation douteuse (décidé en Rust, `notify_by_default`).
+	 */
+	notify_by_default: boolean,
+	/**
+	 *  Commentaire envoyé avec la dernière réponse ; vide sans
+	 *  commentaire.
+	 */
+	response_comment: string,
 	/**
 	 *  L'invitation au regard de l'agenda : version, changements, action
 	 *  proposée (décidés en Rust).
@@ -2664,9 +2685,30 @@ export type InvitationDto_Serialize = {
 	conflicts: InvitationConflictDto[],
 	/**
 	 *  L'utilisateur peut y répondre (Accepter, Peut-être, Refuser) :
-	 *  décidé en Rust (`can_respond`).
+	 *  décidé en Rust (`respondable`).
 	 */
 	respondable: boolean,
+	/**
+	 *  Il pourrait y répondre, mais l'invitation est plus récente que
+	 *  l'agenda sans y avoir été appliquée : réponses indisponibles, la
+	 *  carte l'explique (décidé en Rust, `responses_withheld`).
+	 */
+	responses_withheld: boolean,
+	/**
+	 *  Adresse à qui partirait la réponse (l'organisateur de
+	 *  l'événement), montrée près des boutons de réponse.
+	 */
+	reply_to: string | null,
+	/**
+	 *  « Prévenir l'organisateur » proposé coché : faux pour une
+	 *  invitation douteuse (décidé en Rust, `notify_by_default`).
+	 */
+	notify_by_default: boolean,
+	/**
+	 *  Commentaire envoyé avec la dernière réponse ; vide sans
+	 *  commentaire.
+	 */
+	response_comment: string,
 	/**
 	 *  L'invitation au regard de l'agenda : version, changements, action
 	 *  proposée (décidés en Rust).

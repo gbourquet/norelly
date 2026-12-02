@@ -3,8 +3,8 @@ use norelly_test_support::actions_contracts::pending_op_store_contract;
 use norelly_test_support::contracts::sample_account;
 use norelly_test_support::labels_contracts::label_store_contract;
 use norelly_test_support::mail_contracts::{
-    counter_decision_contract, gmail_body_reuse_contract, invitation_store_contract,
-    mail_store_contract, sample_message,
+    counter_decision_contract, gmail_body_reuse_contract, invitation_response_contract,
+    invitation_store_contract, mail_store_contract, sample_message,
 };
 use norelly_test_support::reading_contracts::{
     conversation_query_contract, find_message_contract, forged_copy_contract,
@@ -56,6 +56,14 @@ async fn counter_decision_store_passes_contract() -> Result<(), StoreError> {
         .map_err(|e| StoreError(e.to_string()))?;
     let (a, _) = two_accounts(&db).await?;
     counter_decision_contract(&SqliteMailStore::new(db), a).await
+}
+
+#[tokio::test]
+async fn invitation_response_store_passes_contract() -> Result<(), StoreError> {
+    let db = Database::open_in_memory(norelly_test_support::contact_import_contracts::FakeNfc)
+        .map_err(|e| StoreError(e.to_string()))?;
+    let (a, _) = two_accounts(&db).await?;
+    invitation_response_contract(&SqliteMailStore::new(db), a).await
 }
 
 #[tokio::test]

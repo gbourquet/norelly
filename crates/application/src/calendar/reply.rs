@@ -3,9 +3,11 @@
 //!
 //! [`RespondToInvitation`] relit l'invitation du message désigné par
 //! l'interface (jamais un objet fourni par elle), enregistre la réponse
-//! de l'utilisateur dans l'agenda du compte (l'y ajoute si elle n'y est
-//! pas encore) et, sauf réponse silencieuse, met le message de réponse à
-//! l'organisateur dans la file d'envoi du compte qui a reçu l'invitation.
+//! de l'utilisateur dans l'agenda du compte (Accepter, Peut-être :
+//! l'événement y est ajouté s'il n'y est pas ; Refuser : il en est
+//! retiré), la garde avec le message et, sauf réponse silencieuse, met
+//! le message de réponse à l'organisateur dans la file d'envoi du compte
+//! qui a reçu l'invitation.
 //! Les règles sont dans `norelly_domain::calendar::reply`.
 
 use std::fmt;
@@ -13,13 +15,14 @@ use std::sync::Arc;
 
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::itip::received_object;
+use norelly_domain::calendar::itip::updates::standing;
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::reply::{
-    ReplyComment, ReplyError, Response, answer, can_respond, reply_mail,
+    RecordedResponse, ReplyComment, ReplyError, Response, answer, reply_mail, respondable,
 };
 use norelly_domain::ports::{
-    CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, InvitationStore, ItipComposer,
-    MessageId, OutboxId, OutboxStore, StoreError,
+    CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, InvitationResponseStore,
+    InvitationStore, ItipComposer, MessageId, OutboxId, OutboxStore, StoreError,
 };
 
 use super::imip::{ItipSendFailure, SendItip};
@@ -41,11 +44,12 @@ pub struct ReplyTexts<'a> {
 pub enum RespondFailure {
     /// Le message ne porte pas (ou plus) d'invitation à laquelle
     /// l'utilisateur peut répondre : pas d'invitation, autre méthode que
-    /// `REQUEST`, ou l'utilisateur n'est pas parmi les participants.
+    /// `REQUEST`, l'utilisateur n'est pas parmi les participants, ou
+    /// version plus récente que l'agenda mais pas appliquée.
     #[error("aucune invitation à laquelle répondre")]
     Unavailable,
-    /// L'invitation n'est pas dans l'agenda et le compte n'a pas d'agenda
-    /// principal où l'ajouter.
+    /// L'invitation acceptée n'est pas dans l'agenda et le compte n'a pas
+    /// d'agenda principal où l'ajouter.
     #[error("compte sans agenda principal")]
     NoPrimary,
     #[error(transparent)]
@@ -87,7 +91,7 @@ impl<I, S, C, M, O> fmt::Debug for RespondToInvitation<'_, I, S, C, M, O> {
 
 impl<I, S, C, M, O> RespondToInvitation<'_, I, S, C, M, O>
 where
-    I: InvitationStore,
+    I: InvitationStore + InvitationResponseStore,
     S: CalendarStore + CalendarQuery,
     C: CalendarCodec,
     M: ItipComposer,
@@ -112,17 +116,19 @@ where
         let Some(itip) = decode_off_runtime(&self.decoder, &item.invitation).await? else {
             return Err(RespondFailure::Unavailable);
         };
-        if !can_respond(itip.method(), itip.object(), own) {
+        let existing = self
+            .calendars
+            .account_object(item.account, itip.uid())
+            .await?;
+        let standing = standing(&itip, existing.as_ref().map(|e| &e.object));
+        if !respondable(itip.method(), itip.object(), own, standing) {
             return Err(RespondFailure::Unavailable);
         }
         // L'événement de l'agenda (la dernière version reçue) ; sinon
-        // l'invitation du message, ajoutée à l'agenda principal.
-        let (calendar, object, new) = match self
-            .calendars
-            .account_object(item.account, itip.uid())
-            .await?
-        {
-            Some(entry) => (Some(entry.calendar), entry.object, false),
+        // l'invitation du message (refusée auparavant, ou pas encore
+        // ajoutée).
+        let (calendar, object) = match existing {
+            Some(entry) => (Some(entry.calendar), entry.object),
             None => {
                 let link = item
                     .message_id
@@ -131,7 +137,7 @@ where
                 let Some(object) = received_object(itip.object(), own, link.as_ref()) else {
                     return Err(RespondFailure::Unavailable);
                 };
-                (None, object, true)
+                (None, object)
             }
         };
         let answered = answer(&object, response).map_err(|_| RespondFailure::Unavailable)?;
@@ -149,15 +155,27 @@ where
             }
             None => None,
         };
-        match calendar {
-            Some(calendar) if !new => self.calendars.replace_object(calendar, &answered).await?,
-            _ => {
+        match (response, calendar) {
+            // Refusée : l'événement quitte l'agenda.
+            (Response::Decline, Some(calendar)) => {
+                self.calendars.delete_object(calendar, itip.uid()).await?;
+            }
+            (Response::Decline, None) => {}
+            (_, Some(calendar)) => self.calendars.replace_object(calendar, &answered).await?,
+            (_, None) => {
                 let Some(primary) = primary_calendar(self.calendars, item.account).await? else {
                     return Err(RespondFailure::NoPrimary);
                 };
                 self.calendars.create_object(primary, &answered).await?;
             }
         }
+        let recorded = RecordedResponse {
+            response,
+            comment: reply.map(|texts| texts.comment.clone()).unwrap_or_default(),
+        };
+        self.invitations
+            .record_invitation_response(message, &recorded)
+            .await?;
         let queued = match prepared {
             Some((mail, built)) => Some(self.sender.queue(item.account, &mail, &built, now).await?),
             None => None,

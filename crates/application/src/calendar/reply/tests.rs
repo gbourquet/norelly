@@ -2,7 +2,7 @@ use norelly_domain::account::AccountId;
 use norelly_domain::calendar::agenda::{Calendar, CalendarId, CalendarName, CalendarOwner};
 use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::itip::{Method, PartStat, RawInvitation};
-use norelly_domain::calendar::reply::hidden_from_agenda;
+use norelly_domain::calendar::reply::RecordedResponse;
 use norelly_domain::labels::LabelColor;
 use norelly_domain::mailbox::{Correspondent, MailboxId, MailboxRole, Uid};
 use norelly_domain::ports::{AccountRepository, MailStore, StoredMessage, SyncBatch};
@@ -191,6 +191,13 @@ impl World {
             .map(|entry| (entry.calendar, entry.object))
     }
 
+    async fn recorded(&self, message: MessageId) -> Option<RecordedResponse> {
+        self.mail
+            .invitation_response(message)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
     async fn sent(&self) -> Vec<norelly_domain::ports::OutboxItem> {
         self.outbox
             .outbox(self.account)
@@ -257,17 +264,18 @@ async fn refuser_sans_envoyer_puis_changer_d_avis() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(responded.queued, None);
     assert!(world.sent().await.is_empty());
-    // Refusée : gardée avec sa réponse, masquée de l'agenda.
-    let (_, object) = world
-        .in_calendar()
-        .await
-        .unwrap_or_else(|| panic!("absent"));
-    assert_eq!(own_partstat(&object), Some(PartStat::Declined));
-    assert!(hidden_from_agenda(&object));
+    // Refusée : l'événement quitte l'agenda, la réponse reste gardée avec
+    // le message.
+    assert!(world.in_calendar().await.is_none());
+    assert_eq!(
+        world.recorded(message).await.map(|r| r.response),
+        Some(Response::Decline)
+    );
 
-    // La réponse se change : de nouveau affichée.
+    // On change d'avis : l'événement revient dans l'agenda, depuis
+    // l'invitation du message.
     world
-        .respond(message, Response::Tentative, Some(&texts("")))
+        .respond(message, Response::Tentative, Some(&texts("Finalement")))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let (_, object) = world
@@ -275,8 +283,34 @@ async fn refuser_sans_envoyer_puis_changer_d_avis() {
         .await
         .unwrap_or_else(|| panic!("absent"));
     assert_eq!(own_partstat(&object), Some(PartStat::Tentative));
-    assert!(!hidden_from_agenda(&object));
     assert_eq!(world.sent().await.len(), 1);
+    assert_eq!(
+        world.recorded(message).await,
+        Some(RecordedResponse {
+            response: Response::Tentative,
+            comment: ReplyComment::new("Finalement").unwrap_or_else(|e| panic!("{e}")),
+        })
+    );
+}
+
+#[tokio::test]
+async fn refuser_garde_le_commentaire_envoye_sans_agenda_principal() {
+    let world = World::new().await;
+    let message = world.invite(Method::Request).await;
+    // Refuser n'ajoute rien à l'agenda : pas besoin d'agenda principal.
+    world
+        .respond(message, Response::Decline, Some(&texts("En congés")))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(world.in_calendar().await.is_none());
+    assert_eq!(world.sent().await.len(), 1);
+    assert_eq!(
+        world.recorded(message).await,
+        Some(RecordedResponse {
+            response: Response::Decline,
+            comment: ReplyComment::new("En congés").unwrap_or_else(|e| panic!("{e}")),
+        })
+    );
 }
 
 #[tokio::test]
@@ -350,4 +384,74 @@ async fn l_utilisateur_absent_des_participants_ne_repond_pas() {
     .await;
     assert_eq!(failed, Err(RespondFailure::Unavailable));
     assert!(world.sent().await.is_empty());
+}
+
+/// Occurrences lues sur la semaine de l'invitation (2 juin 2025), et
+/// événements trouvés par la recherche de son titre : ce que lisent les
+/// vues, le planning, la recherche et les rappels.
+async fn visible(world: &World) -> (usize, usize, usize) {
+    use crate::calendar::ReadPeriod;
+    use crate::calendar::search::SearchEvents;
+    use norelly_domain::calendar::expansion::ExpansionRange;
+    use norelly_domain::calendar::search::{EventQuery, EventSearchPageSize, EventSearchStart};
+    use norelly_domain::calendar::time::{Instant, TimeZoneId};
+    use norelly_test_support::calendar_contracts::FakeRecurrenceExpander;
+    let zone = TimeZoneId::new("Europe/Paris").unwrap_or_else(|e| panic!("{e}"));
+    let start = Instant::saturating_from_unix_seconds(1_748_736_000); // 1er juin 2025
+    let end = start
+        .checked_add(7 * 86_400)
+        .unwrap_or_else(|| panic!("fin"));
+    let range = ExpansionRange::new(start, end).unwrap_or_else(|e| panic!("{e}"));
+    let expander = FakeRecurrenceExpander::default();
+    let period = ReadPeriod {
+        query: &world.calendars,
+        expander: &expander,
+    }
+    .execute(range, &zone)
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let found = SearchEvents {
+        index: &world.calendars,
+        expander: &expander,
+    }
+    .execute(
+        &EventQuery::parse("revue").unwrap_or_else(|e| panic!("{e}")),
+        EventSearchStart::First(start),
+        EventSearchPageSize::new(50),
+        &zone,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    // Les rappels partent des objets de la période (`objects_in`).
+    let objects = world
+        .calendars
+        .objects_in(range)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    (
+        period.occurrences.len(),
+        found.period.occurrences.len(),
+        objects.len(),
+    )
+}
+
+#[tokio::test]
+async fn refusee_absente_des_vues_de_la_recherche_et_des_rappels_puis_de_retour() {
+    let world = World::new().await;
+    world.primary().await;
+    let message = world.invite(Method::Request).await;
+    world.apply().await;
+    assert_eq!(visible(&world).await, (1, 1, 1));
+
+    world
+        .respond(message, Response::Decline, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(visible(&world).await, (0, 0, 0));
+
+    world
+        .respond(message, Response::Accept, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(visible(&world).await, (1, 1, 1));
 }

@@ -39,16 +39,17 @@ use norelly_domain::calendar::itip::updates::{
 use norelly_domain::calendar::itip::{
     Attendee, InvitationEffect, ItipMessage, MAX_INVITATIONS_PER_PASS, Method, OrganizerCheck,
     RawInvitation, Reception, Slot, check_organizer, conflicts, effect_of, main_event,
-    own_attendee, received_object,
+    received_object,
 };
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::{CalendarObject, SPAN_MARGIN_DAYS};
+use norelly_domain::calendar::reply::{RecordedResponse, own_response, proposal_after_response};
 use norelly_domain::calendar::time::{SECONDS_PER_DAY, TimeZoneId};
 use norelly_domain::fetch_policy::MimePart;
 use norelly_domain::ports::{
     AccountRepository, CalendarCodec, CalendarEntry, CalendarPartExtractor, CalendarQuery,
-    CalendarStore, CalendarStoreError, CounterDecisionStore, FetchedBody, InvitationStore,
-    MessageId, MessageInvitation, RecurrenceExpander, StoreError,
+    CalendarStore, CalendarStoreError, CounterDecisionStore, FetchedBody, InvitationResponseStore,
+    InvitationStore, MessageId, MessageInvitation, RecurrenceExpander, StoreError,
 };
 
 use super::counter::{CounterFailure, load_counter};
@@ -379,8 +380,12 @@ pub struct InvitationCard {
     /// Confiance dans l'organisateur, d'après l'expéditeur du message.
     pub organizer: OrganizerCheck,
     /// L'utilisateur parmi les participants, s'il y figure, avec sa
-    /// réponse enregistrée dans l'agenda (celle de l'invitation sinon).
+    /// réponse ([`own_response`] : celle de l'agenda, sinon celle gardée
+    /// avec le message, sinon celle de l'invitation).
     pub own: Option<Attendee>,
+    /// Réponse de l'utilisateur gardée avec le message, et commentaire
+    /// envoyé avec elle.
+    pub recorded: Option<RecordedResponse>,
     /// L'événement de même `UID` dans l'agenda du compte, s'il y est.
     pub in_calendar: Option<CalendarEntry>,
     /// Créneau de la première occurrence de l'invitation ; `None` si elle
@@ -424,7 +429,7 @@ impl<I, A, Q, X> fmt::Debug for ReadMessageInvitation<'_, I, A, Q, X> {
 
 impl<I, A, Q, X> ReadMessageInvitation<'_, I, A, Q, X>
 where
-    I: InvitationStore + CounterDecisionStore,
+    I: InvitationStore + CounterDecisionStore + InvitationResponseStore,
     A: AccountRepository,
     Q: CalendarQuery,
     X: RecurrenceExpander + Clone + 'static,
@@ -467,22 +472,22 @@ where
             item.message,
         )
         .await?;
-        let review = review(
+        let recorded = self.invitations.invitation_response(message).await?;
+        let mut review = review(
             &itip,
             in_calendar.as_ref().map(|e| &e.object),
             organizer,
             &others,
             &own_addresses,
         );
-        // La réponse de l'utilisateur est celle enregistrée dans l'agenda
-        // (elle change quand il répond), sinon celle de l'invitation.
-        let recorded = in_calendar
-            .as_ref()
-            .and_then(|entry| main_event(&entry.object))
-            .and_then(|event| own_attendee(&event.input().attendees, &own_addresses));
-        let own = recorded
-            .or_else(|| own_attendee(&main.input().attendees, &own_addresses))
-            .cloned();
+        review.proposal =
+            proposal_after_response(review.proposal, recorded.as_ref().map(|r| r.response));
+        let own = own_response(
+            itip.object(),
+            in_calendar.as_ref().map(|e| &e.object),
+            recorded.as_ref().map(|r| r.response),
+            &own_addresses,
+        );
         let slot = self.first_slot(itip.object(), floating_zone).await?;
         let conflicts = match slot {
             Some(slot) => self.conflicts(itip.uid(), slot, floating_zone).await?,
@@ -494,6 +499,7 @@ where
             message: itip,
             organizer,
             own,
+            recorded,
             in_calendar,
             slot,
             conflicts,
@@ -667,7 +673,7 @@ async fn situation<I, A, Q>(
     message: MessageId,
 ) -> Result<Situation, InvitationActionFailure>
 where
-    I: InvitationStore,
+    I: InvitationStore + InvitationResponseStore,
     A: AccountRepository,
     Q: CalendarQuery,
 {
@@ -686,13 +692,16 @@ where
         .unwrap_or_default();
     let existing = query.account_object(item.account, itip.uid()).await?;
     let others = history(invitations, codec, item.account, &itip, item.message).await?;
-    let review = review(
+    let recorded = invitations.invitation_response(message).await?;
+    let mut review = review(
         &itip,
         existing.as_ref().map(|e| &e.object),
         organizer_check(&itip, &item),
         &others,
         &own,
     );
+    review.proposal =
+        proposal_after_response(review.proposal, recorded.as_ref().map(|r| r.response));
     Ok(Situation {
         item,
         message: itip,
@@ -720,7 +729,7 @@ impl<I, A, S> fmt::Debug for AddInvitationToCalendar<'_, I, A, S> {
 
 impl<I, A, S> AddInvitationToCalendar<'_, I, A, S>
 where
-    I: InvitationStore,
+    I: InvitationStore + InvitationResponseStore,
     A: AccountRepository,
     S: CalendarStore + CalendarQuery,
 {
@@ -775,7 +784,7 @@ impl<I, A, S> fmt::Debug for RemoveCancelledEvent<'_, I, A, S> {
 
 impl<I, A, S> RemoveCancelledEvent<'_, I, A, S>
 where
-    I: InvitationStore,
+    I: InvitationStore + InvitationResponseStore,
     A: AccountRepository,
     S: CalendarStore + CalendarQuery,
 {

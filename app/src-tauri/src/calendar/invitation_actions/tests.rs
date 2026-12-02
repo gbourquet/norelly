@@ -153,7 +153,15 @@ async fn the_card_shows_the_proposal_and_what_changed() {
         .replace("T100000", "T140000")
         .replace("T110000", "T150000");
     let update = carrying(&t, 1, Method::Request, &moved).await;
-    let review = review_of(&t, update).await;
+    let card = message_invitation(t.state(), update, "Europe/Paris".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("carte"));
+    // Y répondre s'appliquerait à la version de l'agenda : réponses
+    // retenues, l'interface l'explique.
+    assert!(!card.respondable);
+    assert!(card.responses_withheld);
+    let review = card.review;
     assert_eq!(review.standing, InvitationStandingDto::NotApplied);
     assert!(review.is_update);
     assert_eq!(

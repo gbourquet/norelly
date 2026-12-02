@@ -19,7 +19,6 @@ use norelly_domain::calendar::reminder::{
     catch_up_from, due_reminders, next_reminder, next_wake, oldest_presented, presented,
     reminder_scan_range,
 };
-use norelly_domain::calendar::reply::hidden_from_agenda;
 use norelly_domain::calendar::time::{Instant, TimeZoneId};
 use norelly_domain::ports::{
     CalendarEntry, CalendarQuery, RecurrenceExpander, ReminderStore, StoreError,
@@ -72,9 +71,7 @@ impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, R: ReminderStore
         range: ExpansionRange,
         zone: &TimeZoneId,
     ) -> Result<Vec<(CalendarEntry, Expansion)>, StoreError> {
-        let mut objects = self.query.objects_in(range).await?;
-        // Une invitation refusée ne sonne pas.
-        objects.retain(|entry| !hidden_from_agenda(&entry.object));
+        let objects = self.query.objects_in(range).await?;
         let costs: Vec<u64> = objects
             .iter()
             .map(|entry| expansion_cost(&entry.object, range))

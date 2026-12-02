@@ -43,7 +43,10 @@ use norelly_domain::actions::{
 };
 use norelly_domain::calendar::counter::CounterDecision;
 use norelly_domain::calendar::itip::{Method, RawInvitation};
-use norelly_domain::ports::{CounterDecisionStore, InvitationStore, MessageInvitation};
+use norelly_domain::calendar::reply::{RecordedResponse, ReplyComment, Response};
+use norelly_domain::ports::{
+    CounterDecisionStore, InvitationResponseStore, InvitationStore, MessageInvitation,
+};
 use norelly_domain::ports::{LabelRewriteId, LabelStore, PendingOpId, PendingOpStore};
 use norelly_domain::sender_auth::SenderAuth;
 
@@ -881,6 +884,8 @@ struct MemMessage {
     invitation: Option<(RawInvitation, bool)>,
     /// Suite donnée à la proposition d'horaire du message.
     counter_decision: Option<CounterDecision>,
+    /// Réponse de l'utilisateur à l'invitation du message.
+    invitation_response: Option<RecordedResponse>,
 }
 
 impl MemMessage {
@@ -1081,6 +1086,7 @@ impl MailStore for InMemoryMailStore {
                     text: String::new(),
                     invitation: None,
                     counter_decision: None,
+                    invitation_response: None,
                 },
             );
         }
@@ -1660,6 +1666,121 @@ where
         .apply_sync(inbox, &batch(vec![], vec![uid(1), uid(2)]))
         .await?;
     assert_eq!(store.counter_decision(first).await?, None);
+    Ok(())
+}
+
+impl InvitationResponseStore for InMemoryMailStore {
+    async fn invitation_response(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<RecordedResponse>, StoreError> {
+        Ok(lock(&self.state)
+            .messages
+            .values()
+            .flat_map(BTreeMap::values)
+            .find(|m| m.id == message)
+            .and_then(|m| m.invitation_response.clone()))
+    }
+
+    async fn record_invitation_response(
+        &self,
+        message: MessageId,
+        response: &RecordedResponse,
+    ) -> Result<bool, StoreError> {
+        let mut s = lock(&self.state);
+        let found = s
+            .messages
+            .values_mut()
+            .flat_map(BTreeMap::values_mut)
+            .find(|m| m.id == message);
+        Ok(found.is_some_and(|m| {
+            m.invitation_response = Some(response.clone());
+            true
+        }))
+    }
+}
+
+/// Contrat de [`InvitationResponseStore`] pour le compte `account` (qui
+/// doit exister et n'avoir aucune boîte).
+pub async fn invitation_response_contract<S>(
+    store: &S,
+    account: AccountId,
+) -> Result<(), StoreError>
+where
+    S: MailStore + InvitationStore + InvitationResponseStore,
+{
+    let inbox = store
+        .replace_mailboxes(account, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+        .await?[0]
+        .id;
+    let batch = |news: Vec<StoredMessage>, removed: Vec<Uid>| SyncBatch {
+        reset: false,
+        removed,
+        flag_changes: vec![],
+        new: news,
+        state: state(7, 10, 4),
+    };
+    store
+        .apply_sync(
+            inbox,
+            &batch(
+                (1..=2)
+                    .map(|n| sample_message(n, 1_000 + i64::from(n), false))
+                    .collect(),
+                vec![],
+            ),
+        )
+        .await?;
+    for n in 1..=2 {
+        let raw = RawInvitation::new(Method::Request, "revue", b"ICS".to_vec())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(store.record_invitation(inbox, uid(n), &raw).await?);
+    }
+    let ids: Vec<MessageId> = store
+        .unapplied_invitations(account, 10)
+        .await?
+        .iter()
+        .map(|i| i.message)
+        .collect();
+    let [first, second] = ids[..] else {
+        panic!("deux messages attendus : {ids:?}");
+    };
+    let recorded = |response: Response, comment: &str| RecordedResponse {
+        response,
+        comment: ReplyComment::new(comment).unwrap_or_else(|e| panic!("{e}")),
+    };
+
+    assert_eq!(store.invitation_response(first).await?, None);
+    let declined = recorded(Response::Decline, "Je suis en congés.\nDésolé.");
+    assert!(store.record_invitation_response(first, &declined).await?);
+    assert_eq!(store.invitation_response(first).await?, Some(declined));
+    assert_eq!(
+        store.invitation_response(second).await?,
+        None,
+        "par message"
+    );
+    for response in Response::ALL {
+        let changed = recorded(response, "");
+        assert!(store.record_invitation_response(first, &changed).await?);
+        assert_eq!(
+            store.invitation_response(first).await?,
+            Some(changed),
+            "remplacée"
+        );
+    }
+
+    // Message inconnu ; supprimée avec son message.
+    let unknown =
+        MessageId::new(first.get() + second.get() + 1000).unwrap_or_else(|| panic!("identifiant"));
+    assert!(
+        !store
+            .record_invitation_response(unknown, &recorded(Response::Accept, ""))
+            .await?
+    );
+    store
+        .apply_sync(inbox, &batch(vec![], vec![uid(1), uid(2)]))
+        .await?;
+    assert_eq!(store.invitation_response(first).await?, None);
     Ok(())
 }
 
@@ -2842,5 +2963,11 @@ mod tests {
     async fn in_memory_mail_store_passes_counter_decision_contract() -> Result<(), StoreError> {
         let a = AccountId::new(1).map_err(|e| StoreError(e.to_string()))?;
         counter_decision_contract(&InMemoryMailStore::default(), a).await
+    }
+
+    #[tokio::test]
+    async fn in_memory_mail_store_passes_invitation_response_contract() -> Result<(), StoreError> {
+        let a = AccountId::new(1).map_err(|e| StoreError(e.to_string()))?;
+        invitation_response_contract(&InMemoryMailStore::default(), a).await
     }
 }

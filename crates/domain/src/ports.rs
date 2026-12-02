@@ -22,6 +22,7 @@ use crate::calendar::imip::ItipMail;
 use crate::calendar::itip::{Method, RawInvitation};
 use crate::calendar::object::CalendarObject;
 use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
+use crate::calendar::reply::RecordedResponse;
 use crate::calendar::search::EventQuery;
 use crate::calendar::time::{DateTime, Instant, TimeZoneId};
 use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
@@ -2702,6 +2703,27 @@ pub trait CounterDecisionStore: Send + Sync {
         &self,
         message: MessageId,
         decision: CounterDecision,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+}
+
+/// Réponse de l'utilisateur à une invitation reçue (Accepter, Peut-être,
+/// Refuser) et commentaire envoyé avec elle, gardés avec le message qui
+/// porte l'invitation et supprimés avec lui : une invitation refusée
+/// quitte l'agenda, sa réponse reste montrée sur la carte du message.
+pub trait InvitationResponseStore: Send + Sync {
+    /// Réponse donnée à l'invitation du message `message`, s'il y en a
+    /// une.
+    fn invitation_response(
+        &self,
+        message: MessageId,
+    ) -> impl Future<Output = Result<Option<RecordedResponse>, StoreError>> + Send;
+
+    /// Garde la réponse `response` à l'invitation du message `message`
+    /// (en remplaçant la précédente) ; `false` si le message est inconnu.
+    fn record_invitation_response(
+        &self,
+        message: MessageId,
+        response: &RecordedResponse,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 

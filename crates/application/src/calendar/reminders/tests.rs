@@ -126,43 +126,6 @@ async fn rappel_signale_une_fois_a_son_echeance() -> Result<(), StoreError> {
 }
 
 #[tokio::test]
-async fn invitation_refusee_sans_rappel() -> Result<(), StoreError> {
-    use norelly_domain::address::EmailAddress;
-    use norelly_domain::calendar::itip::{Attendee, Organizer, ReceivedInvitation};
-    use norelly_domain::calendar::reply::{Response, answer};
-    let service = service();
-    let cal = calendar(&service, true).await;
-    let address = |raw: &str| EmailAddress::parse(raw).unwrap_or_else(|e| panic!("{e}"));
-    let invited = |uid: &str, response: Response| {
-        let mut input = meeting(uid, 2, 10, &[10]);
-        input.organizer = Some(Organizer::new(address("alice@example.com")));
-        input.attendees = vec![Attendee::new(address("bob@example.org"))];
-        let event = Event::new(input, &FakeTimeZones)
-            .unwrap_or_else(|e| panic!("{e}"))
-            .received(
-                ReceivedInvitation::new(Some(address("bob@example.org"))),
-                None,
-            );
-        let object = CalendarObject::single(event).unwrap_or_else(|e| panic!("{e}"));
-        answer(&object, response).unwrap_or_else(|e| panic!("{e}"))
-    };
-    for object in [
-        invited("refusee", Response::Decline),
-        invited("acceptee", Response::Accept),
-    ] {
-        service
-            .query
-            .create_object(cal, &object)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-    }
-    assert_eq!(service.tick(at(-HOUR), &zone()).await?, vec![]);
-    let fired = service.tick(at(-9 * MINUTE), &zone()).await?;
-    assert_eq!(fired, vec![view(cal, "acceptee", 0, -10 * MINUTE)]);
-    Ok(())
-}
-
-#[tokio::test]
 async fn rappels_manques_presentes_ensemble() -> Result<(), StoreError> {
     let service = service();
     let cal = calendar(&service, true).await;

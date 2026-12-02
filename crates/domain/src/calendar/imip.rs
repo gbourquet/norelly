@@ -25,7 +25,9 @@
 //! l'envoi, écrite par le traducteur iCalendar.
 
 use super::event::Event;
-use super::itip::{Attendee, MAX_ATTENDEES, Method, Organizer, main_event, same_address};
+use super::itip::{
+    Attendee, MAX_ATTENDEES, Method, Organizer, main_event, participant_name, same_address,
+};
 use super::object::CalendarObject;
 use crate::address::EmailAddress;
 use crate::compose::draft::{MAX_BODY_BYTES, MAX_RECIPIENTS, MAX_SUBJECT_CHARS, Recipient};
@@ -330,7 +332,7 @@ pub fn organize(
                 .cloned()
                 .unwrap_or_else(|| {
                     let mut attendee = Attendee::new(guest.address().clone());
-                    attendee.name = guest.name().to_owned();
+                    attendee.name = participant_name(guest.name());
                     attendee.rsvp = true;
                     attendee
                 })
@@ -339,7 +341,7 @@ pub fn organize(
     let mut chosen = current_organizer
         .cloned()
         .unwrap_or_else(|| Organizer::new(organizer.address().clone()));
-    chosen.name = organizer.name().to_owned();
+    chosen.name = participant_name(organizer.name());
     Ok((Some(chosen), attendees))
 }
 

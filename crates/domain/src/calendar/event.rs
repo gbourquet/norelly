@@ -11,8 +11,8 @@
 //! quelles.
 
 use super::itip::{
-    Attendee, EventStatus, MAX_ATTENDEES, MAX_PARTICIPANT_NAME_CHARS, Organizer, PartStat,
-    ReceivedInvitation, same_address,
+    Attendee, EventStatus, MAX_ATTENDEES, MAX_PARTICIPANT_NAME_CHARS, Organizer,
+    PARTICIPANT_NAME_FORBIDDEN, PartStat, ReceivedInvitation, same_address,
 };
 use super::mail_link::MailLink;
 use super::recurrence::{RecurrenceEnd, RecurrenceRule};
@@ -605,7 +605,9 @@ impl Event {
 }
 
 /// Au plus [`MAX_ATTENDEES`] participants ; noms d'organisateur et de
-/// participants d'une ligne, bornés ; l'adresse d'invitation est celle
+/// participants d'une ligne, bornés, sans guillemet ni circonflexe
+/// ([`PARTICIPANT_NAME_FORBIDDEN`] ; un nom saisi ou reçu passe par
+/// [`super::itip::participant_name`]) ; l'adresse d'invitation est celle
 /// d'un participant.
 fn check_participants(input: &EventInput) -> Result<(), EventError> {
     if input.attendees.len() > MAX_ATTENDEES {
@@ -623,6 +625,9 @@ fn check_participants(input: &EventInput) -> Result<(), EventError> {
             MAX_PARTICIPANT_NAME_CHARS,
             false,
         )?;
+        if name.contains(PARTICIPANT_NAME_FORBIDDEN) {
+            return Err(EventError::InvalidCharacter(EventField::ParticipantName));
+        }
     }
     if let Some(own) = input
         .invitation

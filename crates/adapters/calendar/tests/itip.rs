@@ -178,6 +178,63 @@ fn nom_hostile_nettoye() {
 }
 
 #[test]
+fn nom_avec_guillemet_n_ajoute_aucun_parametre() {
+    // Guillemet échappé selon RFC 6868 (`^'`) ou à la manière de
+    // certains écrivains (`\"`) : le nom lu n'en garde aucun, et sa
+    // réécriture ne produit ni paramètre ni valeur supplémentaire.
+    for quoted in [
+        "CN=\"Bob^';PARTSTAT=ACCEPTED;X-EVIL=1\"",
+        "CN=\"Bob\\\";PARTSTAT=ACCEPTED;X-EVIL=1\"",
+    ] {
+        let hostile = REQUEST
+            .replace(
+                "ATTENDEE;CN=Alice Martin;ROLE=CHAIR;",
+                &format!("ATTENDEE;{quoted};ROLE=CHAIR;"),
+            )
+            .replace(
+                "ORGANIZER;CN=Alice Martin:",
+                &format!("ORGANIZER;{quoted}:"),
+            );
+        let decoded = ICalendarCodec.decode(hostile.as_bytes()).unwrap();
+        let input = master(&decoded.objects[0]).input();
+        let names: Vec<&str> = input
+            .organizer
+            .iter()
+            .map(|o| o.name.as_str())
+            .chain(input.attendees.iter().map(|a| a.name.as_str()))
+            .collect();
+        assert!(
+            names.iter().all(|n| !n.contains(['"', '^'])),
+            "{quoted} : {names:?}"
+        );
+        let alice = &input.attendees[0];
+        assert_eq!(alice.address, address("alice@example.com"));
+        assert_eq!(alice.partstat, PartStat::Accepted);
+
+        let written = ICalendarCodec
+            .encode_itip(Method::Request, &decoded.objects[0], itip_stamp())
+            .unwrap();
+        let text = String::from_utf8(written.clone())
+            .unwrap()
+            .replace("\r\n ", "");
+        assert!(!text.contains("\\\""), "{text}");
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("ATTENDEE") && l.ends_with("alice@example.com"))
+            .unwrap();
+        // Le nom tient tout entier entre ses deux guillemets : ce qu'il
+        // contient reste la valeur de `CN`.
+        assert_eq!(line.matches('"').count(), 2, "{line}");
+        assert!(
+            line.starts_with(&format!("ATTENDEE;CN=\"{}\";", alice.name)),
+            "{line}"
+        );
+        let again = ICalendarCodec.decode(&written).unwrap();
+        assert_eq!(without_stamp(&again.objects[0]), decoded.objects[0]);
+    }
+}
+
+#[test]
 fn participants_au_dela_de_la_borne_gardes_opaques() {
     let many: String = (0..MAX_ATTENDEES + 3)
         .map(|i| format!("ATTENDEE:mailto:p{i}@example.org\r\n"))

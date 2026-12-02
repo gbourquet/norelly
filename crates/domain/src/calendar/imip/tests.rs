@@ -448,3 +448,21 @@ fn trop_de_participants_refuse() {
         Err(OrganizeError::TooManyAttendees)
     );
 }
+
+#[test]
+fn noms_saisis_sans_guillemet_ni_circonflexe() {
+    let (organizer, attendees) = organize(
+        None,
+        &[],
+        DraftParticipants {
+            organizer: person("Alice \"Ali\" ^Martin", "alice@example.com"),
+            attendees: vec![person(
+                "Bob\";PARTSTAT=ACCEPTED;X-EVIL=1",
+                "bob@example.org",
+            )],
+        },
+    )
+    .unwrap();
+    assert_eq!(organizer.unwrap().name, "Alice Ali Martin");
+    assert_eq!(attendees[0].name, "Bob;PARTSTAT=ACCEPTED;X-EVIL=1");
+}

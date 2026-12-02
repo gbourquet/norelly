@@ -16,10 +16,9 @@ use calcard_next::icalendar::{
     ICalendarProperty, ICalendarStatus, ICalendarValue, Uri,
 };
 use norelly_domain::address::EmailAddress;
-use norelly_domain::calendar::event::clean_single_line;
 use norelly_domain::calendar::itip::{
-    Attendee, AttendeeRole, EventStatus, MAX_PARTICIPANT_NAME_CHARS, Method, Organizer, PartStat,
-    ParticipantParams,
+    Attendee, AttendeeRole, EventStatus, Method, Organizer, PartStat, ParticipantParams,
+    participant_name,
 };
 
 /// Méthode iTIP d'une propriété `METHOD` ; `None` pour une valeur
@@ -97,10 +96,7 @@ fn read_participant(entry: &ICalendarEntry, attendee: bool) -> Option<Participan
     for param in &entry.params {
         match (&param.name, attendee) {
             (ICalendarParameterName::Cn, _) if name.is_empty() => {
-                name = clean_single_line(
-                    param_text(&param.value).unwrap_or_default(),
-                    MAX_PARTICIPANT_NAME_CHARS,
-                );
+                name = participant_name(param_text(&param.value).unwrap_or_default());
             }
             (ICalendarParameterName::Role, true) => {
                 role = AttendeeRole::parse(param_text(&param.value).unwrap_or_default());

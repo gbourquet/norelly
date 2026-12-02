@@ -39,6 +39,27 @@ pub const MAX_ATTENDEES: usize = 500;
 /// Longueur maximale du nom d'un organisateur ou d'un participant
 /// (`CN`), en caractères.
 pub const MAX_PARTICIPANT_NAME_CHARS: usize = 256;
+
+/// Caractères retirés du nom d'un organisateur ou d'un participant : le
+/// guillemet borne la valeur du paramètre `CN` (RFC 5545 § 3.2), et ni
+/// RFC 5545 ni RFC 6868 ne prévoient d'en échapper un autrement que par
+/// `^'`, que tous les lecteurs ne comprennent pas ; le circonflexe
+/// introduit ces échappements (RFC 6868). Gardés, un nom comme
+/// `Bob";PARTSTAT=ACCEPTED:…` ajouterait des paramètres à la ligne écrite.
+pub const PARTICIPANT_NAME_FORBIDDEN: [char; 2] = ['"', '^'];
+
+/// Nom d'un organisateur ou d'un participant saisi, venu du carnet ou
+/// reçu, rendu acceptable : texte d'une ligne
+/// ([`super::event::clean_single_line`]), sans guillemet ni circonflexe
+/// ([`PARTICIPANT_NAME_FORBIDDEN`]), blancs de début et de fin retirés.
+#[must_use]
+pub fn participant_name(raw: &str) -> String {
+    let kept: String = raw
+        .chars()
+        .filter(|c| !PARTICIPANT_NAME_FORBIDDEN.contains(c))
+        .collect();
+    super::event::clean_single_line(&kept, MAX_PARTICIPANT_NAME_CHARS)
+}
 /// Taille maximale des paramètres inconnus d'un organisateur ou d'un
 /// participant, en octets.
 pub const MAX_PARTICIPANT_PARAMS_BYTES: usize = 1024;

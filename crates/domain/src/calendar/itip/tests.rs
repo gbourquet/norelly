@@ -453,3 +453,31 @@ fn conflit_avec_un_evenement_qui_occupe_le_creneau() {
     );
     assert!(!conflicts("u", invited, &declined, slot(10, 11)));
 }
+
+#[test]
+fn nom_de_participant_sans_guillemet_ni_circonflexe() {
+    assert_eq!(
+        participant_name("  Bob\";PARTSTAT=ACCEPTED:mailto:evil@example.com "),
+        "Bob;PARTSTAT=ACCEPTED:mailto:evil@example.com"
+    );
+    assert_eq!(
+        participant_name("Jean \"JJ\" ^Dupont\u{202E}"),
+        "Jean JJ Dupont"
+    );
+    assert_eq!(participant_name("\"\""), "");
+    // Un nom qui garderait un guillemet ou un circonflexe est refusé.
+    for name in ["Bob\"", "Bob^n"] {
+        let mut input = meeting("u");
+        input.attendees[1].name = name.to_owned();
+        assert_eq!(
+            Event::new(input, &ZoneTable),
+            Err(EventError::InvalidCharacter(EventField::ParticipantName))
+        );
+        let mut input = meeting("u");
+        input.organizer.as_mut().unwrap().name = name.to_owned();
+        assert_eq!(
+            Event::new(input, &ZoneTable),
+            Err(EventError::InvalidCharacter(EventField::ParticipantName))
+        );
+    }
+}

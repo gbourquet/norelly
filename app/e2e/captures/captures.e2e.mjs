@@ -18,6 +18,9 @@ import { $, $$, browser, expect } from "@wdio/globals";
 import {
   accountMenu,
   appendMessages,
+  mailpitMessage,
+  mailpitMessages,
+  mailpitPart,
   openContextMenu,
   openMenu,
   password,
@@ -29,8 +32,12 @@ import {
   capture,
   captureWindowSize,
   content,
+  invitations,
   lang,
+  meetingInvitation,
+  movedInvitation,
   msg,
+  proposalMail,
   rawMessages,
   user,
 } from "./shared.mjs";
@@ -1088,6 +1095,171 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     await $("nav")
       .$(`button=${msg("sidebar_mail")}`)
       .click();
+  });
+
+  // Joué après tous les `it` de ce fichier (ordre de Mocha), donc après le
+  // menu « Aide » : les invitations déposées ici ne figurent dans aucune
+  // autre capture.
+  describe("invitations par mail (à la souris)", () => {
+    const inbox = () =>
+      $("nav")
+        .$(`button*=${msg("mailbox_unified_inbox")}`)
+        .click();
+
+    /** Ouvre le mail de sujet `subject` et rend la carte de l'invitation
+     * `title`, une fois `state` affiché (état calculé avec l'agenda). */
+    async function openCard(subject, title, state) {
+      await inbox();
+      const row = $(`//*[@role="option"][.//span[normalize-space()="${subject}"]]`);
+      await row.waitForDisplayed({ timeout: 90000 });
+      await row.click();
+      const card = $(`section[aria-label="${msg("invitation_label", { title })}"]`);
+      await card.waitForDisplayed({ timeout: 30000 });
+      await expect(card).toHaveText(expect.stringContaining(state), { wait: 30000 });
+      return card;
+    }
+
+    before(async () => {
+      // La version 0 de la répétition est déposée seule d'abord : elle
+      // entre dans l'agenda avant que la version 1 la mette à jour.
+      await appendMessages(
+        [
+          meetingInvitation("meeting", invitations.meeting),
+          meetingInvitation("spoof", invitations.spoof, invitations.spoofFrom),
+          movedInvitation(
+            0,
+            0,
+            invitations.roomBefore,
+            msg("invitation_label", { title: invitations.moved }),
+          ),
+        ],
+        user,
+      );
+    });
+
+    it("carte d'une invitation, et son menu « Plus… »", async () => {
+      const card = await openCard(
+        msg("invitation_label", { title: invitations.meeting }),
+        invitations.meeting,
+        msg("invitation_pending"),
+      );
+      await expect(card.$('[role="alert"]')).not.toBeExisting();
+      await expect(card.$(`button=${msg("invitation_propose_time")}`)).toBeDisplayed();
+      await expect(card).toHaveText(
+        expect.stringContaining(msg("invitation_reply_to", { address: "alice@norelly.test" })),
+      );
+      await capture("invitation-card");
+
+      await openMenu(button(msg("action_more")));
+      await menuItem(msg("cmd_invitation_accept")).waitForDisplayed({ timeout: 10000 });
+      await expect(menuItem(msg("cmd_invitation_propose_time"))).toBeDisplayed();
+      await capture("invitation-more-menu");
+      await browser.keys("Escape");
+    });
+
+    it("invitation qui ne vient pas de son organisateur", async () => {
+      const card = await openCard(
+        msg("invitation_label", { title: invitations.spoof }),
+        invitations.spoof,
+        msg("invitation_absent"),
+      );
+      await expect(card.$('[role="alert"]')).toBeDisplayed();
+      await expect(card.$(`button*=${msg("invitation_add_to_calendar")}`)).toBeDisplayed();
+      await capture("invitation-card-warning");
+    });
+
+    it("mise à jour reçue", async () => {
+      // La version 0 est dans l'agenda : la version 1 la met à jour.
+      await openCard(
+        msg("invitation_label", { title: invitations.moved }),
+        invitations.moved,
+        msg("invitation_pending"),
+      );
+      await appendMessages(
+        [movedInvitation(1, 2, invitations.roomAfter, invitations.movedSubject)],
+        user,
+      );
+      const card = await openCard(
+        invitations.movedSubject,
+        invitations.moved,
+        msg("invitation_up_to_date"),
+      );
+      await expect(card).toHaveText(expect.stringContaining(msg("invitation_badge_update")));
+      await expect(card).toHaveText(
+        expect.stringContaining(
+          msg("invitation_change_location_before", { before: invitations.roomBefore }),
+        ),
+      );
+      await capture("invitation-update");
+    });
+
+    it("invitation en attente dans la semaine", async () => {
+      await $("nav")
+        .$(`button=${msg("sidebar_calendar")}`)
+        .click();
+      await $(`[role="toolbar"][aria-label="${msg("calendar_toolbar")}"]`).waitForDisplayed({
+        timeout: 20000,
+      });
+      const pending = $(
+        `//button[contains(@aria-label, "${msg("calendar_pending_invitation", { title: invitations.meeting })}")]`,
+      );
+      await pending.waitForDisplayed({ timeout: 30000 });
+      await expect(pending).toHaveElementClass("pending");
+      await pending.scrollIntoView({ block: "center" });
+      await capture("calendar-pending-invitation");
+    });
+
+    it("proposition d'un autre horaire reçue par l'organisateur", async () => {
+      // La réunion du compte, organisée à la souris avec Paul et Jeanne ;
+      // son identifiant est lu dans l'invitation partie (Mailpit), la
+      // proposition de Paul y répond.
+      await $("nav")
+        .$(`button*=${msg("cmd_calendar_new_event")}`)
+        .click();
+      const dialog = $('[role="dialog"]');
+      await dialog.waitForDisplayed();
+      await dialog
+        .$(`input[placeholder="${msg("event_title_placeholder")}"]`)
+        .setValue(invitations.organized);
+      for (const [, , email] of content.contacts.slice(1)) {
+        await dialog.$(`input[aria-label="${msg("event_field_attendees")}"]`).setValue(email);
+        await browser.keys("Enter");
+        await expect(dialog).toHaveText(expect.stringContaining(email));
+      }
+      // Sans rappel : il pourrait sonner pendant les captures suivantes.
+      await dialog.$(`button[aria-label="${msg("event_reminder_remove")}"]`).click();
+      await dialog.$(`button=${msg("event_save")}`).click();
+      await dialog.waitForDisplayed({ reverse: true });
+      let sent;
+      await browser.waitUntil(
+        async () => {
+          sent = (await mailpitMessages()).find(
+            (m) => m.From?.Address === address && m.Subject.includes(invitations.organized),
+          );
+          return sent !== undefined;
+        },
+        { timeout: 60000, interval: 1000, timeoutMsg: "invitation absente de Mailpit" },
+      );
+      const file = ((await mailpitMessage(sent.ID)).Attachments ?? []).find(
+        (part) => part.FileName === "invite.ics",
+      );
+      const ics = (await mailpitPart(sent.ID, file.PartID)).replace(/\r?\n[ \t]/g, "");
+      const uid = /^UID:(.+?)\r?$/m.exec(ics)?.[1];
+      if (uid === undefined) throw new Error(`identifiant absent de l'invitation : ${ics}`);
+      await appendMessages([proposalMail(uid)], user);
+      await $("nav")
+        .$(`button=${msg("sidebar_mail")}`)
+        .click();
+      const card = await openCard(
+        invitations.proposalSubject,
+        invitations.organized,
+        msg("proposal_proposed"),
+      );
+      await expect(card.$(`button=${msg("proposal_accept")}`)).toBeDisplayed();
+      await expect(card.$(`button=${msg("proposal_decline")}`)).toBeDisplayed();
+      await capture("invitation-counter");
+      await button(msg("conversation_back")).click();
+    });
   });
 
   // En dernier : ouvrir ce menu ramène le focus en bas de la barre latérale,

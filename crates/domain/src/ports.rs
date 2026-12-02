@@ -2643,8 +2643,9 @@ pub struct MessageInvitation {
 /// est « appliquée » une fois son effet sur l'agenda décidé.
 pub trait InvitationStore: Send + Sync {
     /// Lie au message `uid` de `mailbox` l'invitation `invitation` (en
-    /// remplaçant celle qu'il portait, à appliquer de nouveau) ; `false`
-    /// si le message est inconnu.
+    /// remplaçant celle qu'il portait, à appliquer de nouveau si elle en
+    /// diffère : méthode, `UID` ou texte) ; `false` si le message est
+    /// inconnu.
     fn record_invitation(
         &self,
         mailbox: MailboxId,

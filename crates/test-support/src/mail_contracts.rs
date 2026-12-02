@@ -1266,7 +1266,13 @@ impl InvitationStore for InMemoryMailStore {
         else {
             return Ok(false);
         };
-        m.invitation = Some((invitation.clone(), false));
+        // La même invitation (corps relu) garde son état ; une autre est
+        // à appliquer.
+        let applied = m
+            .invitation
+            .as_ref()
+            .is_some_and(|(known, applied)| *applied && known == invitation);
+        m.invitation = Some((invitation.clone(), applied));
         Ok(true)
     }
 
@@ -1472,6 +1478,23 @@ where
         ["b"]
     );
     assert!(store.message_invitation(first.message).await?.is_some());
+    // La même invitation enregistrée de nouveau (corps relu) : reste
+    // appliquée, une invitation retirée de l'agenda n'y revient pas.
+    assert!(
+        store
+            .record_invitation(inbox, uid(1), &raw("a", Method::Request))
+            .await?
+    );
+    assert_eq!(
+        store
+            .unapplied_invitations(account, 10)
+            .await?
+            .iter()
+            .map(|i| i.invitation.uid())
+            .collect::<Vec<_>>(),
+        ["b"],
+        "invitation inchangée appliquée de nouveau"
+    );
     assert!(
         store
             .record_invitation(inbox, uid(1), &raw("a2", Method::Request))

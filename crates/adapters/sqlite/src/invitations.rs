@@ -127,7 +127,11 @@ fn record(
         "INSERT INTO message_invitations (message_id, method, uid, icalendar, applied) \
          VALUES (?1, ?2, ?3, ?4, 0) \
          ON CONFLICT (message_id) DO UPDATE SET method = excluded.method, \
-         uid = excluded.uid, icalendar = excluded.icalendar, applied = 0",
+         uid = excluded.uid, icalendar = excluded.icalendar, \
+         applied = CASE WHEN message_invitations.method = excluded.method \
+         AND message_invitations.uid = excluded.uid \
+         AND message_invitations.icalendar = excluded.icalendar \
+         THEN message_invitations.applied ELSE 0 END",
         params![
             message,
             invitation.method().as_str(),

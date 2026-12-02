@@ -22,6 +22,8 @@ use super::zone::{TimeZoneError, zoned_instant};
 use crate::connection::is_format_char;
 use crate::ports::TimeZones;
 
+mod changes;
+
 /// Longueur maximale d'un `UID`, en caractères.
 pub const MAX_EVENT_UID_CHARS: usize = 1000;
 /// Longueur maximale d'un titre, en caractères.

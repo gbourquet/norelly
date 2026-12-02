@@ -728,3 +728,59 @@ fn carte_proposant_l_ajout_ou_le_retrait() {
         Proposal::Nothing
     );
 }
+
+// ---------------------------------------------------------------------
+// Coût de l'historique d'une invitation
+// ---------------------------------------------------------------------
+
+fn raw(method: Method, bytes: usize) -> RawInvitation {
+    RawInvitation::new(method, UID, vec![b'x'; bytes]).unwrap()
+}
+
+fn sizes(read: &[&RawInvitation]) -> Vec<usize> {
+    read.iter().map(|r| r.icalendar().len()).collect()
+}
+
+#[test]
+fn historique_relu_pour_une_requete_seulement() {
+    let others = [raw(Method::Request, 10), raw(Method::Cancel, 10)];
+    for method in [
+        Method::Cancel,
+        Method::Reply,
+        Method::Counter,
+        Method::DeclineCounter,
+        Method::Publish,
+    ] {
+        assert!(!needs_history(method), "{method:?}");
+        assert!(history_to_read(method, &others).is_empty(), "{method:?}");
+    }
+    assert!(needs_history(Method::Request));
+}
+
+#[test]
+fn historique_limite_aux_requetes() {
+    let others = [
+        raw(Method::Cancel, 10),
+        raw(Method::Request, 20),
+        raw(Method::Reply, 30),
+        raw(Method::Request, 40),
+    ];
+    assert_eq!(sizes(&history_to_read(Method::Request, &others)), [20, 40]);
+}
+
+#[test]
+fn historique_borne_en_octets_cumules() {
+    let half = MAX_HISTORY_BYTES / 2;
+    let others = [
+        raw(Method::Request, half),
+        raw(Method::Request, half + 1),
+        raw(Method::Request, 100),
+        raw(Method::Request, half),
+        raw(Method::Request, 1),
+    ];
+    // La deuxième ne tient plus dans le budget : sautée ; les suivantes
+    // lues tant que le cumul tient.
+    let read = sizes(&history_to_read(Method::Request, &others));
+    assert_eq!(read, [half, 100, 1]);
+    assert!(read.iter().sum::<usize>() <= MAX_HISTORY_BYTES);
+}

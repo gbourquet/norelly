@@ -66,6 +66,12 @@ pub const MAX_PARTICIPANT_PARAMS_BYTES: usize = 1024;
 /// Taille maximale de la partie iCalendar d'une invitation reçue, en
 /// octets : au-delà, le message est traité comme un mail ordinaire.
 pub const MAX_INVITATION_BYTES: usize = 1 << 20;
+/// Invitations reçues au plus dont l'effet sur l'agenda d'un compte est
+/// décidé par passe ([`effect_of`]) : les suivantes attendent la passe
+/// d'après. Borne le travail d'une passe (chaque invitation est relue,
+/// avec son historique) et le nombre d'événements qu'un flot
+/// d'invitations ajoute d'un coup à l'agenda.
+pub const MAX_INVITATIONS_PER_PASS: usize = 20;
 
 /// Méthode iTIP d'un message iCalendar (`METHOD`, RFC 5546 § 1.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

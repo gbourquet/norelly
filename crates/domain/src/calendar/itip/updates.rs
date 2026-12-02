@@ -19,7 +19,8 @@
 //!   précédente ([`changes`]) et ce qui est proposé ([`review`]).
 
 use super::{
-    ItipMessage, Method, OrganizerCheck, ReceivedInvitation, main_event, own_attendee, same_address,
+    ItipMessage, MAX_INVITATION_BYTES, Method, OrganizerCheck, RawInvitation, ReceivedInvitation,
+    main_event, own_attendee, same_address,
 };
 use crate::address::EmailAddress;
 use crate::calendar::event::{Event, EventEnd, EventTime};
@@ -137,6 +138,44 @@ pub fn newer_version_known(message: &ItipMessage, history: &[ItipMessage]) -> bo
 
 fn requests(history: &[ItipMessage]) -> impl Iterator<Item = &ItipMessage> {
     history.iter().filter(|h| h.method() == Method::Request)
+}
+
+/// Taille cumulée au plus, en octets, des autres invitations d'un même
+/// événement relues pour décider d'une invitation (son historique) :
+/// autant que l'invitation elle-même au plus.
+pub const MAX_HISTORY_BYTES: usize = MAX_INVITATION_BYTES;
+
+/// Une invitation de méthode `method` se décide au regard des autres
+/// reçues pour le même `UID` : seulement une requête (`REQUEST`).
+#[must_use]
+pub fn needs_history(method: Method) -> bool {
+    method == Method::Request
+}
+
+/// Les invitations à relire parmi `others` (les autres reçues pour le
+/// même `UID`, de la plus récente à la plus ancienne) pour décider d'une
+/// invitation de méthode `method` :
+/// - seule une requête (`REQUEST`) a besoin d'un historique, et seules
+///   les requêtes y comptent (versions précédentes ou plus récentes) ;
+/// - dans l'ordre, celles qui tiennent dans [`MAX_HISTORY_BYTES`] octets
+///   cumulés : une invitation trop grande pour ce qui reste est sautée.
+#[must_use]
+pub fn history_to_read(method: Method, others: &[RawInvitation]) -> Vec<&RawInvitation> {
+    if !needs_history(method) {
+        return Vec::new();
+    }
+    let mut left = MAX_HISTORY_BYTES;
+    others
+        .iter()
+        .filter(|other| other.method() == Method::Request)
+        .filter(|other| match left.checked_sub(other.icalendar().len()) {
+            Some(rest) => {
+                left = rest;
+                true
+            }
+            None => false,
+        })
+        .collect()
 }
 
 /// `event` marqué reçu par le compte d'adresses `own` et lié au mail

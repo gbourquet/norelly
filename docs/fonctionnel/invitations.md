@@ -70,6 +70,15 @@ organisateur sans l'être. Norelly le signale clairement.
 
 - Dès que le message est reçu, l'invitation entre dans l'**agenda
   principal du compte** qui l'a reçue, sans geste de l'utilisateur.
+- Sauf si elle est douteuse : une invitation qui n'a pas été envoyée par
+  son organisateur, ou dont l'expéditeur est falsifié, n'entre pas
+  d'elle-même dans l'agenda ; pas plus qu'une invitation rangée dans les
+  indésirables, la corbeille ou les messages envoyés. Sa carte dit
+  « Cet événement n'est pas dans votre agenda » et propose le bouton
+  **Ajouter à l'agenda**. Un inconnu ne peut ainsi pas remplir l'agenda
+  (et ses rappels) d'un simple envoi.
+- Les rappels prévus par l'organisateur ne sont pas repris : l'utilisateur
+  ajoute les siens, qui sont gardés quand la réunion est mise à jour.
 - Tant que l'utilisateur n'a pas répondu, elle est affichée **hachurée**
   dans la semaine, le jour, le mois et le planning, et les lecteurs
   d'écran l'annoncent « (invitation en attente de réponse) ».
@@ -142,6 +151,10 @@ nouveau message ; l'agenda suit, comme dans Gmail ou Outlook.
   changements n'ont pas été appliqués à votre agenda : ce message ne vient
   pas de l'organisateur de l'événement », et ne propose pas de retirer la
   réunion.
+- **Ses propres réunions.** Un message ne modifie ni n'annule jamais une
+  réunion que l'utilisateur organise, même s'il semble venir de lui (la
+  copie d'une invitation qu'il a envoyée, ou un message qui se fait passer
+  pour lui) : seul l'utilisateur change ses réunions.
 - Si l'agenda a changé entre l'affichage de la carte et le clic sur un
   bouton, l'action est refusée avec un message, et la carte est à jour à
   la prochaine ouverture.

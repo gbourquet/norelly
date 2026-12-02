@@ -16,6 +16,7 @@ Rust**, l'interface ne fait que présenter (ADR-001, ADR-008).
 | **Serveur hostile ou défaillant** | Réponses IMAP/SMTP arbitraires, tronquées, énormes | Plantage, boucle, consommation mémoire, corruption de l'état local |
 | **Autoconfiguration falsifiée** | Réponse XML ou SRV choisie par l'attaquant | Envoyer le mot de passe à un serveur tiers |
 | **Page ou programme local** | Envoie des requêtes à la redirection OAuth locale ; lit l'URL d'autorisation | Faire accepter un code forgé (CSRF), annuler la connexion, voler le code d'autorisation |
+| **Organisateur usurpé** (invitations iTIP/iMIP, ADR-018) | Envoie une invitation, une mise à jour, une annulation ou une réponse au nom d'un autre (organisateur annoncé qui n'est pas l'expéditeur, expéditeur falsifié, adresse du compte lui-même) ; connaît l'`UID` d'une réunion à laquelle il est invité ; fait classer son message en indésirables | Remplir l'agenda d'événements et de rappels non sollicités (« calendar spam »), déplacer ou annuler une réunion de l'utilisateur, en changer le lien de visio ou les participants pour se faire prévenir, provoquer un envoi automatique |
 | **Chaîne d'approvisionnement** | Dépendance ou action CI compromise, mise à jour substituée | Exécuter du code chez l'utilisateur |
 
 Hors périmètre : un attaquant qui contrôle déjà la session de l'utilisateur
@@ -361,6 +362,36 @@ en le complétant (`plan_import`).
   (`abandon_rewrite`) ; charges d'injection dans les mots-clés, la couleur,
   `PERMANENTFLAGS`, la recherche et les réécritures couvertes par
   `hostile_message_sql.rs`.
+- Invitations par mail (iTIP/iMIP, `crates/domain/src/calendar/itip.rs`,
+  `itip/updates.rs`) :
+  - l'organisateur annoncé est comparé à l'expéditeur et à
+    l'authentification posée par le serveur du compte
+    (`check_organizer`) ; une invitation douteuse (`Mismatch`,
+    `Forged`) est signalée sur sa carte ;
+  - une invitation nouvelle n'entre d'elle-même dans l'agenda (en attente
+    de réponse) que si son organisateur n'est pas douteux et si son
+    message n'est ni dans les indésirables, ni dans la corbeille, ni dans
+    les envoyés (`added_on_receipt`, rôle de la boîte relu avec
+    l'invitation) ; sinon la carte propose l'ajout, sur action explicite ;
+  - les rappels de l'expéditeur (`VALARM`, affichés ou opaques) ne sont
+    jamais repris d'un objet reçu, à l'ajout comme à une mise à jour ;
+    seuls ceux que l'utilisateur a mis restent ;
+  - une mise à jour, une annulation ou un refus de proposition ne vient
+    que de l'organisateur connu de l'événement de l'agenda, non douteux
+    (`from_known_organizer`), et ne s'applique jamais à une réunion dont
+    l'organisateur est une adresse du compte (`organized_by_own`) : ni la
+    copie d'une invitation envoyée, ni un participant qui se fait passer
+    pour l'utilisateur ne la modifient ;
+  - une réponse (`REPLY`) ne change que la réponse du participant qui
+    l'envoie, jamais la liste des participants ;
+  - aucun message iTIP n'est envoyé sans action explicite de
+    l'utilisateur (répondre, proposer, prévenir les participants) ;
+  - une invitation retirée de l'agenda n'y revient pas quand son message
+    est relu : l'état « appliquée » est gardé tant que méthode, `UID` et
+    texte sont inchangés ;
+  - charges d'injection dans l'`UID`, les noms, commentaires et
+    propriétés inconnues d'une invitation, d'une réponse et d'une
+    proposition couvertes par `hostile_message_sql.rs`.
 - Agenda, iCalendar reçu (ADR-018, `crates/adapters/calendar/src/codec.rs`) :
   une propriété à valeur unique d'un VEVENT (RFC 5545 § 3.6.1 : `UID`,
   `DTSTART`, `DTEND` ou `DURATION`, `RRULE`, `RECURRENCE-ID`, `SUMMARY`,
@@ -721,6 +752,10 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/domain/src/calendar/` (bornes, validation d'un événement, coût
   d'un calcul), `crates/application/src/calendar.rs` (budget d'un
   passage), `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs` ;
+- invitations par mail : `crates/adapters/render/src/calendar_part.rs`
+  (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
+  `app/src-tauri/src/calendar/invitation*.rs`,
+  `app/src-tauri/src/calendar/notices.rs` ;
 - `crates/adapters/contacts-io/src/` (lecture et écriture de fichiers
   externes, décodage des photos `photo.rs`),
   `crates/domain/src/contact_import.rs`, `contact_export.rs`,

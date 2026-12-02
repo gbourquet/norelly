@@ -135,6 +135,15 @@ Si la carte commence par un **avertissement**, méfiez-vous : le mail n'a
 pas été envoyé par l'organisateur de la réunion, ou son expéditeur est
 falsifié. Vérifiez auprès de l'organisateur avant de donner suite.
 
+Une telle invitation douteuse n'entre pas d'elle-même dans votre agenda,
+pas plus qu'une invitation rangée dans les **indésirables** ou la
+**corbeille** : la carte propose **Ajouter à l'agenda** si vous voulez
+l'y mettre.
+
+Les rappels prévus par l'organisateur ne sont pas repris : ajoutez les
+vôtres dans la fiche du rendez-vous. Ils sont gardés quand la réunion
+est mise à jour.
+
 ### Réunion déplacée ou annulée
 
 Quand l'organisateur déplace ou modifie la réunion, son nouveau mail

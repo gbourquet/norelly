@@ -130,6 +130,13 @@ If the card starts with a **warning**, be careful: the email was not sent
 by the organizer of the meeting, or its sender is forged. Check with the
 organizer before going any further.
 
+Such a doubtful invitation does not go into your calendar by itself, and
+neither does an invitation filed in **junk** or the **trash**: the card
+offers **Add to calendar** if you want to put it there.
+
+The organizer's reminders are not kept: add your own in the appointment
+details. They are kept when the meeting is updated.
+
 ### A meeting moved or cancelled
 
 When the organizer moves or changes the meeting, their new email has a

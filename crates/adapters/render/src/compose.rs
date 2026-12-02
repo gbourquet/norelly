@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 use lettre::address::Envelope;
 use lettre::message::header::{self, ContentType};
 use lettre::message::{Attachment, Mailbox, Mailboxes, Message, MultiPart, SinglePart};
-use mail_parser::{HeaderValue, MessageParser, MimeHeaders};
+use mail_parser::{HeaderValue, MessageParser};
 use norelly_domain::address::EmailAddress;
 use norelly_domain::compose::ReplySource;
 use norelly_domain::compose::draft::{
@@ -669,13 +669,9 @@ impl MessageComposer for MimeComposer {
                 return Err(ComposeError::AttachmentsTooLarge);
             }
             found.push(ComposedAttachment {
-                // Nom d'affichage, puis sans chemin ni caractère réservé.
-                file_name: safe_file_name(
-                    &part
-                        .attachment_name()
-                        .map(norelly_domain::fetch_policy::attachment_name)
-                        .unwrap_or_default(),
-                ),
+                // Nom d'affichage (ou dérivé du type), puis sans chemin ni
+                // caractère réservé ; à défaut, le nom neutre du domaine.
+                file_name: safe_file_name(&crate::mime::name_of(part).unwrap_or_default()),
                 content_type: crate::mime::media_type(part),
                 bytes: contents.to_vec(),
             });

@@ -1216,6 +1216,13 @@ impl MemState {
             .map(|(a, _, _)| *a)
     }
 
+    fn role_of(&self, mailbox: MailboxId) -> Option<MailboxRole> {
+        self.mailboxes
+            .iter()
+            .find(|(_, m, _)| m.id == mailbox)
+            .map(|(_, m, _)| m.mailbox.role)
+    }
+
     /// Invitations portées par les messages, avec leur état.
     fn invitations(&self) -> Vec<(MessageInvitation, bool)> {
         let mut out: Vec<(MessageInvitation, bool)> = self
@@ -1229,6 +1236,7 @@ impl MemState {
                     MessageInvitation {
                         message: m.id,
                         account: self.account_of(mailbox)?,
+                        mailbox_role: self.role_of(mailbox)?,
                         from: headers.from.clone(),
                         sender_auth: headers.sender_auth,
                         message_id: headers.message_id.clone(),
@@ -1328,10 +1336,23 @@ pub async fn invitation_store_contract<S>(
 where
     S: MailStore + InvitationStore,
 {
-    let inbox = store
-        .replace_mailboxes(account, &[mailbox("INBOX", MailboxRole::Inbox, true)])
-        .await?[0]
-        .id;
+    let boxes = store
+        .replace_mailboxes(
+            account,
+            &[
+                mailbox("INBOX", MailboxRole::Inbox, true),
+                mailbox("Junk", MailboxRole::Junk, true),
+            ],
+        )
+        .await?;
+    let id_of = |role: MailboxRole| {
+        boxes
+            .iter()
+            .find(|b| b.mailbox.role == role)
+            .map(|b| b.id)
+            .unwrap_or_else(|| panic!("boîte {role:?}"))
+    };
+    let (inbox, junk) = (id_of(MailboxRole::Inbox), id_of(MailboxRole::Junk));
     let other_inbox = store
         .replace_mailboxes(other, &[mailbox("INBOX", MailboxRole::Inbox, true)])
         .await?[0]
@@ -1383,10 +1404,30 @@ where
     assert_eq!(first.from, sample_message(1, 0, false).meta.headers.from);
     assert_eq!(first.message_id.as_deref(), Some("m1@example.com"));
     assert_eq!(first.sender_auth, SenderAuth::Unknown);
+    assert_eq!(first.mailbox_role, MailboxRole::Inbox);
     assert_eq!(
         store.message_invitation(first.message).await?,
         Some(first.clone())
     );
+
+    // Rôle de la boîte du message : une invitation rangée dans les
+    // indésirables le reste.
+    store
+        .apply_sync(junk, &batch(vec![sample_message(1, 900, false)], vec![]))
+        .await?;
+    assert!(
+        store
+            .record_invitation(junk, uid(1), &raw("j", Method::Request))
+            .await?
+    );
+    let in_junk = store
+        .uid_invitations(account, "j", 10)
+        .await?
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("invitation des indésirables"));
+    assert_eq!(in_junk.mailbox_role, MailboxRole::Junk);
+    store.mark_invitation_applied(in_junk.message).await?;
 
     // Ordre des messages ; borne ; isolation des comptes.
     assert!(

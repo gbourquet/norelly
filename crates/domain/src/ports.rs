@@ -2626,6 +2626,9 @@ pub trait CalendarPartExtractor: fmt::Debug + Send + Sync {
 pub struct MessageInvitation {
     pub message: MessageId,
     pub account: AccountId,
+    /// Rôle de la boîte où se trouve le message (une invitation rangée
+    /// dans les indésirables n'entre pas d'elle-même dans l'agenda).
+    pub mailbox_role: MailboxRole,
     /// Expéditeurs (`From`) du message.
     pub from: Vec<Correspondent>,
     pub sender_auth: SenderAuth,

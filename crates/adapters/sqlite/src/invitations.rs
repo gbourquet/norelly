@@ -9,7 +9,7 @@
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::counter::CounterDecision;
 use norelly_domain::calendar::itip::{Method, RawInvitation};
-use norelly_domain::mailbox::{Correspondent, MailboxId, Uid};
+use norelly_domain::mailbox::{Correspondent, MailboxId, MailboxRole, Uid};
 use norelly_domain::ports::{
     CounterDecisionStore, InvitationStore, MessageId, MessageInvitation, StoreError,
 };
@@ -20,7 +20,7 @@ use crate::mail::SqliteMailStore;
 use crate::store_error;
 
 /// Invitation du message `?1`, avec son message.
-const BY_MESSAGE: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_address, \
+const BY_MESSAGE: &str = "SELECT i.message_id, b.account_id, b.role, m.from_name, m.from_address, \
      m.sender_auth, m.message_id, i.method, i.uid, i.icalendar \
      FROM message_invitations i \
      JOIN messages m ON m.id = i.message_id \
@@ -29,7 +29,7 @@ const BY_MESSAGE: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from
 
 /// Invitations à appliquer du compte `?1`, au plus `?2`, dans l'ordre des
 /// messages.
-const UNAPPLIED: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_address, \
+const UNAPPLIED: &str = "SELECT i.message_id, b.account_id, b.role, m.from_name, m.from_address, \
      m.sender_auth, m.message_id, i.method, i.uid, i.icalendar \
      FROM message_invitations i \
      JOIN messages m ON m.id = i.message_id \
@@ -39,7 +39,7 @@ const UNAPPLIED: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_
 
 /// Invitations du compte `?1` pour l'événement `?2`, au plus `?3`, du
 /// dernier message au premier.
-const BY_UID: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_address, \
+const BY_UID: &str = "SELECT i.message_id, b.account_id, b.role, m.from_name, m.from_address, \
      m.sender_auth, m.message_id, i.method, i.uid, i.icalendar \
      FROM message_invitations i \
      JOIN messages m ON m.id = i.message_id \
@@ -50,6 +50,7 @@ const BY_UID: &str = "SELECT i.message_id, b.account_id, m.from_name, m.from_add
 type InvitationRow = (
     i64,
     i64,
+    String,
     String,
     String,
     String,
@@ -70,24 +71,30 @@ fn row_of(r: &Row<'_>) -> rusqlite::Result<InvitationRow> {
         r.get(6)?,
         r.get(7)?,
         r.get(8)?,
+        r.get(9)?,
     ))
 }
 
 /// Invitation relue, revalidée par le domaine ; `None` (journalisé) si
 /// la ligne est illisible.
 fn invitation_of(row: InvitationRow) -> Option<MessageInvitation> {
-    let (message, account, from_name, from_address, auth, message_id, method, uid, icalendar) = row;
+    let (message, account, role, from_name, from_address, auth, message_id, method, uid, icalendar) =
+        row;
     let invitation =
         Method::parse(&method).and_then(|method| RawInvitation::new(method, &uid, icalendar).ok());
-    let (Some(id), Ok(account), Some(invitation)) =
-        (MessageId::new(message), AccountId::new(account), invitation)
-    else {
+    let (Some(id), Ok(account), Some(mailbox_role), Some(invitation)) = (
+        MessageId::new(message),
+        AccountId::new(account),
+        MailboxRole::parse(&role),
+        invitation,
+    ) else {
         tracing::warn!(message, "invitation illisible écartée");
         return None;
     };
     Some(MessageInvitation {
         message: id,
         account,
+        mailbox_role,
         from: if from_name.is_empty() && from_address.is_empty() {
             Vec::new()
         } else {

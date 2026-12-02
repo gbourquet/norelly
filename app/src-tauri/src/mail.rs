@@ -166,8 +166,35 @@ impl MailServices {
         let advised = account.clone();
         let exception_store = exceptions.clone();
         let contacts = contacts.clone();
-        let mail_store = Arc::clone(&self.store);
-        let calendars = self.calendars.clone();
+        // Invitations reçues appliquées à l'agenda dans une tâche à part :
+        // la boucle de relais ne fait que la déclencher, une passe à la
+        // fois, déclenchements fusionnés.
+        let (invitations, apply_passes) = {
+            let mail_store = Arc::clone(&self.store);
+            let calendars = self.calendars.clone();
+            let account = account.clone();
+            let relay = app.clone();
+            norelly_application::passes::passes(move || {
+                let mail_store = Arc::clone(&mail_store);
+                let calendars = calendars.clone();
+                let account = account.clone();
+                let relay = relay.clone();
+                async move {
+                    if crate::calendar::invitations::apply_received(
+                        &mail_store,
+                        &calendars,
+                        &account,
+                    )
+                    .await
+                        > 0
+                        && let Ok(id) = crate::ipc::id32(account.id().get())
+                    {
+                        let _ = SyncEventDto::CalendarChanged { account: id }.emit(&relay);
+                    }
+                }
+            })
+        };
+        tauri::async_runtime::spawn(apply_passes);
         tauri::async_runtime::spawn(async move {
             loop {
                 match events.recv().await {
@@ -209,16 +236,8 @@ impl MailServices {
                         if matches!(
                             event,
                             SyncEvent::FolderChanged { .. } | SyncEvent::FoldersChanged { .. }
-                        ) && crate::calendar::invitations::apply_received(
-                            &mail_store,
-                            &calendars,
-                            &advised,
-                        )
-                        .await
-                            > 0
-                            && let Ok(account) = crate::ipc::id32(advised.id().get())
-                        {
-                            let _ = SyncEventDto::CalendarChanged { account }.emit(&relay);
+                        ) {
+                            invitations.trigger();
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {

@@ -12,6 +12,7 @@
   import { errorText } from "../lib/errors";
   import { invitationWhen, participantLabel } from "../lib/invitation";
   import { counterMail, counterStateText, currentWhen } from "../lib/invitation-counter";
+  import { invitationTooltip } from "../lib/invitation-actions.svelte";
   import InvitationCard from "./InvitationCard.svelte";
 
   interface Props {
@@ -33,7 +34,8 @@
   const current = $derived(currentWhen(card, locale) ?? m.invitation_when_unknown());
   const stateText = $derived(counterStateText(counter.state));
 
-  async function answer(accept: boolean): Promise<void> {
+  /** Accepte ou refuse la proposition (bouton ou commande du registre). */
+  export async function answer(accept: boolean): Promise<void> {
     if (busy) return;
     busy = true;
     failure = null;
@@ -55,7 +57,7 @@
     class="btn btn-primary"
     type="button"
     disabled={busy}
-    title={m.proposal_accept_hint()}
+    title={invitationTooltip("accept-proposal", m.proposal_accept_hint())}
     onclick={() => void answer(true)}
   >
     <CheckIcon size={16} aria-hidden="true" />
@@ -65,7 +67,7 @@
     class="btn"
     type="button"
     disabled={busy}
-    title={m.proposal_decline_hint()}
+    title={invitationTooltip("decline-proposal", m.proposal_decline_hint())}
     onclick={() => void answer(false)}
   >
     <XIcon size={16} aria-hidden="true" />

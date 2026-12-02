@@ -119,3 +119,33 @@ describe("carte d'une proposition d'horaire", () => {
     ).toBe(false);
   });
 });
+
+describe("boutons de la proposition et commandes du registre", () => {
+  it("infobulle « Libellé — Touche » sur chaque bouton", () => {
+    mount();
+    expect(screen.getByRole("button", { name: "Accepter la proposition" }).title).toBe(
+      "Déplacer la réunion à l'horaire proposé et prévenir tous les participants — Maj+Y",
+    );
+    expect(screen.getByRole("button", { name: "Refuser" }).title).toBe(
+      "Garder l'horaire actuel et prévenir le participant — Maj+N",
+    );
+  });
+
+  it("la commande du registre répond comme le bouton", async () => {
+    const api = {
+      acceptCounter: vi.fn(async () => null),
+      declineCounter: vi.fn(async () => null),
+    };
+    const onAnswered = vi.fn();
+    const { component } = render(CounterInvitation, {
+      props: { message: 42, card, counter, locale: "fr-FR", api, onAnswered },
+    });
+    await component.answer(false);
+    expect(api.declineCounter).toHaveBeenCalledWith(
+      42,
+      "Proposition refusée : Revue de projet",
+      expect.stringContaining("Revue de projet"),
+    );
+    expect(onAnswered).toHaveBeenCalled();
+  });
+});

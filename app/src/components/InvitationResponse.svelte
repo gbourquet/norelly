@@ -16,6 +16,7 @@
     chosenResponse,
     replyTexts,
   } from "../lib/invitation";
+  import { invitationTooltip } from "../lib/invitation-actions.svelte";
 
   interface Props {
     card: Invitation;
@@ -35,25 +36,30 @@
   const choices = [
     {
       response: "accept",
+      action: "accept",
       label: m.invitation_accept,
       hint: m.invitation_accept_hint,
       icon: CheckIcon,
     },
     {
       response: "tentative",
+      action: "maybe",
       label: m.invitation_maybe,
       hint: m.invitation_maybe_hint,
       icon: CircleHelpIcon,
     },
     {
       response: "decline",
+      action: "decline",
       label: m.invitation_decline,
       hint: m.invitation_decline_hint,
       icon: XIcon,
     },
   ] as const;
 
-  async function respond(response: InvitationResponse): Promise<void> {
+  /** Répond (bouton ou commande du registre, avec le commentaire et le
+   * choix « Prévenir l'organisateur » saisis sur la carte). */
+  export async function respond(response: InvitationResponse): Promise<void> {
     if (busy) return;
     busy = true;
     error = null;
@@ -80,7 +86,7 @@
         class="btn"
         class:btn-primary={chosen === choice.response}
         aria-pressed={chosen === choice.response}
-        title={choice.hint()}
+        title={invitationTooltip(choice.action, choice.hint())}
         disabled={busy}
         onclick={() => respond(choice.response)}
       >

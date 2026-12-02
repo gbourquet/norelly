@@ -26,6 +26,12 @@
     canProposeTime,
     sentCounterNote,
   } from "../lib/counter-proposal.svelte";
+  import {
+    type InvitationAction,
+    cardActions,
+    invitationActions,
+    invitationTooltip,
+  } from "../lib/invitation-actions.svelte";
   import type { Shortcut } from "../lib/commands/shortcut";
   import { mailviewUrl, parseAgentMessage } from "../lib/agent";
   import { fileSize } from "../lib/format";
@@ -120,6 +126,43 @@
     await loadInvitation();
   }
 
+  /** Réponse et proposition affichées sur la carte : les commandes du
+   * registre passent par elles (commentaire saisi, état d'envoi). */
+  let responder = $state<ReturnType<typeof InvitationResponse> | undefined>();
+  let counterCard = $state<ReturnType<typeof CounterInvitation> | undefined>();
+
+  /** Lance une action de la carte, comme son bouton. */
+  async function runCardAction(action: InvitationAction): Promise<void> {
+    const card = invitation;
+    if (card === null) return;
+    switch (action) {
+      case "accept":
+        return responder?.respond("accept");
+      case "maybe":
+        return responder?.respond("tentative");
+      case "decline":
+        return responder?.respond("decline");
+      case "propose-time":
+        counterProposal.start(message, card);
+        return;
+      case "add-to-calendar":
+        return followProposal("add");
+      case "remove-from-calendar":
+        return followProposal("remove");
+      case "accept-proposal":
+        return counterCard?.answer(true);
+      case "decline-proposal":
+        return counterCard?.answer(false);
+    }
+  }
+
+  // La carte affichée et ses actions, publiées pour les commandes du
+  // registre (raccourcis, menu « Plus… » de la conversation).
+  $effect(() => {
+    const actions = cardActions(invitation);
+    return invitationActions.publish(message, { actions, run: runCardAction });
+  });
+
   $effect(() => {
     void message;
     view = null;
@@ -193,7 +236,7 @@
       class="btn btn-primary"
       type="button"
       disabled={following}
-      title={m.invitation_add_to_calendar_hint()}
+      title={invitationTooltip("add-to-calendar", m.invitation_add_to_calendar_hint())}
       onclick={() => followProposal("add")}>{m.invitation_add_to_calendar()}</button
     >
   {:else if invitation?.review.proposal === "remove_from_calendar"}
@@ -201,7 +244,7 @@
       class="btn"
       type="button"
       disabled={following}
-      title={m.invitation_remove_from_calendar_hint()}
+      title={invitationTooltip("remove-from-calendar", m.invitation_remove_from_calendar_hint())}
       onclick={() => followProposal("remove")}>{m.invitation_remove_from_calendar()}</button
     >
   {/if}
@@ -221,6 +264,7 @@
   {:else}
     {#if invitation?.counter}
       <CounterInvitation
+        bind:this={counterCard}
         {message}
         card={invitation}
         counter={invitation.counter}
@@ -265,13 +309,13 @@
       {#snippet cardActions()}
         {@render proposalActions()}
         {#if card.respondable}
-          <InvitationResponse {card} onRespond={respond} />
+          <InvitationResponse bind:this={responder} {card} onRespond={respond} />
         {/if}
         {#if canProposeTime(card)}
           <button
             class="btn"
             type="button"
-            title={m.invitation_propose_time_hint()}
+            title={invitationTooltip("propose-time", m.invitation_propose_time_hint())}
             onclick={() => counterProposal.start(message, card)}
           >
             <CalendarClockIcon size={16} aria-hidden="true" />

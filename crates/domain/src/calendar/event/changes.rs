@@ -1,5 +1,6 @@
 //! Modifications d'un événement validé : réponse d'un participant,
-//! annulation, marque d'une proposition, partage, occurrences exclues.
+//! réponses remises en attente, annulation, marque d'une proposition,
+//! partage, occurrences exclues.
 //!
 //! Chaque modification garde les règles de [`Event::new`] par
 //! construction, sans revalidation : elle ne touche qu'à des champs
@@ -55,6 +56,26 @@ impl Event {
                 if same_address(&attendee.address, who) {
                     attendee.partstat = partstat;
                 }
+            }
+        })
+    }
+
+    /// Le même événement dont chaque participant, hors l'organisateur,
+    /// doit répondre de nouveau : sans réponse (`NEEDS-ACTION`), réponse
+    /// attendue (`RSVP=TRUE`).
+    #[must_use]
+    pub fn awaiting_responses(&self) -> Self {
+        let organizer = self.0.organizer.as_ref().map(|o| o.address.clone());
+        self.changed(|input| {
+            for attendee in &mut input.attendees {
+                if organizer
+                    .as_ref()
+                    .is_some_and(|o| same_address(o, &attendee.address))
+                {
+                    continue;
+                }
+                attendee.partstat = PartStat::NeedsAction;
+                attendee.rsvp = true;
             }
         })
     }

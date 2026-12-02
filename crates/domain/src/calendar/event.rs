@@ -507,27 +507,6 @@ impl Event {
         Self(input)
     }
 
-    /// Le même événement dont chaque participant, hors l'organisateur,
-    /// doit répondre de nouveau : sans réponse (`NEEDS-ACTION`), réponse
-    /// attendue (`RSVP=TRUE`). Toujours valide : les réponses n'entrent
-    /// dans aucune règle.
-    #[must_use]
-    pub fn awaiting_responses(&self) -> Self {
-        let mut input = self.0.clone();
-        let organizer = input.organizer.as_ref().map(|o| o.address.clone());
-        for attendee in &mut input.attendees {
-            if organizer
-                .as_ref()
-                .is_some_and(|o| same_address(o, &attendee.address))
-            {
-                continue;
-            }
-            attendee.partstat = PartStat::NeedsAction;
-            attendee.rsvp = true;
-        }
-        Self(input)
-    }
-
     #[must_use]
     pub fn uid(&self) -> &str {
         &self.0.uid

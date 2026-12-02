@@ -72,7 +72,8 @@ pub enum ItipMailError {
     /// l'organisateur) ni l'organisateur (message d'un participant).
     #[error("destinataire hors de l'événement")]
     UnknownRecipient,
-    #[error("sujet invalide (caractère de contrôle ou trop long)")]
+    /// Sujet sur plusieurs lignes ou avec un caractère de contrôle.
+    #[error("sujet invalide (caractère de contrôle)")]
     InvalidSubject,
     #[error("texte trop volumineux")]
     BodyTooLarge,
@@ -99,8 +100,10 @@ impl ItipMail {
     ///   au moins un, au plus [`MAX_RECIPIENTS`], tous des participants
     ///   (message de l'organisateur) ou l'organisateur (d'un participant) ;
     /// - sujet d'une ligne, sans caractère de contrôle (pas d'injection
-    ///   d'en-tête), au plus [`MAX_SUBJECT_CHARS`] caractères, blancs
-    ///   autour retirés ; texte d'au plus [`MAX_BODY_BYTES`] octets.
+    ///   d'en-tête), blancs autour retirés, tronqué à
+    ///   [`MAX_SUBJECT_CHARS`] caractères ([`bounded_subject`] : le titre
+    ///   d'un événement qu'il reprend peut être plus long) ; texte d'au
+    ///   plus [`MAX_BODY_BYTES`] octets.
     pub fn new(
         method: Method,
         object: &CalendarObject,
@@ -149,9 +152,10 @@ impl ItipMail {
             return Err(ItipMailError::UnknownRecipient);
         }
         let subject = subject.trim();
-        if subject.chars().count() > MAX_SUBJECT_CHARS || subject.chars().any(char::is_control) {
+        if subject.chars().any(char::is_control) {
             return Err(ItipMailError::InvalidSubject);
         }
+        let subject = bounded_subject(subject);
         if text.len() > MAX_BODY_BYTES {
             return Err(ItipMailError::BodyTooLarge);
         }
@@ -160,7 +164,7 @@ impl ItipMail {
             object,
             from,
             to,
-            subject: subject.to_owned(),
+            subject,
             text: text.to_owned(),
         })
     }
@@ -195,6 +199,18 @@ impl ItipMail {
     pub fn text(&self) -> &str {
         &self.text
     }
+}
+
+/// Le sujet `subject`, tronqué à [`MAX_SUBJECT_CHARS`] caractères (fin
+/// remplacée par « … ») s'il est plus long.
+#[must_use]
+pub fn bounded_subject(subject: &str) -> String {
+    if subject.chars().count() <= MAX_SUBJECT_CHARS {
+        return subject.to_owned();
+    }
+    let mut bounded: String = subject.chars().take(MAX_SUBJECT_CHARS - 1).collect();
+    bounded.push('…');
+    bounded
 }
 
 /// L'objet tel qu'il se partage par un message iTIP : sans les marques

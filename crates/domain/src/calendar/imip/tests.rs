@@ -245,7 +245,6 @@ fn sujet_sans_saut_de_ligne_et_texte_borne() {
     for subject in [
         "Invitation\r\nBcc: eve@example.com".to_owned(),
         "a\u{0}b".to_owned(),
-        "x".repeat(MAX_SUBJECT_CHARS + 1),
     ] {
         assert_eq!(
             ItipMail::new(Method::Request, &object, alice(), to(), &subject, ""),
@@ -263,6 +262,39 @@ fn sujet_sans_saut_de_ligne_et_texte_borne() {
         ),
         Err(ItipMailError::BodyTooLarge)
     );
+}
+
+#[test]
+fn sujet_trop_long_tronque_pour_toute_methode() {
+    // Un titre de 1000 caractères dans le sujet : le message part, sujet
+    // tronqué à la longueur permise, terminé par « … ».
+    let mut input = meeting();
+    input.title = "é".repeat(1000);
+    let object = object(input.clone());
+    let subject = format!("Accepté : {}", input.title);
+    let bob = || person("Bob", "bob@example.org");
+    let cases = [
+        (Method::Request, alice(), bob()),
+        (Method::Cancel, alice(), bob()),
+        (Method::DeclineCounter, alice(), bob()),
+        (Method::Reply, bob(), person("", "alice@example.com")),
+        (Method::Counter, bob(), person("", "alice@example.com")),
+    ];
+    for (method, from, to) in cases {
+        let mail = ItipMail::new(method, &object, from, vec![to], &subject, "")
+            .unwrap_or_else(|e| panic!("{method:?} : {e}"));
+        assert_eq!(
+            mail.subject().chars().count(),
+            MAX_SUBJECT_CHARS,
+            "{method:?}"
+        );
+        assert!(mail.subject().starts_with("Accepté : éé"), "{method:?}");
+        assert!(mail.subject().ends_with('…'), "{method:?}");
+    }
+    // À la limite exacte, le sujet est gardé tel quel.
+    let exact = "x".repeat(MAX_SUBJECT_CHARS);
+    let mail = ItipMail::new(Method::Request, &object, alice(), vec![bob()], &exact, "").unwrap();
+    assert_eq!(mail.subject(), exact);
 }
 
 #[test]

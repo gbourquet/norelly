@@ -28,11 +28,12 @@ import {
   address,
   addTestAccount,
   appendMessages,
+  clickUncovered,
   mailpitHeaders,
   mailpitMessage,
   mailpitMessages,
   mailpitRaw,
-  removeTestAccount,
+  resetToMail,
 } from "./helpers.mjs";
 
 const REVIEW = "Revue trimestrielle invitations";
@@ -98,6 +99,36 @@ ${ics(`${id}@norelly.test`, title, organizer)}
 
 const toolbar = () => $('[role="toolbar"][aria-label="Navigation dans l\'agenda"]');
 
+/**
+ * Dialogue ouvert titré `name` (titre en `role="heading"`, pas en `h2`).
+ * Un dialogue qui se referme reste un instant dans la page
+ * (`data-state="closed"`) : il n'est pas visé.
+ */
+const dialog = (name) =>
+  $(`//*[@role="dialog"][@data-state="open"][.//*[@role="heading"][normalize-space()="${name}"]]`);
+
+/** Nouvel événement titré `title`, à l'heure proposée, avec l'invité
+ * `guest`, enregistré. Le rappel par défaut est retiré : l'événement naît
+ * aujourd'hui, son rappel pourrait sonner pendant les scénarios suivants
+ * et ouvrir le panneau des rappels par-dessus l'interface. */
+async function createMeeting(title, guest, checks = async () => {}) {
+  await $("nav").$("button=Agenda").click();
+  await toolbar().waitForDisplayed({ timeout: 20000 });
+  await $("nav").$("button*=Nouvel événement").click();
+  const creation = dialog("Nouvel événement");
+  await creation.waitForDisplayed();
+  await creation.$('input[placeholder="Ajouter un titre"]').setValue(title);
+  await checks(creation, "avant");
+  await creation.$('input[aria-label="Participants"]').setValue(guest);
+  await browser.keys("Enter");
+  await expect(creation).toHaveText(expect.stringContaining(guest));
+  await checks(creation, "après");
+  await creation.$('button[aria-label="Retirer ce rappel"]').click();
+  await expect(creation.$('button[aria-label="Retirer ce rappel"]')).not.toBeExisting();
+  await creation.$("button=Enregistrer").click();
+  await creation.waitForDisplayed({ reverse: true });
+}
+
 /** Ouvre, depuis la boîte de réception unifiée, le mail de sujet `subject`
  * et rend sa carte d'invitation. */
 async function openInvitation(title) {
@@ -119,13 +150,9 @@ describe("invitations reçues", () => {
     await addTestAccount();
   });
 
-  after(async () => {
-    if (await toolbar().isExisting()) {
-      await $("nav").$("button=Courrier").click();
-      await toolbar().waitForExist({ reverse: true, timeout: 10000 });
-    }
-    await removeTestAccount();
-  });
+  // Même interrompu, le scénario laisse l'application propre : dialogues
+  // refermés, courrier affiché, compte supprimé (le suivant l'ajoute).
+  after(resetToMail);
 
   it("montre l'invitation en tête du message", async () => {
     const card = await openInvitation(REVIEW);
@@ -175,39 +202,25 @@ describe("organiser une réunion", () => {
     await addTestAccount();
   });
 
-  after(async () => {
-    if (await toolbar().isExisting()) {
-      await $("nav").$("button=Courrier").click();
-      await toolbar().waitForExist({ reverse: true, timeout: 10000 });
-    }
-    await removeTestAccount();
-  });
+  // Même interrompu, le scénario laisse l'application propre : dialogues
+  // refermés, courrier affiché, compte supprimé (le suivant l'ajoute).
+  after(resetToMail);
 
   it("invite un participant : l'invitation part par Mailpit", async () => {
-    await $("nav").$("button=Agenda").click();
-    await toolbar().waitForDisplayed({ timeout: 20000 });
-    await $("nav").$("button*=Nouvel événement").click();
-    const creation = $('//div[@role="dialog"][.//h2[normalize-space()="Nouvel événement"]]');
-    await creation.waitForDisplayed();
-    await creation.$('input[placeholder="Ajouter un titre"]').setValue(MEETING);
-    // Le compte qui envoie n'apparaît qu'avec un premier invité.
-    await expect(
-      creation.$('//label[span[normalize-space()="Envoyer les invitations depuis"]]'),
-    ).not.toBeExisting();
-    const guests = creation.$('input[aria-label="Participants"]');
-    await guests.setValue("bob@norelly.test");
-    await browser.keys("Enter");
-    await expect(creation).toHaveText(expect.stringContaining("bob@norelly.test"));
-    const sender = creation.$(
-      '//label[span[normalize-space()="Envoyer les invitations depuis"]]//select',
-    );
-    await expect(sender).toBeDisplayed();
-    await expect(sender).toHaveText(expect.stringContaining(address));
-    await expect(creation).toHaveText(
-      expect.stringContaining("Chaque nouveau participant recevra une invitation"),
-    );
-    await creation.$("button=Enregistrer").click();
-    await creation.waitForDisplayed({ reverse: true });
+    const senderField = '//label[span[normalize-space()="Envoyer les invitations depuis"]]';
+    await createMeeting(MEETING, "bob@norelly.test", async (creation, moment) => {
+      if (moment === "avant") {
+        // Le compte qui envoie n'apparaît qu'avec un premier invité.
+        await expect(creation.$(senderField)).not.toBeExisting();
+        return;
+      }
+      const sender = creation.$(`${senderField}//select`);
+      await expect(sender).toBeDisplayed();
+      await expect(sender).toHaveText(expect.stringContaining(address));
+      await expect(creation).toHaveText(
+        expect.stringContaining("Chaque nouveau participant recevra une invitation"),
+      );
+    });
 
     let sent;
     for (let i = 0; i < 60 && sent === undefined; i += 1) {
@@ -297,9 +310,9 @@ describe("mises à jour et annulations reçues", () => {
     await addTestAccount();
   });
 
-  after(async () => {
-    await removeTestAccount();
-  });
+  // Même interrompu, le scénario laisse l'application propre : dialogues
+  // refermés, courrier affiché, compte supprimé (le suivant l'ajoute).
+  after(resetToMail);
 
   it("montre ce qui a changé et applique la mise à jour", async () => {
     const card = await openFollowUp(`Invitation : ${MOVED} (1)`, MOVED);
@@ -422,9 +435,9 @@ describe("proposition d'un autre horaire reçue", () => {
     await addTestAccount();
   });
 
-  after(async () => {
-    await removeTestAccount();
-  });
+  // Même interrompu, le scénario laisse l'application propre : dialogues
+  // refermés, courrier affiché, compte supprimé (le suivant l'ajoute).
+  after(resetToMail);
 
   it("refuse la proposition de Carol : elle est prévenue", async () => {
     const card = await openProposal("Carol propose un horaire");
@@ -515,26 +528,13 @@ describe("suivre les réponses, prévenir les participants", () => {
     await addTestAccount();
   });
 
-  after(async () => {
-    if (await toolbar().isExisting()) {
-      await $("nav").$("button=Courrier").click();
-      await toolbar().waitForExist({ reverse: true, timeout: 10000 });
-    }
-    await removeTestAccount();
-  });
+  // Même interrompu, le scénario laisse l'application propre : dialogues
+  // refermés, courrier affiché, compte supprimé (le suivant l'ajoute).
+  after(resetToMail);
 
   it("la réponse d'un participant apparaît sur la fiche ; la suppression l'annule", async () => {
     // Une réunion organisée avec Bob : l'invitation part.
-    await $("nav").$("button=Agenda").click();
-    await toolbar().waitForDisplayed({ timeout: 20000 });
-    await $("nav").$("button*=Nouvel événement").click();
-    const creation = $('//div[@role="dialog"][.//h2[normalize-space()="Nouvel événement"]]');
-    await creation.waitForDisplayed();
-    await creation.$('input[placeholder="Ajouter un titre"]').setValue(FOLLOWED);
-    await creation.$('input[aria-label="Participants"]').setValue("bob@norelly.test");
-    await browser.keys("Enter");
-    await creation.$("button=Enregistrer").click();
-    await creation.waitForDisplayed({ reverse: true });
+    await createMeeting(FOLLOWED, "bob@norelly.test");
     const invitation = await mailpitWaitFor(`Invitation : ${FOLLOWED}`);
     const uid = /UID:(\S+)/.exec(await mailpitRaw(invitation.ID))?.[1];
     expect(uid).toBeDefined();
@@ -547,21 +547,21 @@ describe("suivre les réponses, prévenir les participants", () => {
     await event.waitForDisplayed({ timeout: 30000 });
     let details;
     for (let i = 0; i < 30; i += 1) {
-      await event.click();
-      details = $(`//div[@role="dialog"][.//h2[normalize-space()="${FOLLOWED}"]]`);
+      // La fiche refermée au tour précédent peut encore couvrir la liste.
+      await clickUncovered(event);
+      details = dialog(FOLLOWED);
       await details.waitForDisplayed();
       if ((await details.getText()).includes("bob@norelly.test : a accepté")) break;
       await details.$('button[aria-label="Fermer"]').click();
+      await details.waitForDisplayed({ reverse: true });
       await browser.pause(2000);
     }
     await expect(details).toHaveText(expect.stringContaining("Réponses : 1 oui"));
     await expect(details).toHaveText(expect.stringContaining("bob@norelly.test : a accepté"));
 
     // Supprimer : « Prévenir les participants ? », puis l'annulation part.
-    await details.$("button=Supprimer").click();
-    const question = $(
-      '//div[@role="dialog"][.//h2[normalize-space()="Prévenir les participants ?"]]',
-    );
+    await details.$("button*=Supprimer").click();
+    const question = dialog("Prévenir les participants ?");
     await question.waitForDisplayed();
     await question.$("button=Supprimer et prévenir").click();
     await question.waitForDisplayed({ reverse: true });
@@ -597,13 +597,9 @@ describe("répondre à une invitation", () => {
     await addTestAccount();
   });
 
-  after(async () => {
-    if (await toolbar().isExisting()) {
-      await $("nav").$("button=Courrier").click();
-      await toolbar().waitForExist({ reverse: true, timeout: 10000 });
-    }
-    await removeTestAccount();
-  });
+  // Même interrompu, le scénario laisse l'application propre : dialogues
+  // refermés, courrier affiché, compte supprimé (le suivant l'ajoute).
+  after(resetToMail);
 
   it("accepte avec un commentaire et prévient l'organisateur", async () => {
     const card = await openInvitation(WORKSHOP);
@@ -611,10 +607,12 @@ describe("répondre à une invitation", () => {
     await expect(group).toBeDisplayed();
     await card.$("input[type=text]").setValue("J'y serai, merci");
     await group.$("button=Accepter").click();
-    await expect(card.$('[role="status"]')).toHaveText(
-      expect.stringContaining("Réponse envoyée à l'organisateur."),
-      { wait: 20000 },
-    );
+    // La carte a d'autres messages d'état (conflits avec les invitations
+    // des scénarios précédents, toujours dans la boîte) : son texte entier
+    // est lu.
+    await expect(card).toHaveText(expect.stringContaining("Réponse envoyée à l'organisateur."), {
+      wait: 20000,
+    });
     await expect(group.$("button=Accepter")).toHaveAttribute("aria-pressed", "true");
     await expect(card).toHaveText(expect.stringContaining("Dans votre agenda."));
 
@@ -634,7 +632,7 @@ describe("répondre à une invitation", () => {
     const group = card.$('[role="group"][aria-label="Répondre à l\'invitation"]');
     await card.$("label*=Prévenir l'organisateur").$("input").click();
     await group.$("button=Refuser").click();
-    await expect(card.$('[role="status"]')).toHaveText(
+    await expect(card).toHaveText(
       expect.stringContaining("Réponse enregistrée, sans prévenir l'organisateur."),
       { wait: 20000 },
     );
@@ -674,9 +672,9 @@ describe("proposer un autre horaire", () => {
     await addTestAccount();
   });
 
-  after(async () => {
-    await removeTestAccount();
-  });
+  // Même interrompu, le scénario laisse l'application propre : dialogues
+  // refermés, courrier affiché, compte supprimé (le suivant l'ajoute).
+  after(resetToMail);
 
   it("envoie la proposition à l'organisateur et la rappelle sur la carte", async () => {
     const card = await openInvitation(COUNTERED);
@@ -684,17 +682,17 @@ describe("proposer un autre horaire", () => {
     await propose.waitForDisplayed({ timeout: 30000 });
     await propose.click();
 
-    const dialog = $('[role="dialog"][aria-label="Proposer un autre horaire"]');
-    await dialog.waitForDisplayed({ timeout: 10000 });
-    await expect(dialog).toHaveText(expect.stringContaining("Horaire prévu :"));
+    const proposal = dialog("Proposer un autre horaire");
+    await proposal.waitForDisplayed({ timeout: 10000 });
+    await expect(proposal).toHaveText(expect.stringContaining("Horaire prévu :"));
     // Le même horaire est refusé sans rien envoyer.
-    await dialog.$("button=Envoyer la proposition").click();
-    await expect(dialog.$('[role="alert"]')).toHaveText(
+    await proposal.$("button=Envoyer la proposition").click();
+    await expect(proposal.$('[role="alert"]')).toHaveText(
       "Choisissez un horaire différent de celui prévu.",
     );
 
     // Le lendemain de la date prévue, mêmes heures.
-    const startDate = dialog.$('input[aria-label="Date de début"]');
+    const startDate = proposal.$('input[aria-label="Date de début"]');
     const planned = await startDate.getValue();
     const next = new Date(`${planned}T12:00:00Z`);
     next.setUTCDate(next.getUTCDate() + 1);
@@ -710,9 +708,9 @@ describe("proposer un autre horaire", () => {
       '[role="dialog"] input[type="date"]',
       day,
     );
-    await dialog.$("textarea").setValue("Je suis pris ce jour-là.");
-    await dialog.$("button=Envoyer la proposition").click();
-    await dialog.waitForDisplayed({ reverse: true, timeout: 20000 });
+    await proposal.$("textarea").setValue("Je suis pris ce jour-là.");
+    await proposal.$("button=Envoyer la proposition").click();
+    await proposal.waitForDisplayed({ reverse: true, timeout: 20000 });
 
     await expect(card).toHaveText(expect.stringContaining("Vous avez proposé un autre horaire"), {
       wait: 20000,

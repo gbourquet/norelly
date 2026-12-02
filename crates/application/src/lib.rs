@@ -17,6 +17,7 @@ pub mod discover_settings;
 pub mod folders;
 pub mod labels;
 pub mod oauth;
+pub mod passes;
 pub mod reading;
 pub mod sync;
 pub mod test_connection;

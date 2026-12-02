@@ -5,9 +5,11 @@
 //!   `DTSTAMP` ([`Revision`]) : une invitation plus ancienne que celle
 //!   que montre l'agenda ne revient pas en arrière ([`freshness`]) ;
 //! - seul l'organisateur connu de l'événement de l'agenda le modifie ou
-//!   l'annule ([`from_known_organizer`]) ;
+//!   l'annule ([`from_known_organizer`]), et jamais une réunion de
+//!   l'utilisateur ([`organized_by_own`]) ;
 //! - une mise à jour remplace l'événement (ou seulement l'occurrence
-//!   qu'elle désigne par `RECURRENCE-ID`) en gardant les rappels et, si
+//!   qu'elle désigne par `RECURRENCE-ID`) en gardant les rappels de
+//!   l'utilisateur (jamais ceux de l'expéditeur) et, si
 //!   la mise à jour est mineure (même `SEQUENCE`), la réponse de
 //!   l'utilisateur ([`updated`]) ;
 //! - une annulation marque l'événement (ou l'occurrence) annulé
@@ -25,6 +27,7 @@ use crate::calendar::itip::EventStatus;
 use crate::calendar::mail_link::MailLink;
 use crate::calendar::object::CalendarObject;
 use crate::calendar::time::Instant;
+use crate::mailbox::MailboxRole;
 
 /// Version d'un événement : `SEQUENCE`, puis `DTSTAMP` (un horodatage
 /// inconnu passe avant tout horodatage connu).
@@ -106,13 +109,15 @@ pub fn from_known_organizer(
     }
 }
 
-/// Réception d'une invitation : adresses du compte, mail qui la porte,
-/// vérification de l'organisateur, et autres invitations reçues pour le
-/// même `UID` (versions précédentes, copies d'un même mail).
+/// Réception d'une invitation : adresses du compte, mail qui la porte et
+/// rôle de sa boîte, vérification de l'organisateur, et autres
+/// invitations reçues pour le même `UID` (versions précédentes, copies
+/// d'un même mail).
 #[derive(Debug, Clone, Copy)]
 pub struct Reception<'a> {
     pub own: &'a [EmailAddress],
     pub link: Option<&'a MailLink>,
+    pub mailbox: MailboxRole,
     pub organizer: OrganizerCheck,
     pub history: &'a [ItipMessage],
 }
@@ -135,14 +140,36 @@ fn requests(history: &[ItipMessage]) -> impl Iterator<Item = &ItipMessage> {
 }
 
 /// `event` marqué reçu par le compte d'adresses `own` et lié au mail
-/// `link`.
+/// `link`, sans les rappels de l'expéditeur : l'utilisateur choisit les
+/// siens.
 pub(super) fn mark(event: &Event, own: &[EmailAddress], link: Option<&MailLink>) -> Event {
     let invited_as = own_attendee(&event.input().attendees, own).map(|a| a.address.clone());
-    event.received(ReceivedInvitation::new(invited_as), link.cloned())
+    event
+        .received(ReceivedInvitation::new(invited_as), link.cloned())
+        .without_reminders()
+}
+
+/// L'organisateur de l'objet de l'agenda `existing` ou du message
+/// `message` est l'une des adresses du compte `own` : c'est une réunion
+/// de l'utilisateur, qu'aucun message reçu ne modifie (une copie de sa
+/// propre invitation, ou un message qui se fait passer pour lui).
+#[must_use]
+pub fn organized_by_own(
+    message: &ItipMessage,
+    existing: Option<&CalendarObject>,
+    own: &[EmailAddress],
+) -> bool {
+    let mine = |event: Option<&Event>| {
+        event
+            .and_then(|e| e.input().organizer.as_ref())
+            .is_some_and(|o| own.iter().any(|a| same_address(&o.address, a)))
+    };
+    mine(message.main_event()) || mine(existing.and_then(main_event))
 }
 
 /// L'événement reçu `incoming`, qui remplace `previous` : ses rappels
-/// sont ceux de `previous` ; à même `SEQUENCE` (mise à jour mineure), la
+/// sont ceux que l'utilisateur a mis à `previous` (jamais ceux de
+/// l'expéditeur) ; à même `SEQUENCE` (mise à jour mineure), la
 /// réponse de l'utilisateur est celle de `previous`, sinon celle que
 /// l'organisateur envoie (le plus souvent « en attente » : l'utilisateur
 /// répond de nouveau). À même `SEQUENCE` aussi, l'autre horaire proposé

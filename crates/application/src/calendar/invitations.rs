@@ -256,6 +256,7 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
                         &Reception {
                             own,
                             link: link.as_ref(),
+                            mailbox: item.mailbox_role,
                             organizer: organizer_check(&message, &item),
                             history: &earlier,
                         },

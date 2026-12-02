@@ -67,6 +67,8 @@ struct World {
     account: AccountId,
     mail: InMemoryMailStore,
     inbox: MailboxId,
+    /// Boîte des indésirables, avec un message d'Alice (`uid` 1).
+    junk: MailboxId,
     calendars: InMemoryCalendarStore,
     codec: Arc<dyn CalendarCodec>,
 }
@@ -80,11 +82,24 @@ impl World {
             .unwrap_or_else(|e| panic!("{e}"))
             .id();
         let mail = InMemoryMailStore::default();
-        let inbox = mail
-            .replace_mailboxes(account, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+        let boxes = mail
+            .replace_mailboxes(
+                account,
+                &[
+                    mailbox("INBOX", MailboxRole::Inbox, true),
+                    mailbox("Junk", MailboxRole::Junk, true),
+                ],
+            )
             .await
-            .unwrap_or_else(|e| panic!("{e}"))[0]
-            .id;
+            .unwrap_or_else(|e| panic!("{e}"));
+        let id_of = |role: MailboxRole| {
+            boxes
+                .iter()
+                .find(|b| b.mailbox.role == role)
+                .map(|b| b.id)
+                .unwrap_or_else(|| panic!("boîte {role:?}"))
+        };
+        let (inbox, junk) = (id_of(MailboxRole::Inbox), id_of(MailboxRole::Junk));
         mail.apply_sync(
             inbox,
             &SyncBatch {
@@ -101,11 +116,24 @@ impl World {
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
+        mail.apply_sync(
+            junk,
+            &SyncBatch {
+                reset: false,
+                removed: vec![],
+                flag_changes: vec![],
+                new: vec![message_from(1, "alice@example.com")],
+                state: state(1, 1, 4),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
         Self {
             accounts,
             account,
             mail,
             inbox,
+            junk,
             calendars: InMemoryCalendarStore::default(),
             codec: codec(),
         }
@@ -268,6 +296,81 @@ async fn invitation_recue_ajoutee_en_attente_a_l_agenda_principal() {
             .unwrap_or_else(|e| panic!("{e}"))
             .is_empty()
     );
+}
+
+/// L'invitation reçue n'est pas dans l'agenda, et la carte de son
+/// message propose de l'ajouter ; ajoutée sur demande.
+async fn proposed_not_added(world: &World, message: MessageId) {
+    assert!(
+        world.entry().await.is_none(),
+        "invitation ajoutée d'elle-même"
+    );
+    let card = world.card(message).await.unwrap_or_else(|| panic!("carte"));
+    assert_eq!(card.review.proposal, Proposal::AddToCalendar);
+    world.add(message).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(world.event().await.is_pending_invitation());
+}
+
+#[tokio::test]
+async fn invitation_d_un_autre_expediteur_pas_ajoutee_d_elle_meme() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    // Message de Mallory, organisateur annoncé Alice.
+    world.invite(2).await;
+    let message = world.message_id(2).await;
+    assert_eq!(world.apply().await, 0);
+    proposed_not_added(&world, message).await;
+}
+
+#[tokio::test]
+async fn invitation_a_l_expediteur_falsifie_pas_ajoutee_d_elle_meme() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    // Message 4 d'Alice, que le serveur du compte dit falsifié.
+    let mut forged = message_from(4, "alice@example.com");
+    forged.meta.headers.sender_auth = norelly_domain::sender_auth::SenderAuth::Fail;
+    world
+        .mail
+        .apply_sync(
+            world.inbox,
+            &SyncBatch {
+                reset: false,
+                removed: vec![],
+                flag_changes: vec![],
+                new: vec![forged],
+                state: state(1, 2, 5),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    world.invite(4).await;
+    let message = world.message_id(4).await;
+    assert_eq!(world.apply().await, 0);
+    proposed_not_added(&world, message).await;
+}
+
+#[tokio::test]
+async fn invitation_rangee_dans_les_indesirables_pas_ajoutee_d_elle_meme() {
+    let world = World::new().await;
+    world.calendar(true).await;
+    assert!(
+        world
+            .mail
+            .record_invitation(world.junk, uid(1), &raw_request())
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    );
+    let message = world
+        .mail
+        .unapplied_invitations(world.account, 10)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .find(|i| i.mailbox_role == MailboxRole::Junk)
+        .map(|i| i.message)
+        .unwrap_or_else(|| panic!("invitation des indésirables"));
+    assert_eq!(world.apply().await, 0);
+    proposed_not_added(&world, message).await;
 }
 
 #[tokio::test]

@@ -5,6 +5,7 @@ use crate::account::AccountId;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
 use crate::calendar::event::{EventEnd, EventField, EventInput, Transparency};
 use crate::calendar::time::DateTime;
+use crate::mailbox::MailboxRole;
 
 fn address(raw: &str) -> EmailAddress {
     EmailAddress::parse(raw).unwrap()
@@ -49,6 +50,7 @@ fn reception<'a>(own: &'a [EmailAddress], link: Option<&'a MailLink>) -> Recepti
     Reception {
         own,
         link,
+        mailbox: MailboxRole::Inbox,
         organizer: OrganizerCheck::Unverified,
         history: &[],
     }
@@ -234,6 +236,72 @@ fn requete_nouvelle_ajoutee_en_attente_et_liee_au_mail() {
     assert_eq!(added.input().mail_link.as_ref(), Some(&link));
     assert_eq!(added.invitation_state(), Some(PartStat::NeedsAction));
     assert!(added.is_pending_invitation());
+}
+
+#[test]
+fn invitation_douteuse_pas_ajoutee_d_elle_meme_mais_proposee() {
+    let own = [address("bob@example.org")];
+    let message = request(meeting("u"));
+    for check in [OrganizerCheck::Forged, OrganizerCheck::Mismatch] {
+        let reception = Reception {
+            organizer: check,
+            ..reception(&own, None)
+        };
+        assert_eq!(
+            effect_of(&message, None, &reception),
+            InvitationEffect::Nothing,
+            "{check:?}"
+        );
+        assert_eq!(
+            updates::review(&message, None, check, &[]).proposal,
+            updates::Proposal::AddToCalendar,
+            "{check:?}"
+        );
+    }
+    let trusted = Reception {
+        organizer: OrganizerCheck::Authenticated,
+        ..reception(&own, None)
+    };
+    assert!(matches!(
+        effect_of(&message, None, &trusted),
+        InvitationEffect::Add(_)
+    ));
+}
+
+#[test]
+fn invitation_des_indesirables_corbeille_ou_envoyes_pas_ajoutee() {
+    let own = [address("bob@example.org")];
+    let message = request(meeting("u"));
+    for mailbox in [MailboxRole::Junk, MailboxRole::Trash, MailboxRole::Sent] {
+        let reception = Reception {
+            mailbox,
+            ..reception(&own, None)
+        };
+        assert_eq!(
+            effect_of(&message, None, &reception),
+            InvitationEffect::Nothing,
+            "{mailbox:?}"
+        );
+    }
+    for mailbox in [
+        MailboxRole::Inbox,
+        MailboxRole::Archive,
+        MailboxRole::All,
+        MailboxRole::Flagged,
+        MailboxRole::Normal,
+    ] {
+        let reception = Reception {
+            mailbox,
+            ..reception(&own, None)
+        };
+        assert!(
+            matches!(
+                effect_of(&message, None, &reception),
+                InvitationEffect::Add(_)
+            ),
+            "{mailbox:?}"
+        );
+    }
 }
 
 #[test]

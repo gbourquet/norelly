@@ -26,7 +26,7 @@ use super::object::CalendarObject;
 use super::proposal::SentCounter;
 use super::time::Instant;
 use crate::address::EmailAddress;
-use crate::mailbox::Correspondent;
+use crate::mailbox::{Correspondent, MailboxRole};
 use crate::sender_auth::SenderAuth;
 
 pub mod replies;
@@ -522,8 +522,10 @@ pub enum InvitationEffect {
 /// - `REQUEST` d'un événement absent de l'agenda : ajouté, marqué reçu
 ///   ([`ReceivedInvitation`], sous l'adresse de l'utilisateur parmi les
 ///   participants) et lié au mail, donc en attente de réponse ; sauf si
-///   une version plus ancienne a déjà été reçue (l'utilisateur l'a
-///   retiré de l'agenda : la carte du message propose de l'ajouter) ;
+///   l'invitation n'entre pas d'elle-même dans l'agenda
+///   ([`added_on_receipt`]) ou si une version plus ancienne a déjà été
+///   reçue (l'utilisateur l'a retiré de l'agenda) : la carte du message
+///   propose alors de l'ajouter ;
 /// - `REQUEST` plus récent que l'agenda, de l'organisateur connu :
 ///   l'événement est mis à jour ([`updates::updated`]) ;
 /// - `CANCEL` pas plus ancien que l'agenda, de l'organisateur connu :
@@ -533,7 +535,9 @@ pub enum InvitationEffect {
 ///   par l'utilisateur est marqué refusé
 ///   ([`super::proposal::counter_declined`]) ;
 /// - sinon : rien (version plus ancienne ou déjà appliquée, organisateur
-///   inconnu ou douteux, autre méthode).
+///   inconnu ou douteux, autre méthode) ; et jamais rien pour une
+///   réunion de l'utilisateur ([`updates::organized_by_own`]) : seul
+///   l'utilisateur la modifie.
 #[must_use]
 pub fn effect_of(
     message: &ItipMessage,
@@ -544,12 +548,22 @@ pub fn effect_of(
     let Reception {
         own,
         link,
+        mailbox,
         organizer,
         history,
     } = *reception;
+    if matches!(
+        message.method(),
+        Method::Request | Method::Cancel | Method::DeclineCounter
+    ) && updates::organized_by_own(message, existing, own)
+    {
+        return InvitationEffect::Nothing;
+    }
     match (message.method(), existing) {
         (Method::Request, None) => {
-            if updates::older_version_known(message, history) {
+            if !added_on_receipt(organizer, mailbox)
+                || updates::older_version_known(message, history)
+            {
                 return InvitationEffect::Nothing;
             }
             match received_object(message.object(), own, link) {
@@ -575,6 +589,22 @@ pub fn effect_of(
         ),
         _ => InvitationEffect::Nothing,
     }
+}
+
+/// Une invitation nouvelle, d'organisateur vérifié `organizer`, reçue
+/// dans une boîte de rôle `mailbox`, entre d'elle-même dans l'agenda (en
+/// attente de réponse) : son organisateur n'est pas douteux, et le
+/// message n'est rangé ni dans les indésirables, ni dans la corbeille, ni
+/// dans les envoyés. Sinon, l'utilisateur l'ajoute lui-même depuis la
+/// carte du message, s'il le veut : un inconnu ne remplit pas l'agenda
+/// (et ses rappels) d'un simple envoi.
+#[must_use]
+pub const fn added_on_receipt(organizer: OrganizerCheck, mailbox: MailboxRole) -> bool {
+    !organizer.warns()
+        && !matches!(
+            mailbox,
+            MailboxRole::Junk | MailboxRole::Trash | MailboxRole::Sent
+        )
 }
 
 /// Remplacer `existing` par `object`, s'il en diffère.

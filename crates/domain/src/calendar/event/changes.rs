@@ -28,10 +28,15 @@ impl Event {
         Self(input)
     }
 
-    /// Le même événement sans rappels affichés.
+    /// Le même événement sans aucun rappel, affiché ou opaque (`VALARM`) :
+    /// les rappels restent personnels (jamais envoyés), et ceux d'un
+    /// événement reçu sont ceux de l'expéditeur (jamais repris).
     #[must_use]
     pub fn without_reminders(&self) -> Self {
-        self.changed(|input| input.reminders.clear())
+        self.changed(|input| {
+            input.reminders.clear();
+            input.extra = input.extra.without_alarms();
+        })
     }
 
     /// Le même événement avec les rappels de `other` (déjà validés, donc

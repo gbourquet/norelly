@@ -3,10 +3,12 @@
 use super::*;
 use crate::calendar::codec::DecodedCalendar;
 use crate::calendar::event::EventInput;
+use crate::calendar::event::OpaqueProperties;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
 use crate::calendar::itip::{Attendee, InvitationEffect, Organizer, PartStat, effect_of};
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
 use crate::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
+use crate::mailbox::MailboxRole;
 
 const UID: &str = "revue@example.com";
 
@@ -91,20 +93,36 @@ fn in_calendar(object: &CalendarObject, answer: PartStat) -> CalendarObject {
     let keep = |e: &Event| {
         let mut input = e.input().clone();
         input.attendees[1].partstat = answer;
-        input.reminders = vec![
-            Reminder::new(ReminderTrigger::Relative {
-                anchor: ReminderAnchor::Start,
-                offset_seconds: -900,
-            })
-            .unwrap(),
-        ];
-        mark(&event(input), &own(), None)
+        let mut input = mark(&event(input), &own(), None).input().clone();
+        input.reminders = vec![reminder(-900)];
+        event(input)
     };
     CalendarObject::new(
         object.master().map(keep),
         object.overrides().iter().map(keep).collect(),
     )
     .unwrap()
+}
+
+fn reminder(offset_seconds: i64) -> Reminder {
+    Reminder::new(ReminderTrigger::Relative {
+        anchor: ReminderAnchor::Start,
+        offset_seconds,
+    })
+    .unwrap()
+}
+
+/// Un rappel sonore, que le modèle garde opaque, entre deux propriétés
+/// inconnues.
+const SENDER_ALARM: &str = "X-A:1\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\n\
+TRIGGER:-PT5M\r\nEND:VALARM\r\nX-B:2\r\n";
+
+/// `input` avec les rappels de l'expéditeur : un rappel affiché et un
+/// rappel sonore opaque.
+fn with_sender_alarms(mut input: EventInput) -> EventInput {
+    input.reminders = vec![reminder(-60)];
+    input.extra = OpaqueProperties::new(SENDER_ALARM.to_owned()).unwrap();
+    input
 }
 
 fn reception<'a>(
@@ -115,6 +133,7 @@ fn reception<'a>(
     Reception {
         own,
         link: None,
+        mailbox: MailboxRole::Inbox,
         organizer,
         history,
     }
@@ -239,6 +258,143 @@ fn mise_a_jour_appliquee_en_gardant_rappels() {
     // Changement majeur (SEQUENCE incrémentée) : l'utilisateur répond de
     // nouveau.
     assert_eq!(answer_of(master), Some(PartStat::NeedsAction));
+}
+
+#[test]
+fn rappels_de_l_expediteur_retires_a_l_ajout() {
+    let own = own();
+    let message = itip(
+        Method::Request,
+        object(
+            Some(with_sender_alarms(weekly(1, 100))),
+            vec![with_sender_alarms(moved(1, 1, 100))],
+        ),
+    );
+    let InvitationEffect::Add(added) = effect_of(
+        &message,
+        None,
+        &reception(&own, OrganizerCheck::Authenticated, &[]),
+    ) else {
+        panic!("invitation non ajoutée");
+    };
+    for event in added.master().into_iter().chain(added.overrides()) {
+        assert!(event.input().reminders.is_empty());
+        assert_eq!(event.input().extra.as_str(), "X-A:1\r\nX-B:2\r\n");
+    }
+}
+
+#[test]
+fn mise_a_jour_garde_les_rappels_de_l_utilisateur_pas_ceux_de_l_expediteur() {
+    let existing = in_calendar(&single(meeting(1, 100)), PartStat::Accepted);
+    let mut later = with_sender_alarms(meeting(2, 200));
+    later.location = "Salle 2".to_owned();
+    let own = own();
+    let result = replaced(effect_of(
+        &itip(Method::Request, single(later)),
+        Some(&existing),
+        &reception(&own, OrganizerCheck::Authenticated, &[]),
+    ));
+    let master = result.master().unwrap();
+    assert_eq!(master.input().reminders, vec![reminder(-900)]);
+    assert_eq!(master.input().extra.as_str(), "X-A:1\r\nX-B:2\r\n");
+}
+
+#[test]
+fn rappels_opaques_retires_quelle_que_soit_la_casse() {
+    let raw = "X-A:1\r\nbegin:valarm\r\nACTION:EMAIL\r\nDESCRIPTION:x\r\n \
+BEGIN:VALARM\r\nBEGIN:X-IMBRIQUE\r\nEND:X-IMBRIQUE\r\nEnd:VAlarm\r\n\
+X-B:BEGIN:VALARM\r\nBEGIN:VALARM\nTRIGGER:-PT1M\nEND:VALARM\n";
+    let stripped = OpaqueProperties::new(raw.to_owned())
+        .unwrap()
+        .without_alarms();
+    assert_eq!(stripped.as_str(), "X-A:1\r\nX-B:BEGIN:VALARM\r\n");
+}
+
+/// Réunion de Bob (l'utilisateur), telle qu'il l'a créée : sans
+/// horodatage, Alice invitée.
+fn own_meeting(sequence: u32) -> EventInput {
+    let mut input = meeting(sequence, 0);
+    input.stamp = None;
+    input.organizer = Some(Organizer::new(address("bob@example.org")));
+    let mut bob = Attendee::new(address("bob@example.org"));
+    bob.partstat = PartStat::Accepted;
+    input.attendees = vec![bob, Attendee::new(address("alice@example.com"))];
+    input
+}
+
+#[test]
+fn copie_envoyee_de_sa_propre_invitation_sans_effet() {
+    let own = own();
+    let mine = single(own_meeting(1));
+    // La copie de la requête que Bob a envoyée, synchronisée depuis les
+    // envoyés : horodatée, donc plus récente que la réunion de l'agenda.
+    let mut sent = own_meeting(1);
+    sent.stamp = stamp(100);
+    let copy = itip(Method::Request, single(sent));
+    for mailbox in [MailboxRole::Sent, MailboxRole::Inbox] {
+        let reception = Reception {
+            mailbox,
+            ..reception(&own, OrganizerCheck::Unverified, &[])
+        };
+        assert_eq!(
+            effect_of(&copy, Some(&mine), &reception),
+            InvitationEffect::Nothing,
+            "{mailbox:?}"
+        );
+        assert_eq!(
+            effect_of(&copy, None, &reception),
+            InvitationEffect::Nothing,
+            "{mailbox:?}"
+        );
+    }
+}
+
+#[test]
+fn reunion_de_l_utilisateur_ni_modifiee_ni_annulee_par_un_message() {
+    let own = own();
+    let mine = single(own_meeting(1));
+    // Un participant qui connaît l'UID se fait passer pour Bob : nouvel
+    // horaire, nouveaux participants.
+    let mut forged = own_meeting(2);
+    forged.stamp = stamp(200);
+    forged.start = at(0, 15);
+    forged.end = Some(EventEnd::At(at(0, 16)));
+    forged
+        .attendees
+        .push(Attendee::new(address("mallory@example.net")));
+    let trusted = reception(&own, OrganizerCheck::Authenticated, &[]);
+    // La même réunion, marquée reçue avec un autre horaire proposé : un
+    // refus de proposition s'y appliquerait.
+    let mut countered = mark(&event(own_meeting(1)), &own, None).input().clone();
+    if let Some(invitation) = countered.invitation.as_mut() {
+        invitation.counter = Some(crate::calendar::proposal::SentCounter {
+            start: at(0, 14),
+            end: at(0, 15),
+            declined: false,
+        });
+    }
+    let countered = single(countered);
+    for method in [Method::Request, Method::Cancel, Method::DeclineCounter] {
+        let message = itip(method, single(forged.clone()));
+        assert_eq!(
+            effect_of(&message, Some(&countered), &trusted),
+            InvitationEffect::Nothing,
+            "{method:?} (réunion marquée reçue)"
+        );
+        assert_eq!(
+            effect_of(&message, Some(&mine), &trusted),
+            InvitationEffect::Nothing,
+            "{method:?}"
+        );
+    }
+    // L'organisateur de l'objet de l'agenda suffit : une requête qui
+    // annonce un autre organisateur n'y touche pas non plus.
+    let mut other = forged.clone();
+    other.organizer = Some(Organizer::new(address("alice@example.com")));
+    assert_eq!(
+        effect_of(&itip(Method::Request, single(other)), Some(&mine), &trusted),
+        InvitationEffect::Nothing
+    );
 }
 
 #[test]

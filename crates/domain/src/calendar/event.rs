@@ -169,6 +169,35 @@ impl OpaqueProperties {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Les mêmes propriétés sans leurs rappels (`VALARM`) : chaque ligne
+    /// de `BEGIN:VALARM` à son `END:` (casse indifférente, sous-composants
+    /// compris) est retirée. Une ligne repliée (qui commence par une
+    /// espace) continue la précédente : elle n'ouvre ni ne ferme rien.
+    #[must_use]
+    pub fn without_alarms(&self) -> Self {
+        let starts = |line: &str, prefix: &str| {
+            line.get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        };
+        let mut kept = String::with_capacity(self.0.len());
+        let mut depth = 0_usize;
+        for line in self.0.split_inclusive('\n') {
+            let content = line.trim_end_matches(['\r', '\n']);
+            if depth == 0 {
+                if content.eq_ignore_ascii_case("BEGIN:VALARM") {
+                    depth = 1;
+                } else {
+                    kept.push_str(line);
+                }
+            } else if starts(content, "BEGIN:") {
+                depth += 1;
+            } else if starts(content, "END:") {
+                depth -= 1;
+            }
+        }
+        Self(kept)
+    }
 }
 
 /// Disponibilité pendant l'événement (`TRANSP`, RFC 5545 § 3.8.2.7).

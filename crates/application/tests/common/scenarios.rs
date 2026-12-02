@@ -168,6 +168,66 @@ pub async fn idle_receives_appended_message_within_five_seconds(
     Ok(())
 }
 
+/// Un message supprimé côté serveur par un autre client (`\Deleted` puis
+/// `EXPUNGE`) disparaît du cache local en moins de 5 s, signalé par IDLE.
+pub async fn idle_removes_expunged_message_within_five_seconds(kind: ImapServerKind) -> TestResult {
+    let s = start(kind).await?;
+    for n in 1..=3 {
+        s.control.append("INBOX", &raw_message(n), false).await?;
+    }
+    let l = local("idle-expunge").await;
+    let conn = Arc::new(connector(&s.ca, FAST));
+    let req = request(&s.host, s.port);
+    let handle = spawn(
+        l.account,
+        req.clone(),
+        Arc::clone(&conn),
+        Arc::clone(&l.store),
+        Arc::clone(&l.blobs),
+        Arc::new(norelly_render::search_text::MimeTextExtractor),
+        ActorConfig {
+            backoff: Backoff::new(100, 1_000),
+            ..ActorConfig::default()
+        },
+    );
+    let mut events = handle.subscribe();
+    let wait = |within: Duration| tokio::time::Instant::now() + within;
+    let deadline = wait(Duration::from_secs(20));
+    loop {
+        match tokio::time::timeout_at(deadline, events.recv()).await?? {
+            SyncEvent::Online { .. } => break,
+            SyncEvent::Offline { failure, .. } => panic!("hors ligne : {failure}"),
+            _ => {}
+        }
+    }
+    let deadline = wait(Duration::from_secs(10));
+    while l.messages("INBOX").await.len() != 3 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "synchronisation initiale incomplète"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Laisse la connexion IDLE s'établir (synchronisation de rattrapage).
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let started = tokio::time::Instant::now();
+    s.control.expunge("INBOX", 2).await?;
+    let deadline = wait(Duration::from_secs(5));
+    while l.messages("INBOX").await.len() != 2 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "message supprimé côté serveur toujours présent après 5 s : {:?}",
+            l.messages("INBOX").await.keys().collect::<Vec<_>>()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    eprintln!("suppression reçue par IDLE en {:?}", started.elapsed());
+    l.assert_converged(&conn, &req, "INBOX").await;
+    handle.shutdown().await;
+    Ok(())
+}
+
 pub async fn actions(kind: ImapServerKind, tag: &str, hidden: &[&str]) -> TestResult {
     let ca = TestCa::new()?;
     let cert = ca.issue(&["localhost", "127.0.0.1"])?;

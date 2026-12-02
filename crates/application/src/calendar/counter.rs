@@ -30,7 +30,7 @@ use norelly_domain::ports::{
 };
 
 use super::imip::{ItipSendFailure, SendItip};
-use super::invitations::decode_off_runtime;
+use super::invitations::{decode_off_runtime, organized_object};
 
 /// Échec du traitement d'une proposition.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -100,7 +100,7 @@ where
         .await?
         .map(|account| vec![account.address().clone()])
         .unwrap_or_default();
-    let meeting = query.account_object(item.account, itip.uid()).await?;
+    let meeting = organized_object(query, item.account, itip.uid()).await?;
     let decision = invitations.counter_decision(message).await?;
     let reviewed = review_counter(
         &itip,

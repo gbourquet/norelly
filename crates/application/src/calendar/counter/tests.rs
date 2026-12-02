@@ -82,6 +82,12 @@ impl World {
     /// Alice organise la réunion ; message 1 : proposition de Bob ;
     /// message 2 : la même, envoyée par un inconnu.
     async fn new() -> Self {
+        Self::with_meeting_on(false).await
+    }
+
+    /// La réunion rangée dans l'agenda du compte, ou dans celui de cet
+    /// ordinateur (`local`).
+    async fn with_meeting_on(local: bool) -> Self {
         let accounts = InMemoryAccountRepository::default();
         let account = accounts
             .insert(&sample_account("alice@example.com", false))
@@ -125,7 +131,11 @@ impl World {
                     name: CalendarName::new("Agenda").unwrap_or_else(|e| panic!("{e}")),
                     color: LabelColor::new(0x33, 0x66, 0xcc),
                     visible: true,
-                    owner: CalendarOwner::Account(account),
+                    owner: if local {
+                        CalendarOwner::ThisComputer
+                    } else {
+                        CalendarOwner::Account(account)
+                    },
                 },
                 true,
             )
@@ -309,6 +319,28 @@ async fn refusee_le_participant_est_prevenu_et_la_reunion_reste() {
         world.decision(message).await,
         Some(CounterDecision::Declined)
     );
+}
+
+#[tokio::test]
+async fn acceptee_pour_une_reunion_rangee_sur_cet_ordinateur() {
+    // Réunion d'un agenda « Sur cet ordinateur », organisée par le compte
+    // (invitations envoyées depuis lui) : agenda proposé par défaut.
+    let world = World::with_meeting_on(true).await;
+    let message = world.message(1).await;
+    world
+        .answer()
+        .accept(
+            message,
+            "Mis à jour : Revue de projet",
+            "Nouvel horaire",
+            NOW,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let stored = world.stored().await;
+    let input = stored.master().unwrap_or_else(|| panic!("réunion")).input();
+    assert_eq!(input.start, paris(day(), 14, 0));
+    assert_eq!(world.queued().await.len(), 1);
 }
 
 #[tokio::test]

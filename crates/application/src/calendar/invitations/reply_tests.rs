@@ -74,6 +74,11 @@ struct Organizer {
 
 impl Organizer {
     async fn new() -> Self {
+        Self::in_calendar_of(CalendarOwner::Account(account())).await
+    }
+
+    /// La réunion rangée dans un agenda de `owner`.
+    async fn in_calendar_of(owner: CalendarOwner) -> Self {
         let mail = InMemoryMailStore::default();
         let inbox = mail
             .replace_mailboxes(account(), &[mailbox("INBOX", MailboxRole::Inbox, true)])
@@ -102,7 +107,7 @@ impl Organizer {
                     name: CalendarName::new("Travail").unwrap_or_else(|e| panic!("{e}")),
                     color: LabelColor::new(0x33, 0x66, 0xcc),
                     visible: true,
-                    owner: CalendarOwner::Account(account()),
+                    owner,
                 },
                 false,
             )
@@ -174,6 +179,15 @@ async fn la_reponse_d_un_participant_met_a_jour_la_reunion() {
             .unwrap_or_else(|e| panic!("{e}"))
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn la_reponse_met_a_jour_une_reunion_rangee_sur_cet_ordinateur() {
+    // Réunion d'un agenda « Sur cet ordinateur », organisée par le compte
+    // (invitations envoyées depuis lui) : agenda proposé par défaut.
+    let world = Organizer::in_calendar_of(CalendarOwner::ThisComputer).await;
+    assert_eq!(world.receive(1, PartStat::Accepted).await, 1);
+    assert_eq!(world.bob().await, PartStat::Accepted);
 }
 
 #[tokio::test]

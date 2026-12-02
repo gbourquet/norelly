@@ -231,11 +231,10 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
             .await?;
         for item in pending {
             if let Some(message) = decode_off_runtime(&self.codec, &item.invitation).await? {
-                let existing = self
-                    .calendars
-                    .account_object(account, message.uid())
-                    .await?;
                 if message.method() == Method::Reply {
+                    // Réunion organisée par le compte, où qu'elle soit
+                    // rangée.
+                    let existing = organized_object(self.calendars, account, message.uid()).await?;
                     if let Some(entry) = existing
                         && let Some(updated) =
                             replied(&entry.object, &message, own, &item.from, item.sender_auth)
@@ -256,6 +255,10 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
                         .await?;
                     continue;
                 }
+                let existing = self
+                    .calendars
+                    .account_object(account, message.uid())
+                    .await?;
                 let link = item
                     .message_id
                     .as_deref()
@@ -315,6 +318,35 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
     async fn primary(&self, account: AccountId) -> Result<Option<CalendarId>, StoreError> {
         primary_calendar(self.calendars, account).await
     }
+}
+
+/// Réunion `uid` dont le compte `account` peut être l'organisateur : dans
+/// ses agendas d'abord ([`CalendarQuery::account_object`]), sinon dans
+/// ceux de cet ordinateur, d'où ses invitations partent aussi (le compte
+/// qui les envoie est alors choisi dans le dialogue). Que le compte
+/// organise vraiment la réunion est vérifié par le domaine ensuite
+/// (`replied`, `review_counter`).
+pub(super) async fn organized_object<Q: CalendarQuery>(
+    calendars: &Q,
+    account: AccountId,
+    uid: &str,
+) -> Result<Option<CalendarEntry>, StoreError> {
+    if let Some(entry) = calendars.account_object(account, uid).await? {
+        return Ok(Some(entry));
+    }
+    let local: Vec<CalendarId> = calendars
+        .calendars()
+        .await?
+        .into_iter()
+        .filter(|summary| summary.stored.calendar.owner == CalendarOwner::ThisComputer)
+        .map(|summary| summary.stored.id)
+        .collect();
+    for calendar in local {
+        if let Some(object) = calendars.object(calendar, uid).await? {
+            return Ok(Some(CalendarEntry { calendar, object }));
+        }
+    }
+    Ok(None)
 }
 
 /// L'agenda principal du compte `account`, s'il en a un.

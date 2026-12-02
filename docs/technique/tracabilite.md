@@ -1237,6 +1237,12 @@ participants ? »), `event_responses`, `event_response_*`,
   `event-editor-notice.test.ts`, `AttendeeNoticeDialog.test.ts`,
   `EventDetailsDialog.test.ts` ; scénario « suivre les réponses,
   prévenir les participants » de `invitations.e2e.mjs`.
+- Une réponse ou une proposition d'horaire reçue vise la réunion que le
+  compte organise où qu'elle soit rangée : dans ses agendas d'abord,
+  sinon dans ceux de cet ordinateur (agenda proposé par défaut) ; que le
+  compte l'organise est vérifié par le domaine (`organized_object`,
+  `crates/application/src/calendar/invitations.rs` ; cas d'usage
+  `invitations/reply_tests.rs`, `counter/tests.rs`).
 - Les réponses des participants restent dans la boîte de réception
   (ni rangées ni marquées lues).
 - Une invitation dont l'expéditeur n'est pas l'organisateur entre quand

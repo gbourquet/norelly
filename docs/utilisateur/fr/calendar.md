@@ -240,12 +240,21 @@ le compte qui a reçu l'invitation.
 - Pour ajouter un mot, écrivez-le d'abord dans **Commentaire pour
   l'organisateur**.
 - Pour répondre sans envoyer de message, décochez **Prévenir
-  l'organisateur** avant de cliquer.
+  l'organisateur** avant de cliquer. La carte indique l'adresse à
+  laquelle la réponse sera envoyée.
+- Si l'invitation semble douteuse (avertissement en haut de la carte),
+  **Prévenir l'organisateur** est décoché d'office : vérifiez l'adresse
+  avant de le cocher.
 
 Une invitation acceptée (ou « peut-être ») reste dans votre agenda, sans
-hachures. Une invitation refusée disparaît de votre agenda. La carte garde
-votre réponse en évidence ; vous pouvez changer d'avis en cliquant sur un
-autre bouton.
+hachures. Une invitation refusée est retirée de votre agenda. La carte du
+message garde votre réponse en évidence, avec votre commentaire ; vous
+pouvez changer d'avis en cliquant sur un autre bouton : accepter une
+invitation refusée la remet dans votre agenda.
+
+Si l'invitation change ensuite, la mise à jour ne remet pas dans votre
+agenda une réunion que vous avez refusée : sa carte propose **Ajouter à
+l'agenda**.
 
 ## Ouvrir, modifier ou supprimer un rendez-vous
 

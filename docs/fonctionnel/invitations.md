@@ -248,20 +248,39 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
 - Un **commentaire pour l'organisateur**, facultatif, part avec la
   réponse.
 - **Prévenir l'organisateur**, coché d'office : décoché, la réponse est
-  enregistrée sans envoyer de message.
+  enregistrée sans envoyer de message. La carte dit à qui la réponse sera
+  envoyée (« La réponse sera envoyée à … »). Pour une invitation douteuse
+  (envoyée par quelqu'un d'autre que son organisateur, ou d'un
+  expéditeur falsifié), la case est décochée d'office : l'organisateur
+  n'est prévenu que si l'utilisateur le décide.
 - Acceptée ou « peut-être », l'invitation reste dans l'agenda et n'est
-  plus hachurée. **Refusée, elle disparaît de l'agenda** (vues, planning,
-  recherche) et ne déclenche plus de rappel ; elle ne compte plus dans
-  les conflits.
-- La réponse choisie reste mise en évidence sur la carte, avec l'état
-  dans l'agenda (« Dans votre agenda », « Refusée : elle n'apparaît plus
-  dans votre agenda ») ; un autre bouton la change, et la nouvelle
-  réponse part à l'organisateur.
+  plus hachurée. **Refusée, elle est retirée de l'agenda** : elle
+  n'apparaît plus dans les vues, le planning ni la recherche, ne
+  déclenche plus de rappel et ne compte plus dans les conflits.
+- La réponse choisie reste mise en évidence sur la carte du message,
+  même après un refus, avec l'état dans l'agenda (« Dans votre agenda »,
+  « Refusée : elle n'apparaît plus dans votre agenda ») et le commentaire
+  envoyé. On peut **changer d'avis** : un autre bouton change la
+  réponse, qui part à l'organisateur ; accepter ou répondre « peut-être »
+  après un refus remet l'événement dans l'agenda, tel que l'invitation du
+  message le décrit.
+- Une mise à jour reçue pour une réunion refusée ne la remet pas d'office
+  dans l'agenda : comme pour une réunion retirée, la carte propose de
+  l'ajouter, et on peut aussi y répondre.
+- Une version plus récente de l'invitation qui n'a pas été appliquée à
+  l'agenda (elle ne vient pas de l'organisateur de l'événement) ne montre
+  pas de boutons de réponse : la carte explique qu'il faut répondre depuis
+  le message de l'organisateur. Sinon, la réponse porterait sur
+  l'événement de l'agenda, pas sur l'horaire montré.
 - Une invitation que l'utilisateur organise lui-même, une annulation, une
   réponse ou une invitation où il ne figure pas parmi les participants
   (par exemple reçue par une liste de diffusion) ne montrent pas de
   boutons.
-- Si l'invitation n'est pas encore dans l'agenda, y répondre l'y ajoute.
+- Si l'invitation n'est pas encore dans l'agenda, l'accepter ou répondre
+  « peut-être » l'y ajoute ; la refuser ne l'y ajoute pas.
+- Un titre très long est raccourci dans le sujet du message de réponse
+  (comme dans celui des invitations et des propositions) : la réponse
+  part quand même.
 
 ### Proposer un autre horaire
 

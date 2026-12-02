@@ -229,12 +229,20 @@ the account that received the invitation.
 
 - To add a note, type it first in **Note to the organizer**.
 - To answer without sending a message, uncheck **Let the organizer know**
-  before clicking.
+  before clicking. The card shows the address your answer will be sent
+  to.
+- If the invitation looks suspicious (warning at the top of the card),
+  **Let the organizer know** starts unchecked: check the address before
+  ticking it.
 
 An accepted invitation (or "maybe") stays in your calendar, no longer
-hatched. A declined invitation disappears from your calendar. The card
-keeps your answer highlighted; you can change your mind by clicking
-another button.
+hatched. A declined invitation is removed from your calendar. The
+message's card keeps your answer highlighted, with your note; you can
+change your mind by clicking another button: accepting a declined
+invitation puts it back in your calendar.
+
+If the invitation changes later, the update does not put a meeting you
+declined back in your calendar: its card offers **Add to calendar**.
 
 ## Opening, changing or deleting an appointment
 

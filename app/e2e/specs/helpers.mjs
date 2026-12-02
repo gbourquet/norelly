@@ -26,7 +26,10 @@ export async function addTestAccount() {
   await $("#smtp-username").setValue("norelly");
   await $("button=Tester et ajouter").click();
   // Certificats autosignés : confiance explicite si l'exception n'existe pas déjà.
-  const entry = $(`span=${address}`);
+  // L'entrée du compte est cherchée dans la liste des comptes : l'adresse
+  // peut aussi s'afficher ailleurs (expéditeur ou participant d'un message
+  // déjà synchronisé).
+  const entry = $('nav ul[aria-label="Comptes"]').$(`span=${address}`);
   for (let i = 0; i < 2; i++) {
     const trust = $("button=Faire confiance à ce serveur");
     await browser.waitUntil(

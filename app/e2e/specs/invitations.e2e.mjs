@@ -6,10 +6,12 @@
 //   participants et leur réponse, « Ajoutée à votre agenda, en attente de
 //   votre réponse » ;
 // - une seconde invitation, au même créneau, envoyée par quelqu'un qui
-//   n'est pas son organisateur : la carte l'avertit clairement et signale
-//   le conflit avec la première ;
-// - dans l'agenda, « Planning » liste les deux invitations, hachurées et
-//   nommées « (invitation en attente de réponse) ».
+//   n'est pas son organisateur : douteuse, elle n'entre pas d'elle-même
+//   dans l'agenda ; la carte l'avertit clairement, signale le conflit avec
+//   la première et propose « Ajouter à l'agenda » ;
+// - dans l'agenda, « Planning » liste la première invitation, hachurée et
+//   nommée « (invitation en attente de réponse) », pas la seconde ; ajoutée
+//   d'un clic depuis sa carte, la seconde y entre à son tour.
 //
 // Organiser une réunion, à la souris : « Nouvel événement », un invité
 // saisi dans « Participants », le compte qui envoie les invitations
@@ -108,11 +110,11 @@ const toolbar = () => $('[role="toolbar"][aria-label="Navigation dans l\'agenda"
 const dialog = (name) =>
   $(`//*[@role="dialog"][@data-state="open"][.//*[@role="heading"][normalize-space()="${name}"]]`);
 
-/** Nouvel événement titré `title`, à l'heure proposée, avec l'invité
- * `guest`, enregistré. Le rappel par défaut est retiré : l'événement naît
+/** Nouvel événement titré `title`, à l'heure proposée, avec l'invité ou
+ * les invités `guests`, enregistré. Le rappel par défaut est retiré : l'événement naît
  * aujourd'hui, son rappel pourrait sonner pendant les scénarios suivants
  * et ouvrir le panneau des rappels par-dessus l'interface. */
-async function createMeeting(title, guest, checks = async () => {}) {
+async function createMeeting(title, guests, checks = async () => {}) {
   await $("nav").$("button=Agenda").click();
   await toolbar().waitForDisplayed({ timeout: 20000 });
   await $("nav").$("button*=Nouvel événement").click();
@@ -120,9 +122,11 @@ async function createMeeting(title, guest, checks = async () => {}) {
   await creation.waitForDisplayed();
   await creation.$('input[placeholder="Ajouter un titre"]').setValue(title);
   await checks(creation, "avant");
-  await creation.$('input[aria-label="Participants"]').setValue(guest);
-  await browser.keys("Enter");
-  await expect(creation).toHaveText(expect.stringContaining(guest));
+  for (const guest of [guests].flat()) {
+    await creation.$('input[aria-label="Participants"]').setValue(guest);
+    await browser.keys("Enter");
+    await expect(creation).toHaveText(expect.stringContaining(guest));
+  }
   await checks(creation, "après");
   await creation.$('button[aria-label="Retirer ce rappel"]').click();
   await expect(creation.$('button[aria-label="Retirer ce rappel"]')).not.toBeExisting();
@@ -141,6 +145,11 @@ async function openInvitation(title) {
   await card.waitForDisplayed({ timeout: 30000 });
   return card;
 }
+
+// Filet de sécurité du fichier : même si le nettoyage d'un describe a
+// échoué, aucun compte de test ne reste pour les fichiers suivants (même
+// profil).
+after(resetToMail);
 
 describe("invitations reçues", () => {
   before(async () => {
@@ -170,7 +179,7 @@ describe("invitations reçues", () => {
     await expect(card.$('[role="alert"]')).not.toBeExisting();
   });
 
-  it("avertit quand l'expéditeur n'est pas l'organisateur et signale le conflit", async () => {
+  it("avertit quand l'expéditeur n'est pas l'organisateur, sans l'ajouter à l'agenda", async () => {
     const card = await openInvitation(SPOOF);
     const warning = card.$('[role="alert"]');
     await expect(warning).toBeDisplayed();
@@ -180,19 +189,47 @@ describe("invitations reçues", () => {
     await expect(card).toHaveText(expect.stringContaining(`En même temps que « ${REVIEW} »`), {
       wait: 30000,
     });
+    // Douteuse : hors de l'agenda tant que l'utilisateur ne l'y ajoute pas.
+    await expect(card).toHaveText(
+      expect.stringContaining("Cet événement n'est pas dans votre agenda."),
+    );
+    await expect(card.$("button*=Ajouter à l'agenda")).toBeDisplayed();
   });
 
-  it("place les invitations dans l'agenda, hachurées, en attente de réponse", async () => {
+  /** Invitation `title` listée par le planning, en attente de réponse. */
+  const pending = (title) =>
+    $(`//button[contains(@aria-label, "${title} (invitation en attente de réponse)")]`);
+
+  async function showPlanning() {
     await $("nav").$("button=Agenda").click();
     await toolbar().waitForDisplayed({ timeout: 20000 });
     await $(`//button[@aria-label="Planning" or normalize-space()="Planning"]`).click();
-    for (const title of [REVIEW, SPOOF]) {
-      const event = $(
-        `//button[contains(@aria-label, "${title} (invitation en attente de réponse)")]`,
-      );
-      await event.waitForDisplayed({ timeout: 30000 });
-      await expect(event).toHaveElementClass("pending");
-    }
+  }
+
+  async function backToMail() {
+    await $("nav").$("button=Courrier").click();
+    await toolbar().waitForExist({ reverse: true, timeout: 10000 });
+  }
+
+  it("place l'invitation dans l'agenda, hachurée, mais pas la douteuse", async () => {
+    await showPlanning();
+    await pending(REVIEW).waitForDisplayed({ timeout: 30000 });
+    await expect(pending(REVIEW)).toHaveElementClass("pending");
+    await expect($(`//button[contains(@aria-label, "${SPOOF}")]`)).not.toBeExisting();
+    await backToMail();
+  });
+
+  it("« Ajouter à l'agenda » y place l'invitation douteuse", async () => {
+    const card = await openInvitation(SPOOF);
+    await card.$("button*=Ajouter à l'agenda").click();
+    await expect(card).toHaveText(
+      expect.stringContaining("Ajoutée à votre agenda, en attente de votre réponse."),
+      { wait: 30000 },
+    );
+    await showPlanning();
+    await pending(SPOOF).waitForDisplayed({ timeout: 30000 });
+    await expect(pending(SPOOF)).toHaveElementClass("pending");
+    await backToMail();
   });
 });
 
@@ -348,22 +385,17 @@ describe("mises à jour et annulations reçues", () => {
 });
 
 // Proposition d'un autre horaire reçue par l'organisateur (le compte de
-// test) : sa réunion entre dans l'agenda (invitation qu'il s'est envoyée),
-// Carol puis Bob proposent un autre horaire. La carte montre l'horaire
+// test) : il organise la réunion à la souris (Bob et Carol invités), puis
+// Carol et Bob proposent un autre horaire. La carte montre l'horaire
 // proposé, l'horaire actuel et le mot du participant ; « Refuser » prévient
 // Carol (DECLINECOUNTER), « Accepter la proposition » déplace la réunion et
 // prévient tous les participants (REQUEST), vérifiés dans Mailpit.
 const PROPOSED = "Atelier propositions horaire";
 
-/** Message iTIP `method` sur la réunion du compte, dans trois jours de
- * `start` h à `start` + 1 h (UTC), envoyé par `from`, avec le mot
+/** Proposition (`METHOD:COUNTER`) de `from` sur la réunion `uid` du
+ * compte, dans trois jours de `start` h à `start` + 1 h (UTC), avec le mot
  * `comment` s'il n'est pas vide. */
-function proposalMail(id, method, from, subject, start, comment) {
-  const attendees =
-    method === "REQUEST"
-      ? `ATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@norelly.test
-ATTENDEE;CN=Carol;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:carol@norelly.test`
-      : `ATTENDEE;PARTSTAT=TENTATIVE:mailto:${from}`;
+function proposalMail(id, uid, from, subject, start, comment) {
   return `From: ${from}
 To: ${address}
 Subject: ${subject}
@@ -377,20 +409,20 @@ Content-Type: text/plain; charset=utf-8
 
 ${subject}
 --alt
-Content-Type: text/calendar; charset=utf-8; method=${method}
+Content-Type: text/calendar; charset=utf-8; method=COUNTER
 
 BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//Norelly//e2e//FR
-METHOD:${method}
+METHOD:COUNTER
 BEGIN:VEVENT
-UID:propositions@norelly.test
+UID:${uid}
 DTSTAMP:${icalUtc(0, 8)}
 DTSTART:${icalUtc(3, start)}
 DTEND:${icalUtc(3, start + 1)}
 SUMMARY:${PROPOSED}
 ${comment ? `COMMENT:${comment}\n` : ""}ORGANIZER:mailto:${address}
-${attendees}
+ATTENDEE;PARTSTAT=TENTATIVE:mailto:${from}
 END:VEVENT
 END:VCALENDAR
 --alt--
@@ -414,26 +446,26 @@ async function openProposal(subject) {
 
 describe("proposition d'un autre horaire reçue", () => {
   before(async () => {
+    await addTestAccount();
+    // La réunion du compte, organisée à la souris : son UID est lu dans
+    // l'invitation partie, les propositions des participants y répondent.
+    await createMeeting(PROPOSED, ["bob@norelly.test", "carol@norelly.test"]);
+    await $("nav").$("button=Courrier").click();
+    await toolbar().waitForExist({ reverse: true, timeout: 10000 });
+    const invitation = await mailpitWaitFor(`Invitation : ${PROPOSED}`);
+    const uid = /^UID:(.+?)\r?$/m.exec(await invitationFile(invitation.ID))?.[1];
+    expect(uid).toBeDefined();
     await appendMessages([
-      proposalMail("prop-request", "REQUEST", address, `Invitation : ${PROPOSED}`, 9, ""),
-      proposalMail(
-        "prop-carol",
-        "COUNTER",
-        "carol@norelly.test",
-        "Carol propose un horaire",
-        15,
-        "",
-      ),
+      proposalMail("prop-carol", uid, "carol@norelly.test", "Carol propose un horaire", 15, ""),
       proposalMail(
         "prop-bob",
-        "COUNTER",
+        uid,
         "bob@norelly.test",
         "Bob propose un horaire",
         14,
         "Plutôt l'après-midi, si possible",
       ),
     ]);
-    await addTestAccount();
   });
 
   // Même interrompu, le scénario laisse l'application propre : dialogues

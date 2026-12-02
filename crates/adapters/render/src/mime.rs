@@ -151,7 +151,7 @@ fn attachment_of(part: &MessagePart<'_>, path: PartPath) -> Attachment {
             .attachment_name()
             .map(attachment_name)
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| norelly_domain::reading::DEFAULT_FILE_NAME.to_owned()),
+            .unwrap_or_else(|| norelly_domain::reading::UNNAMED_FILE_NAME.to_owned()),
         media_type: media_type(part),
         size: u64::try_from(part.len()).unwrap_or(u64::MAX),
         content_id: part.content_id().and_then(normalize_cid),
@@ -233,7 +233,7 @@ fn deferred_attachment(path: &PartPath, structure: Option<&MimePart>) -> Attachm
             .as_deref()
             .map(attachment_name)
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| norelly_domain::reading::DEFAULT_FILE_NAME.to_owned()),
+            .unwrap_or_else(|| norelly_domain::reading::UNNAMED_FILE_NAME.to_owned()),
         media_type,
         size: u64::from(size),
         content_id: None,
@@ -371,7 +371,7 @@ pub fn part_content(source: &Source<'_>, path: &PartPath) -> Option<PartContent>
             .attachment_name()
             .map(attachment_name)
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| norelly_domain::reading::DEFAULT_FILE_NAME.to_owned()),
+            .unwrap_or_else(|| norelly_domain::reading::UNNAMED_FILE_NAME.to_owned()),
     };
     match source {
         Source::Full(raw) => {

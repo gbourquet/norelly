@@ -222,8 +222,34 @@ pub fn is_public_address(ip: std::net::IpAddr) -> bool {
 
 /// Longueur maximale d'un nom de fichier écrit sur disque, en octets.
 pub const MAX_FILE_NAME_BYTES: usize = 200;
-/// Nom utilisé quand le nom annoncé est vide ou inutilisable.
-pub const DEFAULT_FILE_NAME: &str = "piece-jointe";
+/// Nom d'un fichier qu'il faut écrire (sur disque, ou dans un message
+/// transféré) alors que la pièce n'a ni nom utilisable ni type au nom
+/// connu. Ce n'est pas un libellé : l'interface affiche une pièce sans nom
+/// sous un libellé traduit (ADR-011) ; ce nom-ci, identique dans les deux
+/// langues de l'interface, ne sert qu'aux fichiers que Rust doit nommer.
+pub const UNNAMED_FILE_NAME: &str = "document";
+
+/// Nom de fichier d'une partie iCalendar sans nom (invitation reçue).
+pub const CALENDAR_FILE_NAME: &str = "invitation.ics";
+
+/// Nom de fichier d'une partie sans nom, dérivé de son type MIME (déjà
+/// normalisé en minuscules) quand il est connu.
+fn file_name_for_media_type(media_type: &str) -> Option<&'static str> {
+    match media_type {
+        "text/calendar" | "application/ics" => Some(CALENDAR_FILE_NAME),
+        _ => None,
+    }
+}
+
+/// Nom de fichier d'une pièce jointe : le nom annoncé s'il n'est pas vide,
+/// sinon un nom dérivé de son type MIME quand il est connu ; `None`
+/// sinon (l'interface affiche alors un libellé traduit).
+#[must_use]
+pub fn attachment_file_name(announced: Option<String>, media_type: &str) -> Option<String> {
+    announced
+        .filter(|n| !n.is_empty())
+        .or_else(|| file_name_for_media_type(media_type).map(str::to_owned))
+}
 
 /// Noms réservés de Windows (avec ou sans extension), dont les ports aux
 /// chiffres en exposant que Windows traite aussi comme des périphériques.
@@ -247,7 +273,7 @@ const WINDOWS_RESERVED: &[&str] = &[
 /// désigne toujours un fichier de ce dossier.
 #[must_use]
 pub fn safe_file_name(raw: &str) -> String {
-    safe_file_name_or(raw, DEFAULT_FILE_NAME)
+    safe_file_name_or(raw, UNNAMED_FILE_NAME)
 }
 
 /// [`safe_file_name`], avec `fallback` (non vide, déjà sûr) pour un nom
@@ -464,10 +490,10 @@ mod tests {
             ("..\\..\\Windows\\win.ini", "_.._Windows_win.ini"),
             ("/etc/shadow", "_etc_shadow"),
             ("C:\\boot.ini", "C__boot.ini"),
-            ("..", DEFAULT_FILE_NAME),
-            ("...", DEFAULT_FILE_NAME),
-            ("", DEFAULT_FILE_NAME),
-            ("   ", DEFAULT_FILE_NAME),
+            ("..", UNNAMED_FILE_NAME),
+            ("...", UNNAMED_FILE_NAME),
+            ("", UNNAMED_FILE_NAME),
+            ("   ", UNNAMED_FILE_NAME),
             (".bashrc", "bashrc"),
             ("facture.pdf.", "facture.pdf"),
             ("facture.pdf   ", "facture.pdf"),
@@ -500,6 +526,52 @@ mod tests {
         assert!(safe.len() <= MAX_FILE_NAME_BYTES && safe.ends_with(".txt"));
         let no_ext = "b".repeat(300);
         assert_eq!(safe_file_name(&no_ext).len(), MAX_FILE_NAME_BYTES);
+    }
+
+    #[test]
+    fn unnamed_calendar_parts_are_named_after_their_type() {
+        for media_type in ["text/calendar", "application/ics"] {
+            assert_eq!(
+                attachment_file_name(None, media_type).as_deref(),
+                Some("invitation.ics"),
+                "{media_type}"
+            );
+            assert_eq!(
+                attachment_file_name(Some(String::new()), media_type).as_deref(),
+                Some("invitation.ics"),
+                "{media_type}"
+            );
+        }
+        assert_eq!(
+            attachment_file_name(Some("réunion.ics".into()), "text/calendar").as_deref(),
+            Some("réunion.ics")
+        );
+    }
+
+    #[test]
+    fn unnamed_parts_of_other_types_get_no_name() {
+        for media_type in ["application/pdf", "application/octet-stream", "image/png"] {
+            assert_eq!(attachment_file_name(None, media_type), None, "{media_type}");
+            assert_eq!(
+                attachment_file_name(Some(String::new()), media_type),
+                None,
+                "{media_type}"
+            );
+        }
+        assert_eq!(
+            attachment_file_name(Some("devis.pdf".into()), "application/pdf").as_deref(),
+            Some("devis.pdf")
+        );
+    }
+
+    /// Le nom d'un fichier écrit sans nom utilisable est le même dans
+    /// toutes les langues de l'interface : aucun texte français en Rust.
+    #[test]
+    fn unusable_names_fall_back_to_a_language_neutral_name() {
+        assert_eq!(UNNAMED_FILE_NAME, "document");
+        for raw in ["", "..", "   "] {
+            assert_eq!(safe_file_name(raw), UNNAMED_FILE_NAME, "{raw:?}");
+        }
     }
 
     #[test]

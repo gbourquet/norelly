@@ -126,10 +126,16 @@ titre de la réunion, sa date et son heure (à l'heure de votre
 ordinateur), le lieu, l'organisateur et les participants avec leur
 réponse. Vous y figurez avec la mention « (vous) ».
 
+![La carte d'une invitation en tête du message : titre, date et heure, lieu, organisateur, participants, puis les boutons Accepter, Peut-être et Refuser](captures/invitation-card.png)
+
+![La même carte en mode sombre](captures/invitation-card-dark.png)
+
 L'invitation est déjà dans l'agenda de ce compte : elle y apparaît
 **hachurée**, en attente de votre réponse. Si vous avez déjà un
 rendez-vous au même moment, la carte l'indique (« En même temps
 que … »).
+
+![La semaine de l'agenda : l'invitation en attente, hachurée, à côté d'un rendez-vous ordinaire](captures/calendar-pending-invitation.png)
 
 Si la carte commence par un **avertissement**, méfiez-vous : le mail n'a
 pas été envoyé par l'organisateur de la réunion, ou son expéditeur est
@@ -139,6 +145,8 @@ Une telle invitation douteuse n'entre pas d'elle-même dans votre agenda,
 pas plus qu'une invitation rangée dans les **indésirables** ou la
 **corbeille** : la carte propose **Ajouter à l'agenda** si vous voulez
 l'y mettre.
+
+![Une invitation douteuse : avertissement en haut de la carte, « Cet événement n'est pas dans votre agenda » et le bouton Ajouter à l'agenda](captures/invitation-card-warning.png)
 
 Les rappels prévus par l'organisateur ne sont pas repris : ajoutez les
 vôtres dans la fiche du rendez-vous. Ils sont gardés quand la réunion
@@ -150,12 +158,16 @@ retrouvent dans le menu **Plus…** du message, et chacun a son raccourci
 clavier, affiché quand vous laissez la souris dessus (par exemple `Maj+A`
 pour accepter ; voir l'[aide-mémoire des raccourcis](shortcuts.md#invitations)).
 
+![Le menu Plus… d'un message d'invitation, avec ses actions et leurs raccourcis](captures/invitation-more-menu.png)
+
 ### Réunion déplacée ou annulée
 
 Quand l'organisateur déplace ou modifie la réunion, son nouveau mail
 porte une carte marquée **Mise à jour** qui dit ce qui a changé (par
 exemple « Horaire modifié (avant : …) »). Votre agenda est déjà à jour :
 vous n'avez rien à faire. Si l'horaire change, répondez de nouveau.
+
+![La carte d'une mise à jour : la mention Mise à jour et ce qui a changé, avec l'ancienne valeur](captures/invitation-update.png)
 
 Quand la réunion est annulée, elle reste dans votre agenda, marquée
 annulée. Cliquez sur **Retirer de l'agenda** dans la carte pour l'en
@@ -198,6 +210,8 @@ Vous organisez une réunion et un participant propose un autre horaire ?
 En ouvrant son mail, la carte **Proposition d'un autre horaire** montre
 qui la fait, l'**horaire proposé**, l'**horaire actuel** et son message
 s'il en a écrit un.
+
+![La carte d'une proposition d'un autre horaire : horaire proposé, horaire actuel, message, et les boutons Accepter la proposition et Refuser](captures/invitation-counter.png)
 
 - **Accepter la proposition** déplace la réunion dans votre agenda et
   envoie le nouvel horaire à tous les participants.

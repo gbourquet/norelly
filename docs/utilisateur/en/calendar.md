@@ -122,9 +122,15 @@ title of the meeting, its date and time (in your computer's time zone),
 the location, the organizer and the guests with their answer. You are
 listed with "(you)".
 
+![The card of an invitation at the top of the message: title, date and time, location, organizer, guests, then the Accept, Maybe and Decline buttons](captures/invitation-card.png)
+
+![The same card in dark mode](captures/invitation-card-dark.png)
+
 The invitation is already in this account's calendar: it shows
 **hatched**, waiting for your answer. If you already have an appointment
 at the same time, the card says so ("At the same time as …").
+
+![The calendar week: the pending invitation, hatched, next to an ordinary appointment](captures/calendar-pending-invitation.png)
 
 If the card starts with a **warning**, be careful: the email was not sent
 by the organizer of the meeting, or its sender is forged. Check with the
@@ -133,6 +139,8 @@ organizer before going any further.
 Such a doubtful invitation does not go into your calendar by itself, and
 neither does an invitation filed in **junk** or the **trash**: the card
 offers **Add to calendar** if you want to put it there.
+
+![A doubtful invitation: warning at the top of the card, "This event is not in your calendar" and the Add to calendar button](captures/invitation-card-warning.png)
 
 The organizer's reminders are not kept: add your own in the appointment
 details. They are kept when the meeting is updated.
@@ -143,12 +151,16 @@ message's **More…** menu, and each one has a keyboard shortcut, shown
 when you leave the mouse on it (for example `Shift+A` to accept; see the
 [cheat sheet](shortcuts.md#invitations)).
 
+![The More… menu of an invitation message, with its actions and their shortcuts](captures/invitation-more-menu.png)
+
 ### A meeting moved or cancelled
 
 When the organizer moves or changes the meeting, their new email has a
 card marked **Updated** that says what changed (for example "Time
 changed (was: …)"). Your calendar is already up to date: there is
 nothing to do. If the time changes, answer again.
+
+![The card of an update: the Updated mark and what changed, with the previous value](captures/invitation-update.png)
 
 When the meeting is cancelled, it stays in your calendar, marked as
 cancelled. Click **Remove from calendar** in the card to take it out.
@@ -188,6 +200,8 @@ You organise a meeting and a participant proposes another time? When you
 open their email, the **New time proposed** card shows who proposes it,
 the **proposed time**, the **current time** and their message if they
 wrote one.
+
+![The card of a proposal of a new time: proposed time, current time, message, and the Accept proposal and Decline buttons](captures/invitation-counter.png)
 
 - **Accept proposal** moves the meeting in your calendar and sends the
   new time to all participants.

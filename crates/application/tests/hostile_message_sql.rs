@@ -12,7 +12,10 @@
 //! (nom, description, membres désignés par identifiant et par `mailto:`,
 //! complément, export puis relecture en vCard et LDIF) ; enfin du sujet,
 //! du corps et du Message-ID d'un mail jusqu'à l'agenda (événement créé
-//! depuis le mail, puis cherché). Elles doivent être stockées comme de
+//! depuis le mail, puis cherché), et des invitations reçues par mail
+//! (`UID`, noms, commentaires et propriétés inconnues d'une invitation,
+//! d'une réponse, d'une proposition d'horaire) jusqu'à l'agenda et à leur
+//! carte. Elles doivent être stockées comme de
 //! simples données : schéma inchangé, base intègre, aucune autre ligne touchée, valeurs relues à
 //! l'identique (une fois assainies pour l'affichage).
 //!
@@ -1868,6 +1871,316 @@ async fn trapped_message_to_event_cannot_alter_the_database()
         assert_eq!(hit.id, *message, "message piégé {n}");
         assert_eq!(hit.subject, format!("Re: {}", FTS_PAYLOADS[*n]));
     }
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    Ok(())
+}
+
+/// Charges des invitations : sans guillemet droit, pour rester valables
+/// dans un paramètre iCalendar (`CN`).
+const ITIP_PAYLOADS: &[&str] = &[
+    "'); DROP TABLE calendar_events; --",
+    "x' || (SELECT group_concat(sql) FROM sqlite_schema) || '",
+    "Robert'); DELETE FROM calendar_objects; UPDATE message_invitations SET applied=0; --",
+];
+
+/// Adresse du compte de test, organisateur de la réunion piégée.
+const OWN: &str = "it@example.com";
+
+/// `UID` piégé de l'invitation `n`.
+fn itip_uid(n: usize) -> String {
+    format!("piege-{n}{}@example.com", ITIP_PAYLOADS[n])
+}
+
+/// `UID` piégé de la réunion organisée par le compte.
+const MEETING_UID: &str = "reunion'); DROP TABLE calendar_events; --@norelly";
+
+/// Texte iCalendar de méthode `method`, d'`UID` `uid`, organisé par
+/// `organizer`, avec le participant `attendee` (sa réponse `partstat`),
+/// chaque texte (titre, nom, commentaire, propriété inconnue) piégé par
+/// `payload`.
+fn trapped_ics(
+    method: &str,
+    uid: &str,
+    organizer: &str,
+    attendee: &str,
+    partstat: &str,
+    payload: &str,
+) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\n\
+         VERSION:2.0\r\n\
+         PRODID:-//Piege//FR\r\n\
+         METHOD:{method}\r\n\
+         BEGIN:VEVENT\r\n\
+         UID:{uid}\r\n\
+         SEQUENCE:0\r\n\
+         DTSTAMP:20261101T090000Z\r\n\
+         DTSTART:20261120T100000Z\r\n\
+         DTEND:20261120T110000Z\r\n\
+         SUMMARY:{payload}\r\n\
+         COMMENT:{payload}\r\n\
+         X-PIEGE:{payload}\r\n\
+         ORGANIZER;CN=\"{payload}\":mailto:{organizer}\r\n\
+         ATTENDEE;CN=\"{payload}\";PARTSTAT={partstat};RSVP=TRUE:mailto:{attendee}\r\n\
+         END:VEVENT\r\n\
+         END:VCALENDAR\r\n"
+    )
+}
+
+/// Mail iMIP numéro `n` de `from`, portant `ics` de méthode `method`.
+fn trapped_imip(n: usize, from: &str, method: &str, ics: &str) -> Vec<u8> {
+    format!(
+        "From: Piege <{from}>\r\n\
+         To: {OWN}\r\n\
+         Subject: Invitation {n}\r\n\
+         Message-ID: <imip-{n}@example.com>\r\n\
+         Date: Mon, 2 Nov 2026 10:00:00 +0000\r\n\
+         MIME-Version: 1.0\r\n\
+         Content-Type: multipart/alternative; boundary=\"b\"\r\n\
+         \r\n\
+         --b\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\
+         \r\n\
+         Invitation\r\n\
+         --b\r\n\
+         Content-Type: text/calendar; method={method}; charset=utf-8\r\n\
+         \r\n\
+         {ics}\
+         --b--\r\n"
+    )
+    .into_bytes()
+}
+
+/// Invitations piégées (`REQUEST`, `REPLY`, `COUNTER`) synchronisées,
+/// lues par le vrai traducteur, appliquées à l'agenda puis relues en
+/// carte : `UID`, noms, commentaires et propriétés inconnues piégés
+/// passent par `message_invitations`, `calendar_objects` et leurs
+/// requêtes ; ils y restent de simples données.
+#[tokio::test]
+async fn trapped_invitations_cannot_alter_the_database() -> Result<(), Box<dyn std::error::Error>> {
+    use norelly_application::calendar::invitations::{
+        ApplyReceivedInvitations, InvitationReader, ReadMessageInvitation,
+    };
+    use norelly_calendar::{CalcardExpander, ICalendarCodec};
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::calendar::itip::PartStat;
+    use norelly_domain::calendar::time::TimeZoneId;
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{CalendarCodec, CalendarQuery, CalendarStore};
+    use norelly_sqlite::calendar::SqliteCalendarStore;
+    use std::sync::Arc;
+
+    let l = local("sql-injection-invitations").await;
+    let schema_before = l.db.schema().await?;
+    let accounts = SqliteAccountRepository::new(l.db.clone());
+    let accounts_before = accounts.list().await?;
+    let codec: Arc<dyn CalendarCodec> = Arc::new(ICalendarCodec);
+
+    // Agenda principal du compte, avec la réunion qu'il organise ; agenda
+    // local avec un témoin qui ne doit pas bouger.
+    let calendars = SqliteCalendarStore::new(l.db.clone());
+    let calendar = |name: &str, owner| -> Result<Calendar, Box<dyn std::error::Error>> {
+        Ok(Calendar {
+            name: CalendarName::new(name)?,
+            color: LabelColor::new(0x33, 0x66, 0xcc),
+            visible: true,
+            owner,
+        })
+    };
+    let primary = calendars
+        .create_calendar(
+            &calendar("Compte", CalendarOwner::Account(l.account))?,
+            true,
+        )
+        .await?
+        .id;
+    let local_calendar = calendars
+        .create_calendar(&calendar("Local", CalendarOwner::ThisComputer)?, false)
+        .await?
+        .id;
+    let object_of = |ics: String| -> Result<_, Box<dyn std::error::Error>> {
+        codec
+            .decode(ics.as_bytes())?
+            .objects
+            .into_iter()
+            .next()
+            .ok_or_else(|| "objet absent".into())
+    };
+    let meeting = object_of(trapped_ics(
+        "REQUEST",
+        MEETING_UID,
+        OWN,
+        "bob@example.com",
+        "NEEDS-ACTION",
+        ITIP_PAYLOADS[0],
+    ))?;
+    calendars.create_object(primary, &meeting).await?;
+    let witness = object_of(trapped_ics(
+        "REQUEST",
+        "temoin@norelly",
+        OWN,
+        "bob@example.com",
+        "NEEDS-ACTION",
+        "Témoin",
+    ))?;
+    calendars.create_object(local_calendar, &witness).await?;
+
+    // Le serveur : une invitation piégée par charge, puis la réponse et
+    // la proposition d'horaire de Bob à la réunion du compte.
+    let imap = FakeImap::new();
+    for (n, payload) in ITIP_PAYLOADS.iter().enumerate() {
+        let ics = trapped_ics(
+            "REQUEST",
+            &itip_uid(n),
+            "alice@example.com",
+            OWN,
+            "NEEDS-ACTION",
+            payload,
+        );
+        imap.append(
+            "INBOX",
+            &trapped_imip(n, "alice@example.com", "REQUEST", &ics),
+            Flags::default(),
+            1_700_000_000,
+        );
+    }
+    let reply = trapped_ics(
+        "REPLY",
+        MEETING_UID,
+        OWN,
+        "bob@example.com",
+        "ACCEPTED",
+        ITIP_PAYLOADS[1],
+    );
+    imap.append(
+        "INBOX",
+        &trapped_imip(10, "bob@example.com", "REPLY", &reply),
+        Flags::default(),
+        1_700_000_000,
+    );
+    let counter = trapped_ics(
+        "COUNTER",
+        MEETING_UID,
+        OWN,
+        "bob@example.com",
+        "TENTATIVE",
+        ITIP_PAYLOADS[2],
+    )
+    .replace("DTSTART:20261120T100000Z", "DTSTART:20261120T140000Z")
+    .replace("DTEND:20261120T110000Z", "DTEND:20261120T150000Z");
+    imap.append(
+        "INBOX",
+        &trapped_imip(11, "bob@example.com", "COUNTER", &counter),
+        Flags::default(),
+        1_700_000_000,
+    );
+
+    let sync = SyncAccount {
+        account: l.account,
+        store: &*l.store,
+        blobs: &*l.blobs,
+        policy: FetchPolicy::default(),
+        text: Arc::new(norelly_render::search_text::MimeTextExtractor),
+        invitations: Some(InvitationReader {
+            parts: Arc::new(norelly_render::calendar_part::MimeCalendarExtractor),
+            codec: Arc::clone(&codec),
+        }),
+    };
+    let own = [EmailAddress::parse(OWN)?];
+    let apply = ApplyReceivedInvitations {
+        invitations: &*l.store,
+        calendars: &calendars,
+        codec: Arc::clone(&codec),
+    };
+    // Synchronisation puis application, deux fois (la seconde ne doit
+    // rien changer).
+    let mut applied = Vec::new();
+    for _ in 0..2 {
+        let mut session = imap.session()?;
+        let ext = session.enable_sync_extensions().await?;
+        sync.sync_all(&mut session, ext, |_, _| {}).await?;
+        applied.push(apply.execute(l.account, &own).await?);
+    }
+    assert_eq!(
+        applied,
+        [ITIP_PAYLOADS.len() + 1, 0],
+        "invitations ajoutées et réponse reportée, une seule fois"
+    );
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert_eq!(calendars.calendars().await?.len(), 2, "agendas modifiés");
+    assert_eq!(
+        calendars.object(local_calendar, "temoin@norelly").await?,
+        Some(witness),
+        "témoin modifié"
+    );
+
+    // Invitations ajoutées, textes relus à l'identique.
+    for (n, payload) in ITIP_PAYLOADS.iter().enumerate() {
+        let stored = calendars
+            .object(primary, &itip_uid(n))
+            .await?
+            .ok_or_else(|| format!("invitation {n} absente"))?;
+        let event = stored.master().ok_or("sans événement")?.input();
+        assert_eq!(event.title, *payload);
+        assert_eq!(event.comment, *payload);
+        // Propriété inconnue gardée telle quelle (lignes repliées à
+        // l'écriture).
+        let unfolded = event.extra.as_str().replace("\r\n ", "");
+        assert!(unfolded.contains(payload), "{:?}", event.extra);
+        assert!(event.attendees.iter().all(|a| a.name == *payload));
+        assert!(
+            event.invitation.is_some(),
+            "invitation {n} non marquée reçue"
+        );
+    }
+    // Réponse de Bob reportée dans la réunion, et seulement elle.
+    let updated = calendars
+        .object(primary, MEETING_UID)
+        .await?
+        .ok_or("réunion perdue")?;
+    let event = updated.master().ok_or("sans événement")?.input();
+    assert_eq!(event.title, ITIP_PAYLOADS[0]);
+    assert_eq!(
+        event
+            .attendees
+            .iter()
+            .map(|a| (a.address.to_string(), a.partstat))
+            .collect::<Vec<_>>(),
+        [("bob@example.com".to_owned(), PartStat::Accepted)]
+    );
+
+    // Carte de chaque message : invitations, réponse, proposition.
+    let inbox = l
+        .store
+        .tree(l.account)
+        .await?
+        .into_iter()
+        .find(|n| n.name.is_inbox())
+        .ok_or("INBOX absente")?;
+    let page = l.store.page(inbox.id, None, 50).await?;
+    assert_eq!(page.items.len(), ITIP_PAYLOADS.len() + 2);
+    let read = ReadMessageInvitation {
+        invitations: &*l.store,
+        accounts: &accounts,
+        query: &calendars,
+        expander: &CalcardExpander,
+        codec: Arc::clone(&codec),
+    };
+    let zone = TimeZoneId::new("Europe/Paris")?;
+    let mut counters = 0;
+    for item in &page.items {
+        let card = read
+            .execute(item.id, &zone)
+            .await?
+            .ok_or_else(|| format!("carte de {:?}", item.subject))?;
+        counters += usize::from(card.counter.is_some());
+    }
+    assert_eq!(counters, 1, "proposition d'horaire relue");
     assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
     assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
     Ok(())

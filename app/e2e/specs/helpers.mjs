@@ -283,6 +283,13 @@ export async function mailpitRaw(id) {
   return response.text();
 }
 
+/** Partie `partId` d'un message reçu par Mailpit, décodée (base64,
+ * quoted-printable). */
+export async function mailpitPart(id, partId) {
+  const response = await fetch(`${mailpit}/api/v1/message/${id}/part/${partId}`);
+  return response.text();
+}
+
 /** En-têtes transmis d'un message reçu par Mailpit (nom → valeurs). */
 export async function mailpitHeaders(id) {
   const response = await fetch(`${mailpit}/api/v1/message/${id}/headers`);

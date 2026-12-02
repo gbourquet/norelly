@@ -32,6 +32,7 @@ import {
   mailpitHeaders,
   mailpitMessage,
   mailpitMessages,
+  mailpitPart,
   mailpitRaw,
   resetToMail,
 } from "./helpers.mjs";
@@ -496,6 +497,16 @@ async function mailpitWaitFor(prefix) {
   return found;
 }
 
+/** Fichier `invite.ics` d'un message iMIP reçu par Mailpit, décodé (les
+ * parties sont en base64 dès qu'un caractère n'est pas ASCII), lignes
+ * iCalendar longues dépliées. */
+async function invitationFile(id) {
+  const message = await mailpitMessage(id);
+  const file = (message.Attachments ?? []).find((part) => part.FileName === "invite.ics");
+  expect(file).toBeDefined();
+  return (await mailpitPart(id, file.PartID)).replace(/\r?\n[ \t]/g, "");
+}
+
 /** Réponse (`METHOD:REPLY`) de Bob, qui accepte la réunion `uid`. */
 function replyMail(uid) {
   return `From: Bob <bob@norelly.test>
@@ -536,7 +547,7 @@ describe("suivre les réponses, prévenir les participants", () => {
     // Une réunion organisée avec Bob : l'invitation part.
     await createMeeting(FOLLOWED, "bob@norelly.test");
     const invitation = await mailpitWaitFor(`Invitation : ${FOLLOWED}`);
-    const uid = /UID:(\S+)/.exec(await mailpitRaw(invitation.ID))?.[1];
+    const uid = /^UID:(.+?)\r?$/m.exec(await invitationFile(invitation.ID))?.[1];
     expect(uid).toBeDefined();
 
     // Bob accepte : sa réponse, reçue à la synchronisation, met à jour la
@@ -569,7 +580,9 @@ describe("suivre les réponses, prévenir les participants", () => {
     expect(cancel.To.map((t) => t.Address)).toEqual(["bob@norelly.test"]);
     const raw = await mailpitRaw(cancel.ID);
     expect(raw).toContain("method=CANCEL");
-    expect(raw).toContain("STATUS:CANCELLED");
+    const ics = await invitationFile(cancel.ID);
+    expect(ics).toContain("METHOD:CANCEL");
+    expect(ics).toContain("STATUS:CANCELLED");
   });
 });
 

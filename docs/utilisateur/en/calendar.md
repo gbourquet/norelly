@@ -137,6 +137,12 @@ offers **Add to calendar** if you want to put it there.
 The organizer's reminders are not kept: add your own in the appointment
 details. They are kept when the meeting is updated.
 
+The card's buttons (replying, proposing a new time, adding to or removing
+from the calendar, accepting or declining a proposal) are also in the
+message's **More…** menu, and each one has a keyboard shortcut, shown
+when you leave the mouse on it (for example `Shift+A` to accept; see the
+[cheat sheet](shortcuts.md#invitations)).
+
 ### A meeting moved or cancelled
 
 When the organizer moves or changes the meeting, their new email has a

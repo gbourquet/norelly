@@ -144,6 +144,12 @@ Les rappels prévus par l'organisateur ne sont pas repris : ajoutez les
 vôtres dans la fiche du rendez-vous. Ils sont gardés quand la réunion
 est mise à jour.
 
+Les boutons de la carte (répondre, proposer un autre horaire, ajouter à
+l'agenda ou en retirer, accepter ou refuser une proposition) se
+retrouvent dans le menu **Plus…** du message, et chacun a son raccourci
+clavier, affiché quand vous laissez la souris dessus (par exemple `Maj+A`
+pour accepter ; voir l'[aide-mémoire des raccourcis](shortcuts.md#invitations)).
+
 ### Réunion déplacée ou annulée
 
 Quand l'organisateur déplace ou modifie la réunion, son nouveau mail

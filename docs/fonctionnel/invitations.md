@@ -45,6 +45,11 @@ organisateur sans l'être. Norelly le signale clairement.
   horaire »).
 - Tout le texte de l'invitation est affiché tel quel, jamais interprété ;
   un texte démesuré est raccourci.
+- Chaque bouton de la carte (répondre, proposer un autre horaire, ajouter
+  à l'agenda ou en retirer, accepter ou refuser une proposition) se
+  retrouve dans le menu « Plus… » du message et a son raccourci clavier,
+  rappelé dans son infobulle. Ils ne sont proposés que quand la carte du
+  message ouvert offre le bouton, et font exactement la même chose.
 
 ### Conflit avec l'agenda
 

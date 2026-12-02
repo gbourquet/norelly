@@ -12,7 +12,7 @@
   import { getLocale } from "../lib/paraglide/runtime.js";
   import { systemTimeZone } from "../lib/calendar-format";
   import InvitationCard from "./InvitationCard.svelte";
-  import { changeLines, invitationBadge, reviewNote } from "../lib/invitation";
+  import { changeLines, invitationBadge, reviewNote, withheldNote } from "../lib/invitation";
   import CounterInvitation from "./CounterInvitation.svelte";
   import InvitationResponse from "./InvitationResponse.svelte";
   import type {
@@ -276,6 +276,7 @@
       {@const card = invitation}
       {@const changes = changeLines(card, getLocale())}
       {@const note = reviewNote(card)}
+      {@const withheld = withheldNote(card)}
       {@const counterNote = sentCounterNote(card, getLocale())}
       <InvitationCard
         {card}
@@ -296,6 +297,9 @@
         {/if}
         {#if note}
           <p class="review-note" role="status">{note}</p>
+        {/if}
+        {#if withheld}
+          <p class="review-note" role="status">{withheld}</p>
         {/if}
         {#if counterNote !== null}
           <p class="counter-note" class:declined={card.sent_counter?.declined} role="status">

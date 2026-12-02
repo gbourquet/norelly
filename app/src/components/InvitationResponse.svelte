@@ -2,8 +2,11 @@
   // Réponse à une invitation reçue, sur sa carte : trois boutons
   // (Accepter, Peut-être, Refuser), un commentaire facultatif pour
   // l'organisateur et « Prévenir l'organisateur » (décoché : la réponse
-  // est enregistrée sans message). La réponse choisie reste marquée et se
-  // change d'un clic. Rust relit l'invitation et décide (`respond_to_invitation`).
+  // est enregistrée sans message ; décoché d'office pour une invitation
+  // douteuse, d'après Rust), avec l'adresse à qui part la réponse. La
+  // réponse choisie reste marquée et se change d'un clic. Rust relit
+  // l'invitation et décide (`respond_to_invitation`).
+  import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import CheckIcon from "@lucide/svelte/icons/check";
   import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
@@ -14,7 +17,9 @@
     type InvitationReply,
     type InvitationResponse,
     chosenResponse,
+    replyRecipientNote,
     replyTexts,
+    sentCommentNote,
   } from "../lib/invitation";
   import { invitationTooltip } from "../lib/invitation-actions.svelte";
 
@@ -26,12 +31,14 @@
   let { card, onRespond }: Props = $props();
 
   let comment = $state("");
-  let notify = $state(true);
+  let notify = $state(untrack(() => card.notify_by_default));
   let busy = $state(false);
   let notice = $state<string | null>(null);
   let error = $state<string | null>(null);
 
   const chosen = $derived(chosenResponse(card));
+  const recipient = $derived(replyRecipientNote(card));
+  const sentComment = $derived(sentCommentNote(card));
 
   const choices = [
     {
@@ -95,6 +102,9 @@
       </button>
     {/each}
   </div>
+  {#if sentComment}
+    <p class="sent-comment">{sentComment}</p>
+  {/if}
   <label class="comment">
     <span>{m.invitation_comment()}</span>
     <input type="text" bind:value={comment} disabled={busy || !notify} maxlength={2000} />
@@ -103,6 +113,9 @@
     <input type="checkbox" bind:checked={notify} disabled={busy} />
     <span>{m.invitation_notify()}</span>
   </label>
+  {#if notify && recipient}
+    <p class="recipient">{recipient}</p>
+  {/if}
   {#if notice}
     <p class="notice" role="status">{notice}</p>
   {/if}
@@ -151,13 +164,22 @@
   }
 
   .notice,
-  .error {
+  .error,
+  .recipient,
+  .sent-comment {
     margin: 0;
     font-size: var(--font-size-sm);
   }
 
-  .notice {
+  .notice,
+  .recipient,
+  .sent-comment {
     color: var(--color-text-muted);
+  }
+
+  .recipient,
+  .sent-comment {
+    overflow-wrap: anywhere;
   }
 
   .error {

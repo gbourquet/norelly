@@ -43,6 +43,10 @@ const card: Invitation = {
   counter: null,
   sent_counter: null,
   respondable: true,
+  responses_withheld: false,
+  reply_to: null,
+  notify_by_default: true,
+  response_comment: "",
 };
 
 describe("proposer un autre horaire", () => {

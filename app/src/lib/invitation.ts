@@ -180,7 +180,8 @@ export function reviewNote(card: Invitation): string | null {
     case "not_applied":
       return m.invitation_not_applied();
     case "absent":
-      return m.invitation_absent();
+      // Refusée : l'état de la carte le dit déjà.
+      return card.own === "declined" ? null : m.invitation_absent();
     case "current":
       if (card.method === "cancel") return m.invitation_marked_cancelled();
       return card.review.is_update ? m.invitation_up_to_date() : null;
@@ -230,7 +231,29 @@ export function chosenResponse(card: Invitation): InvitationResponse | null {
 
 /** État de l'invitation dans l'agenda ; `null` si elle n'y est pas. */
 export function calendarState(card: Invitation): string | null {
+  // Refusée : l'événement a quitté l'agenda, la réponse reste montrée.
+  if (card.own === "declined") return m.invitation_declined_state();
   if (card.in_calendar === null) return null;
   if (card.pending) return m.invitation_pending();
-  return card.own === "declined" ? m.invitation_declined_state() : m.invitation_in_calendar();
+  return m.invitation_in_calendar();
+}
+
+/** À qui partira la réponse (l'organisateur, d'après Rust) ; `null` si
+ * Rust ne le donne pas. */
+export function replyRecipientNote(card: Invitation): string | null {
+  return card.reply_to === null ? null : m.invitation_reply_to({ address: card.reply_to });
+}
+
+/** Pourquoi les réponses sont indisponibles (décidé en Rust) ; `null`
+ * sinon. */
+export function withheldNote(card: Invitation): string | null {
+  return card.responses_withheld ? m.invitation_responses_withheld() : null;
+}
+
+/** Commentaire envoyé avec la dernière réponse ; `null` sans
+ * commentaire. */
+export function sentCommentNote(card: Invitation): string | null {
+  return card.response_comment === ""
+    ? null
+    : m.invitation_sent_comment({ comment: card.response_comment });
 }

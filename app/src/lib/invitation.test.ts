@@ -17,6 +17,9 @@ import {
   replyTexts,
   chosenResponse,
   calendarState,
+  replyRecipientNote,
+  withheldNote,
+  sentCommentNote,
 } from "./invitation";
 
 const alice: InvitationParticipant = {
@@ -52,6 +55,10 @@ const card: Invitation = {
   in_calendar: { calendar: 3, uid: "revue@example.com" },
   pending: true,
   respondable: true,
+  responses_withheld: false,
+  reply_to: "alice@example.com",
+  notify_by_default: true,
+  response_comment: "",
   conflicts: [],
   review: { standing: "current", proposal: "nothing", is_update: false, changes: [] },
   counter: null,
@@ -188,6 +195,15 @@ describe("mise à jour et annulation reçues", () => {
     );
     expect(note("not_applied")).toContain("pas été appliqué");
     expect(note("absent")).toBe("Cet événement n'est pas dans votre agenda.");
+    // Refusée : l'état de la carte le dit déjà.
+    expect(
+      reviewNote({
+        ...update,
+        own: "declined",
+        in_calendar: null,
+        review: { ...update.review, standing: "absent" },
+      }),
+    ).toBeNull();
     // Une invitation nouvelle, à jour : rien de plus que la carte.
     expect(reviewNote(card)).toBeNull();
   });
@@ -250,5 +266,28 @@ describe("réponse à une invitation", () => {
       "Refusée : elle n'apparaît plus dans votre agenda.",
     );
     expect(calendarState({ ...card, in_calendar: null })).toBeNull();
+    // Refusée : l'événement a quitté l'agenda, la carte le dit.
+    expect(calendarState({ ...card, in_calendar: null, pending: false, own: "declined" })).toBe(
+      "Refusée : elle n'apparaît plus dans votre agenda.",
+    );
+  });
+
+  it("dit à qui part la réponse, d'après Rust", () => {
+    expect(replyRecipientNote(card)).toBe("La réponse sera envoyée à alice@example.com.");
+    expect(replyRecipientNote({ ...card, reply_to: null })).toBeNull();
+  });
+
+  it("explique pourquoi les réponses sont indisponibles", () => {
+    expect(withheldNote(card)).toBeNull();
+    expect(withheldNote({ ...card, respondable: false, responses_withheld: true })).toContain(
+      "répondez depuis le message de l'organisateur",
+    );
+  });
+
+  it("rappelle le commentaire envoyé avec la réponse", () => {
+    expect(sentCommentNote(card)).toBeNull();
+    expect(sentCommentNote({ ...card, response_comment: "En congés" })).toBe(
+      "Votre commentaire : « En congés »",
+    );
   });
 });

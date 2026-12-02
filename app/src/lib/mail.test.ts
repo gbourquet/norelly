@@ -139,6 +139,26 @@ describe("état de la lecture", () => {
     expect(mail.selected?.id).toBe(2);
   });
 
+  it("referme la conversation ouverte supprimée côté serveur, comme une suppression locale", async () => {
+    const api = fakeApi(5);
+    const mail = new MailState(api, noAutoSeen);
+    await mail.show({ kind: "mailbox", id: 10 });
+    mail.select(1);
+    await mail.open();
+    expect(mail.opened?.id).toBe(2);
+    // Un autre client a supprimé la conversation : la synchronisation la
+    // retire et signale le dossier changé.
+    const list = api.listConversations;
+    api.listConversations = vi.fn(async (scope, cursor, limit) => {
+      const page = await list(scope, cursor, limit);
+      return { ...page, items: page.items.filter((c) => c.id !== 2) };
+    });
+    await mail.onSyncEvent({ kind: "folder_changed", account: 1, mailbox: 10 });
+    expect(mail.opened).toBeNull();
+    expect(mail.messages).toEqual([]);
+    expect(mail.selected?.id).toBe(3);
+  });
+
   it("rafraîchit selon les événements de synchronisation", async () => {
     const api = fakeApi(3);
     const mail = new MailState(api, noAutoSeen);
@@ -365,6 +385,28 @@ describe("relecture des dossiers", () => {
 });
 
 describe("conversation ouverte depuis la recherche", () => {
+  it("reste ouverte au rechargement de la liste, qui ne la contient pas", async () => {
+    const api = fakeApi(3);
+    const mail = new MailState(api, noAutoSeen);
+    await mail.show(UNIFIED_INBOX);
+    await mail.openConversation({ ...conversation(42), mailbox: 77 }, { kind: "mailbox", id: 77 });
+    await mail.onSyncEvent({ kind: "folder_changed", account: 1, mailbox: 10 });
+    expect(mail.opened?.id).toBe(42);
+    expect(mail.messages.map((x) => x.id)).toEqual([420]);
+  });
+
+  it("se referme une fois supprimée côté serveur", async () => {
+    const api = fakeApi(3);
+    const mail = new MailState(api, noAutoSeen);
+    await mail.show(UNIFIED_INBOX);
+    await mail.openConversation({ ...conversation(42), mailbox: 77 }, { kind: "mailbox", id: 77 });
+    // Plus aucun message dans la conversation.
+    api.conversationMessages = vi.fn(async () => []);
+    await mail.onSyncEvent({ kind: "folder_changed", account: 1, mailbox: 77 });
+    expect(mail.opened).toBeNull();
+    expect(mail.messages).toEqual([]);
+  });
+
   it("agit dans le dossier du résultat, puis revient à la portée affichée", async () => {
     const api = fakeApi(3);
     const mail = new MailState(api, noAutoSeen);

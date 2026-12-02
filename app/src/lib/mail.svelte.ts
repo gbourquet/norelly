@@ -299,6 +299,15 @@ export class MailState {
         if (fresh !== undefined) {
           this.opened = fresh;
           await this.#loadMessages(fresh.id);
+        } else if (this.#openedScope === null) {
+          // Partie de la portée affichée (supprimée ou déplacée par un
+          // autre client) : refermée, comme après une action locale.
+          this.back();
+        } else {
+          // Ouverte depuis la recherche, hors de la liste affichée :
+          // refermée seulement si elle n'a plus aucun message.
+          await this.#loadMessages(this.opened.id);
+          if (this.opened !== null && this.messages.length === 0) this.back();
         }
       }
     } catch (e) {

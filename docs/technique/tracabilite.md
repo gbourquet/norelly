@@ -165,6 +165,7 @@ Fiche : [lecture.md](../fonctionnel/lecture.md).
 | Liens ouverts : schémas `http`, `https`, `mailto` uniquement, 2048 caractères au plus | `crates/domain/src/reading.rs` (`MAX_LINK_LEN`) |
 | Images distantes : autorisation par adresse `From` (falsifiable : protège du pistage, pas de l'usurpation) | `reading.rs`, ADR-004 |
 | Nom de fichier assaini : séparateurs, `..`, noms réservés Windows (ports aux chiffres en exposant `COM¹`, `LPT³`… compris), caractères de contrôle et de sens d'écriture (`exe.pdf` déguisé), 200 octets au plus | `reading.rs` (`safe_file_name`) |
+| Pièce sans nom annoncé : nom dérivé de son type quand il est connu (`text/calendar`, `application/ics` → `invitation.ics`), sinon aucun nom (`AttachmentDto::name` à `null`) et libellé traduit par l'interface ; un fichier que Rust doit nommer malgré tout (enregistrement, pièce d'un message transféré, nom inutilisable après assainissement) prend le nom neutre `document`, le même dans les deux langues (ADR-011) | `reading.rs` (`attachment_file_name`, `UNNAMED_FILE_NAME`), `crates/adapters/render/src/mime.rs` (`name_of`), `compose.rs` (`forwarded_attachments`), `app/src-tauri/src/reading.rs` (`attachment_dto`), `app/src/lib/format.ts` (`attachmentName`) |
 | Ouverture directe réservée à une liste blanche d'extensions (documents sans macros, images matricielles, texte, sons, vidéos) ; tout le reste s'enregistre seulement | `reading.rs` (`OPENABLE_EXTENSIONS`, `is_unsafe_to_open`) |
 | Enregistrement : création exclusive dans le dossier choisi, jamais d'écrasement ni de lien suivi | `app/src-tauri/src/reading.rs`, ADR-004 |
 | HTML assaini par liste blanche (`ammonia`), CSS assaini (`@import`, `url()` externes retirés), `cid:` → `mailpart://`, images distantes → espace réservé ou `remote-img://` | `crates/adapters/render/src/sanitize.rs`, `css.rs` ; vecteurs hostiles `crates/adapters/render/tests/hostile_html.rs` ; fuzzing `fuzz/fuzz_targets/sanitize_html.rs`, oracle `crates/adapters/render/src/oracle.rs` (balises actives, attributs `on…`, adresses `javascript:`, `vbscript:` et `data:` hors image matricielle, adresses d'image et de lien inattendues, sortie analysée comme par le tokeniseur HTML) |
@@ -179,7 +180,7 @@ Fiche : [lecture.md](../fonctionnel/lecture.md).
 
 ### Clés des messages
 
-`message_images_blocked`, `message_show_images`, `message_show_text`, `message_show_html`, `message_open`, `message_save`, `message_saved_as`, `err_link_refused`, `err_executable_attachment`, `message_unreadable`.
+`message_images_blocked`, `message_show_images`, `message_show_text`, `message_show_html`, `message_open`, `message_save`, `message_saved_as`, `message_attachment_unnamed`, `err_link_refused`, `err_executable_attachment`, `message_unreadable`.
 
 ### Commandes
 

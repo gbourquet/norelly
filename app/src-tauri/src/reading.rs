@@ -258,16 +258,21 @@ pub async fn open_message(
             .attachments
             .iter()
             .filter(|a| !a.inline)
-            .map(|a| AttachmentDto {
-                part: a.path.to_string(),
-                name: a.name.clone(),
-                media_type: a.media_type.clone(),
-                size: u32::try_from(a.size).unwrap_or(u32::MAX),
-                available: a.available,
-                can_open: !is_unsafe_to_open(&a.name),
-            })
+            .map(attachment_dto)
             .collect(),
     })
+}
+
+/// Pièce jointe listée, pour l'interface.
+fn attachment_dto(a: &norelly_render::Attachment) -> AttachmentDto {
+    AttachmentDto {
+        part: a.path.to_string(),
+        name: a.name.clone(),
+        media_type: a.media_type.clone(),
+        size: u32::try_from(a.size).unwrap_or(u32::MAX),
+        available: a.available,
+        can_open: !is_unsafe_to_open(a.name.as_deref().unwrap_or_default()),
+    }
 }
 
 /// Autorise les images distantes de l'expéditeur du message (décision
@@ -442,7 +447,11 @@ pub async fn save_attachment(
         .into_path()
         .map_err(|_| IpcError::invalid(FieldDto::Folder))?;
     let written = tauri::async_runtime::spawn_blocking(move || {
-        write_new_file(&dir, &content.name, &content.bytes)
+        write_new_file(
+            &dir,
+            content.name.as_deref().unwrap_or_default(),
+            &content.bytes,
+        )
     })
     .await
     .map_err(IpcError::internal)?
@@ -462,7 +471,7 @@ pub async fn open_attachment(
     part: String,
 ) -> Result<(), IpcError> {
     let content = attachment(&state, message, &part).await?;
-    if is_unsafe_to_open(&content.name) {
+    if is_unsafe_to_open(content.name.as_deref().unwrap_or_default()) {
         return Err(IpcError::new(ErrorCodeDto::ExecutableAttachment));
     }
     let nanos = std::time::SystemTime::now()
@@ -471,7 +480,11 @@ pub async fn open_attachment(
     let dir = state.mail.open_dir.join(format!("{message}-{nanos}"));
     let written = tauri::async_runtime::spawn_blocking(move || {
         crate::state::create_private_dir(&dir)?;
-        write_new_file(&dir, &content.name, &content.bytes)
+        write_new_file(
+            &dir,
+            content.name.as_deref().unwrap_or_default(),
+            &content.bytes,
+        )
     })
     .await
     .map_err(IpcError::internal)?
@@ -520,6 +533,32 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    fn listed(name: Option<&str>, media_type: &str) -> serde_json::Value {
+        let attachment = norelly_render::Attachment {
+            path: norelly_domain::fetch_policy::PartPath::parse("2")
+                .unwrap_or_else(|| panic!("chemin")),
+            name: name.map(str::to_owned),
+            media_type: media_type.to_owned(),
+            size: 10,
+            content_id: None,
+            inline: false,
+            available: true,
+        };
+        serde_json::to_value(attachment_dto(&attachment)).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Une pièce sans nom est transmise sans nom : l'interface affiche un
+    /// libellé traduit, Rust n'en choisit aucun (ADR-011).
+    #[test]
+    fn unnamed_attachments_are_listed_without_a_name() {
+        let unnamed = listed(None, "application/pdf");
+        assert_eq!(unnamed["name"], serde_json::Value::Null, "{unnamed}");
+        assert_eq!(unnamed["can_open"], false, "{unnamed}");
+        let invitation = listed(Some("invitation.ics"), "text/calendar");
+        assert_eq!(invitation["name"], "invitation.ics", "{invitation}");
+        assert_eq!(invitation["can_open"], true, "{invitation}");
     }
 
     #[test]

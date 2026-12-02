@@ -741,10 +741,35 @@ export type AddOAuthAccountInput_Serialize = {
 };
 
 /**  Pièce jointe d'un message ouvert. */
-export type AttachmentDto = {
+export type AttachmentDto = AttachmentDto_Serialize | AttachmentDto_Deserialize;
+
+/**  Pièce jointe d'un message ouvert. */
+export type AttachmentDto_Deserialize = {
 	/**  Chemin de partie (`1.2`), identifiant pour l'ouverture. */
 	part: string,
-	name: string,
+	/**
+	 *  Nom annoncé, ou dérivé du type ; `None` si la pièce n'en a pas
+	 *  (libellé traduit par l'interface, ADR-011).
+	 */
+	name?: string | null,
+	media_type: string,
+	/**  Taille en octets (bornée à 4 Gio). */
+	size: number,
+	/**  Faux si elle reste à télécharger. */
+	available: boolean,
+	/**  Faux pour un type exécutable : enregistrement seulement. */
+	can_open: boolean,
+};
+
+/**  Pièce jointe d'un message ouvert. */
+export type AttachmentDto_Serialize = {
+	/**  Chemin de partie (`1.2`), identifiant pour l'ouverture. */
+	part: string,
+	/**
+	 *  Nom annoncé, ou dérivé du type ; `None` si la pièce n'en a pas
+	 *  (libellé traduit par l'interface, ADR-011).
+	 */
+	name: string | null,
 	media_type: string,
 	/**  Taille en octets (bornée à 4 Gio). */
 	size: number,
@@ -2964,7 +2989,7 @@ export type MessageViewDto_Deserialize = {
 	notice?: BodyNoticeDto | null,
 	has_html: boolean,
 	blocked_images: number,
-	attachments: AttachmentDto[],
+	attachments: AttachmentDto_Deserialize[],
 };
 
 /**
@@ -2977,7 +3002,7 @@ export type MessageViewDto_Serialize = {
 	notice: BodyNoticeDto | null,
 	has_html: boolean,
 	blocked_images: number,
-	attachments: AttachmentDto[],
+	attachments: AttachmentDto_Serialize[],
 };
 
 /**  Fournisseur OAuth. */

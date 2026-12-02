@@ -1618,7 +1618,9 @@ pub struct ConversationMessageDto {
 pub struct AttachmentDto {
     /// Chemin de partie (`1.2`), identifiant pour l'ouverture.
     pub part: String,
-    pub name: String,
+    /// Nom annoncé, ou dérivé du type ; `None` si la pièce n'en a pas
+    /// (libellé traduit par l'interface, ADR-011).
+    pub name: Option<String>,
     pub media_type: String,
     /// Taille en octets (bornée à 4 Gio).
     pub size: u32,

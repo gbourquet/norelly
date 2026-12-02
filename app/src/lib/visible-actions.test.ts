@@ -56,9 +56,25 @@ describe("actions visibles", () => {
 
   it("menu « Plus… » en groupes : état, affichage, navigation", () => {
     const sections = readerActions(null).more.map((a) => a.section);
-    expect(sections).toEqual([1, 1, 1, 1, 1, 2, 2, 3, 3]);
+    expect(sections).toEqual([2, 2, 2, 2, 2, 3, 3, 4, 4]);
     // Les actions principales repliées dans « Plus… » forment le premier groupe.
     expect(readerActions(null).primary.every((a) => (a.section ?? 0) === 0)).toBe(true);
+  });
+
+  it("menu « Plus… » : d'abord les actions que propose la carte d'invitation, en groupe", () => {
+    const { more } = readerActions(null, null, ["accept", "maybe", "decline", "propose-time"]);
+    expect(ids(more).slice(0, 5)).toEqual([
+      "invitation.accept",
+      "invitation.maybe",
+      "invitation.decline",
+      "invitation.propose-time",
+      "action.mark-unread",
+    ]);
+    expect(more.slice(0, 5).map((a) => a.section)).toEqual([1, 1, 1, 1, 2]);
+    const cancel = readerActions(null, null, ["remove-from-calendar"]).more;
+    expect(ids(cancel)[0]).toBe("invitation.remove-from-calendar");
+    // Sans carte : aucune action d'invitation.
+    expect(ids(readerActions(null).more).some((id) => id.startsWith("invitation."))).toBe(false);
   });
 
   it("le suivi a un libellé selon l'état", () => {

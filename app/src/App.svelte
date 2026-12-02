@@ -91,6 +91,7 @@
     lists,
     mail,
     moveAccount,
+    openedInvitationActions,
     searchLabel,
     openSelectedHit,
     registerAppCommands,
@@ -626,7 +627,11 @@
           {/if}
         {/snippet}
         {#snippet toolbar()}
-          {@const actions = readerActions(mail.opened, app.context().person)}
+          {@const actions = readerActions(
+            mail.opened,
+            app.context().person,
+            openedInvitationActions(),
+          )}
           <ActionBar
             primary={actions.primary}
             more={actions.more}

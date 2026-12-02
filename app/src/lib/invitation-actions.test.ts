@@ -29,7 +29,7 @@ const base: Invitation = {
     is_self: false,
   },
   attendees: [],
-  organizer_check: "match",
+  organizer_check: "authenticated",
   own: "needs_action",
   in_calendar: { calendar: 3, uid: "revue@example.com" },
   pending: false,

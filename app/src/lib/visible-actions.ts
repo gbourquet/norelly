@@ -48,11 +48,17 @@ import SearchIcon from "@lucide/svelte/icons/search";
 import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
 import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 import BellIcon from "@lucide/svelte/icons/bell";
+import CheckIcon from "@lucide/svelte/icons/check";
+import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
+import XIcon from "@lucide/svelte/icons/x";
+import CalendarClockIcon from "@lucide/svelte/icons/calendar-clock";
+import CalendarXIcon from "@lucide/svelte/icons/calendar-x";
 import { m } from "./paraglide/messages.js";
 import type { FolderDto } from "./ipc/api";
 import type { CalendarViewName } from "./calendar.svelte";
 import { isEditableFolder } from "./folder-edit.svelte";
 import { canHoldFolders } from "./new-folder.svelte";
+import { INVITATION_COMMANDS, type InvitationAction } from "./invitation-actions.svelte";
 
 export interface VisibleAction {
   /** Identifiant de la commande du registre. */
@@ -112,13 +118,36 @@ export function personActions(person: PersonKind): VisibleAction[] {
 const personSection = (person: PersonKind, section: number): VisibleAction[] =>
   personActions(person).map((a) => ({ ...a, section }));
 
+/** Icône de chaque action d'une carte d'invitation. */
+const INVITATION_ICONS: Record<InvitationAction, VisibleAction["icon"]> = {
+  accept: CheckIcon,
+  maybe: CircleHelpIcon,
+  decline: XIcon,
+  "propose-time": CalendarClockIcon,
+  "add-to-calendar": CalendarPlusIcon,
+  "remove-from-calendar": CalendarXIcon,
+  "accept-proposal": CheckIcon,
+  "decline-proposal": XIcon,
+};
+
+/** Actions que propose la carte d'invitation du message ouvert, comme
+ * ses boutons. */
+export function invitationMenuActions(actions: InvitationAction[]): VisibleAction[] {
+  return actions.map((action) => ({
+    command: INVITATION_COMMANDS[action].id,
+    icon: INVITATION_ICONS[action],
+  }));
+}
+
 /** Barre du mail ouvert : actions principales, libellées, et actions
- * secondaires du menu « Plus… » (dont l'expéditeur du dernier message,
- * `person`). Sur deux rangées (`rows`) au besoin, pour garder les cinq
+ * secondaires du menu « Plus… » (d'abord celles que propose la carte
+ * d'invitation du message ouvert, `invitation` ; à la fin l'expéditeur du
+ * dernier message, `person`). Sur deux rangées (`rows`) au besoin, pour garder les cinq
  * actions principales visibles avec les largeurs de panneaux par défaut. */
 export function readerActions(
   subject: ActionSubject | null,
   person: PersonKind = null,
+  invitation: InvitationAction[] = [],
 ): {
   primary: VisibleAction[];
   more: VisibleAction[];
@@ -134,16 +163,17 @@ export function readerActions(
       { ...remove, priority: 3 },
     ],
     more: [
-      { ...readToggle(subject), section: 1 },
-      { ...flagToggle(subject), section: 1 },
-      { ...label, section: 1 },
-      { ...move, section: 1 },
-      { ...createEvent, section: 1 },
-      { command: "reading.plain-text", icon: FileTextIcon, section: 2 },
-      { command: "reading.print", icon: PrinterIcon, section: 2 },
-      { command: "conversation.previous", icon: ChevronUpIcon, section: 3 },
-      { command: "conversation.next", icon: ChevronDownIcon, section: 3 },
-      ...personSection(person, 4),
+      ...invitationMenuActions(invitation).map((a) => ({ ...a, section: 1 })),
+      { ...readToggle(subject), section: 2 },
+      { ...flagToggle(subject), section: 2 },
+      { ...label, section: 2 },
+      { ...move, section: 2 },
+      { ...createEvent, section: 2 },
+      { command: "reading.plain-text", icon: FileTextIcon, section: 3 },
+      { command: "reading.print", icon: PrinterIcon, section: 3 },
+      { command: "conversation.previous", icon: ChevronUpIcon, section: 4 },
+      { command: "conversation.next", icon: ChevronDownIcon, section: 4 },
+      ...personSection(person, 5),
     ],
   };
 }

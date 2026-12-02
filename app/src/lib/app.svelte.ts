@@ -1278,11 +1278,7 @@ export function registerAppCommands(): () => void {
         ["accept", m.cmd_invitation_accept, m.cmd_invitation_accept_keywords],
         ["maybe", m.cmd_invitation_maybe, m.cmd_invitation_maybe_keywords],
         ["decline", m.cmd_invitation_decline, m.cmd_invitation_decline_keywords],
-        [
-          "propose-time",
-          m.cmd_invitation_propose_time,
-          m.cmd_invitation_propose_time_keywords,
-        ],
+        ["propose-time", m.cmd_invitation_propose_time, m.cmd_invitation_propose_time_keywords],
         [
           "add-to-calendar",
           m.cmd_invitation_add_to_calendar,

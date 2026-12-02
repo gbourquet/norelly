@@ -4,7 +4,7 @@ use super::*;
 use crate::calendar::codec::DecodedCalendar;
 use crate::calendar::event::EventDuration;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
-use crate::calendar::itip::Organizer;
+use crate::calendar::itip::{Organizer, PartStat};
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
 use crate::calendar::time::TimeZoneId;
 

@@ -81,6 +81,23 @@ impl CalendarObject {
         Self::new(Some(event), Vec::new())
     }
 
+    /// L'objet dont chaque événement retenu par `chosen` attend de
+    /// nouvelles réponses ([`Event::awaiting_responses`]).
+    #[must_use]
+    pub fn awaiting_responses(&self, mut chosen: impl FnMut(&Event) -> bool) -> Self {
+        let mut reset = |event: &Event| {
+            if chosen(event) {
+                event.awaiting_responses()
+            } else {
+                event.clone()
+            }
+        };
+        Self {
+            master: self.master.as_ref().map(&mut reset),
+            overrides: self.overrides.iter().map(reset).collect(),
+        }
+    }
+
     /// `UID` commun.
     #[must_use]
     pub fn uid(&self) -> &str {

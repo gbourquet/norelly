@@ -24,7 +24,9 @@ use norelly_domain::ports::{
     OutboxStore, RecurrenceExpander, StoreError, TimeZones,
 };
 
-use norelly_domain::calendar::notices::{Deletion, deletion_notices, update_notices};
+use norelly_domain::calendar::notices::{
+    Deletion, deletion_notices, rescheduled, rescheduled_change, update_notices,
+};
 
 use super::imip::{ItipSendFailure, MeetingInvitations};
 use super::notices::AttendeeNotices;
@@ -231,7 +233,11 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
             .object(calendar, uid)
             .await?
             .ok_or(EventFailure::NotFound)?;
-        let edited = edited_event(&current, draft, self.zones)?;
+        let edited = rescheduled(
+            &current,
+            &edited_event(&current, draft, self.zones)?,
+            self.zones,
+        );
         let prepared = notices.prepare(update_notices(&current, &edited, None))?;
         self.store_edited(calendar, uid, target, &edited).await?;
         let queued = notices.queue(&prepared).await?;
@@ -392,7 +398,9 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         O: OutboxStore,
     {
         let target = request.target;
+        let key = request.key;
         let (current, change) = self.change(calendar, uid, request).await?;
+        let change = rescheduled_change(&current, key, change, self.zones);
         let prepared = notices.prepare(update_notices(
             &current,
             &change.object,

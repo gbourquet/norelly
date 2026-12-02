@@ -15,11 +15,14 @@
 //!   antérieure (`SEQUENCE`), elle n'est plus qu'affichée ; une
 //!   proposition sur une série ou une occurrence n'est qu'affichée
 //!   ([`review_counter`]) ;
-//! - acceptée, la réunion prend l'horaire proposé ; chaque participant
-//!   (hors l'organisateur) doit répondre de nouveau ([`accepted_counter`]).
+//! - acceptée, la réunion prend l'horaire proposé ; comme pour tout
+//!   changement d'horaire prévenu ([`super::notices::rescheduled`]),
+//!   chaque participant (hors l'organisateur) doit répondre de nouveau
+//!   ([`accepted_counter`]).
 
 use super::event::{Event, EventEnd, EventError, EventInput, EventTime};
-use super::itip::{Attendee, ItipMessage, Method, PartStat, main_event, same_address};
+use super::itip::{Attendee, ItipMessage, Method, main_event, same_address};
+use super::notices::rescheduled;
 use super::object::CalendarObject;
 use crate::address::EmailAddress;
 use crate::mailbox::Correspondent;
@@ -204,25 +207,15 @@ pub fn accepted_counter(
     // Une proposition à traiter vise toujours un événement seul.
     let current = existing.master().ok_or(CounterError::NotPending)?;
     let mut input: EventInput = current.input().clone();
-    let organizer = input.organizer.as_ref().map(|o| o.address.clone());
     input.end = match (&counter.end, &input.end) {
         (None, Some(EventEnd::Duration(duration))) => Some(EventEnd::Duration(*duration)),
         (end, _) => end.clone(),
     };
     input.start = counter.start.clone();
     input.sequence = input.sequence.saturating_add(1);
-    for attendee in &mut input.attendees {
-        if organizer
-            .as_ref()
-            .is_some_and(|o| same_address(o, &attendee.address))
-        {
-            continue;
-        }
-        attendee.partstat = PartStat::NeedsAction;
-        attendee.rsvp = true;
-    }
     let event = Event::new(input, zones)?;
-    CalendarObject::single(event).map_err(|_| CounterError::NotPending)
+    let moved = CalendarObject::single(event).map_err(|_| CounterError::NotPending)?;
+    Ok(rescheduled(existing, &moved, zones))
 }
 
 #[cfg(test)]

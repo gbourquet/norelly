@@ -204,7 +204,10 @@ guests?**:
 
 - **Save and notify** (or **Delete and notify**) sends the updated
   meeting to all guests, or its cancellation. A guest you removed
-  receives the cancellation.
+  receives the cancellation. If you changed the time (day, hours,
+  repetition), everyone has to answer again: their responses go back to
+  "awaiting". Changing the title, location or description keeps the
+  responses.
 - **Save without notifying** (or **Delete without notifying**) only
   changes your calendar.
 - **Cancel** changes nothing.

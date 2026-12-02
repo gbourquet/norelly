@@ -214,7 +214,10 @@ demande **Prévenir les participants ?** :
 
 - **Enregistrer et prévenir** (ou **Supprimer et prévenir**) envoie la
   réunion modifiée à tous les participants, ou son annulation. Un
-  participant que vous avez retiré reçoit l'annulation.
+  participant que vous avez retiré reçoit l'annulation. Si vous avez
+  changé l'horaire (jour, heures, répétition), chacun doit répondre de
+  nouveau : les réponses repassent « sans réponse ». Un changement de
+  titre, de lieu ou de description garde les réponses.
 - **Enregistrer sans prévenir** (ou **Supprimer sans prévenir**) ne
   change que votre agenda.
 - **Annuler** ne change rien.

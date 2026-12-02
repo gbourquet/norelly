@@ -6,7 +6,7 @@ use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
 use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::edit::DraftTimes;
 use norelly_domain::calendar::imip::{DraftParticipants, ItipMailError};
-use norelly_domain::calendar::itip::{Attendee, Organizer};
+use norelly_domain::calendar::itip::{Attendee, Organizer, PartStat};
 use norelly_domain::calendar::recurrence::{Frequency, RecurrenceEnd};
 use norelly_domain::calendar::time::{Date, DateTime, Time, TimeZoneId};
 use norelly_domain::compose::draft::Recipient;
@@ -56,17 +56,39 @@ fn monday(n: i64) -> EventTime {
 
 /// Brouillon du lundi `n`, de 10 h à 11 h.
 fn monday_draft(title: &str, n: i64) -> EventDraft {
+    monday_draft_at(title, n, 10)
+}
+
+/// Brouillon du lundi `n`, d'une heure à partir de `hour` h.
+fn monday_draft_at(title: &str, n: i64, hour: u8) -> EventDraft {
     let at = |h| DateTime::new(day(n), Time::new(h, 0, 0).unwrap_or_else(|e| panic!("{e}")));
     EventDraft::new(
         title,
         DraftTimes::Timed {
-            start: at(10),
+            start: at(hour),
             start_zone: paris_zone(),
-            end: at(11),
+            end: at(hour + 1),
             end_zone: paris_zone(),
         },
     )
 }
+
+/// Réponses des participants de l'événement.
+fn partstats(event: Option<&Event>) -> Vec<(PartStat, bool)> {
+    event
+        .map(|e| {
+            e.input()
+                .attendees
+                .iter()
+                .map(|a| (a.partstat, a.rsvp))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+const ACCEPTED: [(PartStat, bool); 2] = [(PartStat::Accepted, false), (PartStat::Accepted, false)];
+const AWAITING: [(PartStat, bool); 2] =
+    [(PartStat::NeedsAction, true), (PartStat::NeedsAction, true)];
 
 /// Réunion hebdomadaire d'Alice, quatre fois, avec Bob et Carol.
 fn meeting() -> CalendarObject {
@@ -82,7 +104,7 @@ fn meeting() -> CalendarObject {
         .into_iter()
         .map(|a| {
             let mut attendee = Attendee::new(address(a));
-            attendee.rsvp = true;
+            attendee.partstat = PartStat::Accepted;
             attendee
         })
         .collect();
@@ -227,8 +249,53 @@ async fn modification_envoyee_a_tous_les_participants() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(queued.len(), 1);
     assert_eq!(edited.master().map(|m| m.input().sequence), Some(1));
+    assert_eq!(partstats(edited.master()), ACCEPTED);
     assert_eq!(w.stored(UID).await, Some(edited));
     assert_eq!(w.queued().await, [sent(UPDATE, &BOB_CAROL)]);
+}
+
+#[tokio::test]
+async fn changement_d_horaire_prevenu_redemande_une_reponse() {
+    let w = world().await;
+    let (edited, queued) = w
+        .update()
+        .execute_notifying(
+            (w.calendar, UID),
+            w.calendar,
+            monday_draft_at("Revue", 0, 14),
+            &w.notices(alice()),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(queued.len(), 1);
+    assert_eq!(partstats(edited.master()), AWAITING);
+    assert_eq!(w.stored(UID).await, Some(edited));
+}
+
+#[tokio::test]
+async fn occurrence_deplacee_redemande_une_reponse_pour_elle_seule() {
+    let w = world().await;
+    let (change, _) = w
+        .occurrences()
+        .execute_notifying(
+            w.calendar,
+            UID,
+            OccurrenceUpdate {
+                key: &monday(1),
+                scope: EditScope::This,
+                target: w.calendar,
+                draft: monday_draft_at("Revue", 1, 14),
+                split_uid: "suite",
+                user_zone: &paris_zone(),
+            },
+            &w.notices(alice()),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let stored = w.stored(UID).await.unwrap_or_else(|| panic!("série"));
+    assert_eq!(stored, change.object);
+    assert_eq!(partstats(stored.master()), ACCEPTED);
+    assert_eq!(partstats(stored.overrides().first()), AWAITING);
 }
 
 #[tokio::test]
@@ -350,9 +417,10 @@ async fn decoupage_la_nouvelle_serie_est_envoyee_aussi() {
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(change.split.is_some());
     assert_eq!(queued.len(), 2);
-    assert!(w.stored("suite").await.is_some());
+    let split = change.split.unwrap_or_else(|| panic!("nouvelle série"));
+    assert_eq!(partstats(split.master()), ACCEPTED);
+    assert_eq!(w.stored("suite").await, Some(split));
     assert_eq!(
         w.queued().await,
         [sent(UPDATE, &BOB_CAROL), sent(UPDATE, &BOB_CAROL)]

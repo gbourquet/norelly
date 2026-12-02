@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
-use crate::calendar::event::{EventEnd, EventInput};
+use crate::calendar::event::{EventDuration, EventEnd, EventInput, EventTime};
 use crate::calendar::itip::{Attendee, Organizer, PartStat};
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
-use crate::calendar::series::occurrence_event;
+use crate::calendar::series::{SeriesChange, occurrence_event};
 
 fn address(raw: &str) -> EmailAddress {
     EmailAddress::parse(raw).unwrap()
@@ -220,4 +220,181 @@ fn annulation_de_chaque_evenement() {
             (Some(EventStatus::Cancelled), 3)
         ]
     );
+}
+
+/// Réponses de l'événement : (adresse, réponse, réponse attendue).
+fn responses(event: &Event) -> Vec<(String, PartStat, bool)> {
+    event
+        .input()
+        .attendees
+        .iter()
+        .map(|a| (a.address.to_string(), a.partstat, a.rsvp))
+        .collect()
+}
+
+/// Réunion où Bob a accepté et Carol répondu « peut-être ».
+fn answered(sequence: u32) -> EventInput {
+    let mut input = meeting(sequence);
+    input.attendees[1].partstat = PartStat::Accepted;
+    input.attendees[1].rsvp = false;
+    input.attendees[2].partstat = PartStat::Tentative;
+    input
+}
+
+fn answered_weekly(sequence: u32) -> EventInput {
+    let mut input = answered(sequence);
+    input.rule = Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Weekly)).unwrap());
+    input
+}
+
+fn awaiting() -> Vec<(String, PartStat, bool)> {
+    vec![
+        ("alice@example.com".to_owned(), PartStat::Accepted, true),
+        ("bob@example.org".to_owned(), PartStat::NeedsAction, true),
+        ("carol@example.net".to_owned(), PartStat::NeedsAction, true),
+    ]
+}
+
+fn kept() -> Vec<(String, PartStat, bool)> {
+    responses(&Event::new(answered(0), &ZoneTable).unwrap())
+}
+
+#[test]
+fn changement_d_horaire_prevenu_redemande_une_reponse() {
+    let before = object(answered(0));
+    let changes: [fn(&mut EventInput); 5] = [
+        |i| {
+            i.start = paris(wall(day(2025, 6, 2), 9, 0));
+        },
+        |i| i.end = Some(EventEnd::At(paris(wall(day(2025, 6, 2), 12, 0)))),
+        |i| {
+            i.start = EventTime::Date(day(2025, 6, 3));
+            i.end = None;
+        },
+        |i| {
+            i.rule = Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Daily)).unwrap());
+        },
+        |i| i.rdates = vec![paris(wall(day(2025, 6, 9), 10, 0))],
+    ];
+    for change in changes {
+        let mut edited = answered(1);
+        change(&mut edited);
+        let after = object(edited);
+        let sent = rescheduled(&before, &after, &ZoneTable);
+        assert_eq!(responses(sent.master().unwrap()), awaiting());
+        assert_eq!(
+            sent.master().unwrap().input().start,
+            after.master().unwrap().input().start
+        );
+    }
+}
+
+#[test]
+fn modification_mineure_garde_les_reponses() {
+    let before = object(answered(0));
+    let mut edited = answered(1);
+    edited.title = "Revue budget".to_owned();
+    edited.location = "Salle 2".to_owned();
+    edited.description = "Ordre du jour".to_owned();
+    edited.conference = "https://visio.example.com/revue".to_owned();
+    let after = object(edited);
+    let sent = rescheduled(&before, &after, &ZoneTable);
+    assert_eq!(sent, after);
+    assert_eq!(responses(sent.master().unwrap()), kept());
+
+    // Le même horaire écrit autrement (heure UTC et durée reçues, heure de
+    // Paris et fin réécrites par le dialogue) : réponses gardées.
+    let mut received = answered(0);
+    received.start = EventTime::Utc(wall(day(2025, 6, 2), 9, 0));
+    received.end = Some(EventEnd::Duration(EventDuration::new(0, 3600).unwrap()));
+    let mut edited = answered(1);
+    edited.title = "Revue budget".to_owned();
+    let after = object(edited);
+    assert_eq!(rescheduled(&object(received), &after, &ZoneTable), after);
+}
+
+#[test]
+fn occurrence_deplacee_redemande_une_reponse_pour_elle_seule() {
+    let before = object(answered_weekly(0));
+    let key = paris(wall(day(2025, 6, 9), 10, 0));
+    let occurrence = |edit: fn(&mut EventInput)| {
+        let mut input = occurrence_event(&before, &key, &ZoneTable)
+            .unwrap()
+            .into_input();
+        edit(&mut input);
+        CalendarObject::new(
+            before.master().cloned(),
+            vec![Event::new(input, &ZoneTable).unwrap()],
+        )
+        .unwrap()
+    };
+    // Déplacée au lendemain : elle seule attend de nouvelles réponses.
+    let moved = occurrence(|i| {
+        i.start = paris(wall(day(2025, 6, 10), 10, 0));
+        i.end = Some(EventEnd::At(paris(wall(day(2025, 6, 10), 11, 0))));
+    });
+    let sent = rescheduled(&before, &moved, &ZoneTable);
+    assert_eq!(responses(&sent.overrides()[0]), awaiting());
+    assert_eq!(responses(sent.master().unwrap()), kept());
+    // Renommée seulement : réponses gardées.
+    let renamed = occurrence(|i| i.title = "Revue spéciale".to_owned());
+    assert_eq!(rescheduled(&before, &renamed, &ZoneTable), renamed);
+    // Une occurrence déjà modifiée, déplacée de nouveau.
+    let again = {
+        let mut input = moved.overrides()[0].input().clone();
+        input.sequence = 1;
+        input.start = paris(wall(day(2025, 6, 10), 15, 0));
+        input.end = Some(EventEnd::At(paris(wall(day(2025, 6, 10), 16, 0))));
+        CalendarObject::new(
+            moved.master().cloned(),
+            vec![Event::new(input, &ZoneTable).unwrap()],
+        )
+        .unwrap()
+    };
+    let sent = rescheduled(&moved, &again, &ZoneTable);
+    assert_eq!(responses(&sent.overrides()[0]), awaiting());
+}
+
+#[test]
+fn decoupage_la_nouvelle_serie_redemande_une_reponse_si_l_horaire_change() {
+    let before = object(answered_weekly(0));
+    let key = paris(wall(day(2025, 6, 9), 10, 0));
+    let mut cut = answered_weekly(1);
+    cut.title = "Revue (fin)".to_owned();
+    let cut = object(cut);
+    let split = |hour: u8, title: &str| {
+        let mut input = answered_weekly(0);
+        input.uid = "suite@norelly".to_owned();
+        input.title = title.to_owned();
+        input.start = paris(wall(day(2025, 6, 9), hour, 0));
+        input.end = Some(EventEnd::At(paris(wall(day(2025, 6, 9), hour + 1, 0))));
+        object(input)
+    };
+    let change = |split| SeriesChange {
+        object: cut.clone(),
+        split: Some(split),
+    };
+    // Les suivantes à 14 h : la nouvelle série attend des réponses, la
+    // série écourtée garde les siennes.
+    let sent = rescheduled_change(&before, &key, change(split(14, "Revue")), &ZoneTable);
+    assert_eq!(sent.object, cut);
+    assert_eq!(
+        responses(sent.split.as_ref().unwrap().master().unwrap()),
+        awaiting()
+    );
+    // Les suivantes renommées seulement : réponses gardées.
+    let renamed = change(split(10, "Revue v2"));
+    assert_eq!(
+        rescheduled_change(&before, &key, renamed.clone(), &ZoneTable),
+        renamed
+    );
+    // Sans découpage : la modification comparée à l'objet d'avant.
+    let mut moved = answered_weekly(1);
+    moved.start = paris(wall(day(2025, 6, 2), 9, 0));
+    let whole = SeriesChange {
+        object: object(moved),
+        split: None,
+    };
+    let sent = rescheduled_change(&before, &key, whole, &ZoneTable);
+    assert_eq!(responses(sent.object.master().unwrap()), awaiting());
 }

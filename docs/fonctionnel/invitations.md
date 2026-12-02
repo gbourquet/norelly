@@ -216,6 +216,14 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
   - après une modification, la réunion à jour à tous ses participants
     (leur agenda la met à jour) ; un participant retiré reçoit
     l'annulation ;
+  - si la modification change l'horaire (jour, heure de début ou de fin,
+    journée entière, répétition, ou date d'une seule occurrence), chaque
+    participant doit répondre de nouveau : sa réponse repasse « sans
+    réponse » dans la réunion et dans le décompte de la fiche, comme
+    après avoir accepté une proposition d'un autre horaire ; un
+    changement mineur (titre, lieu, description, lien) garde les
+    réponses déjà données ; pour une date et les suivantes, seule la
+    nouvelle suite de dates redemande une réponse si son horaire change ;
   - après la suppression, l'annulation de la réunion ; pour une seule
     date d'une réunion répétée, l'annulation de cette date seulement ;
     pour une date et les suivantes, la réunion écourtée.

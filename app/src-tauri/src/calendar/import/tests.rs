@@ -212,3 +212,24 @@ fn pending_calendar_is_taken_once() {
     assert_eq!(pending.take(token), Some(decoded));
     assert_eq!(pending.take(token), None);
 }
+
+#[test]
+fn picker_offers_icalendar_and_vcalendar_files() {
+    for extension in ["ics", "vcs"] {
+        assert!(
+            CALENDAR_FILE_EXTENSIONS.contains(&extension),
+            "{extension} absent du sélecteur"
+        );
+    }
+}
+
+#[test]
+fn vcalendar_file_is_decoded_like_icalendar() -> Result<(), IpcError> {
+    let decoded = decode_calendar(
+        b"BEGIN:VCALENDAR\r\nVERSION:1.0\r\nBEGIN:VEVENT\r\nDTSTART:20240105T090000Z\r\n\
+          SUMMARY;ENCODING=QUOTED-PRINTABLE:R=C3=A9union\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    )?;
+    assert_eq!(decoded.objects.len(), 1);
+    assert_eq!(decoded.skipped, 0);
+    Ok(())
+}

@@ -38,8 +38,9 @@ use crate::state::{AppState, calendar_codec};
 /// Objets lus d'un aperçu d'import d'agenda, en attente de confirmation.
 pub type PendingCalendarImport = PendingImport<DecodedCalendar>;
 
-/// Extensions proposées par le sélecteur.
-const CALENDAR_FILE_EXTENSIONS: &[&str] = &["ics", "ical", "icalendar", "ifb"];
+/// Extensions proposées par le sélecteur : iCalendar, et vCalendar 1.0
+/// (`.vcs`, vieux Outlook et téléphones), traduit par le décodeur.
+const CALENDAR_FILE_EXTENSIONS: &[&str] = &["ics", "ical", "icalendar", "ifb", "vcs"];
 
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
@@ -115,7 +116,8 @@ pub(crate) fn read_calendar_file(path: &Path) -> Result<Vec<u8>, IpcError> {
     )
 }
 
-/// Objets d'un contenu lu, par le décodeur de son format (iCalendar).
+/// Objets d'un contenu lu, par le décodeur de son format (iCalendar ou
+/// vCalendar 1.0).
 pub(crate) fn decode_calendar(bytes: &[u8]) -> Result<DecodedCalendar, IpcError> {
     calendar_codec().decode(bytes).map_err(codec_error)
 }

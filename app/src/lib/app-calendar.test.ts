@@ -105,7 +105,7 @@ describe("vue Agenda", () => {
     expect(await run("calendar.import")).toBe(true);
     expect(app.view).toBe("calendar");
     expect(app.dialog).toBeNull();
-    expect(picked.args).toEqual(["Choisir l'agenda à importer", "Agendas (iCalendar)"]);
+    expect(picked.args).toEqual(["Choisir l'agenda à importer", "Agendas (iCalendar, vCalendar)"]);
 
     picked.result = {
       token: 3,

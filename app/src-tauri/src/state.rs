@@ -573,6 +573,17 @@ pub async fn sweep_contact_photos(state: &AppState) {
     }
 }
 
+/// Un mandataire est configuré pour HTTPS : l'une des variables que le
+/// client HTTP honore (`HTTPS_PROXY`, `ALL_PROXY`, en majuscules ou en
+/// minuscules), lues par `read`, est renseignée. `NO_PROXY` est ignoré par
+/// prudence : un flux qu'il exclurait passe pour mandaté, ce qui coûte le
+/// filtre des adresses à la résolution, jamais l'adresse réelle.
+fn https_proxy_configured(read: impl Fn(&str) -> Option<String>) -> bool {
+    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .into_iter()
+        .any(|name| read(name).is_some_and(|value| !value.trim().is_empty()))
+}
+
 impl AppState {
     /// Assemble l'application à partir du répertoire de données
     /// (`cache_dir` : pièces jointes ouvertes, effaçable), sur le trousseau
@@ -654,7 +665,11 @@ impl AppState {
             ),
             subscriptions: SubscriptionServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
-                norelly_webdav::CalendarFeedClient::new(&tls).map_err(|e| e.to_string()),
+                norelly_webdav::CalendarFeedClient::new(
+                    &tls,
+                    https_proxy_configured(|name| std::env::var(name).ok()),
+                )
+                .map_err(|e| e.to_string()),
                 FeedLinks(Arc::clone(&secrets)),
             ),
             contacts: SqliteContactBook::new(db.clone()),
@@ -790,6 +805,31 @@ mod tests {
 
     fn host(raw: &str) -> Host {
         Host::parse(raw).unwrap_or_else(|_| panic!("hôte"))
+    }
+
+    /// Un mandataire HTTPS est configuré si l'une des variables lues par
+    /// le client HTTP (`HTTPS_PROXY`, `ALL_PROXY`, en majuscules ou en
+    /// minuscules) est renseignée ; `HTTP_PROXY` (HTTPS seulement) et
+    /// `NO_PROXY` (ignoré par prudence) ne comptent pas.
+    #[test]
+    fn an_https_proxy_is_detected_from_the_environment() {
+        fn with(vars: &[(&str, &str)]) -> bool {
+            https_proxy_configured(|name| {
+                vars.iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| (*v).to_owned())
+            })
+        }
+        assert!(!with(&[]));
+        for name in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+            assert!(with(&[(name, "http://proxy:3128")]), "{name}");
+        }
+        assert!(!with(&[("HTTPS_PROXY", ""), ("all_proxy", "  ")]), "vides");
+        assert!(!with(&[("HTTP_PROXY", "http://proxy:3128")]), "HTTP seul");
+        assert!(
+            with(&[("HTTPS_PROXY", "http://proxy:3128"), ("NO_PROXY", "*")]),
+            "NO_PROXY ignoré"
+        );
     }
 
     /// Le test de connexion, qui réessaie, abandonne tôt une poignée de

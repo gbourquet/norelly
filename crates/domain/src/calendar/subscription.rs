@@ -344,10 +344,14 @@ impl FeedUrl {
     /// adresses publiques, vérifiées à la résolution des noms : vrai sauf
     /// pour un flux local (adresse IP locale, `localhost`) ou servi depuis
     /// le réseau local (nom d'intranet, mandataire local), qui garde ses
-    /// redirections libres.
+    /// redirections libres. Faux aussi derrière un mandataire (`proxied`) :
+    /// `peer` est alors l'adresse du mandataire, et les adresses publiques
+    /// ne se vérifient qu'en se connectant en direct, ce qui ferait sortir
+    /// les redirections hors du mandataire (adresse réelle dévoilée).
     #[must_use]
-    pub fn redirects_stay_public(&self, peer: Option<IpAddr>) -> bool {
-        !self.is_local_address()
+    pub fn redirects_stay_public(&self, peer: Option<IpAddr>, proxied: bool) -> bool {
+        !proxied
+            && !self.is_local_address()
             && !is_loopback_name(self.host())
             && peer.is_none_or(is_public_address)
     }

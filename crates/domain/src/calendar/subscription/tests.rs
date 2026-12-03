@@ -497,20 +497,32 @@ fn un_hote_qui_se_termine_par_un_nombre_doit_etre_une_ipv4_complete() {
 fn les_redirections_d_un_flux_public_restent_publiques() {
     let ip = |raw: &str| raw.parse::<IpAddr>().unwrap();
     let public = url("https://example.org/f.ics");
-    assert!(public.redirects_stay_public(Some(ip("93.184.216.34"))));
-    assert!(public.redirects_stay_public(None), "pair inconnu");
-    assert!(!public.redirects_stay_public(Some(ip("10.0.0.2"))));
-    assert!(!public.redirects_stay_public(Some(ip("::1"))));
+    assert!(public.redirects_stay_public(Some(ip("93.184.216.34")), false));
+    assert!(public.redirects_stay_public(None, false), "pair inconnu");
+    assert!(!public.redirects_stay_public(Some(ip("10.0.0.2")), false));
+    assert!(!public.redirects_stay_public(Some(ip("::1")), false));
     for local in [
         "https://192.168.1.10/f.ics",
         "https://localhost:8443/f.ics",
         "https://cal.localhost/f.ics",
     ] {
         assert!(
-            !url(local).redirects_stay_public(Some(ip("93.184.216.34"))),
+            !url(local).redirects_stay_public(Some(ip("93.184.216.34")), false),
             "{local}"
         );
     }
+}
+
+/// Derrière un mandataire, l'adresse de la première réponse est celle du
+/// mandataire, même publique : les redirections passent par lui, jamais
+/// en direct (l'adresse réelle de l'utilisateur ne fuit pas).
+#[test]
+fn derriere_un_mandataire_les_redirections_ne_passent_pas_en_direct() {
+    let ip = |raw: &str| raw.parse::<IpAddr>().unwrap();
+    let public = url("https://example.org/f.ics");
+    assert!(!public.redirects_stay_public(Some(ip("93.184.216.34")), true));
+    assert!(!public.redirects_stay_public(None, true), "pair inconnu");
+    assert!(!public.redirects_stay_public(Some(ip("10.0.0.2")), true));
 }
 
 /// `localhost` et ses sous-domaines désignent la machine elle-même : un

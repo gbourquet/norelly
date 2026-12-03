@@ -13,7 +13,12 @@
 //! servi la première réponse), les redirections passent par un second
 //! client dont la résolution des noms ne rend que des adresses publiques
 //! (un nom qui désigne le réseau local est refusé), sans mandataire (la
-//! résolution s'y ferait hors de ce filtre). Le corps est lu par morceaux
+//! résolution s'y ferait hors de ce filtre). Derrière un mandataire
+//! (indiqué à la construction), les redirections restent sur le premier
+//! client, qui passe par lui : jamais de connexion directe qui dévoilerait
+//! l'adresse réelle, au prix du filtre à la résolution (le domaine refuse
+//! toujours une redirection vers une adresse IP locale ou `localhost`).
+//! Le corps est lu par morceaux
 //! et refusé au-delà de [`MAX_FEED_BYTES`]. L'adresse du flux (souvent un
 //! jeton) n'apparaît dans aucune erreur.
 
@@ -45,6 +50,9 @@ pub struct CalendarFeedClient {
     http: reqwest::Client,
     /// Redirections d'un flux public : adresses publiques seulement.
     public_only: reqwest::Client,
+    /// Un mandataire est configuré (choisi au point d'assemblage) : les
+    /// redirections restent sur `http`, qui passe par lui.
+    proxied: bool,
 }
 
 /// Adresses publiques parmi `found`.
@@ -96,8 +104,10 @@ fn status_error(status: StatusCode) -> FeedError {
 
 impl CalendarFeedClient {
     /// HTTPS seulement, sans redirection automatique, sans cookies ni
-    /// `Referer`, vérification de `tls` sans exception.
-    pub fn new(tls: &TlsClientFactory) -> Result<Self, WebDavSetupError> {
+    /// `Referer`, vérification de `tls` sans exception. `proxied` : un
+    /// mandataire est configuré pour HTTPS (les redirections passent alors
+    /// par lui, sans filtre des adresses à la résolution).
+    pub fn new(tls: &TlsClientFactory, proxied: bool) -> Result<Self, WebDavSetupError> {
         let builder = || -> Result<reqwest::ClientBuilder, WebDavSetupError> {
             let config = tls
                 .standard_client_config()
@@ -119,7 +129,21 @@ impl CalendarFeedClient {
             .dns_resolver(Arc::new(PublicOnly))
             .build()
             .map_err(|e| WebDavSetupError(e.to_string()))?;
-        Ok(Self { http, public_only })
+        Ok(Self {
+            http,
+            public_only,
+            proxied,
+        })
+    }
+
+    /// Client des redirections du flux `first`, dont la première réponse
+    /// vient du pair `peer`.
+    fn redirect_client(&self, first: &FeedUrl, peer: Option<std::net::IpAddr>) -> &reqwest::Client {
+        if first.redirects_stay_public(peer, self.proxied) {
+            &self.public_only
+        } else {
+            &self.http
+        }
     }
 
     /// Une requête `GET` de `url` par `http`, conditionnelle selon
@@ -170,9 +194,8 @@ impl CalendarFeedFetcher for CalendarFeedClient {
         let mut http = &self.http;
         loop {
             let response = Self::get(http, &url, &validators.toward(first, &url)).await?;
-            if followed == 0 && first.redirects_stay_public(response.remote_addr().map(|a| a.ip()))
-            {
-                http = &self.public_only;
+            if followed == 0 {
+                http = self.redirect_client(first, response.remote_addr().map(|a| a.ip()));
             }
             let status = response.status();
             let header = |name| {
@@ -236,6 +259,41 @@ mod tests {
         use std::str::FromStr;
         let name = Name::from_str("localhost").unwrap_or_else(|e| panic!("{e}"));
         assert!(PublicOnly.resolve(name).await.is_err());
+    }
+
+    fn client(proxied: bool) -> CalendarFeedClient {
+        use norelly_test_support::certs::TestCa;
+        use norelly_tls::TrustRoots;
+        let ca = TestCa::new().unwrap_or_else(|e| panic!("{e}"));
+        CalendarFeedClient::new(
+            &TlsClientFactory::new(TrustRoots::Custom(vec![ca.root()])),
+            proxied,
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Sans mandataire, les redirections d'un flux public passent par le
+    /// client qui ne résout que des adresses publiques ; derrière un
+    /// mandataire (adresse publique du mandataire comprise), elles restent
+    /// sur le client du mandataire, jamais en direct.
+    #[test]
+    fn behind_a_proxy_redirects_never_go_direct() {
+        let url = FeedUrl::parse("https://example.org/f.ics").unwrap_or_else(|e| panic!("{e}"));
+        let peer = Some("93.184.216.34".parse().unwrap_or_else(|e| panic!("{e}")));
+        let direct = client(false);
+        assert!(std::ptr::eq(
+            direct.redirect_client(&url, peer),
+            &raw const direct.public_only
+        ));
+        let proxied = client(true);
+        assert!(std::ptr::eq(
+            proxied.redirect_client(&url, peer),
+            &raw const proxied.http
+        ));
+        assert!(std::ptr::eq(
+            proxied.redirect_client(&url, None),
+            &raw const proxied.http
+        ));
     }
 
     #[test]

@@ -28,9 +28,11 @@ async fn setup() -> Setup {
     let server = FakeFeedServer::start(&ca, Arc::clone(&model))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let client =
-        CalendarFeedClient::new(&TlsClientFactory::new(TrustRoots::Custom(vec![ca.root()])))
-            .unwrap_or_else(|e| panic!("{e}"));
+    let client = CalendarFeedClient::new(
+        &TlsClientFactory::new(TrustRoots::Custom(vec![ca.root()])),
+        false,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     Setup {
         ca,
         model,
@@ -180,9 +182,10 @@ async fn a_server_certificate_from_an_unknown_authority_is_refused() {
     let s = setup().await;
     publish(&s.model, "/f.ics", &["a"]);
     let other = TestCa::new().unwrap_or_else(|e| panic!("{e}"));
-    let stranger = CalendarFeedClient::new(&TlsClientFactory::new(TrustRoots::Custom(vec![
-        other.root(),
-    ])))
+    let stranger = CalendarFeedClient::new(
+        &TlsClientFactory::new(TrustRoots::Custom(vec![other.root()])),
+        false,
+    )
     .unwrap_or_else(|e| panic!("{e}"));
     let url = feed_url(&format!("{}/f.ics", s.server.origin()));
     assert!(matches!(

@@ -608,7 +608,9 @@ export const commands = {
 	 *  S'abonne à l'agenda publié au lien `url` (`webcal://` ou `https://`) :
 	 *  nouvel agenda « Sur cet ordinateur », en lecture seule, nommé `name`
 	 *  (vide : l'hôte du lien), de couleur `#rrggbb` `color`, rempli tout de
-	 *  suite ; un lien injoignable ou illisible ne crée rien.
+	 *  suite ; un lien injoignable ou illisible ne crée rien. Raté parce que
+	 *  le trousseau a refusé le lien (hors verrouillage ou indisponibilité),
+	 *  l'effacement des liens est relancé ensuite, sans attendre.
 	 */
 	subscribeCalendar: (url: string, name: string, color: string) => typedError<CalendarDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("subscribe_calendar", { url, name, color })),
 	/**

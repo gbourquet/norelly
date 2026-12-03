@@ -1,3 +1,4 @@
+use norelly_domain::calendar::agenda::CalendarName;
 use norelly_domain::calendar::codec::CalendarCodecError;
 use norelly_domain::calendar::itip::Method;
 use norelly_domain::calendar::object::CalendarObject;
@@ -92,6 +93,15 @@ impl CalendarCodec for SlowCodec {
 
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
         self.inner.encode(objects)
+    }
+
+    fn encode_calendar(
+        &self,
+        name: &CalendarName,
+        objects: &[CalendarObject],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.inner.encode_calendar(name, objects, stamp)
     }
 
     fn encode_itip(

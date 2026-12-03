@@ -428,6 +428,22 @@ export const commands = {
 	 */
 	readCalendarPlanning: (from: CivilDateDto, after: string | null, zone: string, limit: number) => typedError<CalendarPlanningDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_planning", { from, after, zone, limit })),
 	/**
+	 *  Ouvre le sélecteur du système (titre et nom du filtre localisés par
+	 *  l'interface), lit le fichier choisi et en chiffre l'import ; `None` si
+	 *  l'utilisateur annule.
+	 */
+	previewCalendarImport: (title: string, filter: string) => typedError<CalendarImportPreviewDto | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_import", { title, filter })),
+	/**
+	 *  Importe les objets de l'aperçu `token` dans `destination`, en une
+	 *  transaction ; le plan est recalculé contre l'agenda du moment.
+	 */
+	applyCalendarImport: (token: number, destination: CalendarImportDestinationDto) => typedError<CalendarImportOutcomeDto, IpcError_Serialize>(__TAURI_INVOKE("apply_calendar_import", { token, destination })),
+	/**
+	 *  Oublie l'aperçu `token` (fenêtre fermée sans importer) : ses objets
+	 *  sont libérés. Sans effet pour un jeton périmé ou inconnu.
+	 */
+	discardCalendarImport: (token: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("discard_calendar_import", { token })),
+	/**
 	 *  Une page des événements des agendas affichés qui correspondent à
 	 *  `query` (titre, lieu, description) : au plus `limit` résultats (ramené
 	 *  de 1 à 100), une occurrence par événement ou série (la prochaine, ou la
@@ -929,6 +945,55 @@ export type CalendarEventDto_Serialize = {
 export type CalendarEventRefDto = {
 	calendar: number,
 	uid: string,
+};
+
+/**
+ *  Bilan d'un import d'agenda : objets (événements et séries) ajoutés,
+ *  mis à jour, ignorés (déjà présents, plus anciens, ou en double dans le
+ *  fichier).
+ */
+export type CalendarImportCountsDto = {
+	added: number,
+	updated: number,
+	ignored: number,
+};
+
+/**  Agenda où importer ; revalidé par le domaine. */
+export type CalendarImportDestinationDto = 
+/**  Un agenda existant. */
+{ kind: "existing"; calendar: number } | 
+/**  Un nouvel agenda : propriétaire, nom et couleur `#rrggbb`. */
+{ kind: "new"; owner: CalendarOwnerDto; name: string; color: string };
+
+/**  Bilan d'un import d'agenda écrit. */
+export type CalendarImportOutcomeDto = {
+	/**  Agenda de destination (créé s'il était nouveau). */
+	calendar: number,
+	counts: CalendarImportCountsDto,
+};
+
+/**
+ *  Aperçu d'un import d'agenda : à confirmer par
+ *  `apply_calendar_import(token, …)`.
+ */
+export type CalendarImportPreviewDto = {
+	token: number,
+	/**  Nom du fichier (ou de la pièce jointe) importé. */
+	file_name: string,
+	/**  Objets lus (événements et séries). */
+	events: number,
+	/**  Événements illisibles écartés à la lecture. */
+	invalid: number,
+	/**  Bilan dans un nouvel agenda. */
+	new_calendar: CalendarImportCountsDto,
+	/**  Bilan dans chaque agenda existant, dans l'ordre de la liste. */
+	calendars: CalendarImportTargetDto[],
+};
+
+/**  Bilan d'un import dans un agenda existant. */
+export type CalendarImportTargetDto = {
+	calendar: number,
+	counts: CalendarImportCountsDto,
 };
 
 /**
@@ -2200,6 +2265,34 @@ export type ErrorCodeDto =
 "calendar_exists" | 
 /**  Un agenda principal ne se supprime pas. */
 "calendar_primary" | 
+/**  Fichier d'agenda trop gros pour être importé. */
+"calendar_import_too_large" | 
+/**  Trop d'événements dans le fichier d'agenda. */
+"calendar_import_too_many_events" | 
+/**  Fichier qui n'est pas un agenda (iCalendar) lisible. */
+"calendar_import_unknown_format" | 
+/**
+ *  Lecture du fichier d'agenda impossible (`detail` : erreur brute du
+ *  système).
+ */
+"calendar_import_read_failed" | 
+/**
+ *  Aperçu d'import d'agenda périmé (remplacé par un autre, ou déjà
+ *  importé).
+ */
+"calendar_import_expired" | 
+/**  Aucun événement lisible dans le fichier. */
+"calendar_import_no_events" | 
+/**
+ *  Le fichier est une réponse ou une annulation d'invitation, pas un
+ *  agenda : il se traite depuis le mail qui le porte.
+ */
+"calendar_import_not_an_agenda" | 
+/**
+ *  Agenda modifié pendant l'import, à chaque tentative : rien n'a été
+ *  importé.
+ */
+"calendar_import_conflict" | 
 /**  La fin d'un événement est avant son début. */
 "event_end_before_start" | 
 /**  Occurrence modifiée reçue sans sa série : lecture seule. */

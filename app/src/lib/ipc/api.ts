@@ -71,6 +71,10 @@ import {
   type CardDavReportDto,
   type CardDavStatusDto_Serialize,
   type CalendarDto,
+  type CalendarImportCountsDto,
+  type CalendarImportDestinationDto,
+  type CalendarImportOutcomeDto,
+  type CalendarImportPreviewDto,
   type CalendarOwnerDto,
   type CalendarPeriodDto_Serialize,
   type CalendarPlanningDto_Serialize,
@@ -210,7 +214,16 @@ export type SearchPage = SearchPageDto_Serialize;
 export type Draft = DraftDto_Serialize;
 /** Compte CardDAV relié et dernière synchronisation du carnet. */
 export type CardDavStatus = CardDavStatusDto_Serialize;
-export type { CalendarDto, CalendarOwnerDto, CivilDateDto, PrimaryCalendarNamesDto };
+export type {
+  CalendarDto,
+  CalendarImportCountsDto,
+  CalendarImportDestinationDto,
+  CalendarImportOutcomeDto,
+  CalendarImportPreviewDto,
+  CalendarOwnerDto,
+  CivilDateDto,
+  PrimaryCalendarNamesDto,
+};
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
@@ -666,6 +679,23 @@ export const api = {
     zone: string,
     limit: number,
   ): Promise<CalendarPlanning> => unwrap(commands.readCalendarPlanning(from, after, zone, limit)),
+  /** Ouvre le sélecteur du système (titre et filtre localisés), lit le
+   * fichier d'agenda choisi et en chiffre l'import pour chaque agenda ;
+   * `null` si l'utilisateur annule. */
+  previewCalendarImport: (
+    title: string,
+    filter: string,
+  ): Promise<CalendarImportPreviewDto | null> =>
+    unwrap(commands.previewCalendarImport(title, filter)),
+  /** Importe l'aperçu `token` dans `destination` (agenda existant ou
+   * nouvel agenda), en une transaction. */
+  applyCalendarImport: (
+    token: number,
+    destination: CalendarImportDestinationDto,
+  ): Promise<CalendarImportOutcomeDto> => unwrap(commands.applyCalendarImport(token, destination)),
+  /** Oublie l'aperçu `token` (fenêtre fermée sans importer). */
+  discardCalendarImport: (token: number): Promise<void> =>
+    unwrap(commands.discardCalendarImport(token)).then(() => undefined),
   /** Une page des événements des agendas affichés qui correspondent à
    * `query` (titre, lieu, description) : une occurrence par événement ou
    * série, à venir d'abord puis passés ; `after` : curseur de la page

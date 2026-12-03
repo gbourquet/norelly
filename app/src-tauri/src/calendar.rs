@@ -5,7 +5,8 @@
 //! `PlanningCursor::parse`) ; événements (créer, lire, modifier,
 //! supprimer) dans [`events`] ; rappels (planificateur, report,
 //! acquittement) dans [`reminders`] ; actions proposées sur la carte
-//! d'une invitation reçue dans [`invitation_actions`].
+//! d'une invitation reçue dans [`invitation_actions`] ; import d'un
+//! agenda (aperçu, confirmation) dans [`import`].
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -16,6 +17,7 @@
 
 pub mod events;
 pub mod from_mail;
+pub mod import;
 pub mod invitation_actions;
 pub mod invitation_reply;
 pub mod invitations;
@@ -57,6 +59,8 @@ pub struct CalendarServices {
     pub store: SqliteCalendarStore,
     pub zones: JiffTimeZones,
     pub expander: CalcardExpander,
+    /// Aperçu d'import en attente de confirmation.
+    pub imports: import::PendingCalendarImport,
 }
 
 impl CalendarServices {
@@ -66,6 +70,7 @@ impl CalendarServices {
             store,
             zones: JiffTimeZones,
             expander: CalcardExpander,
+            imports: import::PendingCalendarImport::default(),
         }
     }
 }

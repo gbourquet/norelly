@@ -40,28 +40,48 @@ pub struct PendingCards {
     pub photos: CardPhotos,
 }
 
-/// Fiches d'un aperçu en attente de confirmation (une à la fois).
-#[derive(Debug, Default)]
-pub struct PendingImport {
-    slot: Mutex<Slot>,
+/// Contenu lu d'un aperçu en attente de confirmation (un à la fois) : les
+/// fiches d'un import de contacts, ou les objets d'un import d'agenda
+/// ([`crate::calendar::import`]).
+#[derive(Debug)]
+pub struct PendingImport<T = PendingCards> {
+    slot: Mutex<Slot<T>>,
+}
+
+impl<T> Default for PendingImport<T> {
+    fn default() -> Self {
+        Self {
+            slot: Mutex::new(Slot::default()),
+        }
+    }
 }
 
 /// État du créneau, sous un seul verrou : jeton attribué et fiches gardées
 /// changent ensemble.
-#[derive(Debug, Default)]
-struct Slot {
+#[derive(Debug)]
+struct Slot<T> {
     /// Dernier jeton attribué (jamais 0 ; repart à 1 après `u32::MAX`).
     last: u32,
     /// Jeton oublié pendant que ses fiches étaient prises par un import :
     /// elles ne sont pas rendues s'il échoue. L'interface empêche de
     /// fermer la fenêtre pendant un import : défense en profondeur.
     discarded: u32,
-    cards: Option<(u32, PendingCards)>,
+    cards: Option<(u32, T)>,
 }
 
-impl Slot {
+impl<T> Default for Slot<T> {
+    fn default() -> Self {
+        Self {
+            last: 0,
+            discarded: 0,
+            cards: None,
+        }
+    }
+}
+
+impl<T> Slot<T> {
     /// Fiches gardées si elles sont celles de l'aperçu `token`.
-    fn take(&mut self, token: u32) -> Option<PendingCards> {
+    fn take(&mut self, token: u32) -> Option<T> {
         match self.cards.take() {
             Some((t, cards)) if t == token => Some(cards),
             other => {
@@ -72,8 +92,8 @@ impl Slot {
     }
 }
 
-impl PendingImport {
-    fn slot(&self) -> MutexGuard<'_, Slot> {
+impl<T> PendingImport<T> {
+    fn slot(&self) -> MutexGuard<'_, Slot<T>> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -90,7 +110,7 @@ impl PendingImport {
 
     /// Garde les fiches d'un nouvel aperçu (l'aperçu précédent est
     /// périmé) ; renvoie son jeton (jamais 0).
-    pub fn remember(&self, cards: PendingCards) -> u32 {
+    pub fn remember(&self, cards: T) -> u32 {
         let mut slot = self.slot();
         let token = slot.last.checked_add(1).unwrap_or(1);
         slot.last = token;
@@ -103,13 +123,13 @@ impl PendingImport {
     }
 
     /// Fiches de l'aperçu `token`, une seule fois.
-    pub fn take(&self, token: u32) -> Option<PendingCards> {
+    pub fn take(&self, token: u32) -> Option<T> {
         self.slot().take(token)
     }
 
     /// Rend les fiches d'un import échoué, si aucun autre aperçu ne les a
     /// remplacées entre-temps et si l'aperçu n'a pas été oublié.
-    pub fn restore(&self, token: u32, cards: PendingCards) {
+    pub fn restore(&self, token: u32, cards: T) {
         let mut slot = self.slot();
         if slot.cards.is_none() && slot.last == token && slot.discarded != token {
             slot.cards = Some((token, cards));
@@ -244,38 +264,50 @@ pub(crate) fn import_error(e: ImportFailure) -> IpcError {
     }
 }
 
-fn read_failed(e: &std::io::Error) -> IpcError {
-    IpcError::new(ErrorCodeDto::ContactImportReadFailed).with_detail(e)
+/// Contenu du fichier `path`, au plus `MAX_IMPORT_FILE_BYTES` octets
+/// ([`read_bounded_file`]).
+pub(crate) fn read_contact_file(path: &Path) -> Result<Vec<u8>, IpcError> {
+    read_bounded_file(
+        path,
+        MAX_IMPORT_FILE_BYTES,
+        ErrorCodeDto::ContactImportTooLarge,
+        ErrorCodeDto::ContactImportReadFailed,
+    )
 }
 
-/// Contenu du fichier `path`, au plus `MAX_IMPORT_FILE_BYTES` octets
-/// (taille vérifiée avant lecture, lecture bornée : un fichier qui grandit
-/// ou un périphérique sans fin est refusé aussi).
-pub(crate) fn read_contact_file(path: &Path) -> Result<Vec<u8>, IpcError> {
-    let too_large = || IpcError::new(ErrorCodeDto::ContactImportTooLarge);
-    let limit = u64::try_from(MAX_IMPORT_FILE_BYTES).unwrap_or(u64::MAX);
+/// Contenu du fichier `path`, au plus `limit` octets (taille vérifiée
+/// avant lecture, lecture bornée : un fichier qui grandit ou un
+/// périphérique sans fin est refusé aussi, `too_large`). Fichier ordinaire
+/// seulement ; une lecture impossible rend `read_failed` (`detail` :
+/// erreur brute du système).
+pub(crate) fn read_bounded_file(
+    path: &Path,
+    limit: usize,
+    too_large: ErrorCodeDto,
+    read_failed: ErrorCodeDto,
+) -> Result<Vec<u8>, IpcError> {
+    let failed = |e: &std::io::Error| IpcError::new(read_failed).with_detail(e);
+    let too_large = || IpcError::new(too_large);
+    let max = u64::try_from(limit).unwrap_or(u64::MAX);
     // Fichier ordinaire seulement : une FIFO bloquerait l'ouverture, un
     // périphérique n'a pas de fin. Revérifié sur le fichier ouvert.
-    let not_regular = || IpcError::new(ErrorCodeDto::ContactImportReadFailed);
-    if !std::fs::metadata(path)
-        .map_err(|e| read_failed(&e))?
-        .is_file()
-    {
+    let not_regular = || IpcError::new(read_failed);
+    if !std::fs::metadata(path).map_err(|e| failed(&e))?.is_file() {
         return Err(not_regular());
     }
-    let file = std::fs::File::open(path).map_err(|e| read_failed(&e))?;
-    let metadata = file.metadata().map_err(|e| read_failed(&e))?;
+    let file = std::fs::File::open(path).map_err(|e| failed(&e))?;
+    let metadata = file.metadata().map_err(|e| failed(&e))?;
     if !metadata.is_file() {
         return Err(not_regular());
     }
-    if metadata.len() > limit {
+    if metadata.len() > max {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
-    file.take(limit + 1)
+    file.take(max + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| read_failed(&e))?;
-    if bytes.len() > MAX_IMPORT_FILE_BYTES {
+        .map_err(|e| failed(&e))?;
+    if bytes.len() > limit {
         return Err(too_large());
     }
     Ok(bytes)

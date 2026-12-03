@@ -234,6 +234,26 @@ pub enum ErrorCodeDto {
     CalendarExists,
     /// Un agenda principal ne se supprime pas.
     CalendarPrimary,
+    /// Fichier d'agenda trop gros pour être importé.
+    CalendarImportTooLarge,
+    /// Trop d'événements dans le fichier d'agenda.
+    CalendarImportTooManyEvents,
+    /// Fichier qui n'est pas un agenda (iCalendar) lisible.
+    CalendarImportUnknownFormat,
+    /// Lecture du fichier d'agenda impossible (`detail` : erreur brute du
+    /// système).
+    CalendarImportReadFailed,
+    /// Aperçu d'import d'agenda périmé (remplacé par un autre, ou déjà
+    /// importé).
+    CalendarImportExpired,
+    /// Aucun événement lisible dans le fichier.
+    CalendarImportNoEvents,
+    /// Le fichier est une réponse ou une annulation d'invitation, pas un
+    /// agenda : il se traite depuis le mail qui le porte.
+    CalendarImportNotAnAgenda,
+    /// Agenda modifié pendant l'import, à chaque tentative : rien n'a été
+    /// importé.
+    CalendarImportConflict,
     /// La fin d'un événement est avant son début.
     EventEndBeforeStart,
     /// Occurrence modifiée reçue sans sa série : lecture seule.
@@ -2664,6 +2684,62 @@ pub struct CalendarDto {
     /// Agenda principal de son propriétaire, créé d'office.
     pub primary: bool,
     pub owner: CalendarOwnerDto,
+}
+
+/// Bilan d'un import d'agenda : objets (événements et séries) ajoutés,
+/// mis à jour, ignorés (déjà présents, plus anciens, ou en double dans le
+/// fichier).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarImportCountsDto {
+    pub added: u32,
+    pub updated: u32,
+    pub ignored: u32,
+}
+
+/// Bilan d'un import dans un agenda existant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarImportTargetDto {
+    pub calendar: u32,
+    pub counts: CalendarImportCountsDto,
+}
+
+/// Aperçu d'un import d'agenda : à confirmer par
+/// `apply_calendar_import(token, …)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarImportPreviewDto {
+    pub token: u32,
+    /// Nom du fichier (ou de la pièce jointe) importé.
+    pub file_name: String,
+    /// Objets lus (événements et séries).
+    pub events: u32,
+    /// Événements illisibles écartés à la lecture.
+    pub invalid: u32,
+    /// Bilan dans un nouvel agenda.
+    pub new_calendar: CalendarImportCountsDto,
+    /// Bilan dans chaque agenda existant, dans l'ordre de la liste.
+    pub calendars: Vec<CalendarImportTargetDto>,
+}
+
+/// Agenda où importer ; revalidé par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CalendarImportDestinationDto {
+    /// Un agenda existant.
+    Existing { calendar: u32 },
+    /// Un nouvel agenda : propriétaire, nom et couleur `#rrggbb`.
+    New {
+        owner: CalendarOwnerDto,
+        name: String,
+        color: String,
+    },
+}
+
+/// Bilan d'un import d'agenda écrit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarImportOutcomeDto {
+    /// Agenda de destination (créé s'il était nouveau).
+    pub calendar: u32,
+    pub counts: CalendarImportCountsDto,
 }
 
 /// Noms des agendas principaux, dans la langue de l'utilisateur

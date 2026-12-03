@@ -109,6 +109,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0033_invitations.sql")),
         M::up(include_str!("../migrations/0034_propositions_horaire.sql")),
         M::up(include_str!("../migrations/0035_reponses_invitations.sql")),
+        M::up(include_str!("../migrations/0036_abonnements.sql")),
     ])
 }
 
@@ -823,6 +824,11 @@ mod tests {
         // message.
         "INSERT INTO invitation_responses (message_id, response, comment) \
          VALUES (1, 'declined', 'En congés');",
+        // v36 : un agenda abonné par lien, rafraîchi une fois.
+        "INSERT INTO calendars (id, account_id, name, color, is_primary) \
+         VALUES (36, NULL, 'V36', '#138d90', 0); \
+         INSERT INTO calendar_subscriptions (calendar_id, url, etag, last_attempt, \
+         last_success) VALUES (36, 'https://example.org/v36.ics', '\"v36\"', 36, 36);",
     ];
 
     /// Montée vers la version 31 : les événements déjà présents sont

@@ -211,6 +211,36 @@ impl CalendarStore for InMemoryCalendarStore {
         state.check_writable(calendar)?;
         Ok(state.objects.remove(&(calendar, uid.to_owned())).is_some())
     }
+
+    async fn import_objects(
+        &self,
+        calendar: CalendarId,
+        create: &[CalendarObject],
+        replace: &[CalendarObject],
+    ) -> Result<(), CalendarStoreError> {
+        let mut state = self.state();
+        state.calendar_mut(calendar)?;
+        state.check_writable(calendar)?;
+        let mut created = std::collections::BTreeSet::new();
+        for object in create {
+            let key = (calendar, object.uid().to_owned());
+            if state.objects.contains_key(&key) || !created.insert(key) {
+                return Err(CalendarStoreError::DuplicateUid);
+            }
+        }
+        if replace
+            .iter()
+            .any(|object| !state.objects.contains_key(&(calendar, object.uid().to_owned())))
+        {
+            return Err(CalendarStoreError::UnknownObject);
+        }
+        for object in create.iter().chain(replace) {
+            state
+                .objects
+                .insert((calendar, object.uid().to_owned()), object.clone());
+        }
+        Ok(())
+    }
 }
 
 impl FakeState {
@@ -301,34 +331,6 @@ impl CalendarSubscriptionStore for InMemoryCalendarStore {
         Ok(())
     }
 
-    async fn import_objects(
-        &self,
-        calendar: CalendarId,
-        create: &[CalendarObject],
-        replace: &[CalendarObject],
-    ) -> Result<(), CalendarStoreError> {
-        let mut state = self.state();
-        state.calendar_mut(calendar)?;
-        let mut created = std::collections::BTreeSet::new();
-        for object in create {
-            let key = (calendar, object.uid().to_owned());
-            if state.objects.contains_key(&key) || !created.insert(key) {
-                return Err(CalendarStoreError::DuplicateUid);
-            }
-        }
-        if replace
-            .iter()
-            .any(|object| !state.objects.contains_key(&(calendar, object.uid().to_owned())))
-        {
-            return Err(CalendarStoreError::UnknownObject);
-        }
-        for object in create.iter().chain(replace) {
-            state
-                .objects
-                .insert((calendar, object.uid().to_owned()), object.clone());
-        }
-        Ok(())
-    }
 }
 
 impl CalendarQuery for InMemoryCalendarStore {

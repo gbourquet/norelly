@@ -202,6 +202,13 @@ where
         store.create_object(holidays.id, &a).await,
         Err(CalendarStoreError::ReadOnlyCalendar)
     );
+    assert_eq!(
+        store
+            .import_objects(holidays.id, std::slice::from_ref(&a), &[])
+            .await,
+        Err(CalendarStoreError::ReadOnlyCalendar),
+        "import dans un agenda abonné"
+    );
 
     // Premier flux.
     let b = single_event("b@feed", paris(june(3), 10, 0));

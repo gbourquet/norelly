@@ -3,8 +3,10 @@ use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::ports::AccountRepository;
 use norelly_test_support::calendar_store_contracts::{
-    calendar_import_contract, calendar_period_contract, calendar_store_contract, paris, single_event,
+    calendar_import_contract, calendar_period_contract, calendar_store_contract, paris,
+    single_event,
 };
+use norelly_test_support::calendar_subscription_contracts::calendar_subscription_contract;
 use norelly_test_support::contracts::sample_account;
 
 use super::*;
@@ -59,6 +61,14 @@ async fn sqlite_calendar_store_passes_contract() -> Result<(), CalendarStoreErro
 async fn sqlite_calendar_import_passes_contract() -> Result<(), CalendarStoreError> {
     let db = database().await?;
     calendar_import_contract(&SqliteCalendarStore::new(db.clone())).await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_subscription_store_passes_contract() -> Result<(), CalendarStoreError> {
+    let db = database().await?;
+    calendar_subscription_contract(&SqliteCalendarStore::new(db.clone())).await?;
     assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
     Ok(())
 }

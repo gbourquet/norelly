@@ -18,6 +18,7 @@
 
 mod record;
 mod search;
+mod subscriptions;
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
@@ -335,6 +336,9 @@ impl CalendarStore for SqliteCalendarStore {
                 if !calendar_exists(&tx, calendar)? {
                     return Ok(Err(CalendarStoreError::UnknownCalendar));
                 }
+                if subscriptions::is_subscribed(&tx, calendar)? {
+                    return Ok(Err(CalendarStoreError::ReadOnlyCalendar));
+                }
                 if object_id(&tx, calendar, &row.uid)?.is_some() {
                     return Ok(Err(CalendarStoreError::DuplicateUid));
                 }
@@ -355,6 +359,9 @@ impl CalendarStore for SqliteCalendarStore {
         self.db
             .run(move |c| {
                 let tx = c.transaction().map_err(store_error)?;
+                if subscriptions::is_subscribed(&tx, calendar)? {
+                    return Ok(Err(CalendarStoreError::ReadOnlyCalendar));
+                }
                 let Some(id) = object_id(&tx, calendar, &row.uid)? else {
                     return Ok(Err(CalendarStoreError::UnknownObject));
                 };
@@ -371,17 +378,22 @@ impl CalendarStore for SqliteCalendarStore {
         uid: &str,
     ) -> Result<bool, CalendarStoreError> {
         let uid = uid.to_owned();
-        let deleted = self
-            .db
+        self.db
             .run(move |c| {
-                c.execute(
-                    "DELETE FROM calendar_objects WHERE calendar_id = ?1 AND uid = ?2",
-                    params![calendar.get(), uid],
-                )
-                .map_err(store_error)
+                let tx = c.transaction().map_err(store_error)?;
+                if subscriptions::is_subscribed(&tx, calendar)? {
+                    return Ok(Err(CalendarStoreError::ReadOnlyCalendar));
+                }
+                let deleted = tx
+                    .execute(
+                        "DELETE FROM calendar_objects WHERE calendar_id = ?1 AND uid = ?2",
+                        params![calendar.get(), uid],
+                    )
+                    .map_err(store_error)?;
+                tx.commit().map_err(store_error)?;
+                Ok(Ok(deleted > 0))
             })
-            .await?;
-        Ok(deleted > 0)
+            .await?
     }
 
     async fn import_objects(
@@ -404,6 +416,9 @@ impl CalendarStore for SqliteCalendarStore {
                 let tx = c.transaction().map_err(store_error)?;
                 if !calendar_exists(&tx, calendar)? {
                     return Ok(Err(CalendarStoreError::UnknownCalendar));
+                }
+                if subscriptions::is_subscribed(&tx, calendar)? {
+                    return Ok(Err(CalendarStoreError::ReadOnlyCalendar));
                 }
                 for row in &replace {
                     let Some(id) = object_id(&tx, calendar, &row.uid)? else {

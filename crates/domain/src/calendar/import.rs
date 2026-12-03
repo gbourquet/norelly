@@ -148,7 +148,9 @@ pub fn plan_calendar_import(
             continue;
         }
         match known.get(incoming.uid()) {
-            None => plan.create.push(map_events(incoming, Event::without_local_marks)),
+            None => plan
+                .create
+                .push(map_events(incoming, Event::without_local_marks)),
             Some(known) => match merged(incoming, known) {
                 Some(object) => plan.replace.push(object),
                 None => plan.ignored += 1,
@@ -206,7 +208,9 @@ fn merged(incoming: &CalendarObject, known: &CalendarObject) -> Option<CalendarO
     for event in incoming.master().into_iter().chain(incoming.overrides()) {
         let slot = match event.recurrence_id() {
             None => master.as_mut(),
-            Some(key) => overrides.iter_mut().find(|o| o.recurrence_id() == Some(key)),
+            Some(key) => overrides
+                .iter_mut()
+                .find(|o| o.recurrence_id() == Some(key)),
         };
         match slot {
             Some(slot) => {

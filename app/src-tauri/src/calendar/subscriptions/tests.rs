@@ -27,7 +27,10 @@ async fn subscribed(t: &TestApp) -> CalendarId {
 
 async fn subscribed_with_link(
     t: &TestApp,
-) -> (CalendarId, norelly_domain::calendar::subscription::FeedLinkId) {
+) -> (
+    CalendarId,
+    norelly_domain::calendar::subscription::FeedLinkId,
+) {
     use norelly_domain::ports::{SecretKey, SecretStore};
     let store = &t.state().calendar.store;
     let url = FeedUrl::parse(SECRET_LINK).unwrap_or_else(|e| panic!("{e}"));

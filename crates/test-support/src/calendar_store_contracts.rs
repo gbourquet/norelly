@@ -139,7 +139,13 @@ impl CalendarStore for InMemoryCalendarStore {
             return Err(CalendarStoreError::DuplicatePrimary);
         }
         state.last_id = if state.reuse_ids {
-            state.calendars.iter().map(|c| c.id.get()).max().unwrap_or(0) + 1
+            state
+                .calendars
+                .iter()
+                .map(|c| c.id.get())
+                .max()
+                .unwrap_or(0)
+                + 1
         } else {
             state.last_id + 1
         };

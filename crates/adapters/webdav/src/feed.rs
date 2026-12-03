@@ -129,9 +129,7 @@ impl CalendarFeedClient {
         url: &FeedUrl,
         validators: &FeedValidators,
     ) -> Result<reqwest::Response, FeedError> {
-        let mut request = http
-            .get(url.expose().expose())
-            .header(ACCEPT, ACCEPTED);
+        let mut request = http.get(url.expose().expose()).header(ACCEPT, ACCEPTED);
         if let Some(etag) = validators.etag() {
             request = request.header(IF_NONE_MATCH, etag);
         }
@@ -172,8 +170,7 @@ impl CalendarFeedFetcher for CalendarFeedClient {
         let mut http = &self.http;
         loop {
             let response = Self::get(http, &url, &validators.toward(first, &url)).await?;
-            if followed == 0
-                && first.redirects_stay_public(response.remote_addr().map(|a| a.ip()))
+            if followed == 0 && first.redirects_stay_public(response.remote_addr().map(|a| a.ip()))
             {
                 http = &self.public_only;
             }

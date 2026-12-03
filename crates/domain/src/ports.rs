@@ -2195,8 +2195,7 @@ pub trait CalendarSubscriptionStore: Send + Sync {
     /// identifiant ; jamais celui d'un abonnement existant.
     fn forgotten_feed_links(
         &self,
-    ) -> impl Future<Output = Result<Vec<crate::calendar::subscription::FeedLinkId>, StoreError>>
-    + Send;
+    ) -> impl Future<Output = Result<Vec<crate::calendar::subscription::FeedLinkId>, StoreError>> + Send;
 
     /// Le lien `link` d'un abonnement supprimé a été effacé du trousseau ;
     /// sans effet s'il n'était pas en attente.

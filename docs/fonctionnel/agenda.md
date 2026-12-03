@@ -130,6 +130,43 @@ toutes, comme dans Gmail ou Outlook.
   ordinaire ; un fichier pas encore téléchargé ne propose l'ajout
   qu'une fois téléchargé.
 
+### S'abonner à un agenda publié
+
+Jours fériés, vacances scolaires, matchs, agenda d'un club : beaucoup de
+sites publient leur agenda sous forme de lien (`webcal://…` ou
+`https://…`).
+
+- Un bouton **S'abonner à un agenda…**, sous la liste des agendas (et la
+  même action dans la palette de commandes), ouvre une fenêtre : le lien,
+  un nom facultatif (sans nom, celui du site est repris) et la couleur.
+  Un lien `webcal://` est lu comme son équivalent sécurisé ; un lien qui
+  ne l'est pas (`http://`), ou qui porte un identifiant et un mot de
+  passe, est refusé.
+- Le lien est lu tout de suite : s'il ne mène pas à un agenda (site
+  injoignable, page introuvable, accès refusé, contenu qui n'est pas un
+  agenda ou trop volumineux), la fenêtre explique pourquoi, reste ouverte
+  et rien n'est créé. On ne s'abonne pas deux fois au même lien.
+- L'agenda abonné se range **Sur cet ordinateur** avec sa couleur. Une
+  icône le signale : lecture seule, mis à jour automatiquement, et le nom
+  du site qui le publie ; le lien lui-même n'est jamais affiché (il
+  contient souvent un code d'accès privé).
+- Il se met à jour tout seul, plusieurs fois par jour pendant que
+  Norelly est ouvert, et dès le lancement si sa dernière mise à jour est
+  ancienne ; une mise à jour qui échoue est réessayée plus tôt. Un
+  événement retiré par le site disparaît, un nouvel événement apparaît.
+  Si le site n'a rien changé, rien n'est retéléchargé.
+- Une mise à jour qui échoue garde la dernière version reçue : les
+  événements restent affichés, et une icône d'alerte en dit la cause.
+- Son menu **⋯** propose **Rafraîchir** (mise à jour immédiate),
+  **Renommer…**, **Changer la couleur…** et **Se désabonner…**, qui
+  demande confirmation puis retire l'agenda et ses événements (on peut se
+  réabonner plus tard avec le même lien). Sa case l'affiche ou le masque
+  comme les autres agendas.
+- Ses événements se lisent mais ne se modifient pas : leur fiche
+  l'explique et ne propose ni de les modifier, ni de les supprimer, ni de
+  les déplacer à la souris ; un nouvel événement ne peut pas y être
+  rangé (il n'est pas proposé dans la liste des agendas).
+
 ### Semaine et jour
 
 - La barre du haut porte, de gauche à droite : **Aujourd'hui**, la
@@ -538,6 +575,13 @@ utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
 - Un fichier importé ne crée jamais de lien vers un mail ni de réponse à
   une invitation : ces marques restent propres à cet ordinateur, et un
   événement mis à jour garde les siennes.
+- Un site qui redirige son agenda vers une autre adresse sécurisée est
+  suivi ; une redirection vers une adresse non sécurisée, ou des
+  redirections sans fin, font échouer la mise à jour.
+- Un agenda publié qui contient deux fois le même événement n'en garde
+  qu'un.
+- Hors connexion, la mise à jour échoue et sera réessayée ; les
+  événements déjà reçus restent.
 
 ## Hors périmètre (pour l'instant)
 
@@ -549,4 +593,5 @@ utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
 - Tâches.
-- Synchronisation avec un serveur d'agenda.
+- Synchronisation avec un serveur d'agenda ; s'abonner à un agenda
+  publié qui demande un identifiant et un mot de passe.

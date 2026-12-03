@@ -462,6 +462,39 @@ avec leurs répétitions, leurs rappels et leurs participants. Un message
 sous la liste des agendas dit où le fichier a été enregistré. Un agenda
 vide n'est pas exporté.
 
+### S'abonner à un agenda publié
+
+Jours fériés, vacances scolaires, matchs, agenda d'un club : beaucoup de
+sites publient leur agenda sous forme de lien, qui commence souvent par
+`webcal://`.
+
+1. Copiez le lien de l'agenda sur le site.
+2. Sous la liste des agendas, cliquez sur **S'abonner à un agenda…**.
+3. Collez le lien dans **Lien de l'agenda**. Donnez un nom si vous le
+   souhaitez (sinon, celui du site est repris) et choisissez une couleur.
+4. Cliquez sur **S'abonner**.
+
+L'agenda apparaît sous **Sur cet ordinateur**, avec une petite icône :
+il est en **lecture seule** et se met à jour tout seul pendant que
+Norelly est ouvert. Ses rendez-vous s'affichent comme les autres, mais
+ne se modifient pas.
+
+Si le lien ne mène pas à un agenda, la fenêtre explique pourquoi (site
+injoignable, lien expiré, page qui n'est pas un agenda…) et rien n'est
+créé.
+
+Dans le menu **⋯** de l'agenda abonné :
+
+- **Rafraîchir** le met à jour tout de suite ;
+- **Renommer…** et **Changer la couleur…** fonctionnent comme pour vos
+  autres agendas ;
+- **Se désabonner…** le retire avec ses rendez-vous, après confirmation.
+  Vous pourrez vous réabonner plus tard avec le même lien.
+
+Si une mise à jour échoue (connexion coupée, site en panne), une icône
+d'alerte le signale à côté de l'agenda : la dernière version reçue reste
+affichée et Norelly réessaie un peu plus tard.
+
 ## Importer un ancien fichier d'agenda (.vcs)
 
 Un vieil Outlook ou un ancien téléphone exporte parfois l'agenda dans un

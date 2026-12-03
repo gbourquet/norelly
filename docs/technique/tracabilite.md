@@ -1440,6 +1440,48 @@ fichier d'agenda (.vcs) »). Décision : ADR-018 (lecture par le port
   (export `.vcs` d'Outlook importé dans un nouvel agenda, réimporté sans
   doublon).
 
+## Agenda : s'abonner à un agenda publié par lien
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« S'abonner à un agenda
+publié »). Décision : ADR-018 ; transport comme CardDAV (ADR-002,
+ADR-014).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Lien du flux : `webcal://`, `webcals://` traduits en `https://`, sans schéma HTTPS supposé, `http://` et autres schémas refusés, sans identifiants, hôte validé, chemin canonique sans `.` ni `..`, requête gardée (jeton), fragment retiré ; un `://` dans la requête n'est pas un schéma ; `Debug` limité à l'origine, pas de `Display` | `crates/domain/src/calendar/subscription.rs` (`FeedUrl::parse`, `FeedUrl::expose`, `FeedUrl::origin`) |
+| Redirection : HTTPS seulement, toute origine (flux public), `MAX_FEED_REDIRECTS` au plus | `subscription.rs` (`FeedUrl::redirect`) |
+| Validateurs du rafraîchissement conditionnel (`ETag`, `Last-Modified`) : ASCII visible, bornés | `subscription.rs` (`FeedValidators`) |
+| Échéance : `REFRESH_INTERVAL_SECONDS` après un succès, `RETRY_INTERVAL_SECONDS` après un échec, tout de suite s'il n'a jamais été essayé ou si l'horloge a reculé ; prochain réveil du planificateur | `subscription.rs` (`Subscription::refresh_due`, `next_refresh_at`) |
+| Un abonnement par lien ; nom saisi, ou l'hôte du lien ; un objet par `UID` dans un flux ; cause d'un échec gardée (`FeedFailure`, code stable) | `subscription.rs` (`check_not_subscribed`, `subscription_name`, `feed_objects`, `FeedFailure`) |
+| Agenda abonné en lecture seule : stockage (`CalendarStoreError::ReadOnlyCalendar`), cas d'usage (création, modification, déplacement, suppression ; fiche non modifiable) | `subscription.rs` (`is_read_only`), `crates/application/src/calendar/events.rs` (`check_writable`, `editable_in`), `crates/adapters/sqlite/src/calendar.rs` |
+| Ports : récupération conditionnelle (`CalendarFeedFetcher`, `FeedFetch`, `FeedError` sans adresse) et stockage (`CalendarSubscriptionStore` : création atomique de l'agenda et de l'abonnement, contenu remplacé d'un seul tenant, flux inchangé, échec) | `crates/domain/src/ports.rs` |
+| Client HTTPS : `https_only`, certificats de la plateforme sans exception, ni cookies ni `Referer`, User-Agent `Norelly`, redirections jamais automatiques, `If-None-Match` et `If-Modified-Since`, corps borné à `MAX_FEED_BYTES` | `crates/adapters/webdav/src/feed.rs` (`CalendarFeedClient`) |
+| Table `calendar_subscriptions` (migration 36), supprimée avec son agenda ; contenu remplacé dans une transaction | `crates/adapters/sqlite/src/calendar/subscriptions.rs` |
+| S'abonner (flux lu avant toute création), rafraîchir (un échec garde la dernière version et sa cause), abonnements dus, se désabonner ; décodage hors du runtime async ; planificateur (pause minimale, réveil quand un abonnement change) | `crates/application/src/calendar/subscriptions.rs` (`Subscriptions`, `run_subscription_scheduler`) |
+| Commandes `subscribe_calendar`, `refresh_calendar_subscription`, `unsubscribe_calendar` (lien, nom, couleur revalidés ; erreurs en codes `calendar_feed_*`, `calendar_already_subscribed`, `calendar_read_only`) ; `CalendarDto::subscription` (hôte, dernier succès, cause d'échec ; jamais le lien) ; planificateur lancé au démarrage, `CalendarSubscriptionEventDto` | `app/src-tauri/src/calendar/subscriptions.rs`, `calendar.rs` (`list_calendars`), `lib.rs`, `state.rs`, `ipc.rs` |
+| « S'abonner à un agenda… » sous la liste des agendas (commande `calendar.subscribe`), dialogue (lien, nom facultatif, couleur) ; icône de lecture seule et d'échec ; menu « ⋯ » : Rafraîchir, Renommer…, Changer la couleur…, Se désabonner… ; agenda abonné jamais proposé pour un nouvel événement ; fiche d'un événement abonné expliquée | `app/src/lib/visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts`, `app/src/lib/calendar-manage.svelte.ts` (`writableCalendars`, `feedFailureText`), `CalendarList.svelte`, `CalendarDialog.svelte`, `DeleteCalendarDialog.svelte`, `EventDetailsDialog.svelte`, `App.svelte` |
+
+Clés des messages : `calendar_subscri*`, `calendar_unsubscribe*`,
+`calendar_refresh*`, `calendar_field_url`, `calendar_url_placeholder`,
+`calendar_field_name_optional`, `calendar_name_from_link`,
+`calendar_read_only_event`, `cmd_calendar_subscribe*`,
+`field_calendar_feed_url`, `err_calendar_feed_*`,
+`err_calendar_already_subscribed`, `err_calendar_read_only`.
+
+Vérifications : `crates/domain/src/calendar/subscription/tests.rs`,
+`calendar_subscription_contract` (faux et SQLite),
+`calendar_feed_fetcher_contract` (faux client et client HTTPS contre le
+faux serveur de flux, `crates/adapters/webdav/tests/feed.rs`),
+`crates/application/src/calendar/subscriptions/tests.rs`,
+`crates/application/src/calendar/events/tests.rs`
+(`a_subscribed_calendar_is_read_only`),
+`app/src-tauri/src/calendar/subscriptions/tests.rs`,
+`calendar-manage.test.ts`, `CalendarList.test.ts`,
+`visible-actions.test.ts`, cible de fuzz `feed_url`, scénario
+`app/e2e/specs/calendar-subscription.e2e.mjs`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

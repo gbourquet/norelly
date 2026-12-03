@@ -728,6 +728,40 @@ reçus de l'interface ; types MIME recalculés.
   téléphones remplacés sont perdus, et une fiche vCard 2.1 est récrite en
   3.0.
 
+## Agendas abonnés par lien
+
+- Transport : HTTPS seulement ; `webcal://` et `webcals://` sont traduits
+  en `https://` par le domaine (`FeedUrl::parse`), `http://` et tout autre
+  schéma refusés, identifiants dans l'adresse refusés, hôte validé
+  (`Host`), chemin canonique sans `.` ni `..`, fragment retiré. Même
+  client que CardDAV (`crates/adapters/webdav/src/feed.rs`) : certificats
+  de la plateforme vérifiés **sans exception**, `https_only`, ni cookies
+  ni `Referer`, User-Agent neutre (`Norelly`), aucun identifiant envoyé,
+  délais de connexion et de requête bornés.
+- Redirections : jamais suivies par le client HTTP ; chaque cible est
+  revalidée par le domaine (`FeedUrl::redirect`) : HTTPS seulement, 5 au
+  plus. Une autre origine est permise (le flux est public, aucun secret
+  n'est présenté) ; limite acceptée : le lien, choisi par l'utilisateur,
+  peut viser le réseau local.
+- Secret du lien : un lien privé porte souvent un jeton (chemin ou
+  requête). Il est gardé en base (`calendar_subscriptions.url`) pour être
+  relu à chaque rafraîchissement, mais jamais journalisé, jamais dans une
+  erreur (erreurs `reqwest` sans adresse, `FeedError` sans adresse), ni
+  au retour de l'IPC (seul l'hôte est renvoyé) ; `FeedUrl` n'a pas de
+  `Display` et son `Debug` ne montre que l'origine.
+- Réponses hostiles : corps borné avant et pendant la lecture (10 Mio,
+  comme un fichier iCalendar), décodé hors du runtime async par le
+  traducteur iCalendar (10 000 événements au plus, objets revalidés par le
+  domaine, un seul par `UID`) ; validateurs (`ETag`, `Last-Modified`)
+  gardés seulement en ASCII visible et bornés avant d'être renvoyés en
+  en-tête. Un échec garde la dernière version reçue.
+- Lecture seule : les objets d'un agenda abonné ne s'écrivent que par le
+  rafraîchissement ; création, modification, suppression et déplacement
+  d'un de ses événements sont refusés par le stockage et par les cas
+  d'usage (`check_writable`), et l'interface ne les propose pas.
+- Fuzzing : `fuzz/fuzz_targets/feed_url.rs` (lien saisi et cible d'une
+  redirection).
+
 ## Fichiers sensibles
 
 Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
@@ -756,6 +790,13 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/domain/src/calendar/import.rs` (plan, marques du poste jamais
   posées par un fichier), `app/src-tauri/src/calendar/import.rs` (fichier
   choisi lu en Rust, borné, jeton à usage unique) ;
+- agendas abonnés par lien : `crates/domain/src/calendar/subscription.rs`
+  (lien du flux, redirections, lecture seule),
+  `crates/adapters/webdav/src/feed.rs` (requête HTTPS du flux),
+  `crates/adapters/sqlite/src/calendar/subscriptions.rs`,
+  `crates/application/src/calendar/subscriptions.rs`,
+  `app/src-tauri/src/calendar/subscriptions.rs`,
+  `fuzz/fuzz_targets/feed_url.rs` ;
 - invitations par mail : `crates/adapters/render/src/calendar_part.rs`
   (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
   `app/src-tauri/src/calendar/invitation*.rs`,

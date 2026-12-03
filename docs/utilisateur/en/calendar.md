@@ -441,6 +441,36 @@ hidden, with its repetitions, reminders and attendees. A message below
 the list of calendars tells you where the file was saved. An empty
 calendar is not exported.
 
+### Subscribing to a published calendar
+
+Public holidays, school holidays, games, a club's calendar: many sites
+publish their calendar as a link, which often starts with `webcal://`.
+
+1. Copy the calendar's link on the site.
+2. Below the list of calendars, click **Subscribe to a calendar…**.
+3. Paste the link into **Calendar link**. Give it a name if you like
+   (otherwise the site's name is used) and choose a colour.
+4. Click **Subscribe**.
+
+The calendar appears under **On this computer**, with a small icon: it is
+**read-only** and keeps itself up to date while Norelly is open. Its
+appointments are shown like the others, but cannot be changed.
+
+If the link does not lead to a calendar, the window explains why
+(site unreachable, expired link, page that is not a calendar…) and
+nothing is created.
+
+In the subscribed calendar's **⋯** menu:
+
+- **Refresh** updates it right away;
+- **Rename…** and **Change color…** work as for your other calendars;
+- **Unsubscribe…** removes it with its appointments, after you confirm.
+  You can subscribe again later with the same link.
+
+If an update fails (connection lost, site down), a warning icon says so
+next to the calendar: the last version received stays on screen and
+Norelly tries again a little later.
+
 ## Importing an old calendar file (.vcs)
 
 An old Outlook or an old phone sometimes exports its calendar as a `.vcs`

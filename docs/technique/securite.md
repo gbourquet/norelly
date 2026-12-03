@@ -781,7 +781,12 @@ reçus de l'interface ; types MIME recalculés.
 - Transport : HTTPS seulement ; `webcal://` et `webcals://` sont traduits
   en `https://` par le domaine (`FeedUrl::parse`), `http://` et tout autre
   schéma refusés, identifiants dans l'adresse refusés, hôte validé
-  (`Host`), chemin canonique sans `.` ni `..`, fragment retiré. Même
+  (`Host`), chemin canonique sans `.` ni `..`, fragment retiré. Un hôte
+  dont le dernier label est un nombre (décimal, ou `0x…`) sans être une
+  adresse IPv4 pointée complète et canonique est refusé : un client HTTP
+  qui suit les règles des navigateurs (WHATWG) lirait `2130706433`,
+  `127.1` ou `0x7f000001` comme 127.0.0.1 (règle propre aux flux,
+  `Host::parse` partagé avec les comptes et CardDAV inchangé). Même
   client que CardDAV (`crates/adapters/webdav/src/feed.rs`) : certificats
   de la plateforme vérifiés **sans exception**, `https_only`, ni cookies
   ni `Referer`, User-Agent neutre (`Norelly`), aucun identifiant envoyé,
@@ -792,15 +797,26 @@ reçus de l'interface ; types MIME recalculés.
   n'est présenté), sauf, depuis un hôte qui n'est pas lui-même une adresse
   IP locale, une adresse IP littérale de boucle locale, de réseau privé,
   de lien local ou réservée (`is_public_address`, la règle du proxy des
-  images distantes) : un serveur public ne fait pas sonder le réseau de
-  l'utilisateur. Les validateurs (`If-None-Match`, `If-Modified-Since`)
-  ne sont renvoyés qu'à l'origine qui les a donnés
-  (`FeedValidators::toward`). Limites acceptées : le lien, choisi par
-  l'utilisateur, peut viser le réseau local ; un nom DNS public qui se
-  résout en adresse privée (rebinding) n'est pas détecté.
+  images distantes), et `localhost` ou `*.localhost` (sauf depuis
+  `localhost` même) : un serveur public ne fait pas sonder le réseau de
+  l'utilisateur. Défense en profondeur contre les noms : quand le flux est
+  public (`FeedUrl::redirects_stay_public` : ni adresse IP locale, ni
+  `localhost`, et première réponse servie par une adresse publique), les
+  redirections passent par un second client dont la résolution DNS ne
+  rend que des adresses publiques (`PublicOnly`, un nom qui mène au
+  réseau local, rebinding compris, est refusé) et sans mandataire (la
+  résolution s'y ferait hors de ce filtre). Les validateurs
+  (`If-None-Match`, `If-Modified-Since`) ne sont renvoyés qu'à l'origine
+  qui les a donnés (`FeedValidators::toward`). Limites acceptées : le
+  lien, choisi par l'utilisateur, peut viser le réseau local, et ses
+  redirections restent alors libres ; la première requête passe par le
+  mandataire du système s'il y en a un (sa résolution n'est pas filtrée),
+  et un flux servi par un mandataire du réseau local garde des
+  redirections non filtrées ; derrière un mandataire public obligatoire,
+  la redirection d'un flux public, faite sans mandataire, peut échouer.
 - Secret du lien : un lien privé porte souvent un jeton (chemin ou
   requête). Il est rangé **au trousseau** (`SecretStore`, clé
-  `calendar-feed:<agenda>`, avec le repli fichier consenti de la
+  `calendar-feed-link:<lien>`, avec le repli fichier consenti de la
   dérogation du 2026-11-02 quand aucun trousseau ne répond), relu à chaque
   rafraîchissement, jamais dans SQLite : `calendar_subscriptions` ne garde
   que l'origine (`https://hôte[:port]`, affichage) et une empreinte
@@ -809,19 +825,35 @@ reçus de l'interface ; types MIME recalculés.
   refus traduit en `calendar_already_subscribed`). Le trousseau
   indisponible, l'abonnement n'est pas créé ; un lien perdu ou illisible
   au rafraîchissement est un échec gardé (`link_unavailable`), sans
-  requête. Le lien est effacé du trousseau au désabonnement ; toute
-  suppression d'un abonnement (désabonnement, suppression ordinaire de
-  l'agenda, effacement raté) l'inscrit par déclencheur dans
-  `calendar_feed_links_to_forget`, vidé après la suppression d'un agenda
-  et au démarrage (`Subscriptions::forget_links`), sous un verrou partagé
-  avec l'enregistrement d'un lien (un agenda qui reprend l'identifiant
-  d'un agenda supprimé garde le sien). En mémoire, chemin et requête sont
+  requête. L'identifiant du lien (`FeedLinkId`, `calendar_subscriptions.id`
+  en `AUTOINCREMENT`) n'est jamais repris, au contraire de celui d'un
+  agenda : un abonnement interrompu entre son enregistrement et le
+  rangement de son lien (application arrêtée) reste sans lien
+  (`link_unavailable`) et ne lit jamais celui d'un abonnement supprimé ;
+  l'effacement des liens à oublier ne peut pas toucher celui d'un
+  abonnement vivant, il n'a donc pas de verrou commun avec l'abonnement.
+  Toute suppression d'un abonnement (désabonnement, suppression ordinaire
+  de l'agenda, abonnement raté après l'enregistrement) inscrit son lien
+  par déclencheur dans `calendar_feed_links_to_forget` ; il en sort
+  seulement quand le trousseau du **système** l'a effacé (`FeedLinks` :
+  indisponible, l'effacement échoue au lieu d'être tenu pour fait, alors
+  que la suppression du mot de passe d'un compte reste tolérée). Cet
+  effacement (`Subscriptions::forget_links`) est lancé en tâche de fond
+  après un désabonnement ou la suppression d'un agenda (une invite de
+  déverrouillage ne retient pas l'interface ; arrêté en route, il reprend
+  au démarrage suivant) et au démarrage. Un trousseau du système
+  introuvable au lancement est recherché de nouveau au plus toutes les
+  30 secondes (`KEYRING_REOPEN_DELAY`) : un service démarré après
+  l'application est trouvé sans redémarrage (pour tous les secrets, comme
+  après un redémarrage). En mémoire, chemin et requête sont
   un `Secret` (effacé à la destruction) ; le lien n'est jamais journalisé,
   jamais dans une erreur (erreurs `reqwest` sans adresse, `FeedError` sans
   adresse), ni au retour de l'IPC (seul l'hôte est renvoyé) ; `FeedUrl`
   n'a pas de `Display` et son `Debug` ne montre que l'origine. Les tests
-  de l'application rangent leurs secrets sous un service de trousseau à
-  part (`io.github.gbourquet.Norelly.tests`).
+  de l'application (`test_app`, `state`) utilisent un trousseau en
+  mémoire propre à chaque état (`AppKeyring::Memory`, compilé pour les
+  tests seulement) : jamais le trousseau du développeur, rien de partagé
+  entre processus.
 - Rappels : les `VALARM` d'un flux ne sont jamais repris
   (`feed_objects` → `without_reminders`) : l'éditeur d'un flux ne peut
   pas déclencher de notification sur le poste.

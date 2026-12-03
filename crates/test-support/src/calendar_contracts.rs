@@ -1001,7 +1001,7 @@ type Exported = Arc<Mutex<Vec<(Vec<u8>, Option<Method>, Vec<CalendarObject>)>>>;
 /// Faux traducteur iCalendar : rend `decoded` pour les octets `known`, et
 /// les objets d'un fichier qu'il a lui-même écrit (un numéro d'ordre) ;
 /// refuse tout autre contenu, et tout fichier trop gros.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FakeCalendarCodec {
     pub known: Vec<u8>,
     pub decoded: DecodedCalendar,

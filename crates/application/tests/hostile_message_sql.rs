@@ -17,7 +17,9 @@
 //! d'une réponse, d'une proposition d'horaire) jusqu'à l'agenda et à leur
 //! carte, et d'un fichier d'agenda joint à un mail (`UID`, nom de fichier,
 //! titres, textes, propriétés `X-`) importé dans un nouvel agenda puis
-//! réimporté. Elles doivent être stockées comme de
+//! réimporté ; enfin d'un abonnement à un agenda par lien (lien, nom,
+//! validateurs, causes d'échec, événements du flux). Elles doivent être
+//! stockées comme de
 //! simples données : schéma inchangé, base intègre, aucune autre ligne touchée, valeurs relues à
 //! l'identique (une fois assainies pour l'affichage).
 //!
@@ -2446,5 +2448,241 @@ async fn trapped_calendar_attachment_cannot_alter_the_database()
         let unfolded = event.extra.as_str().replace("\r\n ", "");
         assert!(unfolded.contains(&ics_text(payload)), "{:?}", event.extra);
     }
+    Ok(())
+}
+
+/// Trousseau en mémoire des liens d'abonnement.
+#[derive(Debug, Default)]
+struct FeedKeyring(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
+
+impl norelly_domain::ports::SecretStore for FeedKeyring {
+    async fn get(
+        &self,
+        key: &norelly_domain::ports::SecretKey,
+    ) -> Result<Option<norelly_domain::credentials::Secret>, norelly_domain::ports::SecretStoreError>
+    {
+        let secrets = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(secrets
+            .get(key.as_str())
+            .cloned()
+            .map(norelly_domain::credentials::Secret::new))
+    }
+    async fn set(
+        &self,
+        key: &norelly_domain::ports::SecretKey,
+        secret: &norelly_domain::credentials::Secret,
+    ) -> Result<(), norelly_domain::ports::SecretStoreError> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key.as_str().to_owned(), secret.expose().to_owned());
+        Ok(())
+    }
+    async fn delete(
+        &self,
+        key: &norelly_domain::ports::SecretKey,
+    ) -> Result<(), norelly_domain::ports::SecretStoreError> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(key.as_str());
+        Ok(())
+    }
+}
+
+/// Une charge sous une forme qu'un validateur HTTP garde : ASCII visible,
+/// sans espace pour une `ETag`.
+fn as_validator(payload: &str, space: bool) -> String {
+    payload
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || (space && *c == ' '))
+        .collect()
+}
+
+/// Flux iCalendar d'événements dont le titre et une propriété inconnue
+/// portent chacun une charge.
+fn trapped_feed() -> String {
+    let mut out = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Piege//FR\r\n");
+    for (n, payload) in PAYLOADS.iter().enumerate() {
+        out.push_str(&format!(
+            "BEGIN:VEVENT\r\n\
+             UID:flux-{n}@piege\r\n\
+             DTSTAMP:20261101T090000Z\r\n\
+             DTSTART:20261120T100000Z\r\n\
+             DTEND:20261120T110000Z\r\n\
+             SUMMARY:{payload}\r\n\
+             X-PIEGE:{payload}\r\n\
+             END:VEVENT\r\n"
+        ));
+    }
+    out.push_str("END:VCALENDAR\r\n");
+    out
+}
+
+#[tokio::test]
+async fn trapped_subscriptions_cannot_alter_the_database() -> Result<(), Box<dyn std::error::Error>>
+{
+    use norelly_application::calendar::subscriptions::{RefreshOutcome, Subscriptions};
+    use norelly_calendar::ICalendarCodec;
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::calendar::subscription::{FeedFailure, FeedUrl, FeedValidators};
+    use norelly_domain::calendar::time::Instant;
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{
+        CalendarCodec, CalendarQuery, CalendarStore, CalendarSubscriptionStore, FeedError,
+    };
+    use norelly_sqlite::calendar::SqliteCalendarStore;
+    use norelly_test_support::calendar_subscription_contracts::FakeFeedFetcher;
+
+    let l = local("sql-injection-subscriptions").await;
+    let schema_before = l.db.schema().await?;
+    let accounts = SqliteAccountRepository::new(l.db.clone());
+    let accounts_before = accounts.list().await?;
+    let at = |s: i64| Instant::saturating_from_unix_seconds(NOW + s);
+
+    // Agenda local avec un témoin qui ne doit pas bouger.
+    let calendars = SqliteCalendarStore::new(l.db.clone());
+    let local_calendar = calendars
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Local")?,
+                color: LabelColor::new(0x33, 0x66, 0xcc),
+                visible: true,
+                owner: CalendarOwner::ThisComputer,
+            },
+            false,
+        )
+        .await?
+        .id;
+    let witness = ICalendarCodec
+        .decode(
+            trapped_feed()
+                .replace("flux-0@piege", "temoin@piege")
+                .as_bytes(),
+        )?
+        .objects
+        .into_iter()
+        .find(|o| o.uid() == "temoin@piege")
+        .ok_or("témoin absent")?;
+    calendars.create_object(local_calendar, &witness).await?;
+
+    // Le flux : son lien porte une charge (encodée) dans son chemin et sa
+    // requête, ses validateurs et ses événements une charge chacun.
+    let subscriptions = Subscriptions::new(
+        SqliteCalendarStore::new(l.db.clone()),
+        FakeFeedFetcher::default(),
+        ICalendarCodec,
+        FeedKeyring::default(),
+    );
+    let target = "/%27%29%3B%20DROP%20TABLE%20calendars%3B%20--.ics?jeton=%27%20OR%201%3D1%20--";
+    let etag = as_validator(PAYLOADS[0], false);
+    let modified = as_validator(PAYLOADS[4], true);
+    subscriptions
+        .fetcher
+        .model()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .publish(target, &trapped_feed(), Some(&etag), Some(&modified));
+    let url = FeedUrl::parse(&format!("webcal://piege.example{target}"))?;
+    let stored = subscriptions
+        .subscribe(
+            url.clone(),
+            PAYLOADS[2],
+            LabelColor::new(0x13, 0x8d, 0x90),
+            at(0),
+        )
+        .await?;
+    assert_eq!(stored.calendar.name.as_str(), PAYLOADS[2]);
+
+    // Un rafraîchissement inchangé, puis des échecs : chaque cause est
+    // enregistrée comme une simple donnée.
+    assert_eq!(
+        subscriptions.refresh(stored.id, at(10)).await?,
+        RefreshOutcome::Unchanged
+    );
+    for (n, error) in [
+        FeedError::Network(PAYLOADS[3].to_owned()),
+        FeedError::Certificate(PAYLOADS[1].to_owned()),
+        FeedError::Server(500),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        subscriptions.fetcher.fail_next(error);
+        let offset = i64::try_from(n)? + 20;
+        assert!(subscriptions.refresh(stored.id, at(offset)).await.is_err());
+    }
+    // Validateurs piégés écrits directement, puis relus.
+    let trapped = FeedValidators::new(
+        Some(&as_validator(PAYLOADS[6], false)),
+        Some(&as_validator(PAYLOADS[7], true)),
+    );
+    let objects = calendars.calendar_objects(stored.id, 100).await?;
+    calendars
+        .replace_feed(stored.id, &objects, &trapped, at(30))
+        .await?;
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert_eq!(calendars.calendars().await?.len(), 2, "agendas modifiés");
+    assert_eq!(
+        calendars.object(local_calendar, "temoin@piege").await?,
+        Some(witness.clone()),
+        "témoin modifié"
+    );
+
+    // Abonnement relu à l'identique ; le lien n'est que dans le trousseau.
+    let subscription = calendars
+        .subscriptions()
+        .await?
+        .into_iter()
+        .find(|s| s.calendar == stored.id)
+        .ok_or("abonnement perdu")?;
+    assert_eq!(&subscription.origin, url.origin());
+    assert_eq!(subscription.validators, trapped);
+    assert_eq!(subscription.failure, None);
+    assert!(calendars.is_subscribed_to(&url).await?);
+    // Événements relus tels que le flux les donne (texte iCalendar
+    // déséchappé), une charge par titre.
+    let decoded = ICalendarCodec.decode(trapped_feed().as_bytes())?.objects;
+    assert_eq!(decoded.len(), PAYLOADS.len());
+    for expected in decoded {
+        let event = calendars
+            .object(stored.id, expected.uid())
+            .await?
+            .ok_or_else(|| format!("événement {} absent", expected.uid()))?;
+        let title = |o: &norelly_domain::calendar::object::CalendarObject| {
+            o.master().map(|e| e.input().title.clone())
+        };
+        assert_eq!(title(&event), title(&expected));
+        assert!(title(&event).is_some_and(|t| t.contains('\'') || t.contains('"')));
+    }
+    calendars
+        .record_feed_failure(stored.id, FeedFailure::Server, at(40))
+        .await?;
+
+    // Désabonnement : l'agenda part, le témoin reste, le lien est effacé.
+    assert_eq!(subscriptions.unsubscribe(stored.id).await?, PAYLOADS.len());
+    assert!(
+        subscriptions
+            .links
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    );
+    assert_eq!(calendars.calendars().await?.len(), 1);
+    assert_eq!(
+        calendars.object(local_calendar, "temoin@piege").await?,
+        Some(witness),
+        "témoin modifié"
+    );
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
     Ok(())
 }

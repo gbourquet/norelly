@@ -1335,6 +1335,7 @@ fichier d'agenda (.vcs) »). Décision : ADR-018 (lecture par le port
 | Lignes dépliées (espace en tête, saut souple quoted-printable, linéaire), `ENCODING=QUOTED-PRINTABLE` (ou paramètre nu) et `CHARSET` décodés, échappements 1.0 résolus puis réécrits pour iCalendar | `crates/adapters/calendar/src/vcal.rs` (`logical_lines`, `Property`, `unescape`, `escape`) |
 | Heures : `Z` gardé ; heure sans `Z` rapportée en UTC par `TZ` et les périodes `DAYLIGHT` (au plus `MAX_DAYLIGHT_PERIODS`, décalage d'au plus `MAX_OFFSET_HOURS`), flottante sans `TZ` ; journée entière (date seule, minuit à minuit ou à 23 h 59 en heure locale, `X-EPOCAGENDAENTRYTYPE` `ANNIVERSARY` ou `EVENT` à minuit) : début, fin exclue, `UNTIL` et exceptions en dates | `crates/adapters/calendar/src/vcal.rs` (`parse_moment`, `Zone`, `VEvent::all_day`) |
 | `RRULE` 1.0 (`D`, `W`, `MP`, `MD`, `YM`, `YD`, rangs `n+`/`n-`, `LD`, `$` ignoré, au plus `MAX_RULE_TOKENS` morceaux) → `FREQ`, `INTERVAL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYYEARDAY` ; `#n` → `COUNT`, `#0` sans fin, date → `UNTIL`, rien → `COUNT=2` (valeur par défaut de vCalendar 1.0) ; règle illisible, seconde règle ou liste d'heures : événement écarté | `crates/adapters/calendar/src/vcal.rs` (`translate_rule`) |
+| Sélecteur du système : extension `.vcs` proposée avec les extensions iCalendar, libellé du filtre et refus de format nommant les deux formats | `app/src-tauri/src/calendar/import.rs` (`CALENDAR_FILE_EXTENSIONS`), `app/messages/{fr,en}.json` (`calendar_import_pick_filter`, `err_calendar_import_unknown_format`) |
 | Premier `DALARM`, sinon `AALARM` : rappel `DISPLAY` relatif au début (même repère UTC ou local, sinon ignoré) | `crates/adapters/calendar/src/vcal.rs` (`alarm_offset`, `duration`) |
 | Repris : `DESCRIPTION`, `LOCATION`, `CATEGORIES`, `RESOURCES` (listes `;` → `,`), `CLASS`, `PRIORITY`, `SEQUENCE`, `STATUS` (`CONFIRMED`, `TENTATIVE`), `TRANSP` (0 occupé, sinon libre), `DCREATED` → `CREATED`, `LAST-MODIFIED` (UTC), `URL`, `EXDATE`, `RDATE`, propriétés `X-` de nom sûr ; ignorés : participants, pièces jointes, `EXRULE`, autres alarmes ; `VTODO` et composants imbriqués sautés, événement non fermé écarté | `crates/adapters/calendar/src/vcal.rs` (`VEvent::read`, `translate`) |
 
@@ -1352,6 +1353,11 @@ fichier d'agenda (.vcs) »). Décision : ADR-018 (lecture par le port
   dérivés, borne d'événements).
 - Fuzzing : `fuzz/fuzz_targets/ical_parse.rs` rejoue chaque entrée
   précédée d'un en-tête vCalendar 1.0.
+- Commande : `app/src-tauri/src/calendar/import/tests.rs` (`.vcs` proposé
+  par le sélecteur, fichier vCalendar décodé).
+- Scénario de bout en bout : `app/e2e/specs/calendar-import.e2e.mjs`
+  (export `.vcs` d'Outlook importé dans un nouvel agenda, réimporté sans
+  doublon).
 
 ## Notifications des nouveaux messages
 

@@ -5,7 +5,9 @@
 // - l'import crée l'agenda « google » et ses événements ;
 // - le même fichier réimporté dans cet agenda : tout y est déjà, rien à
 //   importer ;
-// - nettoyage : l'agenda importé est supprimé.
+// - nettoyage : l'agenda importé est supprimé ;
+// - un ancien export vCalendar d'Outlook (.vcs) s'importe de la même
+//   façon dans un nouvel agenda, puis se réimporte sans doublon.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { $, browser, expect } from "@wdio/globals";
@@ -70,13 +72,40 @@ describe("import d'un agenda", () => {
   });
 
   it("supprime l'agenda importé", async () => {
-    await $('button[aria-label="Actions de l\'agenda « google »"]').click();
-    await $(
-      '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer…"]]',
-    ).click();
-    const confirm = dialog("Supprimer l'agenda « google » ?");
-    await confirm.waitForDisplayed();
-    await confirm.$("button=Supprimer l'agenda").click();
-    await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await deleteCalendar("google");
+  });
+
+  it("importe un ancien fichier vCalendar (.vcs) d'Outlook comme un .ics", async () => {
+    const preview = await importFile("outlook.vcs");
+    await expect(preview.$("p*=outlook.vcs : 2 événement(s)")).toBeDisplayed();
+    await preview.$("select").selectByAttribute("value", "new");
+    await expect(preview.$('input[type="text"]')).toHaveValue("outlook");
+    await expect(preview.$("span=2 événement(s) ajouté(s)")).toBeDisplayed();
+    await preview.$("button=Importer").click();
+    await preview.waitForDisplayed({ reverse: true, timeout: 20000 });
+    await expect($("span*=2 événement(s) ajouté(s), 0 mis à jour.")).toBeDisplayed();
+
+    // Réimporté dans cet agenda : rien en double.
+    const again = await importFile("outlook.vcs");
+    const select = again.$("select");
+    const option = select.$("option=outlook");
+    await select.selectByAttribute("value", await option.getAttribute("value"));
+    await expect(again.$("p=Tout est déjà dans cet agenda : rien à importer.")).toBeDisplayed();
+    await again.$("button=Annuler").click();
+    await again.waitForDisplayed({ reverse: true, timeout: 10000 });
+
+    await deleteCalendar("outlook");
   });
 });
+
+/** Supprime l'agenda `name` par son menu « ⋯ ». */
+async function deleteCalendar(name) {
+  await $(`button[aria-label="Actions de l'agenda « ${name} »"]`).click();
+  await $(
+    '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer…"]]',
+  ).click();
+  const confirm = dialog(`Supprimer l'agenda « ${name} » ?`);
+  await confirm.waitForDisplayed();
+  await confirm.$("button=Supprimer l'agenda").click();
+  await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
+}

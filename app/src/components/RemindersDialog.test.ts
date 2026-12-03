@@ -133,6 +133,26 @@ describe("champ « Rappels » du dialogue", () => {
     expect(editor.form.reminders).toHaveLength(1);
   });
 
+  it("un rappel retiré laisse le focus sur « Ajouter un rappel », tout près", async () => {
+    // Le bouton retiré avait le focus : sans cible, le dialogue le
+    // rendrait à son premier champ et remonterait tout en haut.
+    const editor = new EventEditorState({} as EventEditorApi, {
+      zone: () => "Europe/Paris",
+      defaultCalendar: () => 1,
+      defaultReminder: () => 10,
+      onSaved: () => undefined,
+    });
+    editor.newEvent("2026-12-02", 600);
+    render(EventReminders, { editor });
+    const add = screen.getByRole("button", { name: "Ajouter un rappel" });
+    await fireEvent.click(add);
+    const remove = screen.getAllByRole("button", { name: "Retirer ce rappel" })[1] as HTMLElement;
+    remove.focus();
+    await fireEvent.click(remove);
+    expect(editor.form.reminders).toHaveLength(1);
+    expect(document.activeElement).toBe(add);
+  });
+
   it("journée entière : rappels proposés à une heure, la veille ou le jour même", async () => {
     const editor = new EventEditorState({} as EventEditorApi, {
       zone: () => "Europe/Paris",

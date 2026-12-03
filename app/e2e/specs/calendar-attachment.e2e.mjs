@@ -9,12 +9,21 @@
 //   reconnu : rien à importer ;
 // - un programme publié (`METHOD:PUBLISH`, trois événements) montre
 //   « 3 événements » ;
-// - nettoyage : l'agenda créé est supprimé, le compte retiré.
+// - le billet modifié (même UID, version suivante) : un nouvel agenda est
+//   proposé par défaut, et l'agenda « billet » nomme l'événement qui
+//   serait modifié ;
+// - une réunion organisée par l'utilisateur, ajoutée à l'agenda
+//   « réunions », puis un mail piégé (même UID, version 99, autre horaire
+//   et autre organisateur) : rien à importer, la réunion reste intacte ;
+// - nettoyage : les agendas créés sont supprimés, le compte retiré.
 import { $, expect } from "@wdio/globals";
 import { address, addTestAccount, appendMessages, resetToMail } from "./helpers.mjs";
 
 const TICKET = "Votre billet Paris-Lyon";
+const TICKET_CHANGED = "Votre billet Paris-Lyon modifié";
 const PROGRAMME = "Programme de la conférence";
+const MEETING = "Ma réunion d'équipe";
+const TRAPPED = "Billet pour la réunion";
 
 /** Heure iCalendar UTC (`AAAAMMJJTHHMMSSZ`) dans `days` jours à `hour` h. */
 function icalUtc(days, hour) {
@@ -35,6 +44,22 @@ DTSTART:${icalUtc(days, 9)}
 DTEND:${icalUtc(days, 11)}
 SUMMARY:${title}
 LOCATION:Gare de Lyon
+END:VEVENT
+`;
+}
+
+/** Réunion `uid` de titre `title`, version `sequence`, organisée par
+ * `organizer`, dans `days` jours. */
+function meeting(uid, title, sequence, organizer, days) {
+  return `BEGIN:VEVENT
+UID:${uid}
+DTSTAMP:${icalUtc(0, 8)}
+SEQUENCE:${sequence}
+DTSTART:${icalUtc(days, 14)}
+DTEND:${icalUtc(days, 15)}
+SUMMARY:${title}
+ORGANIZER:mailto:${organizer}
+ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:mallory@norelly.test
 END:VEVENT
 `;
 }
@@ -107,6 +132,35 @@ describe("fichier d'agenda joint à un mail", () => {
           vevent("cloture@norelly.test", "Clôture", 6),
         ]),
       ),
+      mailWith(
+        "billet-modifie",
+        TICKET_CHANGED,
+        "application/octet-stream",
+        "billet.ics",
+        vcalendar(null, [
+          vevent("billet@norelly.test", "Train Paris-Lyon", 3).replace(
+            "LOCATION:Gare de Lyon",
+            "SEQUENCE:1\nLOCATION:Gare de Bercy",
+          ),
+        ]),
+      ),
+      mailWith(
+        "reunion",
+        MEETING,
+        "application/octet-stream",
+        "reunion.ics",
+        vcalendar(null, [meeting("equipe@norelly.test", "Réunion d'équipe", 0, address, 7)]),
+      ),
+      // Même UID, version 99, autre horaire, autre organisateur.
+      mailWith(
+        "piege",
+        TRAPPED,
+        "application/octet-stream",
+        "billet.ics",
+        vcalendar(null, [
+          meeting("equipe@norelly.test", "Réunion déplacée", 99, "mallory@norelly.test", 8),
+        ]),
+      ),
     ]);
     await addTestAccount();
   });
@@ -150,16 +204,63 @@ describe("fichier d'agenda joint à un mail", () => {
     await expect(list.$("button*=Ajouter à l'agenda")).toBeDisplayed();
   });
 
-  it("supprime l'agenda créé", async () => {
+  it("un billet modifié propose un nouvel agenda et nomme ce qui changerait", async () => {
+    const list = await openMail(TICKET_CHANGED);
+    await list.$("button*=Ajouter à l'agenda").click();
+    const preview = dialog("Importer un agenda");
+    await preview.waitForDisplayed({ timeout: 20000 });
+    // Une pièce jointe qui modifierait un événement : nouvel agenda proposé.
+    await expect(preview.$("select")).toHaveValue("new");
+    const select = preview.$("select");
+    const option = select.$("option=billet");
+    await select.selectByAttribute("value", await option.getAttribute("value"));
+    await expect(preview.$("p=Événements de cet agenda qui seront modifiés :")).toBeDisplayed();
+    await expect(preview.$("li=Train Paris-Lyon")).toBeDisplayed();
+    await preview.$("button=Annuler").click();
+    await preview.waitForDisplayed({ reverse: true, timeout: 10000 });
+  });
+
+  it("une réunion de l'utilisateur ajoutée à l'agenda", async () => {
+    const list = await openMail(MEETING);
+    await list.$("button*=Ajouter à l'agenda").click();
+    const preview = dialog("Importer un agenda");
+    await preview.waitForDisplayed({ timeout: 20000 });
+    await preview.$("select").selectByAttribute("value", "new");
+    await preview.$('input[type="text"]').setValue("réunions");
+    await preview.$("button=Importer").click();
+    await preview.waitForDisplayed({ reverse: true, timeout: 20000 });
+  });
+
+  it("un mail piégé ne modifie pas la réunion existante", async () => {
+    const list = await openMail(TRAPPED);
+    await list.$("button*=Ajouter à l'agenda").click();
+    const preview = dialog("Importer un agenda");
+    await preview.waitForDisplayed({ timeout: 20000 });
+    const select = preview.$("select");
+    const option = select.$("option=réunions");
+    await select.selectByAttribute("value", await option.getAttribute("value"));
+    await expect(preview.$("p=Tout est déjà dans cet agenda : rien à importer.")).toBeDisplayed();
+    await expect(preview.$("button=Importer")).toBeDisabled();
+    await preview.$("button=Annuler").click();
+    await preview.waitForDisplayed({ reverse: true, timeout: 10000 });
+    // La réunion garde son titre dans l'agenda.
     await $("nav").$("button=Agenda").click();
     await $("#calendar-list-title").waitForDisplayed({ timeout: 10000 });
-    await $('button[aria-label="Actions de l\'agenda « billet »"]').click();
-    await $(
-      '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer…"]]',
-    ).click();
-    const confirm = dialog("Supprimer l'agenda « billet » ?");
-    await confirm.waitForDisplayed();
-    await confirm.$("button=Supprimer l'agenda").click();
-    await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await expect($("body")).not.toHaveText(expect.stringContaining("Réunion déplacée"));
   });
+
+  for (const name of ["billet", "réunions"]) {
+    it(`supprime l'agenda « ${name} »`, async () => {
+      await $("nav").$("button=Agenda").click();
+      await $("#calendar-list-title").waitForDisplayed({ timeout: 10000 });
+      await $(`button[aria-label="Actions de l'agenda « ${name} »"]`).click();
+      await $(
+        '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer…"]]',
+      ).click();
+      const confirm = dialog(`Supprimer l'agenda « ${name} » ?`);
+      await confirm.waitForDisplayed();
+      await confirm.$("button=Supprimer l'agenda").click();
+      await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
+    });
+  }
 });

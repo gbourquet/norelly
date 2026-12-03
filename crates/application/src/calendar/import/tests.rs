@@ -342,6 +342,13 @@ impl CalendarQuery for RacingStore {
     ) -> Result<Option<CalendarObject>, StoreError> {
         self.inner.object(calendar, uid).await
     }
+    async fn calendar_objects(
+        &self,
+        calendar: CalendarId,
+        limit: usize,
+    ) -> Result<Vec<CalendarObject>, StoreError> {
+        self.inner.calendar_objects(calendar, limit).await
+    }
     async fn account_object(
         &self,
         account: AccountId,

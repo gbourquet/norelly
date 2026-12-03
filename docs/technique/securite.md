@@ -402,9 +402,15 @@ en le complétant (`plan_import`).
     (sinon la marque « invitation reçue » resterait sur un contenu, un
     lien de visio et un organisateur choisis par l'expéditeur) ; il est
     compté parmi les objets laissés de côté ;
-  - une pièce jointe (`ImportSource::MailAttachment`) ne remplace jamais
-    une réunion dont l'organisateur, dans l'agenda ou dans le fichier,
-    est une adresse des comptes (`organizer_is_own`) ;
+  - une pièce jointe (`ImportSource::MailAttachment`) ne remplace qu'un
+    objet sans organisateur ni participants, dans l'agenda **et** dans
+    le fichier, sur tous ses événements (principal et occurrences
+    modifiées, `is_meeting`) ; tout autre `UID` déjà dans l'agenda est
+    compté ignoré : un expéditeur qui connaît l'`UID` d'une réunion de
+    l'utilisateur ou d'un programme organisé par un tiers ne peut ni le
+    réécrire avec une `SEQUENCE` plus haute, ni le transformer en
+    réunion. Un objet nouveau s'ajoute (sans rappels) ; un billet sans
+    organisateur se met à jour ;
   - ses rappels (`VALARM` affichés ou opaques) ne sont jamais repris :
     objet ajouté sans rappel, objet remplacé avec les rappels de
     l'utilisateur ; la comparaison avec l'agenda se fait après ce

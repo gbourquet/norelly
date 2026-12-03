@@ -435,9 +435,11 @@ pas de doublon.
 
 Si le fichier changerait des rendez-vous déjà dans un agenda, la fenêtre
 propose d'abord **Un nouvel agenda…** ; choisissez cet agenda pour voir
-quels rendez-vous seraient changés. Un fichier reçu par mail ne change
-jamais une réunion que vous organisez ni une invitation reçue, et ne vous
-impose pas ses rappels.
+quels rendez-vous seraient changés. Un fichier reçu par mail ne met à
+jour qu'un rendez-vous personnel (billet, réservation) : il ne change
+jamais un rendez-vous qui a un organisateur ou des participants (une
+réunion que vous organisez, une invitation reçue, un programme), et ne
+vous impose pas ses rappels.
 
 ### Renommer, changer la couleur, supprimer
 

@@ -417,9 +417,10 @@ No reply is sent. Adding the same file twice does not create duplicates.
 
 If the file would change appointments already in a calendar, the window
 first offers **A new calendar…**; choose that calendar to see which
-appointments would change. A file received by email never changes a
-meeting you organise or an invitation you received, and never adds its
-own reminders.
+appointments would change. A file received by email only updates a
+personal appointment (ticket, booking): it never changes an appointment
+that has an organiser or guests (a meeting you organise, an invitation
+you received, a programme), and never adds its own reminders.
 
 ### Renaming, changing the colour, deleting
 

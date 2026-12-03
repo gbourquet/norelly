@@ -131,8 +131,12 @@ toutes, comme dans Gmail ou Outlook.
   billet ne crée pas de doublon. Aucune réponse n'est envoyée.
 - Un fichier reçu par mail est écrit par son expéditeur : il ne peut pas
   changer n'importe quoi dans l'agenda.
-  - Il ne modifie jamais une réunion organisée par l'utilisateur, ni un
-    événement reçu par invitation : ils sont laissés de côté.
+  - Il ne modifie jamais un rendez-vous avec organisateur ou
+    participants déjà dans l'agenda (réunion de l'utilisateur, événement
+    reçu par invitation, programme organisé par un tiers), ni un
+    rendez-vous de l'agenda que le fichier dirait organisé ou avec
+    participants : ils sont laissés de côté. Il ne met à jour qu'un
+    rendez-vous personnel, comme un billet ou une réservation.
   - Ses rappels ne sont jamais repris : un événement ajouté n'en a
     aucun, un événement mis à jour garde ceux que l'utilisateur avait
     mis.

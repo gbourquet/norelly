@@ -402,7 +402,16 @@ en le complétant (`plan_import`).
   `UID`, autre début, règle démesurée). Le lien vers le mail d'origine
   ne vit que dans SQLite : `X-NORELLY-MAIL` est écarté à la lecture
   (un fichier ne relie jamais un événement à un mail du poste) et jamais
-  écrit. Invariants rejoués par le fuzzing (`ical_parse.rs`).
+  écrit. Invariants rejoués par le fuzzing (`ical_parse.rs`). Un
+  fichier vCalendar 1.0 est traduit en iCalendar avant d'être lu ; la
+  traduction peut grossir le fichier (échappements doublés, octet
+  Windows-1252 relu en trois octets UTF-8) : le texte traduit est borné
+  comme un fichier (`MAX_ICALENDAR_BYTES`, sinon `TooLarge`) avant
+  d'atteindre `calcard`, pour un fichier choisi, une pièce jointe ou un
+  agenda abonné. Le format est reconnu sur les octets, sans recopie
+  d'un fichier iCalendar 2.0. Charges d'injection dans l'`UID`, le nom
+  de fichier, les titres, textes et propriétés `X-` d'un fichier joint
+  à un mail, importé puis réimporté : `hostile_message_sql.rs`.
 - Récurrences de l'agenda (`RRULE` reçue d'un fichier ou d'un serveur) :
   le calcul parcourt toutes les occurrences possibles de chaque période
   de la règle, même hors de la période affichée. Le domaine refuse une

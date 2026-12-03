@@ -932,6 +932,11 @@ fichier choisi.
 - Commandes contre SQLite réel : `app/src-tauri/src/calendar/attachment/tests.rs`
   (billet dans le fuseau de l'utilisateur, programme, journée entière,
   invitation, entrées revalidées, ajout puis doublon reconnu par `UID`).
+- Message piégé : `crates/application/tests/hostile_message_sql.rs`
+  (`trapped_calendar_attachment_cannot_alter_the_database` : `UID`, nom
+  de fichier, titres, textes et propriétés `X-` porteurs de charges SQL,
+  du mail synchronisé à l'import dans un nouvel agenda puis au réimport ;
+  schéma inchangé, base intègre, agenda témoin intact).
 - Interface : `calendar-attachment.test.ts`, `calendar-import.test.ts`,
   `app-calendar.test.ts` ; scénario de bout en bout
   `app/e2e/specs/calendar-attachment.e2e.mjs`.
@@ -1430,8 +1435,11 @@ fichier d'agenda (.vcs) »). Décision : ADR-018 (lecture par le port
 - Exports réels : `crates/adapters/calendar/tests/import_vcalendar.rs`
   sur `tests/fixtures/import/{outlook,nokia,sony_ericsson}.vcs` (import
   puis réimport ignoré, `TZ`/`DAYLIGHT`, journées entières, règles,
-  rappels, quoted-printable, Windows-1252, fins de ligne CRLF, `UID`
-  dérivés, borne d'événements).
+  rappels, quoted-printable, Windows-1252, UTF-16, fins de ligne CRLF,
+  `UID` dérivés, borne d'événements, traduction plus grande que la
+  borne d'octets refusée) ; propriété `codec.rs`
+  (`translation_is_bounded_like_a_file` : traduction lue seulement si
+  elle tient sous la borne).
 - Fuzzing : `fuzz/fuzz_targets/ical_parse.rs` rejoue chaque entrée
   précédée d'un en-tête vCalendar 1.0.
 - Commande : `app/src-tauri/src/calendar/import/tests.rs` (`.vcs` proposé

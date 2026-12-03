@@ -7,17 +7,26 @@
 //! redirections ne sont jamais suivies automatiquement : chaque cible est
 //! revalidée par le domaine ([`FeedUrl::redirect`] : HTTPS, nombre
 //! borné, jamais d'un serveur public vers une adresse IP du réseau
-//! local), et les validateurs ne sont renvoyés qu'à l'origine qui les a
-//! donnés ([`FeedValidators::toward`]). Le corps est lu par morceaux et refusé au-delà de
-//! [`MAX_FEED_BYTES`]. L'adresse du flux (souvent un jeton) n'apparaît
-//! dans aucune erreur.
+//! local ni vers `localhost`), et les validateurs ne sont renvoyés qu'à
+//! l'origine qui les a donnés ([`FeedValidators::toward`]). Quand le flux
+//! est public ([`FeedUrl::redirects_stay_public`], d'après l'adresse qui a
+//! servi la première réponse), les redirections passent par un second
+//! client dont la résolution des noms ne rend que des adresses publiques
+//! (un nom qui désigne le réseau local est refusé), sans mandataire (la
+//! résolution s'y ferait hors de ce filtre). Le corps est lu par morceaux
+//! et refusé au-delà de [`MAX_FEED_BYTES`]. L'adresse du flux (souvent un
+//! jeton) n'apparaît dans aucune erreur.
 
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use norelly_domain::calendar::subscription::{FeedUrl, FeedValidators, MAX_FEED_BYTES};
 use norelly_domain::ports::{CalendarFeedFetcher, FeedError, FeedFetch};
+use norelly_domain::reading::is_public_address;
 use norelly_tls::TlsClientFactory;
 use reqwest::StatusCode;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, LOCATION};
 
 use crate::client::{WebDavSetupError, certificate_problem};
@@ -34,6 +43,33 @@ const ACCEPTED: &str = "text/calendar, */*;q=0.1";
 #[derive(Debug, Clone)]
 pub struct CalendarFeedClient {
     http: reqwest::Client,
+    /// Redirections d'un flux public : adresses publiques seulement.
+    public_only: reqwest::Client,
+}
+
+/// Adresses publiques parmi `found`.
+fn public_addresses(found: impl Iterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    found.filter(|a| is_public_address(a.ip())).collect()
+}
+
+/// Résolution des noms qui ne rend que des adresses publiques : un nom
+/// qui désigne le réseau local (ou dont les adresses changent pour y
+/// mener) est refusé.
+#[derive(Debug)]
+struct PublicOnly;
+
+impl Resolve for PublicOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let found = public_addresses(tokio::net::lookup_host((host.as_str(), 0)).await?);
+            if found.is_empty() {
+                return Err("aucune adresse publique".into());
+            }
+            let addrs: Addrs = Box::new(found.into_iter());
+            Ok(addrs)
+        })
+    }
 }
 
 /// Erreur de transport, sans l'adresse.
@@ -62,30 +98,38 @@ impl CalendarFeedClient {
     /// HTTPS seulement, sans redirection automatique, sans cookies ni
     /// `Referer`, vérification de `tls` sans exception.
     pub fn new(tls: &TlsClientFactory) -> Result<Self, WebDavSetupError> {
-        let config = tls
-            .standard_client_config()
-            .map_err(|e| WebDavSetupError(e.to_string()))?;
-        let http = reqwest::Client::builder()
-            .use_preconfigured_tls(config)
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .referer(false)
-            .user_agent("Norelly")
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
+        let builder = || -> Result<reqwest::ClientBuilder, WebDavSetupError> {
+            let config = tls
+                .standard_client_config()
+                .map_err(|e| WebDavSetupError(e.to_string()))?;
+            Ok(reqwest::Client::builder()
+                .use_preconfigured_tls(config)
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .referer(false)
+                .user_agent("Norelly")
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(REQUEST_TIMEOUT))
+        };
+        let http = builder()?
             .build()
             .map_err(|e| WebDavSetupError(e.to_string()))?;
-        Ok(Self { http })
+        let public_only = builder()?
+            .no_proxy()
+            .dns_resolver(Arc::new(PublicOnly))
+            .build()
+            .map_err(|e| WebDavSetupError(e.to_string()))?;
+        Ok(Self { http, public_only })
     }
 
-    /// Une requête `GET` de `url`, conditionnelle selon `validators`.
+    /// Une requête `GET` de `url` par `http`, conditionnelle selon
+    /// `validators`.
     async fn get(
-        &self,
+        http: &reqwest::Client,
         url: &FeedUrl,
         validators: &FeedValidators,
     ) -> Result<reqwest::Response, FeedError> {
-        let mut request = self
-            .http
+        let mut request = http
             .get(url.expose().expose())
             .header(ACCEPT, ACCEPTED);
         if let Some(etag) = validators.etag() {
@@ -125,8 +169,14 @@ impl CalendarFeedFetcher for CalendarFeedClient {
         let first = url;
         let mut url = url.clone();
         let mut followed = 0;
+        let mut http = &self.http;
         loop {
-            let response = self.get(&url, &validators.toward(first, &url)).await?;
+            let response = Self::get(http, &url, &validators.toward(first, &url)).await?;
+            if followed == 0
+                && first.redirects_stay_public(response.remote_addr().map(|a| a.ip()))
+            {
+                http = &self.public_only;
+            }
             let status = response.status();
             let header = |name| {
                 response
@@ -161,6 +211,35 @@ impl CalendarFeedFetcher for CalendarFeedClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_public_addresses_are_kept() {
+        let addr = |raw: &str| raw.parse::<SocketAddr>().unwrap_or_else(|e| panic!("{e}"));
+        let found = [
+            addr("127.0.0.1:0"),
+            addr("93.184.216.34:0"),
+            addr("10.0.0.2:0"),
+            addr("[::1]:0"),
+            addr("[fd00::1]:0"),
+            addr("[::ffff:192.168.1.1]:0"),
+            addr("[2606:2800:220:1:248:1893:25c8:1946]:0"),
+        ];
+        assert_eq!(
+            public_addresses(found.into_iter()),
+            [
+                addr("93.184.216.34:0"),
+                addr("[2606:2800:220:1:248:1893:25c8:1946]:0")
+            ]
+        );
+    }
+
+    /// `localhost` (résolu par le système) n'a aucune adresse publique.
+    #[tokio::test]
+    async fn a_name_of_the_local_machine_is_refused() {
+        use std::str::FromStr;
+        let name = Name::from_str("localhost").unwrap_or_else(|e| panic!("{e}"));
+        assert!(PublicOnly.resolve(name).await.is_err());
+    }
 
     #[test]
     fn statuses_become_errors() {

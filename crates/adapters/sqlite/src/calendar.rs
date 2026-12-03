@@ -744,7 +744,9 @@ impl CalendarQuery for SqliteCalendarStore {
                     .prepare_cached("SELECT id, uid FROM calendar_objects ORDER BY id")
                     .map_err(store_error)?;
                 let ids = stmt
-                    .query_map([], |r| Ok((r.get::<_, i64>(0)?, tolerant(r.get::<_, String>(1))?)))
+                    .query_map([], |r| {
+                        Ok((r.get::<_, i64>(0)?, tolerant(r.get::<_, String>(1))?))
+                    })
                     .map_err(store_error)?
                     .filter_map(|row| match row {
                         Ok((id, Some(uid))) if wanted.contains(&uid) => Some(Ok(id)),

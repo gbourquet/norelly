@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use norelly_application::contacts::NameSenders;
 use norelly_application::reading::allow_remote_images as allow_images;
-use norelly_domain::calendar::attachment::is_calendar_attachment;
 use norelly_domain::account::AccountId;
+use norelly_domain::calendar::attachment::is_calendar_attachment;
 use norelly_domain::connection::server_text;
 use norelly_domain::conversation::ConversationScope;
 use norelly_domain::fetch_policy::PartPath;

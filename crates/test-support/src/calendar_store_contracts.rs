@@ -19,11 +19,11 @@ use norelly_domain::calendar::itip::{
 };
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::object::CalendarObject;
-use norelly_domain::calendar::subscription::{FeedFailure, FeedUrl, FeedValidators, Subscription};
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
 use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
+use norelly_domain::calendar::subscription::{FeedFailure, FeedUrl, FeedValidators, Subscription};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
@@ -228,10 +228,11 @@ impl CalendarStore for InMemoryCalendarStore {
                 return Err(CalendarStoreError::DuplicateUid);
             }
         }
-        if replace
-            .iter()
-            .any(|object| !state.objects.contains_key(&(calendar, object.uid().to_owned())))
-        {
+        if replace.iter().any(|object| {
+            !state
+                .objects
+                .contains_key(&(calendar, object.uid().to_owned()))
+        }) {
             return Err(CalendarStoreError::UnknownObject);
         }
         for object in create.iter().chain(replace) {
@@ -330,7 +331,6 @@ impl CalendarSubscriptionStore for InMemoryCalendarStore {
         subscription.failure = Some(failure);
         Ok(())
     }
-
 }
 
 impl CalendarQuery for InMemoryCalendarStore {

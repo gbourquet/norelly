@@ -87,10 +87,7 @@ impl<Q: CalendarQuery> PreviewCalendarImport<'_, Q> {
         decoded: &DecodedCalendar,
     ) -> Result<CalendarImportPreview, CalendarImportFailure> {
         check_importable(decoded)?;
-        let entries = self
-            .query
-            .entries_with_uids(&import_uids(decoded))
-            .await?;
+        let entries = self.query.entries_with_uids(&import_uids(decoded)).await?;
         let plan_in = |calendar: Option<CalendarId>| {
             let existing: Vec<CalendarObject> = entries
                 .iter()

@@ -263,7 +263,9 @@ fn validator(raw: Option<&str>, space: bool) -> Option<String> {
     let raw = raw?.trim();
     let valid = !raw.is_empty()
         && raw.chars().count() <= MAX_FEED_VALIDATOR_CHARS
-        && raw.bytes().all(|b| b.is_ascii_graphic() || (space && b == b' '));
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_graphic() || (space && b == b' '));
     valid.then(|| raw.to_owned())
 }
 

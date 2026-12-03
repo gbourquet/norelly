@@ -549,7 +549,10 @@ async fn a_subscribed_calendar_is_read_only() {
         update(&store, (feed, "feed@"), work, draft("Autre", 10, 11)).await,
         read_only()
     );
-    assert_eq!(read(&store, work, "feed@").await, Err(EventFailure::NotFound));
+    assert_eq!(
+        read(&store, work, "feed@").await,
+        Err(EventFailure::NotFound)
+    );
     create(&store, work, "a@", draft("Point", 10, 11))
         .await
         .unwrap_or_else(|e| panic!("{e}"));

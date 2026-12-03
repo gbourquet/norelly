@@ -79,8 +79,7 @@ async fn editable_in<Q: CalendarSubscriptionStore>(
     calendar: CalendarId,
     object: &CalendarObject,
 ) -> Result<bool, EventFailure> {
-    Ok(editable_event(object).is_ok()
-        && !is_read_only(calendar, &query.subscriptions().await?))
+    Ok(editable_event(object).is_ok() && !is_read_only(calendar, &query.subscriptions().await?))
 }
 
 /// Un événement lu, et s'il se modifie (événement ou série) ou non

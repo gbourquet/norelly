@@ -37,6 +37,10 @@ function fakeApi(result: CalendarImportPreviewDto | null | Error = preview()) {
       if (result instanceof Error) throw result;
       return result;
     }),
+    previewCalendarAttachmentImport: vi.fn(async () => {
+      if (result instanceof Error) throw result;
+      return result;
+    }),
     applyCalendarImport: vi.fn(async () => ({
       calendar: 1,
       counts: { added: 2, updated: 1, ignored: 2 },
@@ -127,6 +131,24 @@ describe("import d'un agenda", () => {
     await state.choose("t", "f", calendars);
     state.close();
     expect(api.discardCalendarImport).toHaveBeenCalledWith(7);
+    expect(state.preview).toBeNull();
+  });
+
+  it("pièce jointe d'un mail : même aperçu, agenda nommé d'après la pièce", async () => {
+    const api = fakeApi(preview({ file_name: "billet.ics" }));
+    const state = new CalendarImportState(api);
+    expect(await state.fromAttachment(12, "2", calendars)).toBe(true);
+    expect(api.previewCalendarAttachmentImport).toHaveBeenCalledWith(12, "2");
+    expect(api.previewCalendarImport).not.toHaveBeenCalled();
+    expect(state.target).toBe(1);
+    expect(state.newName).toBe("billet");
+    await state.confirm();
+    expect(api.applyCalendarImport).toHaveBeenCalledWith(7, { kind: "existing", calendar: 1 });
+  });
+
+  it("pièce jointe qui ne propose rien : pas d'aperçu", async () => {
+    const state = new CalendarImportState(fakeApi(null));
+    expect(await state.fromAttachment(12, "2", calendars)).toBe(false);
     expect(state.preview).toBeNull();
   });
 });

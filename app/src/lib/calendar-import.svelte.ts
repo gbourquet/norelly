@@ -18,7 +18,10 @@ import { CALENDAR_COLORS } from "./calendar-manage.svelte";
 
 export type CalendarImportApi = Pick<
   Api,
-  "previewCalendarImport" | "applyCalendarImport" | "discardCalendarImport"
+  | "previewCalendarImport"
+  | "previewCalendarAttachmentImport"
+  | "applyCalendarImport"
+  | "discardCalendarImport"
 >;
 
 /** Agenda de destination : un agenda existant, ou un nouvel agenda. */
@@ -70,7 +73,12 @@ export class CalendarImportState {
    * (un nouvel agenda s'il n'y en a pas). Un fichier refusé lève l'erreur
    * (code traduit par l'appelant). */
   async choose(title: string, filter: string, calendars: CalendarDto[]): Promise<boolean> {
-    const preview = await this.#api.previewCalendarImport(title, filter);
+    return this.#show(await this.#api.previewCalendarImport(title, filter), calendars);
+  }
+
+  /** Affiche l'aperçu `preview` (aucun si `null`) ; l'agenda proposé est
+   * le premier de `calendars`. */
+  #show(preview: CalendarImportPreviewDto | null, calendars: CalendarDto[]): boolean {
     this.error = null;
     this.busy = false;
     this.preview = preview;
@@ -81,6 +89,13 @@ export class CalendarImportState {
     this.newColor = CALENDAR_COLORS[0]?.hex ?? "#3366cc";
     this.newOwner = { kind: "this_computer" };
     return true;
+  }
+
+  /** Chiffre l'import du fichier d'agenda joint `part` du message
+   * `message` ; vrai si un aperçu est à afficher, faux s'il ne propose
+   * rien. */
+  async fromAttachment(message: number, part: string, calendars: CalendarDto[]): Promise<boolean> {
+    return this.#show(await this.#api.previewCalendarAttachmentImport(message, part), calendars);
   }
 
   /** Importe l'aperçu dans l'agenda choisi ; renvoie le bilan, sinon

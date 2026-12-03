@@ -61,6 +61,7 @@
   "calendar_attachment_one": "{title}, {when}",
   "calendar_attachment_at": "{day} at {time}",
   "calendar_attachment_events": "{count} events",
+  "calendar_attachment_nothing": "This file has no event to add.",
   "palette_label": "Command palette",
   "palette_commands": "Commands",
   "palette_placeholder": "Search for a command…",

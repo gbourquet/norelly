@@ -30,6 +30,9 @@
      * possible d'un glisser de la conversation sur un dossier. Le corps des
      * messages, affiché à part, ne transmet pas le pointeur. */
     onGrab?: (e: PointerEvent) => void;
+    /** « Ajouter à l'agenda » sur le fichier d'agenda joint `part` du
+     * message `message`. */
+    onAddToCalendar?: (message: number, part: string) => void;
   }
 
   let {
@@ -43,6 +46,7 @@
     labels,
     person,
     onGrab,
+    onAddToCalendar,
   }: Props = $props();
 
   let expanded = $state<number[]>([]);
@@ -125,7 +129,12 @@
               {/each}
             </p>
           {/if}
-          <MessageBody message={msg.id} {api} {onKey} />
+          <MessageBody
+            message={msg.id}
+            {api}
+            {onKey}
+            onAddToCalendar={onAddToCalendar && ((part) => onAddToCalendar(msg.id, part))}
+          />
         {/if}
       </li>
     {/each}

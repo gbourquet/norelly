@@ -29,6 +29,11 @@ vi.mock("./ipc/api", () => ({
       if (picked.result instanceof Error) throw picked.result;
       return picked.result;
     }),
+    previewCalendarAttachmentImport: vi.fn(async (...args: unknown[]) => {
+      picked.args = args;
+      if (picked.result instanceof Error) throw picked.result;
+      return picked.result;
+    }),
     discardCalendarImport: vi.fn(async () => undefined),
     readCalendarPlanning: vi.fn(async (...args: unknown[]) => {
       plannings.calls.push(args);
@@ -127,6 +132,36 @@ describe("vue Agenda", () => {
     await run("calendar.import");
     expect(app.dialog).toBeNull();
     expect(mail.notice?.text).toContain("pas un agenda lisible");
+  });
+
+  it("« Ajouter à l'agenda » d'une pièce jointe : aperçu dans la fenêtre d'import, courrier gardé", async () => {
+    picked.result = {
+      token: 4,
+      file_name: "billet.ics",
+      events: 1,
+      invalid: 0,
+      new_calendar: { added: 1, updated: 0, ignored: 0 },
+      calendars: [],
+    };
+    await app.addAttachmentToCalendar(12, "2");
+    expect(picked.args).toEqual([12, "2"]);
+    expect(app.view).toBe("mail");
+    expect(app.dialog).toBe("calendar-import");
+    expect(calendarImport.preview?.file_name).toBe("billet.ics");
+    app.close();
+
+    // Rien à ajouter : message, pas de fenêtre.
+    picked.result = null;
+    await app.addAttachmentToCalendar(12, "2");
+    expect(app.dialog).toBeNull();
+    expect(mail.notice?.text).toBe("Ce fichier ne contient aucun événement à ajouter.");
+
+    // Refus : message traduit, pas de fenêtre.
+    const { IpcFailure } = await import("./errors");
+    picked.result = new IpcFailure("calendar_import_too_many_events");
+    await app.addAttachmentToCalendar(12, "2");
+    expect(app.dialog).toBeNull();
+    expect(mail.notice?.text).not.toBe("Ce fichier ne contient aucun événement à ajouter.");
   });
 
   it("« Ouvrir l'agenda » affiche la semaine en cours et masque le courrier", async () => {

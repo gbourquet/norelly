@@ -601,6 +601,7 @@
         )?.tooltip ?? m.conversation_back()}
         onKey={onFrameKey}
         onGrab={grabOpened}
+        onAddToCalendar={(message, part) => void app.addAttachmentToCalendar(message, part)}
       >
         {#snippet person(p, strong)}
           <PersonMenu

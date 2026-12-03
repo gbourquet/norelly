@@ -61,6 +61,7 @@
   "calendar_attachment_one": "{title}, {when}",
   "calendar_attachment_at": "{day} à {time}",
   "calendar_attachment_events": "{count} événements",
+  "calendar_attachment_nothing": "Ce fichier ne contient aucun événement à ajouter.",
   "palette_label": "Palette de commandes",
   "palette_commands": "Commandes",
   "palette_placeholder": "Rechercher une commande…",

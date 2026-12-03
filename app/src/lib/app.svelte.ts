@@ -367,6 +367,22 @@ class AppState {
     await calendar.open();
   }
 
+  /** « Ajouter à l'agenda » d'un fichier d'agenda joint (billet,
+   * programme) : aperçu de l'import dans sa fenêtre, le courrier restant
+   * affiché ; rien à ajouter ou refus : un message. */
+  async addAttachmentToCalendar(message: number, part: string): Promise<void> {
+    try {
+      await calendar.loadCalendars();
+      if (await calendarImport.fromAttachment(message, part, calendar.calendars)) {
+        this.open("calendar-import");
+      } else {
+        mail.notice = { text: m.calendar_attachment_nothing(), undoable: false };
+      }
+    } catch (e) {
+      mail.notice = { text: errorText(e), undoable: false };
+    }
+  }
+
   /** Crée les agendas principaux qui manquent (cet ordinateur, chaque
    * compte), nommés dans la langue de l'interface (ADR-011) ; au
    * démarrage et après l'ajout d'un compte. Un échec est sans

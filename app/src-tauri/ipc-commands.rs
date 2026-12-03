@@ -113,6 +113,7 @@ const APP_COMMANDS: &[&str] = &[
     "find_linked_mail",
     "message_invitation",
     "calendar_attachment",
+    "preview_calendar_attachment_import",
     "add_invitation_to_calendar",
     "remove_cancelled_event",
     "accept_counter",

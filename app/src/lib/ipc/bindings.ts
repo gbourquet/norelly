@@ -516,6 +516,12 @@ export const commands = {
 	 */
 	calendarAttachment: (message: number, part: string, zone: string) => typedError<CalendarAttachmentDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("calendar_attachment", { message, part, zone })),
 	/**
+	 *  Aperçu de l'import du fichier d'agenda joint `part` du message
+	 *  `message`, comme celui d'un fichier choisi (même jeton, confirmé par
+	 *  `apply_calendar_import`) ; `None` s'il ne propose rien.
+	 */
+	previewCalendarAttachmentImport: (message: number, part: string) => typedError<CalendarImportPreviewDto | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_attachment_import", { message, part })),
+	/**
 	 *  Ajoute à l'agenda principal du compte l'événement de l'invitation du
 	 *  message `message`, quand sa carte le propose ; renvoie l'agenda où il
 	 *  entre.

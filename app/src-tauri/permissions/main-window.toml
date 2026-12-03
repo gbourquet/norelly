@@ -115,6 +115,7 @@ permissions = [
   "allow-find-linked-mail",
   "allow-message-invitation",
   "allow-calendar-attachment",
+  "allow-preview-calendar-attachment-import",
   "allow-add-invitation-to-calendar",
   "allow-remove-cancelled-event",
   "allow-accept-counter",

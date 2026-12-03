@@ -709,6 +709,14 @@ export const api = {
     filter: string,
   ): Promise<CalendarImportPreviewDto | null> =>
     unwrap(commands.previewCalendarImport(title, filter)),
+  /** Chiffre l'import du fichier d'agenda joint `part` du message (même
+   * aperçu et même confirmation qu'un fichier choisi) ; `null` s'il ne
+   * propose rien. */
+  previewCalendarAttachmentImport: (
+    message: number,
+    part: string,
+  ): Promise<CalendarImportPreviewDto | null> =>
+    unwrap(commands.previewCalendarAttachmentImport(message, part)),
   /** Importe l'aperçu `token` dans `destination` (agenda existant ou
    * nouvel agenda), en une transaction. */
   applyCalendarImport: (

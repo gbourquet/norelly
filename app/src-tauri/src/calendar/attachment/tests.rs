@@ -216,3 +216,72 @@ async fn inputs_are_revalidated() {
         (ErrorCodeDto::NotFound, Some(FieldDto::Part))
     );
 }
+
+#[tokio::test]
+async fn a_ticket_is_added_to_the_calendar_through_the_import() {
+    use crate::calendar::import::apply_calendar_import;
+    use crate::ipc::{CalendarImportDestinationDto, CalendarOwnerDto};
+
+    let t = test_app().await;
+    let ticket = vcalendar(
+        None,
+        &[vevent(
+            "billet@transport.test",
+            ";TZID=Europe/Paris:20250611T093000",
+            "Train Paris-Lyon",
+        )],
+    );
+    let message = downloaded(&t, raw("application/octet-stream", "billet.ics", &ticket)).await;
+    let preview = preview_calendar_attachment_import(t.state(), message, "2".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("aperçu attendu"));
+    assert_eq!(preview.file_name, "billet.ics");
+    assert_eq!(preview.events, 1);
+    assert_eq!(preview.new_calendar.added, 1);
+    let outcome = apply_calendar_import(
+        t.state(),
+        preview.token,
+        CalendarImportDestinationDto::New {
+            owner: CalendarOwnerDto::ThisComputer,
+            name: "Voyages".into(),
+            color: "#138d90".into(),
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(outcome.counts.added, 1);
+    // Ajouté une seconde fois : reconnu par son UID, rien à ajouter.
+    let again = preview_calendar_attachment_import(t.state(), message, "2".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("aperçu attendu"));
+    let counts = again
+        .calendars
+        .iter()
+        .find(|c| c.calendar == outcome.calendar)
+        .map(|c| (c.counts.added, c.counts.ignored));
+    assert_eq!(counts, Some((0, 1)));
+}
+
+#[tokio::test]
+async fn an_invitation_attachment_is_not_imported() {
+    let t = test_app().await;
+    let invitation = vcalendar(
+        Some("REQUEST"),
+        &[vevent(
+            "revue@norelly.test",
+            ";TZID=Europe/Paris:20250611T093000",
+            "Revue",
+        )],
+    );
+    let message = downloaded(&t, raw("text/calendar", "invite.ics", &invitation)).await;
+    let preview = preview_calendar_attachment_import(t.state(), message, "2".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(preview.is_none());
+    assert_eq!(
+        code(preview_calendar_attachment_import(t.state(), 0, "2".into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Message))
+    );
+}

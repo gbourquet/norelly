@@ -22,8 +22,17 @@ use norelly_domain::ports::{MessageId, TimeZones};
 use tauri::State;
 
 use super::events::user_zone;
-use crate::ipc::{AttachedEventDto, CalendarAttachmentDto, FieldDto, IpcError};
+use super::import::preview_decoded;
+use crate::ipc::{
+    AttachedEventDto, CalendarAttachmentDto, CalendarImportPreviewDto, FieldDto, IpcError,
+};
 use crate::state::AppState;
+
+/// Fichier d'agenda joint lu, et son nom (annoncé ou dérivé du type).
+pub(crate) struct ReadAttachment {
+    pub name: Option<String>,
+    pub read: CalendarAttachment,
+}
 
 /// Le fichier d'agenda joint `part` du message `message`, s'il propose
 /// un ajout à l'agenda ; `None` sinon (autre pièce jointe, invitation,
@@ -33,7 +42,7 @@ pub(crate) async fn read_calendar_attachment(
     state: &AppState,
     message: u32,
     part: &str,
-) -> Result<Option<CalendarAttachment>, IpcError> {
+) -> Result<Option<ReadAttachment>, IpcError> {
     let id =
         MessageId::new(i64::from(message)).ok_or_else(|| IpcError::invalid(FieldDto::Message))?;
     let path = PartPath::parse(part).ok_or_else(|| IpcError::invalid(FieldDto::Part))?;
@@ -47,12 +56,14 @@ pub(crate) async fn read_calendar_attachment(
     {
         return Ok(None);
     }
+    let name = content.name;
     Ok(ReadCalendarAttachment {
         codec: Arc::new(crate::state::calendar_codec()),
         timeout: CALENDAR_ATTACHMENT_READ_TIMEOUT,
     }
     .execute(content.bytes)
-    .await)
+    .await
+    .map(|read| ReadAttachment { name, read }))
 }
 
 /// Début de `event` : sa date pour une journée entière, sinon l'heure
@@ -106,7 +117,26 @@ pub async fn calendar_attachment(
     let zone = user_zone(&state, &zone)?;
     Ok(read_calendar_attachment(&state, message, &part)
         .await?
-        .map(|read| attachment_dto(&read.offer, &zone, &state.calendar.zones)))
+        .map(|found| attachment_dto(&found.read.offer, &zone, &state.calendar.zones)))
+}
+
+/// Aperçu de l'import du fichier d'agenda joint `part` du message
+/// `message`, comme celui d'un fichier choisi (même jeton, confirmé par
+/// `apply_calendar_import`) ; `None` s'il ne propose rien.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_calendar_attachment_import(
+    state: State<'_, AppState>,
+    message: u32,
+    part: String,
+) -> Result<Option<CalendarImportPreviewDto>, IpcError> {
+    let Some(found) = read_calendar_attachment(&state, message, &part).await? else {
+        return Ok(None);
+    };
+    let name = found.name.unwrap_or_default();
+    preview_decoded(&state, &name, found.read.decoded)
+        .await
+        .map(Some)
 }
 
 #[cfg(test)]

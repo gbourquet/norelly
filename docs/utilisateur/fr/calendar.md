@@ -280,6 +280,11 @@ s'ouvre, avec le jour, les heures, l'agenda, le lieu et la description.
   compris l'agenda.
 - **Supprimer** demande une confirmation avant de supprimer le
   rendez-vous.
+- **Envoyer par mail** ouvre un nouveau message avec le rendez-vous en
+  pièce jointe (un fichier `.ics`) : choisissez les destinataires, puis
+  envoyez. Ils pourront l'ajouter à leur propre agenda (Google, Outlook,
+  Apple…). Le message part de l'adresse de l'agenda ; pour un agenda
+  **Sur cet ordinateur**, de l'adresse affichée dans le courrier.
 
 ### Un rendez-vous qui se répète
 
@@ -427,6 +432,21 @@ Cliquez sur le bouton **⋯** à droite d'un agenda :
 L'agenda principal de cet ordinateur et celui de chaque adresse ne
 peuvent pas être supprimés : vous pouvez seulement les renommer, changer
 leur couleur ou les masquer.
+
+### Exporter un agenda
+
+Pour garder une copie de vos rendez-vous, ou les retrouver dans un autre
+agenda (Google, Outlook, Apple…) :
+
+1. Cliquez sur le bouton **⋯** à droite de l'agenda, puis sur
+   **Exporter…**.
+2. Choisissez où enregistrer le fichier (il porte le nom de l'agenda et
+   se termine par `.ics`), puis cliquez sur **Enregistrer**.
+
+Tous les rendez-vous de l'agenda sont enregistrés, même s'il est masqué,
+avec leurs répétitions, leurs rappels et leurs participants. Un message
+sous la liste des agendas dit où le fichier a été enregistré. Un agenda
+vide n'est pas exporté.
 
 ## Importer un ancien fichier d'agenda (.vcs)
 

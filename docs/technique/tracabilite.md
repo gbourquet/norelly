@@ -1161,6 +1161,52 @@ occurrence, revalidée par le domaine).
   pendant le glisser, déplacé d'une heure, bord bas tiré d'une heure,
   clic qui ouvre toujours la fiche).
 
+## Agenda : exporter un agenda, envoyer un événement par mail
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Exporter un agenda,
+envoyer un événement »). Décisions : ADR-018 (iCalendar par le port
+`CalendarCodec`), ADR-012 (fichier choisi et écrit en Rust, comme l'export
+du carnet).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Bornes de l'export : celles d'un fichier lu (`MAX_CALENDAR_EXPORT_EVENTS`, `MAX_CALENDAR_EXPORT_BYTES`) ; agenda sans événement refusé (`Empty`), au-delà refusé (`TooLarge`) ; nom proposé tiré du nom de l'agenda ou du titre de l'événement, rendu sûr comme un nom de pièce jointe, points intérieurs changés en `_`, extension `.ics`, repli `agenda.ics` | `crates/domain/src/calendar/export.rs` (`check_calendar_export`, `check_export_size`, `calendar_file_name`) |
+| Compte qui envoie un événement : celui de l'agenda ; « Sur cet ordinateur » : le compte affiché s'il existe, sinon le premier ; aucun compte : refus | `crates/domain/src/calendar/export.rs` (`event_mail_sender`, `event_mail_title`) |
+| Fichier d'export : un VCALENDAR sans `METHOD`, `VERSION`, `PRODID`, `X-WR-CALNAME` (nom de l'agenda, échappé), un VTIMEZONE par fuseau utilisé avant les événements, chaque événement horodaté (`DTSTAMP` gardé, sinon celui de l'export), propriétés inconnues réécrites, lignes pliées à 75 octets ; lien vers un mail jamais écrit ; relu par `decode`, mêmes objets | `crates/domain/src/ports.rs` (`CalendarCodec::encode_calendar`), `crates/adapters/calendar/src/codec.rs` (`encode_calendar`, `Mode`) |
+| Tous les objets d'un agenda, affiché ou masqué, bornés (un de plus que la borne, pour la détecter) | `crates/domain/src/ports.rs` (`CalendarQuery::calendar_objects`), `crates/adapters/sqlite/src/calendar.rs` |
+| Export : agenda lu, contrôlé et mis en forme (hors du runtime async) avant d'ouvrir le sélecteur ; liens vers un mail retirés | `crates/application/src/calendar/export.rs` (`ExportCalendar`) |
+| Événement envoyé : objet entier (série et occurrences modifiées), `METHOD:PUBLISH`, horodaté de l'envoi, lien vers un mail retiré ; rangé dans le stockage des pièces jointes du compte qui envoie, type `text/calendar` recalculé d'après l'extension ; brouillon sans destinataire, titre en sujet | `crates/application/src/calendar/export.rs` (`EventForMail`), `app/src-tauri/src/calendar/export.rs` (`prepare_event_mail`, `event_draft`), `app/src-tauri/src/compose.rs` (`content_type_of`) |
+| Commandes : identifiants revalidés (`CalendarId::new`, `check_uid`, `AccountId::new`) ; chemin choisi dans le sélecteur du système, jamais par l'interface ; écriture atomique (temporaire privé, synchronisé, renommé ; cible intacte en cas d'échec) ; refus en codes `calendar_export_empty`, `calendar_export_too_large`, `not_found` (`calendar`, `event`, `account`) | `app/src-tauri/src/calendar/export.rs` (`export_calendar`, `share_error`), `app/src-tauri/src/contact_export.rs` (`ExportFile`) |
+| « Exporter… » dans le menu « ⋯ » de chaque agenda, bilan sous la liste ; « Envoyer par mail » dans la fiche d'un événement (lecture seule comprise), proposé s'il y a un compte ; éditeur ouvert sur le brouillon | `CalendarList.svelte`, `app/src/lib/calendar-manage.svelte.ts` (`exportCalendar`), `EventDetailsDialog.svelte`, `app/src/lib/event-editor.svelte.ts` (`canMail`, `sendByMail`), `app/src/lib/app.svelte.ts` (`mailEvent`) |
+
+### Clés des messages
+
+`calendar_export`, `calendar_export_pick_title`, `calendar_export_filter`,
+`calendar_export_notice`, `event_send_by_mail`, `event_send_by_mail_title`,
+`err_calendar_export_empty`, `err_calendar_export_too_large`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/export.rs` (nom de fichier, bornes,
+  compte qui envoie, titre).
+- Contrat du port `CalendarCodec` (export relu à l'identique, trop
+  d'événements) joué contre le faux et l'adaptateur ; contrat
+  `CalendarQuery::calendar_objects` joué contre le faux et SQLite.
+- Adaptateur : `crates/adapters/calendar/tests/export.rs` (nom échappé,
+  pas de méthode, horodatage, un VTIMEZONE par fuseau, pliage à 75
+  octets sans couper un caractère, échappements, aller-retour d'un
+  fichier importé).
+- Cas d'usage : `crates/application/src/calendar/export/tests.rs` (agenda
+  masqué, lien retiré, vide, trop gros, compte de l'agenda ou affiché,
+  sans compte).
+- Commandes : `app/src-tauri/src/calendar/export/tests.rs` (codes,
+  brouillon) ; `compose.rs` (`.ics` en `text/calendar`).
+- Interface : `calendar-manage.test.ts`, `event-editor.test.ts`,
+  `CalendarList.test.ts`, `EventDetailsDialog.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/calendar-export.e2e.mjs`.
+
 ## Agenda : invitations par mail
 
 Fiche : [invitations.md](../fonctionnel/invitations.md). Décisions :

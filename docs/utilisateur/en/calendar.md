@@ -267,6 +267,11 @@ times, the calendar, the location and the description.
 - **Edit** opens the dialog to change whatever you want, including the
   calendar.
 - **Delete** asks for confirmation before deleting the appointment.
+- **Send by email** opens a new message with the appointment attached
+  (an `.ics` file): choose the recipients, then send. They can add it to
+  their own calendar (Google, Outlook, Apple…). The message is sent from
+  the calendar's address; for a calendar **On this computer**, from the
+  address shown in your mail.
 
 ### An appointment that repeats
 
@@ -408,6 +413,20 @@ Click the **⋯** button to the right of a calendar:
 
 The main calendar of this computer and the one of each address cannot be
 deleted: you can only rename them, change their colour or hide them.
+
+### Exporting a calendar
+
+To keep a copy of your appointments, or to use them in another calendar
+(Google, Outlook, Apple…):
+
+1. Click the **⋯** button to the right of the calendar, then **Export…**.
+2. Choose where to save the file (it is named after the calendar and ends
+   with `.ics`), then click **Save**.
+
+Every appointment of the calendar is saved, even if the calendar is
+hidden, with its repetitions, reminders and attendees. A message below
+the list of calendars tells you where the file was saved. An empty
+calendar is not exported.
 
 ## Importing an old calendar file (.vcs)
 

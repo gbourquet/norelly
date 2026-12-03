@@ -62,9 +62,11 @@ toutes, comme dans Gmail ou Outlook.
   la palette de commandes.
 - Chaque agenda a un menu **⋯** : **Renommer…** et **Changer la
   couleur…** ouvrent la même fenêtre, sans le choix du propriétaire ;
-  **Supprimer…** demande confirmation en disant combien d'événements
-  disparaîtront avec l'agenda (« Cet agenda ne contient aucun
-  événement. », « Ses 12 événements seront supprimés eux aussi. »).
+  **Exporter…** enregistre l'agenda dans un fichier (voir « Exporter un
+  agenda, envoyer un événement ») ; **Supprimer…** demande confirmation
+  en disant combien d'événements disparaîtront avec l'agenda (« Cet
+  agenda ne contient aucun événement. », « Ses 12 événements seront
+  supprimés eux aussi. »).
 - Un agenda **principal** (celui de cet ordinateur, celui de chaque
   compte) se renomme et se colore, mais ne se supprime pas : son menu ne
   propose pas **Supprimer…**.
@@ -361,6 +363,36 @@ toutes, comme dans Gmail ou Outlook.
   la fiche l'explique, sans proposer **Modifier** ni **Supprimer**.
 - Un événement disparu entre-temps : la fiche n'affiche qu'un message
   d'erreur.
+
+### Exporter un agenda, envoyer un événement
+
+- **Exporter…**, dans le menu **⋯** d'un agenda, enregistre tout
+  l'agenda, affiché ou masqué, dans un fichier `.ics` que Google
+  Agenda, Outlook et Apple Calendrier savent importer. La fenêtre
+  d'enregistrement du système propose le nom de l'agenda ; l'utilisateur
+  choisit le dossier. Annuler n'écrit rien.
+- Le fichier garde tout ce que l'agenda sait de chaque événement :
+  heures et fuseau horaire, répétition et dates modifiées, rappels,
+  organisateur et participants, et ce qu'un autre agenda y avait mis et
+  que Norelly n'affiche pas. Importé de nouveau dans Norelly, il redonne
+  les mêmes événements. Le nom de l'agenda est repris par les agendas
+  qui le lisent.
+- Ce qui reste propre à cet ordinateur ne sort jamais : le lien d'un
+  événement vers le mail d'où il a été créé n'est pas écrit.
+- Une fois le fichier écrit, un message sous la liste des agendas dit son
+  nom et le nombre d'événements enregistrés. Un fichier déjà présent
+  n'est remplacé qu'une fois le nouveau entièrement écrit : en cas
+  d'échec, l'ancien reste intact.
+- Un agenda vide n'est pas exporté, et un agenda trop grand pour être
+  relu ensuite (plus de dix mille événements, ou un fichier de plus de
+  10 Mo) non plus : un message l'explique, sans rien demander.
+- **Envoyer par mail**, dans la fiche d'un événement, ouvre un nouveau
+  message prêt à compléter : l'événement entier (avec sa répétition) en
+  pièce jointe `.ics`, son titre en sujet, sans destinataire. Le message
+  part du compte de l'agenda ; pour un agenda « Sur cet ordinateur », du
+  compte affiché dans le courrier, sinon du premier compte. Sans aucun
+  compte, le bouton n'est pas proposé. Le destinataire peut ajouter
+  l'événement à son propre agenda.
 
 ### Déplacer ou changer la durée à la souris
 

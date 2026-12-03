@@ -760,6 +760,9 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
   `app/src-tauri/src/calendar/invitation*.rs`,
   `app/src-tauri/src/calendar/notices.rs` ;
+- export de l'agenda : `crates/domain/src/calendar/export.rs`,
+  `app/src-tauri/src/calendar/export.rs` (fichier exporté, événement
+  joint à un message) ;
 - `crates/adapters/contacts-io/src/` (lecture et écriture de fichiers
   externes, décodage des photos `photo.rs`),
   `crates/domain/src/contact_import.rs`, `contact_export.rs`,

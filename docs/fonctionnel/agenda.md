@@ -397,6 +397,35 @@ toutes, comme dans Gmail ou Outlook.
   en cours (la semaine de ce jour, ce jour, son mois, ou le planning à
   partir de ce jour).
 
+### Importer un ancien fichier d'agenda (.vcs)
+
+Les anciens exports (vieil Outlook, téléphones Nokia, Sony Ericsson…)
+utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
+
+- Un fichier `.vcs` se choisit et s'importe comme un fichier `.ics`,
+  avec le même aperçu (ajoutés, mis à jour, déjà présents) et le même
+  choix de l'agenda de destination.
+- Titres, lieux et descriptions gardent leurs accents, quel que soit
+  l'encodage du fichier.
+- Les heures tiennent compte du décalage horaire déclaré par le fichier
+  (heure d'été comprise) ; un fichier qui n'en déclare pas est lu à
+  l'heure de l'ordinateur.
+- Les événements d'une journée entière (anniversaires, congés) restent
+  des journées entières.
+- Les répétitions (chaque jour, certains jours de la semaine, un jour du
+  mois, le premier lundi du mois, chaque année…) sont reprises, avec
+  leur nombre d'occurrences ou leur date de fin ; un événement dont la
+  répétition n'a pas d'équivalent n'est pas importé, et l'aperçu le
+  compte parmi les événements écartés, plutôt que de le répéter à
+  d'autres dates.
+- Le rappel d'un événement devient un rappel avant son début.
+- Les événements sans identifiant (fréquent sur les téléphones) en
+  reçoivent un, déduit de leur contenu : réimporter le même fichier ne
+  crée pas de doublons.
+- Les tâches du fichier ne sont pas importées ; les participants et les
+  pièces jointes non plus.
+- Seul l'import est possible : l'agenda s'exporte au format `.ics`.
+
 ### Erreurs
 
 - Si l'agenda ne peut pas être lu, un message l'explique au-dessus de la

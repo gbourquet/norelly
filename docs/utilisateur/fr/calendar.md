@@ -412,6 +412,20 @@ L'agenda principal de cet ordinateur et celui de chaque adresse ne
 peuvent pas être supprimés : vous pouvez seulement les renommer, changer
 leur couleur ou les masquer.
 
+## Importer un ancien fichier d'agenda (.vcs)
+
+Un vieil Outlook ou un ancien téléphone exporte parfois l'agenda dans un
+fichier `.vcs`. Norelly l'importe comme un fichier `.ics` : choisissez-le
+de la même façon, vérifiez l'aperçu, puis choisissez l'agenda qui le
+recevra.
+
+- Les journées entières, les répétitions et les rappels sont repris.
+- Les tâches, les participants et les pièces jointes ne sont pas
+  importés.
+- Un rendez-vous dont la répétition n'a pas d'équivalent dans Norelly
+  n'est pas importé ; l'aperçu indique combien sont écartés.
+- Importer deux fois le même fichier ne crée pas de doublons.
+
 ## Bon à savoir
 
 - Les heures sont celles de votre ordinateur : si vous voyagez et changez

@@ -394,6 +394,18 @@ Click the **⋯** button to the right of a calendar:
 The main calendar of this computer and the one of each address cannot be
 deleted: you can only rename them, change their colour or hide them.
 
+## Importing an old calendar file (.vcs)
+
+An old Outlook or an old phone sometimes exports its calendar as a `.vcs`
+file. Norelly imports it like an `.ics` file: choose it the same way,
+check the preview, then choose the calendar that will receive it.
+
+- All-day appointments, repeats and reminders are kept.
+- Tasks, guests and attachments are not imported.
+- An appointment whose repeat has no equivalent in Norelly is not
+  imported; the preview shows how many were left out.
+- Importing the same file twice does not create duplicates.
+
 ## Good to know
 
 - Times are those of your computer: if you travel and change the

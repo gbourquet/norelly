@@ -1275,6 +1275,39 @@ Vérifications : `crates/domain/src/calendar/counter/tests.rs`,
 « proposition d'un autre horaire reçue » de
 `app/e2e/specs/invitations.e2e.mjs`.
 
+## Agenda : import d'un fichier vCalendar 1.0 (.vcs)
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Importer un ancien
+fichier d'agenda (.vcs) »). Décision : ADR-018 (lecture par le port
+`CalendarCodec`, entrées hostiles bornées).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| `UID` absent : empreinte stable du début, de la fin, du titre et de la répétition (deux FNV-1a de 64 bits, champs préfixés de leur longueur), suffixe `@vcalendar.norelly` ; même fichier, mêmes `UID`, doublons reconnus par le plan d'import | `crates/domain/src/calendar/codec.rs` (`derived_uid`) |
+| Reconnaissance (`BEGIN:VCALENDAR` en tête, `VERSION:1.0` avant le premier composant), texte du fichier (BOM UTF-8 ou UTF-16, UTF-8, repli Windows-1252), puis traduction en iCalendar relu par le même chemin (mêmes validations, mêmes bornes `MAX_ICALENDAR_BYTES` et `MAX_ICALENDAR_EVENTS`, événements écartés à la traduction ajoutés à `skipped`) | `crates/adapters/calendar/src/codec.rs` (`decode`), `crates/adapters/calendar/src/text.rs`, `crates/adapters/calendar/src/vcal.rs` (`is_vcalendar_1`, `translate`) |
+| Lignes dépliées (espace en tête, saut souple quoted-printable, linéaire), `ENCODING=QUOTED-PRINTABLE` (ou paramètre nu) et `CHARSET` décodés, échappements 1.0 résolus puis réécrits pour iCalendar | `crates/adapters/calendar/src/vcal.rs` (`logical_lines`, `Property`, `unescape`, `escape`) |
+| Heures : `Z` gardé ; heure sans `Z` rapportée en UTC par `TZ` et les périodes `DAYLIGHT` (au plus `MAX_DAYLIGHT_PERIODS`, décalage d'au plus `MAX_OFFSET_HOURS`), flottante sans `TZ` ; journée entière (date seule, minuit à minuit ou à 23 h 59 en heure locale, `X-EPOCAGENDAENTRYTYPE` `ANNIVERSARY` ou `EVENT` à minuit) : début, fin exclue, `UNTIL` et exceptions en dates | `crates/adapters/calendar/src/vcal.rs` (`parse_moment`, `Zone`, `VEvent::all_day`) |
+| `RRULE` 1.0 (`D`, `W`, `MP`, `MD`, `YM`, `YD`, rangs `n+`/`n-`, `LD`, `$` ignoré, au plus `MAX_RULE_TOKENS` morceaux) → `FREQ`, `INTERVAL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYYEARDAY` ; `#n` → `COUNT`, `#0` sans fin, date → `UNTIL`, rien → `COUNT=2` (valeur par défaut de vCalendar 1.0) ; règle illisible, seconde règle ou liste d'heures : événement écarté | `crates/adapters/calendar/src/vcal.rs` (`translate_rule`) |
+| Premier `DALARM`, sinon `AALARM` : rappel `DISPLAY` relatif au début (même repère UTC ou local, sinon ignoré) | `crates/adapters/calendar/src/vcal.rs` (`alarm_offset`, `duration`) |
+| Repris : `DESCRIPTION`, `LOCATION`, `CATEGORIES`, `RESOURCES` (listes `;` → `,`), `CLASS`, `PRIORITY`, `SEQUENCE`, `STATUS` (`CONFIRMED`, `TENTATIVE`), `TRANSP` (0 occupé, sinon libre), `DCREATED` → `CREATED`, `LAST-MODIFIED` (UTC), `URL`, `EXDATE`, `RDATE`, propriétés `X-` de nom sûr ; ignorés : participants, pièces jointes, `EXRULE`, autres alarmes ; `VTODO` et composants imbriqués sautés, événement non fermé écarté | `crates/adapters/calendar/src/vcal.rs` (`VEvent::read`, `translate`) |
+
+### Vérifications et compléments
+
+- Domaine : `codec.rs` (`UID` dérivé stable, valide, séparation des
+  champs).
+- Adaptateur : `vcal.rs` (reconnaissance, décalages, heures, durées,
+  règles, tâches et composants imbriqués, échappements, propriété de
+  traduction sans panique), `text.rs` (encodages).
+- Exports réels : `crates/adapters/calendar/tests/import_vcalendar.rs`
+  sur `tests/fixtures/import/{outlook,nokia,sony_ericsson}.vcs` (import
+  puis réimport ignoré, `TZ`/`DAYLIGHT`, journées entières, règles,
+  rappels, quoted-printable, Windows-1252, fins de ligne CRLF, `UID`
+  dérivés, borne d'événements).
+- Fuzzing : `fuzz/fuzz_targets/ical_parse.rs` rejoue chaque entrée
+  précédée d'un en-tête vCalendar 1.0.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

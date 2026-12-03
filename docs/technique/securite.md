@@ -751,7 +751,11 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   iCalendar hostile, développement borné des récurrences),
   `crates/domain/src/calendar/` (bornes, validation d'un événement, coût
   d'un calcul), `crates/application/src/calendar.rs` (budget d'un
-  passage), `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs` ;
+  passage), `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs`,
+  `calendar_import.rs` ; import d'un agenda :
+  `crates/domain/src/calendar/import.rs` (plan, marques du poste jamais
+  posées par un fichier), `app/src-tauri/src/calendar/import.rs` (fichier
+  choisi lu en Rust, borné, jeton à usage unique) ;
 - invitations par mail : `crates/adapters/render/src/calendar_part.rs`
   (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
   `app/src-tauri/src/calendar/invitation*.rs`,

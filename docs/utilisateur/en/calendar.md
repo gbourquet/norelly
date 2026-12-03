@@ -382,6 +382,21 @@ back.
 
 Two calendars in the same place cannot have the same name.
 
+### Importing a calendar
+
+Leaving Gmail, Outlook, Apple Calendar or Thunderbird? Export your
+calendar from that program (an `.ics` file), then:
+
+1. Click **Import a calendar…**, below the list of calendars.
+2. Choose the file.
+3. In **Import into**, choose one of your calendars, or **A new
+   calendar…** (give it a name and a colour).
+4. Check what the import will do: appointments added, updated, or already
+   there and left out. Click **Import**.
+
+You can import the same file several times: appointments already there
+are not added twice, and a newer version replaces the old one.
+
 ### Renaming, changing the colour, deleting
 
 Click the **⋯** button to the right of a calendar:

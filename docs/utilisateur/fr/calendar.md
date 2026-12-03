@@ -398,6 +398,22 @@ pour les revoir.
 
 Deux agendas du même endroit ne peuvent pas porter le même nom.
 
+### Importer un agenda
+
+Vous quittez Gmail, Outlook, Apple Calendrier ou Thunderbird ? Exportez
+votre agenda depuis ce logiciel (un fichier `.ics`), puis :
+
+1. Cliquez sur **Importer un agenda…**, sous la liste des agendas.
+2. Choisissez le fichier.
+3. Dans **Importer dans**, choisissez l'un de vos agendas, ou **Un nouvel
+   agenda…** (donnez-lui un nom et une couleur).
+4. Vérifiez ce que l'import va faire : rendez-vous ajoutés, mis à jour,
+   ou déjà présents et laissés de côté. Cliquez sur **Importer**.
+
+Vous pouvez importer le même fichier plusieurs fois : les rendez-vous déjà
+présents ne sont pas ajoutés en double, et une version plus récente
+remplace l'ancienne.
+
 ### Renommer, changer la couleur, supprimer
 
 Cliquez sur le bouton **⋯** à droite d'un agenda :

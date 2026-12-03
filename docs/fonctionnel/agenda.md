@@ -75,6 +75,40 @@ toutes, comme dans Gmail ou Outlook.
 - Un nom ne peut pas être vide ; il est enregistré sans les espaces du
   début et de la fin.
 
+### Importer un agenda
+
+- Un bouton **Importer un agenda…**, sous la liste des agendas (et la même
+  action dans la palette de commandes), ouvre le sélecteur de fichiers du
+  système : on y choisit un fichier d'agenda exporté de Google Agenda,
+  d'Outlook, d'Apple Calendrier, de Thunderbird ou de tout autre logiciel
+  qui écrit des fichiers `.ics`.
+- Avant d'importer, une fenêtre montre le nom du fichier et le nombre
+  d'événements qu'il contient, propose l'agenda où importer (le premier
+  de la liste d'abord) ou **Un nouvel agenda…** (nom proposé : celui du
+  fichier ; propriétaire et couleur au choix), puis dit ce que l'import va
+  faire dans l'agenda choisi : combien d'événements seront **ajoutés**,
+  **mis à jour**, **laissés de côté** parce qu'ils y sont déjà, et
+  combien sont illisibles. Les chiffres changent avec l'agenda choisi.
+- Un événement est reconnu par l'identifiant que lui donne son logiciel :
+  réimporter le même fichier n'ajoute rien. Un événement modifié depuis
+  (dans son logiciel d'origine) est mis à jour ; un fichier plus ancien
+  que l'agenda ne revient jamais sur une modification plus récente, faite
+  dans Norelly ou ailleurs. Une série et ses occurrences déplacées sont
+  comparées une à une.
+- Les fuseaux horaires du fichier sont respectés, y compris les noms de
+  fuseaux propres à Outlook (« Romance Standard Time » devient l'heure
+  de Paris).
+- Si tout est déjà dans l'agenda choisi, la fenêtre le dit et ne propose
+  pas d'importer. Après l'import, un message dit combien d'événements ont
+  été ajoutés et mis à jour.
+- Rien n'est importé à moitié : si l'import échoue, l'agenda est laissé
+  tel qu'il était (et un nouvel agenda créé pour l'import est retiré) ;
+  la fenêtre garde l'aperçu pour réessayer.
+- Un fichier trop gros, qui contient trop d'événements, qui n'est pas un
+  agenda, ou qui est une réponse ou une annulation d'invitation (elle se
+  traite depuis le mail qui la porte) est refusé avec un message qui dit
+  pourquoi.
+
 ### Semaine et jour
 
 - La barre du haut porte, de gauche à droite : **Aujourd'hui**, la
@@ -447,6 +481,12 @@ utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
   sonnent dans la minute.
 - Un rappel ignoré ailleurs (autre fenêtre) puis reporté : un message
   l'explique, la liste se met à jour.
+- Un agenda modifié pendant un import (par une autre fenêtre) : l'aperçu
+  est recalculé au moment d'importer ; si l'agenda change sans cesse,
+  l'import est abandonné sans rien écrire et la fenêtre l'explique.
+- Un fichier importé ne crée jamais de lien vers un mail ni de réponse à
+  une invitation : ces marques restent propres à cet ordinateur, et un
+  événement mis à jour garde les siennes.
 
 ## Hors périmètre (pour l'instant)
 

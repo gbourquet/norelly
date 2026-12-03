@@ -126,6 +126,7 @@ section (or to the list whose menu is open with a right-click).
 | Show one day | `1` |
 | Show the week | `2` |
 | New calendar | palette |
+| Import a calendar… | palette |
 | Show the month | `3` |
 | Show the schedule | `4` |
 | New event | `Shift+C` |

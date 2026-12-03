@@ -856,6 +856,51 @@ Décision : ADR-018.
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (créer,
   masquer, renommer, supprimer) ; capture `calendar-new`.
 
+## Agenda : importer un fichier iCalendar
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Importer un agenda »).
+Décisions : ADR-018 ; flux de l'import d'un carnet (ADR-012).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Fichier importable (`check_importable`) : au moins un objet (`NoEvents`), au plus `MAX_ICALENDAR_EVENTS` événements principaux et occurrences modifiées (`TooManyEvents`, revérifié quel que soit le décodeur), pas un message iTIP autre que `PUBLISH`, `REQUEST`, `ADD` (`NotAnAgenda`) | `crates/domain/src/calendar/import.rs` |
+| Plan (`plan_calendar_import`) : objets comparés à ceux de même `UID` de l'agenda de destination, événement par événement (principal à principal, occurrence modifiée à celle de même `RECURRENCE-ID`) ; absent : ajouté ; même contenu (`same_content` : hors `DTSTAMP`, `LAST-MODIFIED`, `CREATED` (lignes repliées comprises, hors sous-composants) et marques du poste) : ignoré ; version plus ancienne (`Revision` : `SEQUENCE` puis `DTSTAMP`) : ignoré ; sinon pris, avec les marques du poste de l'événement remplacé (`Event::with_local_marks_of`) ; événements de l'agenda absents du fichier gardés ; objet fusionné invalide : objet du fichier en entier ; `UID` répété dans le fichier : ignoré ; aucune marque du poste posée par un fichier (`without_local_marks`) | `crates/domain/src/calendar/import.rs`, `crates/domain/src/calendar/event.rs` |
+| Écriture par lot (`CalendarStore::import_objects`) : tout ou rien dans une transaction (`UnknownCalendar`, `DuplicateUid`, `UnknownObject`) ; lecture par `UID` dans tous les agendas (`CalendarQuery::entries_with_uids` : identifiants et `UID` lus d'abord, contenu des seuls objets cherchés) ; suite `calendar_import_contract` jouée contre le faux et SQLite | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/calendar.rs`, `crates/test-support/src/calendar_store_contracts.rs` |
+| Cas d'usage, quel que soit l'origine des octets et le décodeur (entrée `DecodedCalendar`) : aperçu chiffré pour chaque agenda et pour un nouvel agenda (`PreviewCalendarImport`) ; import (`ApplyCalendarImport`) dans un agenda existant ou un nouvel agenda (`CreateCalendar` : nom libre, compte existant), plan recalculé contre l'agenda relu, relu et recalculé si l'agenda change avant l'écriture (`plan_outdated`, au plus `MAX_CALENDAR_IMPORT_ATTEMPTS`), nouvel agenda retiré si l'import échoue | `crates/application/src/calendar/import.rs` |
+| Commandes IPC `preview_calendar_import` (sélecteur natif, fichier ordinaire lu en Rust, `MAX_ICALENDAR_BYTES` vérifié avant lecture et lecture bornée, `read_bounded_file` commun avec l'import d'un carnet ; décodage hors des fils asynchrones ; aperçu chiffré et jeton ; nom de fichier nettoyé), `apply_calendar_import` (destination revalidée par le domaine avant de consommer le jeton : `CalendarId::new`, `CalendarName::new`, `LabelColor::parse`, `AccountId::new` ; jeton à usage unique, rendu après un échec ; rappels replanifiés), `discard_calendar_import` ; `preview_decoded` pour toute autre source d'octets ; créneau d'aperçu générique (`PendingImport<T>`) partagé avec l'import d'un carnet ; codes `calendar_import_too_large`, `calendar_import_too_many_events`, `calendar_import_unknown_format`, `calendar_import_read_failed`, `calendar_import_expired`, `calendar_import_no_events`, `calendar_import_not_an_agenda`, `calendar_import_conflict` | `app/src-tauri/src/calendar/import.rs`, `app/src-tauri/src/contact_import.rs`, `app/src-tauri/src/ipc.rs` |
+| Interface : bouton « Importer un agenda… » sous la liste des agendas, commande `calendar.import` ; aperçu (fichier, nombre d'événements, agenda de destination ou nouvel agenda nommé d'après le fichier, ajoutés, mis à jour, laissés de côté, illisibles), import impossible sans rien à écrire ou sans nom, erreur gardée pour réessayer | `app/src/lib/calendar-import.svelte.ts`, `CalendarImportDialog.svelte`, `visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` |
+
+### Clés des messages
+
+`calendar_import*`, `cmd_calendar_import*`, `err_calendar_import_*`.
+
+### Commandes
+
+`calendar.import`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/import/tests.rs` (ajoutés,
+  ignorés, mis à jour, plus anciens, occurrences modifiées, marques du
+  poste, fichier refusé).
+- Exports réels de Google Agenda, Outlook (fuseau « Romance Standard
+  Time »), Apple Calendrier et Thunderbird (`VTIMEZONE` embarqués, tâche
+  ignorée) lus puis planifiés : `crates/adapters/calendar/tests/import_samples.rs`
+  (`tests/fixtures/import/*.ics`).
+- Écriture par lot : `calendar_import_contract` (faux et SQLite).
+- Cas d'usage contre les faux : `crates/application/src/calendar/import/tests.rs`
+  (aperçu par agenda, nouvel agenda, nom pris, agenda modifié pendant
+  l'import, abandon, nouvel agenda retiré).
+- Commandes : `app/src-tauri/src/calendar/import/tests.rs` (codes,
+  destination revalidée, lecture bornée, jeton).
+- Fuzzing : `fuzz/fuzz_targets/calendar_import.rs` (décodage puis plan,
+  réimport sans ajout).
+- Interface : `calendar-import.test.ts`, `app-calendar.test.ts`,
+  `visible-actions.test.ts` ; scénario de bout en bout
+  `app/e2e/specs/calendar-import.e2e.mjs`.
+
 ## Agenda : créer, ouvrir, modifier, supprimer un événement
 
 Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement »,

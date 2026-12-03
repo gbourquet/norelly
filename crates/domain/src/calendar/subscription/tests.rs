@@ -269,3 +269,28 @@ fn un_objet_par_uid_dans_un_flux() {
         Some("premier")
     );
 }
+
+#[test]
+fn un_flux_illisible_garde_sa_cause() {
+    assert_eq!(
+        FeedFailure::from(CalendarCodecError::NotICalendar),
+        FeedFailure::NotICalendar
+    );
+    assert_eq!(
+        FeedFailure::from(CalendarCodecError::TooManyEvents),
+        FeedFailure::TooManyEvents
+    );
+    assert_eq!(
+        FeedFailure::from(CalendarCodecError::TooLarge),
+        FeedFailure::TooLarge
+    );
+}
+
+#[test]
+fn un_agenda_abonne_est_en_lecture_seule() {
+    let other = CalendarId::new(9).unwrap();
+    let subscriptions = [Subscription::new(calendar(), url("https://example.org/f.ics"))];
+    assert!(is_read_only(calendar(), &subscriptions));
+    assert!(!is_read_only(other, &subscriptions));
+    assert!(!is_read_only(calendar(), &[]));
+}

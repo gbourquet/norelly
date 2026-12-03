@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use super::agenda::{CalendarError, CalendarId, CalendarName, MAX_CALENDAR_NAME_CHARS};
-use super::codec::{DecodedCalendar, MAX_ICALENDAR_BYTES};
+use super::codec::{CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES};
 use super::object::CalendarObject;
 use super::time::Instant;
 use crate::carddav::{DavUrlError, canonical_path, split_authority};
@@ -338,6 +338,17 @@ impl FeedFailure {
     }
 }
 
+/// Flux reçu mais illisible : la cause gardée.
+impl From<CalendarCodecError> for FeedFailure {
+    fn from(error: CalendarCodecError) -> Self {
+        match error {
+            CalendarCodecError::TooLarge => Self::TooLarge,
+            CalendarCodecError::TooManyEvents => Self::TooManyEvents,
+            CalendarCodecError::NotICalendar => Self::NotICalendar,
+        }
+    }
+}
+
 /// Abonnement enregistré : l'agenda qu'il remplit, l'adresse du flux, les
 /// validateurs du dernier flux reçu, le dernier essai, le dernier succès
 /// et la cause du dernier échec (effacée par un succès).
@@ -390,6 +401,13 @@ impl Subscription {
             _ => true,
         }
     }
+}
+
+/// L'agenda `calendar` est abonné (parmi `subscriptions`) : ses
+/// événements ne se créent, ne se modifient et ne se suppriment pas ici.
+#[must_use]
+pub fn is_read_only(calendar: CalendarId, subscriptions: &[Subscription]) -> bool {
+    subscriptions.iter().any(|s| s.calendar == calendar)
 }
 
 /// Prochain réveil du rafraîchissement d'abonnements à l'instant `now` :

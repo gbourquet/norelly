@@ -901,6 +901,41 @@ Décisions : ADR-018 ; flux de l'import d'un carnet (ADR-012).
   `visible-actions.test.ts` ; scénario de bout en bout
   `app/e2e/specs/calendar-import.e2e.mjs`.
 
+## Agenda : ajouter un fichier d'agenda joint à un mail
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Ajouter un fichier
+d'agenda reçu par mail »).
+Décisions : ADR-018 ; même aperçu et même confirmation que l'import d'un
+fichier choisi.
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Pièce jointe d'agenda (`is_calendar_attachment`) : type `text/calendar` ou `application/ics`, ou nom en `.ics` quel que soit le type annoncé ; signalée par `AttachmentDto.calendar` | `crates/domain/src/calendar/attachment.rs`, `app/src-tauri/src/reading.rs` |
+| Ce que propose le fichier (`attached_calendar`) : sans méthode ou `PUBLISH` seulement (une invitation garde sa carte), fichier importable (`check_importable`) ; un objet : l'événement qui le décrit (`main_event`), sinon leur nombre (série comptée une fois) | `crates/domain/src/calendar/attachment.rs` |
+| Lecture hors des fils asynchrones, en temps borné (`CALENDAR_ATTACHMENT_READ_TIMEOUT`) ; illisible, démesuré ou trop long : rien n'est proposé (`ReadCalendarAttachment`) | `crates/application/src/calendar/attachment.rs` |
+| Commandes IPC `calendar_attachment` (aperçu court : titre, lieu, début dans le fuseau de l'utilisateur ou date d'une journée entière, nombre d'événements) et `preview_calendar_attachment_import` (aperçu d'import et jeton de `preview_decoded`, confirmé par `apply_calendar_import`) : message, chemin de partie et fuseau revalidés, partie lue en Rust par le message et son chemin (jamais d'octets ni de chemin de fichier venus de l'interface), au plus `MAX_ICALENDAR_BYTES` | `app/src-tauri/src/calendar/attachment.rs` |
+| Interface : sur une pièce jointe téléchargée qui propose un ajout, aperçu court et bouton « Ajouter à l'agenda » (à côté d'« Ouvrir » et « Enregistrer… ») qui ouvre la fenêtre d'import ; rien à ajouter ou refus : un message | `app/src/components/MessageBody.svelte`, `app/src/lib/calendar-attachment.ts`, `app/src/lib/calendar-import.svelte.ts` (`fromAttachment`), `app/src/lib/app.svelte.ts` (`addAttachmentToCalendar`) |
+
+### Clés des messages
+
+`message_add_to_calendar*`, `calendar_attachment_*`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/calendar/attachment/tests.rs` (types et
+  noms, sans méthode, `PUBLISH` à un ou plusieurs événements, invitations
+  écartées, fichier refusé).
+- Cas d'usage : `crates/application/src/calendar/attachment/tests.rs`
+  (lecture, invitation, contenu illisible, lecture trop longue).
+- Commandes contre SQLite réel : `app/src-tauri/src/calendar/attachment/tests.rs`
+  (billet dans le fuseau de l'utilisateur, programme, journée entière,
+  invitation, entrées revalidées, ajout puis doublon reconnu par `UID`).
+- Interface : `calendar-attachment.test.ts`, `calendar-import.test.ts`,
+  `app-calendar.test.ts` ; scénario de bout en bout
+  `app/e2e/specs/calendar-attachment.e2e.mjs`.
+
 ## Agenda : créer, ouvrir, modifier, supprimer un événement
 
 Fiche : [agenda.md](../fonctionnel/agenda.md) (« Créer un événement »,

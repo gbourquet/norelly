@@ -419,6 +419,20 @@ Vous pouvez importer le même fichier plusieurs fois : les rendez-vous déjà
 présents ne sont pas ajoutés en double, et une version plus récente
 remplace l'ancienne.
 
+### Ajouter un billet ou un programme reçu par mail
+
+Un billet de train, une réservation ou un programme arrive souvent avec un
+fichier d'agenda joint (`.ics`). Dans la liste des pièces jointes du
+message, ce fichier montre le rendez-vous (ou le nombre de rendez-vous)
+et un bouton **Ajouter à l'agenda** :
+
+1. Cliquez sur **Ajouter à l'agenda**.
+2. Choisissez l'agenda, ou **Un nouvel agenda…**.
+3. Cliquez sur **Importer**.
+
+Aucune réponse n'est envoyée. Ajouter deux fois le même fichier ne crée
+pas de doublon.
+
 ### Renommer, changer la couleur, supprimer
 
 Cliquez sur le bouton **⋯** à droite d'un agenda :

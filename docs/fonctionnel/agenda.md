@@ -111,6 +111,25 @@ toutes, comme dans Gmail ou Outlook.
   traite depuis le mail qui la porte) est refusé avec un message qui dit
   pourquoi.
 
+### Ajouter un fichier d'agenda reçu par mail
+
+- Un billet de train, une réservation ou un programme de conférence
+  arrive souvent avec un fichier d'agenda joint (`.ics`) qui n'est pas
+  une invitation : personne n'attend de réponse.
+- Dans la liste des pièces jointes du message, ce fichier montre un court
+  aperçu (le titre et le début de l'événement, ou « N événements ») et un
+  bouton **Ajouter à l'agenda**, à côté d'**Ouvrir** et
+  **Enregistrer…**.
+- Le bouton ouvre la même fenêtre que l'import d'un agenda : choix de
+  l'agenda (ou d'un nouvel agenda, nommé d'après le fichier), puis ce qui
+  sera ajouté, mis à jour ou laissé de côté. Ajouter deux fois le même
+  billet ne crée pas de doublon. Aucune réponse n'est envoyée.
+- Une vraie invitation (demande, réponse, annulation) garde sa carte en
+  tête du message et ses boutons de réponse ; sa pièce jointe ne propose
+  pas d'ajout. Un fichier illisible ou démesuré reste une pièce jointe
+  ordinaire ; un fichier pas encore téléchargé ne propose l'ajout
+  qu'une fois téléchargé.
+
 ### Semaine et jour
 
 - La barre du haut porte, de gauche à droite : **Aujourd'hui**, la

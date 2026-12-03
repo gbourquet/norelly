@@ -402,6 +402,19 @@ calendar from that program (an `.ics` file), then:
 You can import the same file several times: appointments already there
 are not added twice, and a newer version replaces the old one.
 
+### Adding a ticket or a programme received by email
+
+A train ticket, a booking or a programme often comes with an attached
+calendar file (`.ics`). In the message's list of attachments, that file
+shows the appointment (or the number of appointments) and an **Add to
+calendar** button:
+
+1. Click **Add to calendar**.
+2. Choose the calendar, or **A new calendar…**.
+3. Click **Import**.
+
+No reply is sent. Adding the same file twice does not create duplicates.
+
 ### Renaming, changing the colour, deleting
 
 Click the **⋯** button to the right of a calendar:

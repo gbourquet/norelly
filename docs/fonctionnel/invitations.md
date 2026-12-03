@@ -37,8 +37,9 @@ organisateur sans l'être. Norelly le signale clairement.
     réponse », ou « Dans votre agenda » une fois qu'il a répondu.
 - L'invitation est reconnue qu'elle soit jointe au message comme une
   pièce jointe ou présentée comme une autre version du texte. Un simple
-  fichier d'agenda joint, qui n'est pas une invitation, reste une pièce
-  jointe ordinaire.
+  fichier d'agenda joint, qui n'est pas une invitation (billet,
+  programme), n'a pas de carte : il propose **Ajouter à l'agenda** dans
+  la liste des pièces jointes (voir la fiche de l'agenda).
 - Une annulation, une réponse ou une proposition d'un autre horaire est
   présentée sur la même carte, avec un titre qui le dit (« Événement
   annulé », « Réponse à une invitation », « Proposition d'un autre

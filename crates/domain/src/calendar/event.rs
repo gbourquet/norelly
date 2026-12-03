@@ -507,6 +507,24 @@ impl Event {
         Self(input)
     }
 
+    /// Le même événement avec les marques propres au poste de `other` (lien
+    /// vers un mail, invitation reçue) à la place des siennes : celles
+    /// d'un événement de l'agenda remplacé par une nouvelle version. Une
+    /// invitation garde l'adresse sous laquelle elle a été reçue seulement
+    /// si elle reste celle d'un participant ([`Self::received`]).
+    #[must_use]
+    pub fn with_local_marks_of(&self, other: &Self) -> Self {
+        let bare = self.without_local_marks();
+        match &other.0.invitation {
+            Some(invitation) => bare.received(invitation.clone(), other.0.mail_link.clone()),
+            None => {
+                let mut input = bare.0;
+                input.mail_link.clone_from(&other.0.mail_link);
+                Self(input)
+            }
+        }
+    }
+
     #[must_use]
     pub fn uid(&self) -> &str {
         &self.0.uid

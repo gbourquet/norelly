@@ -761,7 +761,11 @@ where
     };
     assert_eq!(
         sorted(store.calendar_objects(work.id, 10).await?),
-        sorted(std::iter::once(rich.clone()).chain(other_shapes()).collect()),
+        sorted(
+            std::iter::once(rich.clone())
+                .chain(other_shapes())
+                .collect()
+        ),
         "objets de l'agenda masqué"
     );
     store.set_calendar_visible(work.id, true).await?;

@@ -1293,7 +1293,11 @@ pub fn calendar_codec_contract(
     assert_eq!(decoded.method, None);
     assert_eq!(decoded.skipped, 0);
     assert_eq!(
-        decoded.objects.iter().map(without_stamp).collect::<Vec<_>>(),
+        decoded
+            .objects
+            .iter()
+            .map(without_stamp)
+            .collect::<Vec<_>>(),
         objects
             .iter()
             .map(|o| without_stamp(&without_local_marks(o)))

@@ -6,7 +6,9 @@
 //! logiciel neutre (`Norelly`), aucun identifiant envoyé. Les
 //! redirections ne sont jamais suivies automatiquement : chaque cible est
 //! revalidée par le domaine ([`FeedUrl::redirect`] : HTTPS, nombre
-//! borné). Le corps est lu par morceaux et refusé au-delà de
+//! borné, jamais d'un serveur public vers une adresse IP du réseau
+//! local), et les validateurs ne sont renvoyés qu'à l'origine qui les a
+//! donnés ([`FeedValidators::toward`]). Le corps est lu par morceaux et refusé au-delà de
 //! [`MAX_FEED_BYTES`]. L'adresse du flux (souvent un jeton) n'apparaît
 //! dans aucune erreur.
 
@@ -117,10 +119,11 @@ impl CalendarFeedFetcher for CalendarFeedClient {
         url: &FeedUrl,
         validators: &FeedValidators,
     ) -> Result<FeedFetch, FeedError> {
+        let first = url;
         let mut url = url.clone();
         let mut followed = 0;
         loop {
-            let response = self.get(&url, validators).await?;
+            let response = self.get(&url, &validators.toward(first, &url)).await?;
             let status = response.status();
             let header = |name| {
                 response

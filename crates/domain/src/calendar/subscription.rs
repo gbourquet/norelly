@@ -16,6 +16,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::net::IpAddr;
 
 use super::agenda::{CalendarError, CalendarId, CalendarName, MAX_CALENDAR_NAME_CHARS};
 use super::codec::{CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES};
@@ -23,6 +24,7 @@ use super::object::CalendarObject;
 use super::time::Instant;
 use crate::carddav::{DavUrlError, canonical_path, split_authority};
 use crate::endpoint::Host;
+use crate::reading::is_public_address;
 
 /// Longueur maximale de l'adresse d'un flux, en caractères.
 pub const MAX_FEED_URL_CHARS: usize = 2048;
@@ -212,13 +214,39 @@ impl FeedUrl {
         url
     }
 
+    /// Même hôte et même port que `other`.
+    #[must_use]
+    pub fn same_origin(&self, other: &Self) -> bool {
+        self.host == other.host && self.port == other.port
+    }
+
+    /// L'hôte est une adresse IP littérale hors d'Internet (boucle locale,
+    /// réseau privé, lien local…, [`is_public_address`]).
+    fn is_local_address(&self) -> bool {
+        self.host
+            .as_str()
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| !is_public_address(ip))
+    }
+
     /// Cible d'une redirection reçue de cette adresse (`location` :
     /// adresse HTTPS complète, chemin absolu ou relatif), après `followed`
     /// redirections : en HTTPS seulement, dans la limite de
     /// [`MAX_FEED_REDIRECTS`] ; sinon `None`. Le flux est public (aucun
-    /// identifiant n'est envoyé) : une autre origine est permise.
+    /// identifiant n'est envoyé) : une autre origine est permise, sauf une
+    /// adresse IP littérale du réseau local quand cette adresse-ci n'en
+    /// est pas une (un serveur public ne fait pas sonder le réseau de
+    /// l'utilisateur).
     #[must_use]
     pub fn redirect(&self, location: &str, followed: usize) -> Option<Self> {
+        let target = self.redirect_target(location, followed)?;
+        if target.is_local_address() && !self.is_local_address() {
+            return None;
+        }
+        Some(target)
+    }
+
+    fn redirect_target(&self, location: &str, followed: usize) -> Option<Self> {
         if followed >= MAX_FEED_REDIRECTS {
             return None;
         }
@@ -275,6 +303,18 @@ impl FeedValidators {
         Self {
             etag: validator(etag, false),
             last_modified: validator(last_modified, true),
+        }
+    }
+
+    /// Validateurs à envoyer à `to`, cible d'une redirection reçue de
+    /// `from` : les mêmes dans la même origine, aucun dans une autre
+    /// (ils ne valent que pour le serveur qui les a donnés).
+    #[must_use]
+    pub fn toward(&self, from: &FeedUrl, to: &FeedUrl) -> Self {
+        if from.same_origin(to) {
+            self.clone()
+        } else {
+            Self::default()
         }
     }
 
@@ -481,7 +521,9 @@ pub fn subscription_name(raw: &str, url: &FeedUrl) -> Result<CalendarName, Calen
 }
 
 /// Objets gardés d'un flux lu : un seul par `UID` (le premier), le flux
-/// remplaçant tout le contenu de l'agenda.
+/// remplaçant tout le contenu de l'agenda ; sans leurs rappels
+/// (`VALARM`) : ceux de l'éditeur du flux ne déclenchent jamais de
+/// notification ici.
 #[must_use]
 pub fn feed_objects(decoded: DecodedCalendar) -> Vec<CalendarObject> {
     let mut seen = HashSet::new();
@@ -489,6 +531,7 @@ pub fn feed_objects(decoded: DecodedCalendar) -> Vec<CalendarObject> {
         .objects
         .into_iter()
         .filter(|object| seen.insert(object.uid().to_owned()))
+        .map(|object| object.without_reminders())
         .collect()
 }
 

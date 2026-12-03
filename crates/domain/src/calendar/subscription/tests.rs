@@ -8,6 +8,11 @@ fn url(raw: &str) -> FeedUrl {
     FeedUrl::parse(raw).unwrap_or_else(|e| panic!("{raw} : {e}"))
 }
 
+/// Adresse complète, jeton compris.
+fn full(url: &FeedUrl) -> String {
+    url.expose()
+}
+
 fn at(seconds: i64) -> Instant {
     Instant::from_unix_seconds(1_748_851_200 + seconds).unwrap()
 }
@@ -309,5 +314,90 @@ fn un_lien_dans_la_requete_n_est_pas_un_schema() {
         feed.redirect("/g.ics?retour=http://autre.example/", 0)
             .map(|u| u.expose()),
         Some("https://example.org/g.ics?retour=http://autre.example/".to_owned())
+    );
+}
+
+#[test]
+fn les_rappels_d_un_flux_ne_sont_jamais_repris() {
+    let reminded = |uid: &str, recurrence: Option<EventTime>| {
+        let mut input = EventInput::new(uid, EventTime::Date(day(2025, 6, 2)));
+        input.recurrence_id = recurrence;
+        input.reminders = vec![crate::calendar::reminder::Reminder::before_start(15).unwrap()];
+        Event::new(input, &ZoneTable).unwrap()
+    };
+    let series = CalendarObject::new(
+        Some(reminded("a", None)),
+        vec![reminded("a", Some(EventTime::Date(day(2025, 6, 9))))],
+    )
+    .unwrap();
+    let decoded = DecodedCalendar {
+        method: None,
+        objects: vec![series],
+        skipped: 0,
+    };
+    let kept = feed_objects(decoded);
+    let events: Vec<&Event> = kept[0]
+        .master()
+        .into_iter()
+        .chain(kept[0].overrides())
+        .collect();
+    assert_eq!(events.len(), 2);
+    for event in events {
+        assert!(
+            event.input().reminders.is_empty(),
+            "{:?}",
+            event.input().reminders
+        );
+    }
+}
+
+#[test]
+fn une_adresse_ipv6_litterale_se_relit() {
+    let feed = url("https://[2001:db8::1]:8443/f.ics?t=1");
+    assert_eq!(feed.origin(), "https://[2001:db8::1]:8443");
+    assert_eq!(url(&full(&feed)), feed);
+    let default_port = url("webcal://[::1]/f.ics");
+    assert_eq!(default_port.origin(), "https://[::1]");
+    assert_eq!(url(&full(&default_port)), default_port);
+}
+
+#[test]
+fn une_redirection_publique_ne_mene_pas_au_reseau_local() {
+    let public = url("https://example.org/f.ics");
+    for local in [
+        "https://127.0.0.1/f.ics",
+        "https://10.0.0.2/f.ics",
+        "https://192.168.1.1:8443/f.ics",
+        "https://169.254.169.254/latest",
+        "https://[::1]/f.ics",
+        "https://[fe80::1]/f.ics",
+        "https://[fd00::1]/f.ics",
+        "https://[::ffff:127.0.0.1]/f.ics",
+    ] {
+        assert_eq!(public.redirect(local, 0), None, "{local}");
+    }
+    // Une autre adresse publique reste permise.
+    assert!(public.redirect("https://93.184.216.34/f.ics", 0).is_some());
+    // Un flux déjà local (choisi par l'utilisateur) peut rester local.
+    let lan = url("https://192.168.1.10/f.ics");
+    assert!(lan.redirect("https://192.168.1.11/g.ics", 0).is_some());
+    assert!(lan.redirect("/g.ics", 0).is_some());
+}
+
+#[test]
+fn les_validateurs_ne_suivent_pas_un_changement_d_origine() {
+    let validators = FeedValidators::new(Some("\"1\""), Some("Wed, 21 Oct 2015 07:28:00 GMT"));
+    let from = url("https://example.org/f.ics");
+    assert_eq!(
+        validators.toward(&from, &url("https://example.org/g.ics")),
+        validators
+    );
+    assert_eq!(
+        validators.toward(&from, &url("https://example.org:8443/f.ics")),
+        FeedValidators::default()
+    );
+    assert_eq!(
+        validators.toward(&from, &url("https://autre.example/f.ics")),
+        FeedValidators::default()
     );
 }

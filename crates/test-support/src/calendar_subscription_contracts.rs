@@ -85,14 +85,13 @@ impl CalendarFeedFetcher for FakeFeedFetcher {
         if let Some(error) = lock(&self.failures).pop_front() {
             return Err(error);
         }
+        let first = url;
         let mut url = url.clone();
         let mut followed = 0;
         loop {
-            let answer = lock(&self.model).answer(
-                &target_of(&url),
-                validators.etag(),
-                validators.last_modified(),
-            );
+            let sent = validators.toward(first, &url);
+            let answer =
+                lock(&self.model).answer(&target_of(&url), sent.etag(), sent.last_modified());
             match answer {
                 FeedAnswer::NotFound => return Err(FeedError::NotFound),
                 FeedAnswer::NotModified => return Ok(FeedFetch::NotModified),

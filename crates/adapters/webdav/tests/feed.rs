@@ -16,7 +16,7 @@ use norelly_tls::{TlsClientFactory, TrustRoots};
 use norelly_webdav::CalendarFeedClient;
 
 struct Setup {
-    _ca: TestCa,
+    ca: TestCa,
     model: Arc<Mutex<FeedModel>>,
     server: FakeFeedServer,
     client: CalendarFeedClient,
@@ -32,7 +32,7 @@ async fn setup() -> Setup {
         CalendarFeedClient::new(&TlsClientFactory::new(TrustRoots::Custom(vec![ca.root()])))
             .unwrap_or_else(|e| panic!("{e}"));
     Setup {
-        _ca: ca,
+        ca,
         model,
         server,
         client,
@@ -124,6 +124,55 @@ async fn validators_are_sent_back() {
         request.header("if-modified-since"),
         Some("Wed, 21 Oct 2015 07:28:00 GMT")
     );
+}
+
+#[tokio::test]
+async fn validators_do_not_follow_a_redirect_to_another_origin() {
+    let s = setup().await;
+    let other_model = Arc::new(Mutex::new(FeedModel::default()));
+    let other = FakeFeedServer::start(&s.ca, Arc::clone(&other_model))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let client = &s.client;
+    publish(&other_model, "/f.ics", &["a"]);
+    s.server.override_response(
+        "/parti.ics",
+        raw(
+            301,
+            &[("Location", &format!("{}/f.ics", other.origin()))],
+            b"",
+        ),
+    );
+    let url = feed_url(&format!("{}/parti.ics", s.server.origin()));
+    let sent = FeedValidators::new(Some("\"1\""), Some("Wed, 21 Oct 2015 07:28:00 GMT"));
+    assert!(matches!(
+        client.fetch(&url, &sent).await,
+        Ok(FeedFetch::Fetched { .. })
+    ));
+    let first = s
+        .server
+        .requests()
+        .pop()
+        .unwrap_or_else(|| panic!("requête"));
+    assert_eq!(first.header("if-none-match"), Some("\"1\""));
+    let moved = other.requests().pop().unwrap_or_else(|| panic!("requête"));
+    assert_eq!(moved.header("if-none-match"), None, "{moved:?}");
+    assert_eq!(moved.header("if-modified-since"), None, "{moved:?}");
+}
+
+#[tokio::test]
+async fn a_public_feed_never_redirects_to_the_local_network() {
+    let s = setup().await;
+    s.server.override_response(
+        "/vers-local.ics",
+        raw(301, &[("Location", "https://127.0.0.1/f.ics")], b""),
+    );
+    let url = feed_url(&format!("{}/vers-local.ics", s.server.origin()));
+    assert_eq!(
+        s.client.fetch(&url, &FeedValidators::default()).await,
+        Err(FeedError::Redirect)
+    );
+    assert_eq!(s.server.requests().len(), 1);
 }
 
 #[tokio::test]

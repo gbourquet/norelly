@@ -9,7 +9,10 @@ import { IpcFailure } from "./errors";
 import {
   CALENDAR_COLORS,
   CalendarManager,
+  feedFailureText,
   groupCalendars,
+  isSubscribed,
+  writableCalendars,
   type CalendarManageApi,
 } from "./calendar-manage.svelte";
 
@@ -56,6 +59,15 @@ function fakeApi() {
         file_name: "Agenda 4.ics",
       }),
     ),
+    subscribeCalendar: vi.fn(async (url: string, name: string, color: string) =>
+      cal(10, LOCAL, {
+        name: name || "example.org",
+        color: { background: color, text: "#ffffff" },
+        subscription: { host: "example.org", last_success: null, failure: null },
+      }),
+    ),
+    refreshCalendarSubscription: vi.fn(async (id: number) => true),
+    unsubscribeCalendar: vi.fn(async (id: number) => 3),
     /* eslint-enable @typescript-eslint/no-unused-vars */
   } satisfies CalendarManageApi;
 }
@@ -232,5 +244,101 @@ describe("gestion des agendas", () => {
     expect(new Set(hexes).size).toBe(hexes.length);
     expect(hexes.every((h) => /^#[0-9a-f]{6}$/.test(h))).toBe(true);
     expect(CALENDAR_COLORS.every((c) => c.label().length > 0)).toBe(true);
+  });
+
+  const subscribed = (id: number, extra: Partial<CalendarDto> = {}) =>
+    cal(id, LOCAL, {
+      name: "Fériés",
+      subscription: { host: "example.org", last_success: "2025-06-02T08:00:00", failure: null },
+      ...extra,
+    });
+
+  it("s'abonne à un lien : le lien suffit, le nom est facultatif", async () => {
+    const { api, view, manager } = setup();
+    manager.startSubscribe();
+    expect(manager.form?.mode).toBe("subscribe");
+    expect(manager.form?.canSubmit).toBe(false);
+    if (manager.form === null) throw new Error("formulaire");
+    manager.form.url = "  webcal://example.org/feries.ics ";
+    expect(manager.form.canSubmit).toBe(true);
+    manager.form.color = "#138d90";
+    expect(await manager.save()).toBe(true);
+    expect(api.subscribeCalendar).toHaveBeenCalledWith(
+      "webcal://example.org/feries.ics",
+      "",
+      "#138d90",
+    );
+    expect(api.createCalendar).not.toHaveBeenCalled();
+    expect(view.loadCalendars).toHaveBeenCalled();
+    expect(view.load).toHaveBeenCalled();
+    expect(manager.form).toBeNull();
+  });
+
+  it("garde le formulaire d'abonnement et affiche le refus de Rust", async () => {
+    const { api, manager } = setup();
+    api.subscribeCalendar.mockRejectedValueOnce(new IpcFailure("calendar_feed_not_found", null));
+    manager.startSubscribe();
+    if (manager.form === null) throw new Error("formulaire");
+    manager.form.url = "https://example.org/absent.ics";
+    expect(await manager.save()).toBe(false);
+    expect(manager.form?.error).toMatch(/Aucun agenda/);
+  });
+
+  it("rafraîchit un agenda abonné, puis relit la liste et la période", async () => {
+    const { api, view, manager } = setup();
+    const pending = manager.refresh(subscribed(5));
+    expect(manager.refreshing).toBe(5);
+    await pending;
+    expect(api.refreshCalendarSubscription).toHaveBeenCalledWith(5);
+    expect(manager.refreshing).toBeNull();
+    expect(view.loadCalendars).toHaveBeenCalled();
+    expect(view.load).toHaveBeenCalled();
+    // Un agenda ordinaire ne se rafraîchit pas.
+    await manager.refresh(cal(4, LOCAL));
+    expect(api.refreshCalendarSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it("signale l'échec d'un rafraîchissement", async () => {
+    const { api, manager } = setup();
+    api.refreshCalendarSubscription.mockRejectedValueOnce(
+      new IpcFailure("calendar_feed_unreachable", null),
+    );
+    await manager.refresh(subscribed(5));
+    expect(manager.error).toMatch(/joindre/);
+    expect(manager.refreshing).toBeNull();
+  });
+
+  it("se désabonne d'un agenda abonné au lieu de le supprimer", async () => {
+    const { api, manager } = setup();
+    await manager.startDelete(subscribed(5));
+    expect(manager.deletion?.unsubscribe).toBe(true);
+    expect(await manager.confirmDelete()).toBe(true);
+    expect(api.unsubscribeCalendar).toHaveBeenCalledWith(5);
+    expect(api.deleteCalendar).not.toHaveBeenCalled();
+  });
+
+  it("un agenda abonné ne reçoit pas de nouvel événement", () => {
+    const calendars = [subscribed(1), cal(2, LOCAL), cal(3, account(7))];
+    expect(isSubscribed(subscribed(1))).toBe(true);
+    expect(isSubscribed(cal(2, LOCAL))).toBe(false);
+    expect(writableCalendars(calendars).map((c) => c.id)).toEqual([2, 3]);
+  });
+
+  it("explique chaque cause d'échec d'un abonnement", () => {
+    for (const failure of [
+      "unreachable",
+      "timeout",
+      "certificate",
+      "not_found",
+      "unauthorized",
+      "server",
+      "too_large",
+      "redirect",
+      "not_icalendar",
+      "too_many_events",
+    ] as const) {
+      expect(feedFailureText(failure).length).toBeGreaterThan(0);
+    }
+    expect(feedFailureText("unauthorized")).toMatch(/refuse/);
   });
 });

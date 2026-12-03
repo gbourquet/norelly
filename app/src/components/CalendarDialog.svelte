@@ -1,7 +1,8 @@
 <script lang="ts">
   // Dialogue d'un agenda : nouveau (propriétaire au choix : cet ordinateur
-  // ou un compte) ou existant (nom et couleur). Rust revalide le nom, la
-  // couleur et le compte.
+  // ou un compte), existant (nom et couleur), ou abonnement à un agenda
+  // publié par lien (lien, nom facultatif, couleur). Rust revalide le lien,
+  // le nom, la couleur et le compte.
   import Modal from "./Modal.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import type { AccountDto, CalendarOwnerDto } from "../lib/ipc/api";
@@ -33,7 +34,11 @@
 
 <Modal
   open={open && form !== null}
-  title={form?.mode === "edit" ? m.calendar_dialog_edit() : m.calendar_dialog_new()}
+  title={form?.mode === "edit"
+    ? m.calendar_dialog_edit()
+    : form?.mode === "subscribe"
+      ? m.calendar_dialog_subscribe()
+      : m.calendar_dialog_new()}
   {onClose}
   locked={form?.busy ?? false}
 >
@@ -45,18 +50,49 @@
         void submit();
       }}
     >
-      <label class="field">
-        <span>{m.calendar_field_name()}</span>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input
-          class="input"
-          type="text"
-          bind:value={form.name}
-          maxlength="100"
-          autofocus
-          disabled={form.busy}
-        />
-      </label>
+      {#if form.mode === "subscribe"}
+        <p class="intro">{m.calendar_subscribe_intro()}</p>
+        <label class="field">
+          <span>{m.calendar_field_url()}</span>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            class="input"
+            type="url"
+            inputmode="url"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder={m.calendar_url_placeholder()}
+            bind:value={form.url}
+            maxlength="2048"
+            autofocus
+            disabled={form.busy}
+          />
+        </label>
+        <label class="field">
+          <span>{m.calendar_field_name_optional()}</span>
+          <input
+            class="input"
+            type="text"
+            placeholder={m.calendar_name_from_link()}
+            bind:value={form.name}
+            maxlength="100"
+            disabled={form.busy}
+          />
+        </label>
+      {:else}
+        <label class="field">
+          <span>{m.calendar_field_name()}</span>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            class="input"
+            type="text"
+            bind:value={form.name}
+            maxlength="100"
+            autofocus
+            disabled={form.busy}
+          />
+        </label>
+      {/if}
       {#if form.mode === "new"}
         <label class="field">
           <span>{m.calendar_field_owner()}</span>
@@ -102,7 +138,9 @@
         >
         <button class="btn btn-primary" type="submit" disabled={!form.canSubmit}>
           {#if form.busy}
-            {m.calendar_saving()}
+            {form.mode === "subscribe" ? m.calendar_subscribing() : m.calendar_saving()}
+          {:else if form.mode === "subscribe"}
+            {m.calendar_subscribe_confirm()}
           {:else if form.mode === "edit"}
             {m.calendar_save()}
           {:else}
@@ -119,6 +157,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+
+  .intro {
+    margin: 0;
+    color: var(--color-text-muted);
   }
 
   .field {

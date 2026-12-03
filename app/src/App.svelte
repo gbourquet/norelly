@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { writableCalendars } from "./lib/calendar-manage.svelte";
   import { m } from "./lib/paraglide/messages.js";
   import { folderLabel } from "./lib/folder-label";
   import { errorText } from "./lib/errors";
@@ -116,6 +117,7 @@
     let unlistenCompose: (() => void) | null = null;
     let unlistenUpdate: (() => void) | null = null;
     let unlistenReminders: (() => void) | null = null;
+    let unlistenSubscriptions: (() => void) | null = null;
     let disposed = false;
     void settings.load();
     void updates.load().catch(() => undefined);
@@ -172,6 +174,14 @@
         const offReminders = await api.onReminderEvent((event) => void reminders.onDue(event));
         if (disposed) offReminders();
         else unlistenReminders = offReminders;
+        // Agendas abonnés mis à jour en arrière-plan : liste et période
+        // relues.
+        const offSubscriptions = await api.onCalendarSubscriptionEvent(() => {
+          void calendar.loadCalendars();
+          void calendar.load();
+        });
+        if (disposed) offSubscriptions();
+        else unlistenSubscriptions = offSubscriptions;
         void reminders.start();
       } catch {
         // Hors de Tauri (tests) : pas d'événements.
@@ -183,6 +193,7 @@
       unlistenCompose?.();
       unlistenUpdate?.();
       unlistenReminders?.();
+      unlistenSubscriptions?.();
       unregister();
     };
   });
@@ -1051,7 +1062,7 @@
 <EventQuickDialog editor={eventEditor} locale={calendar.locale} />
 <EventDialog
   editor={eventEditor}
-  calendars={calendar.calendars}
+  calendars={writableCalendars(calendar.calendars)}
   accounts={app.accounts}
   zone={systemTimeZone()}
   locale={calendar.locale}

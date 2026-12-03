@@ -137,6 +137,8 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_calendar_name();
     case "calendar_color":
       return m.field_calendar_color();
+    case "calendar_feed_url":
+      return m.field_calendar_feed_url();
     case "period":
       return m.field_period();
     case "time_zone":
@@ -378,6 +380,22 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_calendar_export_empty();
     case "calendar_export_too_large":
       return m.err_calendar_export_too_large();
+    case "calendar_read_only":
+      return m.err_calendar_read_only();
+    case "calendar_already_subscribed":
+      return m.err_calendar_already_subscribed();
+    case "calendar_feed_unreachable":
+      return m.err_calendar_feed_unreachable();
+    case "calendar_feed_certificate":
+      return m.err_calendar_feed_certificate();
+    case "calendar_feed_not_found":
+      return m.err_calendar_feed_not_found();
+    case "calendar_feed_refused":
+      return m.err_calendar_feed_refused();
+    case "calendar_feed_server_error":
+      return m.err_calendar_feed_server_error();
+    case "calendar_feed_invalid":
+      return m.err_calendar_feed_invalid();
     case "counter_not_pending":
       return m.err_counter_not_pending();
     case "internal":

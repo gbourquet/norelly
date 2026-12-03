@@ -2,20 +2,31 @@
   // Agendas du panneau de navigation, groupés par propriétaire (« Sur cet
   // ordinateur », puis chaque compte) : case pour afficher ou masquer,
   // couleur, nom, menu « ⋯ » (renommer, couleur, exporter, supprimer ;
-  // pas de suppression pour un agenda principal), puis « Nouvel agenda ».
+  // pas de suppression pour un agenda principal), puis « Nouvel agenda »
+  // et « S'abonner à un agenda… ». Un agenda abonné porte une icône
+  // (lecture seule, mis à jour depuis son lien ; cause du dernier échec)
+  // et son menu propose Rafraîchir et Se désabonner… à la place de
+  // Supprimer….
   import { DropdownMenu } from "bits-ui";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PaletteIcon from "@lucide/svelte/icons/palette";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import DownloadIcon from "@lucide/svelte/icons/download";
+  import RssIcon from "@lucide/svelte/icons/rss";
+  import RefreshIcon from "@lucide/svelte/icons/refresh-cw";
+  import AlertIcon from "@lucide/svelte/icons/triangle-alert";
   import { m } from "../lib/paraglide/messages.js";
   import type { AccountDto, CalendarDto } from "../lib/ipc/api";
   import type { CommandRegistry } from "../lib/commands/registry";
   import { RegistryWatch } from "../lib/commands/watch.svelte";
   import { describeCommand } from "../lib/commands/describe";
   import { calendarListActions } from "../lib/visible-actions";
-  import { groupCalendars, type CalendarManager } from "../lib/calendar-manage.svelte";
+  import {
+    feedFailureText,
+    groupCalendars,
+    type CalendarManager,
+  } from "../lib/calendar-manage.svelte";
 
   interface Props {
     calendars: CalendarDto[];
@@ -62,6 +73,20 @@
             />
             <span class="name">{calendar.name}</span>
           </label>
+          {#if calendar.subscription}
+            {@const subscribed = m.calendar_subscribed({ host: calendar.subscription.host })}
+            {#if calendar.subscription.failure}
+              {@const failed = m.calendar_subscription_failed({
+                reason: feedFailureText(calendar.subscription.failure),
+              })}
+              <span class="badge warning" role="img" title={failed} aria-label={failed}>
+                <AlertIcon size={14} aria-hidden="true" />
+              </span>
+            {/if}
+            <span class="badge" role="img" title={subscribed} aria-label={subscribed}>
+              <RssIcon size={14} aria-hidden="true" />
+            </span>
+          {/if}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
               {#snippet child({ props })}
@@ -78,6 +103,16 @@
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content class="menu" aria-label={menuLabel} align="end" sideOffset={4}>
+                {#if calendar.subscription}
+                  <DropdownMenu.Item
+                    class="menu-item"
+                    disabled={manager.refreshing !== null}
+                    onSelect={() => void manager.refresh(calendar)}
+                  >
+                    <RefreshIcon size={16} aria-hidden="true" />
+                    <span class="menu-label">{m.calendar_refresh()}</span>
+                  </DropdownMenu.Item>
+                {/if}
                 <DropdownMenu.Item class="menu-item" onSelect={() => onEdit(calendar)}>
                   <PencilIcon size={16} aria-hidden="true" />
                   <span class="menu-label">{m.calendar_rename()}</span>
@@ -97,7 +132,11 @@
                   <DropdownMenu.Separator class="menu-separator" />
                   <DropdownMenu.Item class="menu-item" onSelect={() => onDelete(calendar)}>
                     <TrashIcon size={16} aria-hidden="true" />
-                    <span class="menu-label">{m.calendar_delete()}</span>
+                    <span class="menu-label"
+                      >{calendar.subscription
+                        ? m.calendar_unsubscribe()
+                        : m.calendar_delete()}</span
+                    >
                   </DropdownMenu.Item>
                 {/if}
               </DropdownMenu.Content>
@@ -107,6 +146,13 @@
       {/each}
     </ul>
   {/each}
+  {#if manager.refreshing !== null}
+    <p class="status" aria-live="polite">
+      {m.calendar_refreshing({
+        name: calendars.find((c) => c.id === manager.refreshing)?.name ?? "",
+      })}
+    </p>
+  {/if}
   {#if manager.error}
     <p class="error" role="alert">{manager.error}</p>
   {/if}
@@ -241,6 +287,24 @@
     margin-top: var(--space-1);
     padding: var(--space-1);
     justify-content: flex-start;
+  }
+
+  /* Agenda abonné : icône discrète ; un échec en couleur d'alerte. */
+  .badge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    color: var(--color-text-muted);
+  }
+
+  .badge.warning {
+    color: var(--color-warning);
+  }
+
+  .status {
+    margin: var(--space-1) 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
   }
 
   .error {

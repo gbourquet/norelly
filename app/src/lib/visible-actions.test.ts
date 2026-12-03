@@ -420,11 +420,12 @@ describe("agenda", () => {
     expect(search.label?.()).toBe("Rechercher dans l'agenda");
   });
 
-  it("liste des agendas : des boutons visibles pour créer et importer un agenda", () => {
+  it("liste des agendas : des boutons visibles pour créer, importer, s'abonner", () => {
     const actions = calendarListActions();
-    expect(ids(actions)).toEqual(["calendar.new", "calendar.import"]);
+    expect(ids(actions)).toEqual(["calendar.new", "calendar.import", "calendar.subscribe"]);
     expect(actions[0]?.label?.()).toBe("Nouvel agenda");
     expect(actions[1]?.label?.()).toBe("Importer un agenda…");
+    expect(actions[2]?.label?.()).toBe("S'abonner à un agenda…");
   });
 
   it("précédent et suivant disent ce qu'ils font selon la vue", () => {

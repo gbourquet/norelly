@@ -31,7 +31,7 @@ import {
 import { SearchState } from "./search.svelte";
 import { CalendarState } from "./calendar.svelte";
 import { CalendarSearchState } from "./calendar-search.svelte";
-import { CalendarManager } from "./calendar-manage.svelte";
+import { CalendarManager, writableCalendars } from "./calendar-manage.svelte";
 import { EventEditorState } from "./event-editor.svelte";
 import { defaultSender } from "./meeting";
 import { RemindersState } from "./reminders.svelte";
@@ -466,6 +466,12 @@ class AppState {
     this.dialog = "calendar-edit";
   }
 
+  /** Ouvre l'abonnement à un agenda publié par lien. */
+  openCalendarSubscribe(): void {
+    calendarManager.startSubscribe();
+    this.dialog = "calendar-edit";
+  }
+
   /** Ouvre la confirmation de suppression de `target` (son nombre
    * d'événements est lu) ; rien pour un agenda principal. */
   openCalendarDeletion(target: CalendarDto): void {
@@ -636,8 +642,11 @@ export const calendarImport = new CalendarImportState(api);
  * rouvre ce mail ([`openLinkedMail`]). */
 export const eventEditor = new EventEditorState(api, {
   zone: systemTimeZone,
-  defaultCalendar: () =>
-    (calendar.calendars.find((c) => c.visible) ?? calendar.calendars[0])?.id ?? null,
+  defaultCalendar: () => {
+    // Jamais un agenda abonné : il est en lecture seule.
+    const writable = writableCalendars(calendar.calendars);
+    return (writable.find((c) => c.visible) ?? writable[0])?.id ?? null;
+  },
   // Rappel par défaut des réglages (lus au lancement).
   defaultReminder: () => settings.current?.default_reminder_minutes ?? null,
   onSaved: () => calendar.load(),
@@ -1221,15 +1230,26 @@ export function registerAppCommands(): () => void {
       run: async () => {
         await app.showCalendar();
         try {
+          // Jamais vers un agenda abonné : il est en lecture seule.
           const shown = await calendarImport.choose(
             m.calendar_import_pick_title(),
             m.calendar_import_pick_filter(),
-            calendar.calendars,
+            writableCalendars(calendar.calendars),
           );
           if (shown) app.open("calendar-import");
         } catch (e) {
           mail.notice = { text: errorText(e), undoable: false };
         }
+      },
+    }),
+    registry.register({
+      id: "calendar.subscribe",
+      title: m.cmd_calendar_subscribe(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_subscribe_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        app.openCalendarSubscribe();
       },
     }),
     registry.register({

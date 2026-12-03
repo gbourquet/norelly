@@ -110,6 +110,9 @@ import {
   type ReminderEventDto,
   type ReminderNotificationDto,
   type CalendarAttachmentDto,
+  type CalendarFeedFailureDto,
+  type CalendarSubscriptionDto,
+  type CalendarSubscriptionEventDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -257,6 +260,7 @@ export type {
   ReminderEventDto,
   ReminderNotificationDto,
 };
+export type { CalendarFeedFailureDto, CalendarSubscriptionDto, CalendarSubscriptionEventDto };
 
 export { IpcFailure } from "../errors";
 
@@ -692,6 +696,21 @@ export const api = {
   prepareEventMail: (calendar: number, uid: string, account: number | null): Promise<Draft> =>
     unwrap(commands.prepareEventMail(calendar, uid, account)),
 
+  /** S'abonne à l'agenda publié au lien `url` (`webcal://` ou
+   * `https://`) : nouvel agenda en lecture seule, nommé `name` (vide : le
+   * nom du site), de couleur `color` ; Rust revalide le lien et lit
+   * l'agenda avant de le créer. */
+  subscribeCalendar: (url: string, name: string, color: string): Promise<CalendarDto> =>
+    unwrap(commands.subscribeCalendar(url, name, color)),
+
+  /** Rafraîchit maintenant un agenda abonné ; `true` s'il a changé. */
+  refreshCalendarSubscription: (id: number): Promise<boolean> =>
+    unwrap(commands.refreshCalendarSubscription(id)),
+
+  /** Se désabonne d'un agenda abonné (supprimé avec ses événements) ;
+   * renvoie leur nombre. */
+  unsubscribeCalendar: (id: number): Promise<number> => unwrap(commands.unsubscribeCalendar(id)),
+
   /** Une page du planning : au plus `limit` occurrences à partir du jour
    * `from`, ou après le curseur `after` rendu par la page précédente,
    * dans le fuseau IANA `zone` de l'utilisateur. */
@@ -886,6 +905,11 @@ export const api = {
   /** Rappels arrivés à échéance ; renvoie le retrait. */
   onReminderEvent: async (listener: (event: ReminderEventDto) => void): Promise<() => void> =>
     events.reminderEventDto.listen((e) => listener(e.payload)),
+
+  /** Agendas abonnés mis à jour en arrière-plan ; renvoie le retrait. */
+  onCalendarSubscriptionEvent: async (
+    listener: (event: CalendarSubscriptionEventDto) => void,
+  ): Promise<() => void> => events.calendarSubscriptionEventDto.listen((e) => listener(e.payload)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

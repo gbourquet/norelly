@@ -211,7 +211,9 @@
       <p class="description">{event.description}</p>
     {/if}
 
-    {#if !event.editable}
+    {#if !event.editable && calendar?.subscription}
+      <p class="notice" role="status">{m.calendar_read_only_event()}</p>
+    {:else if !event.editable}
       <p class="notice" role="status">{m.event_series_read_only()}</p>
     {/if}
 

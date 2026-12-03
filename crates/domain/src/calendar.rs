@@ -18,6 +18,7 @@
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`import`] : plan d'import d'un agenda (ajoutés, mis à jour, ignorés) ;
+//! - [`export`] : export d'un agenda dans un fichier, événement envoyé par mail ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
 //! - [`planning`] : prochaines occurrences, lues par pages (curseur) ;
 //! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur) ;
@@ -37,6 +38,7 @@ pub mod counter;
 pub mod edit;
 pub mod event;
 pub mod expansion;
+pub mod export;
 pub mod imip;
 pub mod import;
 pub mod itip;

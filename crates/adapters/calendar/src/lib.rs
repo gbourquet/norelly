@@ -6,7 +6,8 @@
 //!   par `calcard-next` (`expand_dates_between`), bornées en période et en
 //!   nombre ;
 //! - [`ICalendarCodec`] : [`CalendarCodec`], lecture et écriture
-//!   iCalendar par `calcard-next`, propriétés inconnues gardées.
+//!   iCalendar par `calcard-next`, propriétés inconnues gardées ; un
+//!   fichier vCalendar 1.0 (`.vcs`) est d'abord traduit en iCalendar.
 //!
 //! Les entrées iCalendar sont hostiles (fichier, invitation, serveur) :
 //! taille bornée avant l'analyse, nombre d'événements et d'occurrences
@@ -18,6 +19,8 @@ mod codec;
 mod convert;
 mod expand;
 mod itip;
+mod text;
+mod vcal;
 mod zones;
 
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedCalendar};

@@ -138,11 +138,24 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError
     if bytes.len() > MAX_ICALENDAR_BYTES {
         return Err(CalendarCodecError::TooLarge);
     }
-    let text = String::from_utf8_lossy(bytes);
-    let mut parser = Parser::new(&text);
+    // vCalendar 1.0 : traduit en iCalendar, puis lu comme lui.
+    if let Some(text) = crate::text::file_text(bytes)
+        && crate::vcal::is_vcalendar_1(&text)
+    {
+        let translated = crate::vcal::translate(&text)?;
+        let mut decoded = decode_text(&translated.text)?;
+        decoded.skipped += translated.skipped;
+        return Ok(decoded);
+    }
+    decode_text(&String::from_utf8_lossy(bytes))
+}
+
+/// Lecture d'un texte iCalendar, de taille déjà bornée.
+fn decode_text(text: &str) -> Result<DecodedCalendar, CalendarCodecError> {
+    let mut parser = Parser::new(text);
     let mut calendars = Vec::new();
     // Chaque entrée consomme au moins un octet : la boucle est bornée.
-    for _ in 0..=bytes.len() {
+    for _ in 0..=text.len() {
         match parser.entry() {
             Entry::ICalendar(calendar)
                 if calendar.components.first().is_some_and(|root| {

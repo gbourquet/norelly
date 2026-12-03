@@ -114,6 +114,7 @@ permissions = [
   "allow-prepare-event-from-message",
   "allow-find-linked-mail",
   "allow-message-invitation",
+  "allow-calendar-attachment",
   "allow-add-invitation-to-calendar",
   "allow-remove-cancelled-event",
   "allow-accept-counter",

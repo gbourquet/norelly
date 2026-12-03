@@ -109,6 +109,7 @@ import {
   type ReminderListDto,
   type ReminderEventDto,
   type ReminderNotificationDto,
+  type CalendarAttachmentDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -230,6 +231,7 @@ export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
 export type { EventFromMailDto, MailLinkDto };
+export type { CalendarAttachmentDto };
 /** Carte d'une invitation reçue (textes bruts, affichés échappés). */
 export type Invitation = InvitationDto_Serialize;
 export type InvitationParticipant = Invitation["attendees"][number];
@@ -779,6 +781,15 @@ export const api = {
    * `zone` ; `null` s'il n'en porte pas. */
   messageInvitation: (message: number, zone: string): Promise<Invitation | null> =>
     unwrap(commands.messageInvitation(message, zone)),
+  /** Ce que propose d'ajouter à l'agenda le fichier d'agenda joint `part`
+   * du message (billet, programme), heures dans le fuseau `zone` ; `null`
+   * s'il ne propose rien (invitation, fichier illisible). */
+  calendarAttachment: (
+    message: number,
+    part: string,
+    zone: string,
+  ): Promise<CalendarAttachmentDto | null> =>
+    unwrap(commands.calendarAttachment(message, part, zone)),
   /** Ajoute à l'agenda principal du compte l'événement de l'invitation du
    * message `message`, quand sa carte le propose ; l'agenda où il entre. */
   addInvitationToCalendar: (message: number): Promise<number> =>

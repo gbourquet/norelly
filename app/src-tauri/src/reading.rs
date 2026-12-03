@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use norelly_application::contacts::NameSenders;
 use norelly_application::reading::allow_remote_images as allow_images;
+use norelly_domain::calendar::attachment::is_calendar_attachment;
 use norelly_domain::account::AccountId;
 use norelly_domain::connection::server_text;
 use norelly_domain::conversation::ConversationScope;
@@ -272,6 +273,7 @@ fn attachment_dto(a: &norelly_render::Attachment) -> AttachmentDto {
         size: u32::try_from(a.size).unwrap_or(u32::MAX),
         available: a.available,
         can_open: !is_unsafe_to_open(a.name.as_deref().unwrap_or_default()),
+        calendar: is_calendar_attachment(&a.media_type, a.name.as_deref()),
     }
 }
 

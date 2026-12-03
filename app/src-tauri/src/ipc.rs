@@ -1652,6 +1652,9 @@ pub struct AttachmentDto {
     pub available: bool,
     /// Faux pour un type exécutable : enregistrement seulement.
     pub can_open: bool,
+    /// Fichier d'agenda (type iCalendar ou nom en `.ics`) : peut proposer
+    /// un ajout à l'agenda (`calendar_attachment`).
+    pub calendar: bool,
 }
 
 /// Avis sur un corps non affiché (texte localisé par l'interface).
@@ -2903,6 +2906,29 @@ pub struct InvitationConflictDto {
     /// Heures murales dans le fuseau de l'utilisateur.
     pub start: String,
     pub end: String,
+}
+
+/// Fichier d'agenda joint à un mail (billet, réservation, programme) :
+/// ce qu'il propose d'ajouter à l'agenda. Textes bruts, affichés échappés.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarAttachmentDto {
+    /// Événements proposés (une série compte pour un).
+    pub events: u32,
+    /// L'événement, s'il n'y en a qu'un.
+    pub event: Option<AttachedEventDto>,
+}
+
+/// Événement d'un fichier d'agenda joint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AttachedEventDto {
+    pub title: String,
+    pub location: String,
+    /// Début : date (`AAAA-MM-JJ`) d'une journée entière, sinon heure
+    /// murale dans le fuseau de l'utilisateur (`AAAA-MM-JJTHH:MM:SS`) ;
+    /// `None` si elle n'a pu être calculée.
+    pub start: Option<String>,
+    pub all_day: bool,
+    pub recurring: bool,
 }
 
 /// Carte d'une invitation reçue, en tête du message qui la porte. Textes

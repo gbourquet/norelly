@@ -510,6 +510,12 @@ export const commands = {
 	 */
 	messageInvitation: (message: number, zone: string) => typedError<InvitationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("message_invitation", { message, zone })),
 	/**
+	 *  Ce que propose le fichier d'agenda joint `part` du message `message`
+	 *  (heures dans le fuseau `zone` de l'utilisateur) ; `None` s'il ne
+	 *  propose rien.
+	 */
+	calendarAttachment: (message: number, part: string, zone: string) => typedError<CalendarAttachmentDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("calendar_attachment", { message, part, zone })),
+	/**
 	 *  Ajoute à l'agenda principal du compte l'événement de l'invitation du
 	 *  message `message`, quand sa carte le propose ; renvoie l'agenda où il
 	 *  entre.
@@ -771,6 +777,37 @@ export type AddOAuthAccountInput_Serialize = {
 	display_name: string | null,
 };
 
+/**  Événement d'un fichier d'agenda joint. */
+export type AttachedEventDto = AttachedEventDto_Serialize | AttachedEventDto_Deserialize;
+
+/**  Événement d'un fichier d'agenda joint. */
+export type AttachedEventDto_Deserialize = {
+	title: string,
+	location: string,
+	/**
+	 *  Début : date (`AAAA-MM-JJ`) d'une journée entière, sinon heure
+	 *  murale dans le fuseau de l'utilisateur (`AAAA-MM-JJTHH:MM:SS`) ;
+	 *  `None` si elle n'a pu être calculée.
+	 */
+	start?: string | null,
+	all_day: boolean,
+	recurring: boolean,
+};
+
+/**  Événement d'un fichier d'agenda joint. */
+export type AttachedEventDto_Serialize = {
+	title: string,
+	location: string,
+	/**
+	 *  Début : date (`AAAA-MM-JJ`) d'une journée entière, sinon heure
+	 *  murale dans le fuseau de l'utilisateur (`AAAA-MM-JJTHH:MM:SS`) ;
+	 *  `None` si elle n'a pu être calculée.
+	 */
+	start: string | null,
+	all_day: boolean,
+	recurring: boolean,
+};
+
 /**  Pièce jointe d'un message ouvert. */
 export type AttachmentDto = AttachmentDto_Serialize | AttachmentDto_Deserialize;
 
@@ -790,6 +827,11 @@ export type AttachmentDto_Deserialize = {
 	available: boolean,
 	/**  Faux pour un type exécutable : enregistrement seulement. */
 	can_open: boolean,
+	/**
+	 *  Fichier d'agenda (type iCalendar ou nom en `.ics`) : peut proposer
+	 *  un ajout à l'agenda (`calendar_attachment`).
+	 */
+	calendar: boolean,
 };
 
 /**  Pièce jointe d'un message ouvert. */
@@ -808,6 +850,11 @@ export type AttachmentDto_Serialize = {
 	available: boolean,
 	/**  Faux pour un type exécutable : enregistrement seulement. */
 	can_open: boolean,
+	/**
+	 *  Fichier d'agenda (type iCalendar ou nom en `.ics`) : peut proposer
+	 *  un ajout à l'agenda (`calendar_attachment`).
+	 */
+	calendar: boolean,
 };
 
 /**  Participant d'une réunion. */
@@ -843,6 +890,34 @@ export type BodyModeDto = "html" | "text" | "empty";
 
 /**  Avis sur un corps non affiché (texte localisé par l'interface). */
 export type BodyNoticeDto = "too_complex" | "too_long" | "not_available";
+
+/**
+ *  Fichier d'agenda joint à un mail (billet, réservation, programme) :
+ *  ce qu'il propose d'ajouter à l'agenda. Textes bruts, affichés échappés.
+ */
+export type CalendarAttachmentDto = CalendarAttachmentDto_Serialize | CalendarAttachmentDto_Deserialize;
+
+/**
+ *  Fichier d'agenda joint à un mail (billet, réservation, programme) :
+ *  ce qu'il propose d'ajouter à l'agenda. Textes bruts, affichés échappés.
+ */
+export type CalendarAttachmentDto_Deserialize = {
+	/**  Événements proposés (une série compte pour un). */
+	events: number,
+	/**  L'événement, s'il n'y en a qu'un. */
+	event?: AttachedEventDto_Deserialize | null,
+};
+
+/**
+ *  Fichier d'agenda joint à un mail (billet, réservation, programme) :
+ *  ce qu'il propose d'ajouter à l'agenda. Textes bruts, affichés échappés.
+ */
+export type CalendarAttachmentDto_Serialize = {
+	/**  Événements proposés (une série compte pour un). */
+	events: number,
+	/**  L'événement, s'il n'y en a qu'un. */
+	event: AttachedEventDto_Serialize | null,
+};
 
 /**  Agenda de la liste des agendas. */
 export type CalendarDto = {

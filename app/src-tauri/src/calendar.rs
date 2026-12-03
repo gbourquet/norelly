@@ -7,7 +7,8 @@
 //! acquittement) dans [`reminders`] ; actions proposées sur la carte
 //! d'une invitation reçue dans [`invitation_actions`] ; import d'un
 //! agenda (aperçu, confirmation) dans [`import`] ; export d'un agenda et
-//! événement envoyé par mail dans [`export`].
+//! événement envoyé par mail dans [`export`] ; fichier d'agenda joint à
+//! un mail dans [`attachment`].
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -16,6 +17,7 @@
 //! les refus deviennent des codes, aucun texte destiné à l'utilisateur
 //! (ADR-011).
 
+pub mod attachment;
 pub mod events;
 pub mod export;
 pub mod from_mail;

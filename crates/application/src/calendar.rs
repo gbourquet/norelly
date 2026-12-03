@@ -1,7 +1,7 @@
 //! Cas d'usage de l'agenda (ADR-018) : lecture d'une période
 //! ([`ReadPeriod`]), du planning par pages ([`ReadPlanning`]) et agendas
 //! principaux créés d'office ([`EnsurePrimaryCalendars`]) ; événements
-//! simples dans [`events`] ; rappels et leur planificateur dans
+//! simples dans [`events`] ; import d'un agenda dans [`import`] ; rappels et leur planificateur dans
 //! [`reminders`].
 //!
 //! Les règles (plage d'un objet, bornes du développement, coût d'un calcul
@@ -14,6 +14,7 @@ pub mod counter;
 pub mod events;
 pub mod from_mail;
 pub mod imip;
+pub mod import;
 pub mod invitations;
 pub mod notices;
 pub mod proposal;

@@ -214,3 +214,160 @@ async fn only_a_few_calendar_parts_of_a_message_are_read() {
     let other = reader.read(message(2), &part("2"), fetched(&fetches)).await;
     assert!(matches!(other, Ok(Some(_))), "{other:?}");
 }
+
+/// Lit les `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` premières parties de
+/// `message_raw`, puis une partie de `CALENDAR_ATTACHMENT_CACHE` autres
+/// messages : celles de `message_raw` ne sont plus dans le cache.
+async fn fill_then_evict(
+    reader: &CalendarAttachmentReader,
+    message_raw: i64,
+    fetches: &AtomicUsize,
+) {
+    for n in 0..MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE {
+        let read = reader
+            .read(
+                message(message_raw),
+                &part(&(n + 2).to_string()),
+                fetched(fetches),
+            )
+            .await;
+        assert!(matches!(read, Ok(Some(_))), "{read:?}");
+    }
+    for other in 0..CALENDAR_ATTACHMENT_CACHE {
+        let raw = message_raw + 1000 + i64::try_from(other).unwrap_or_else(|e| panic!("{e}"));
+        let read = reader
+            .read(message(raw), &part("2"), fetched(fetches))
+            .await;
+        assert!(matches!(read, Ok(Some(_))), "{read:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_quota_of_a_message_outlives_its_cache_entries() {
+    // Lire d'autres messages évince celui-ci du cache sans rouvrir son
+    // quota : la partie suivante du message reste refusée, sans lecture.
+    let (codec, _) = SlowCodec::new(Duration::ZERO);
+    let reader = CalendarAttachmentReader::new(Arc::new(codec), CALENDAR_ATTACHMENT_READ_TIMEOUT);
+    let fetches = AtomicUsize::new(0);
+    fill_then_evict(&reader, 1, &fetches).await;
+    let before = fetches.load(Ordering::SeqCst);
+    let beyond = reader
+        .read(message(1), &part("99"), fetched(&fetches))
+        .await;
+    assert_eq!(beyond, Ok(None));
+    assert_eq!(
+        fetches.load(Ordering::SeqCst),
+        before,
+        "partie au-delà non lue"
+    );
+}
+
+#[tokio::test]
+async fn a_counted_part_evicted_from_the_cache_is_read_again() {
+    // Une partie déjà comptée, sortie du cache, se relit (rouvrir le
+    // message garde ses propositions) sans compter deux fois.
+    let (codec, _) = SlowCodec::new(Duration::ZERO);
+    let reader = CalendarAttachmentReader::new(Arc::new(codec), CALENDAR_ATTACHMENT_READ_TIMEOUT);
+    let fetches = AtomicUsize::new(0);
+    fill_then_evict(&reader, 1, &fetches).await;
+    for n in 0..MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE {
+        let again = reader
+            .read(message(1), &part(&(n + 2).to_string()), fetched(&fetches))
+            .await;
+        assert!(matches!(again, Ok(Some(_))), "{again:?}");
+    }
+    let beyond = reader
+        .read(message(1), &part("99"), fetched(&fetches))
+        .await;
+    assert_eq!(beyond, Ok(None));
+}
+
+#[tokio::test]
+async fn concurrent_reads_of_one_message_respect_the_quota() {
+    // Ouvertures simultanées : chaque partie est comptée avant sa lecture.
+    let (codec, decodes) = SlowCodec::new(Duration::from_millis(5));
+    let reader = Arc::new(CalendarAttachmentReader::new(
+        Arc::new(codec),
+        CALENDAR_ATTACHMENT_READ_TIMEOUT,
+    ));
+    let fetches = Arc::new(AtomicUsize::new(0));
+    let mut reads = tokio::task::JoinSet::new();
+    for n in 0..MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE + 3 {
+        let reader = Arc::clone(&reader);
+        let fetches = Arc::clone(&fetches);
+        reads.spawn(async move {
+            let fetch = async move { fetched(&fetches).await };
+            reader
+                .read(message(1), &part(&(n + 2).to_string()), fetch)
+                .await
+        });
+    }
+    let mut offered = 0;
+    while let Some(read) = reads.join_next().await {
+        if matches!(read, Ok(Ok(Some(_)))) {
+            offered += 1;
+        }
+    }
+    assert_eq!(offered, MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE);
+    assert_eq!(
+        fetches.load(Ordering::SeqCst),
+        MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE
+    );
+    assert_eq!(
+        decodes.load(Ordering::SeqCst),
+        MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE
+    );
+}
+
+#[tokio::test]
+async fn a_failed_fetch_keeps_its_part_readable() {
+    // Un échec de lecture de la partie n'est pas gardé : la même partie
+    // se relit ensuite.
+    let (codec, _) = SlowCodec::new(Duration::ZERO);
+    let reader = CalendarAttachmentReader::new(Arc::new(codec), CALENDAR_ATTACHMENT_READ_TIMEOUT);
+    let failed = reader
+        .read(message(1), &part("2"), async {
+            Err::<Option<AttachmentContent>, ()>(())
+        })
+        .await;
+    assert_eq!(failed, Err(()));
+    let fetches = AtomicUsize::new(0);
+    let again = reader.read(message(1), &part("2"), fetched(&fetches)).await;
+    assert!(matches!(again, Ok(Some(_))), "{again:?}");
+}
+
+#[tokio::test]
+async fn the_quotas_kept_in_memory_are_bounded() {
+    // Chaque message lu ne laisse qu'une entrée bornée, et au plus
+    // CALENDAR_ATTACHMENT_QUOTA_MESSAGES messages sont comptés ; le
+    // message relu le plus récemment garde son compte.
+    let (codec, _) = SlowCodec::new(Duration::ZERO);
+    let reader = CalendarAttachmentReader::new(Arc::new(codec), CALENDAR_ATTACHMENT_READ_TIMEOUT);
+    let fetches = AtomicUsize::new(0);
+    fill_then_evict(&reader, 1, &fetches).await;
+    for raw in 0..CALENDAR_ATTACHMENT_QUOTA_MESSAGES {
+        let raw = 5000 + i64::try_from(raw).unwrap_or_else(|e| panic!("{e}"));
+        let _ = reader
+            .read(message(raw), &part("2"), fetched(&fetches))
+            .await;
+        if raw == 5000 + 10 {
+            // Message 1 rouvert : son compte repasse en fin de file.
+            let _ = reader.read(message(1), &part("2"), fetched(&fetches)).await;
+        }
+    }
+    {
+        let memory = reader.memory();
+        assert_eq!(memory.quota.len(), CALENDAR_ATTACHMENT_QUOTA_MESSAGES);
+        assert!(
+            memory
+                .quota
+                .iter()
+                .all(|c| c.parts.len() <= MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE)
+        );
+        assert!(memory.cache.len() <= CALENDAR_ATTACHMENT_CACHE);
+    }
+    let beyond = reader
+        .read(message(1), &part("99"), fetched(&fetches))
+        .await;
+    assert_eq!(beyond, Ok(None), "quota du message rouvert gardé");
+}

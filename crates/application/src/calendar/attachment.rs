@@ -6,8 +6,12 @@
 //!
 //! Le lecteur ([`CalendarAttachmentReader`]) borne le travail qu'un
 //! message hostile peut imposer à chaque ouverture :
-//! - au plus [`MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE`] fichiers lus par
-//!   message ;
+//! - au plus [`MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE`] parties distinctes
+//!   lues par message, comptées avant leur lecture (deux ouvertures
+//!   simultanées ne dépassent pas le quota) ; ce compte est gardé à part
+//!   du cache, pour les [`CALENDAR_ATTACHMENT_QUOTA_MESSAGES`] derniers
+//!   messages lus : lire d'autres messages ne le rouvre pas, et une
+//!   partie déjà comptée se relit sans compter de nouveau ;
 //! - le résultat d'une partie (ce qu'elle propose, ou rien) est gardé
 //!   ([`CALENDAR_ATTACHMENT_CACHE`] parties) : rouvrir le message, puis
 //!   demander l'aperçu de l'import, ne la relit pas ;
@@ -37,6 +41,11 @@ pub const CALENDAR_ATTACHMENT_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Nombre de parties dont le résultat est gardé (les plus récentes).
 pub const CALENDAR_ATTACHMENT_CACHE: usize = 8;
 
+/// Nombre de messages dont les parties lues sont comptées (les plus
+/// récemment lus) : au plus autant de fois
+/// [`MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE`] chemins de partie en mémoire.
+pub const CALENDAR_ATTACHMENT_QUOTA_MESSAGES: usize = 1024;
+
 /// Fichier d'agenda joint lu, et ce qu'il propose d'ajouter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarAttachment {
@@ -61,6 +70,78 @@ struct Cached {
     read: Option<Arc<CalendarAttachment>>,
 }
 
+/// Parties d'un message comptées dans son quota.
+#[derive(Debug)]
+struct Counted {
+    message: MessageId,
+    parts: Vec<PartPath>,
+}
+
+/// Résultats gardés et quotas, sous un même verrou.
+#[derive(Debug, Default)]
+struct Memory {
+    cache: VecDeque<Cached>,
+    quota: VecDeque<Counted>,
+}
+
+/// Ce que [`Memory::admit`] décide d'une partie.
+enum Admission {
+    /// Déjà lue : son résultat gardé.
+    Cached(Option<Arc<CalendarAttachment>>),
+    /// Au-delà du quota du message : non lue.
+    Refused,
+    /// Comptée (ou déjà comptée) : à lire.
+    Read,
+}
+
+impl Memory {
+    /// Décide de la partie `part` du message `message` et, s'il faut la
+    /// lire, la compte dans le quota du message avant la lecture.
+    fn admit(&mut self, message: MessageId, part: &PartPath) -> Admission {
+        if let Some(found) = self
+            .cache
+            .iter()
+            .find(|c| c.message == message && &c.part == part)
+        {
+            return Admission::Cached(found.read.clone());
+        }
+        let counted = match self.quota.iter().position(|c| c.message == message) {
+            // Le message le plus récemment lu passe en fin de file.
+            Some(at) => self.quota.remove(at),
+            None => None,
+        };
+        let mut counted = counted.unwrap_or(Counted {
+            message,
+            parts: Vec::new(),
+        });
+        let admission = if counted.parts.contains(part) {
+            Admission::Read
+        } else if counted.parts.len() >= MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE {
+            Admission::Refused
+        } else {
+            counted.parts.push(part.clone());
+            Admission::Read
+        };
+        if self.quota.len() >= CALENDAR_ATTACHMENT_QUOTA_MESSAGES {
+            self.quota.pop_front();
+        }
+        self.quota.push_back(counted);
+        admission
+    }
+
+    /// Garde le résultat `read` de la partie `part` du message `message`.
+    fn keep(&mut self, message: MessageId, part: &PartPath, read: Option<Arc<CalendarAttachment>>) {
+        if self.cache.len() >= CALENDAR_ATTACHMENT_CACHE {
+            self.cache.pop_front();
+        }
+        self.cache.push_back(Cached {
+            message,
+            part: part.clone(),
+            read,
+        });
+    }
+}
+
 /// Une lecture terminée, ou abandonnée faute de place.
 enum Decoded {
     /// Lue (ou refusée, illisible, trop longue) : résultat à garder.
@@ -78,7 +159,7 @@ pub struct CalendarAttachmentReader {
     /// Une seule lecture à la fois ; sa place est rendue quand la lecture
     /// se termine vraiment, même après le délai.
     gate: Arc<Semaphore>,
-    cache: Mutex<VecDeque<Cached>>,
+    memory: Mutex<Memory>,
 }
 
 impl fmt::Debug for CalendarAttachmentReader {
@@ -96,33 +177,26 @@ impl CalendarAttachmentReader {
             codec,
             timeout,
             gate: Arc::new(Semaphore::new(1)),
-            cache: Mutex::new(VecDeque::new()),
+            memory: Mutex::new(Memory::default()),
         }
     }
 
     /// Le fichier d'agenda joint `part` du message `message`, et ce qu'il
     /// propose ; `None` s'il ne propose rien, ou si le message a déjà
-    /// [`MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE`] fichiers lus. `fetch` lit
-    /// la partie (`None` : pas un fichier d'agenda lisible) ; il n'est
-    /// appelé que si la partie n'est pas déjà lue.
+    /// [`MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE`] autres parties comptées.
+    /// `fetch` lit la partie (`None` : pas un fichier d'agenda lisible) ;
+    /// il n'est appelé que si la partie n'est pas déjà lue. Une partie
+    /// comptée le reste, même si sa lecture échoue.
     pub async fn read<E>(
         &self,
         message: MessageId,
         part: &PartPath,
         fetch: impl Future<Output = Result<Option<AttachmentContent>, E>>,
     ) -> Result<Option<Arc<CalendarAttachment>>, E> {
-        {
-            let cache = self.cache();
-            if let Some(found) = cache
-                .iter()
-                .find(|c| c.message == message && &c.part == part)
-            {
-                return Ok(found.read.clone());
-            }
-            let read = cache.iter().filter(|c| c.message == message).count();
-            if read >= MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE {
-                return Ok(None);
-            }
+        match self.memory().admit(message, part) {
+            Admission::Cached(read) => return Ok(read),
+            Admission::Refused => return Ok(None),
+            Admission::Read => {}
         }
         let read = match fetch.await? {
             None => None,
@@ -136,15 +210,7 @@ impl CalendarAttachmentReader {
                 Decoded::Busy => return Ok(None),
             },
         };
-        let mut cache = self.cache();
-        if cache.len() >= CALENDAR_ATTACHMENT_CACHE {
-            cache.pop_front();
-        }
-        cache.push_back(Cached {
-            message,
-            part: part.clone(),
-            read: read.clone(),
-        });
+        self.memory().keep(message, part, read.clone());
         Ok(read)
     }
 
@@ -193,8 +259,8 @@ impl CalendarAttachmentReader {
         }))
     }
 
-    fn cache(&self) -> std::sync::MutexGuard<'_, VecDeque<Cached>> {
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    fn memory(&self) -> std::sync::MutexGuard<'_, Memory> {
+        self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

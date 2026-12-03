@@ -421,8 +421,11 @@ en le complétant (`plan_import`).
     au plus `MAX_UPDATED_TITLES` événements que l'import modifierait ;
     l'interface propose alors d'abord un nouvel agenda ;
   - travail borné à l'ouverture d'un message : au plus
-    `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` fichiers lus par message,
-    résultat gardé par message et partie (rouvrir le message ou demander
+    `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` parties distinctes lues par
+    message, comptées avant leur lecture (ouvertures simultanées
+    comprises) et gardées à part du cache, pour les
+    `CALENDAR_ATTACHMENT_QUOTA_MESSAGES` derniers messages lus (mémoire
+    bornée) : lire d'autres messages ne rouvre pas le quota, résultat gardé par message et partie (rouvrir le message ou demander
     l'aperçu ne relit rien), une seule lecture à la fois : une lecture
     qui dépasse `CALENDAR_ATTACHMENT_READ_TIMEOUT` continue hors du
     runtime mais garde la place, et les suivantes abandonnent au lieu de

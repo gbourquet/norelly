@@ -922,7 +922,7 @@ fichier choisi.
 |---|---|
 | Pièce jointe d'agenda (`is_calendar_attachment`) : type `text/calendar` ou `application/ics`, ou nom en `.ics` quel que soit le type annoncé ; signalée par `AttachmentDto.calendar` pour les `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` premières seulement (`calendar_attachments_to_read`) | `crates/domain/src/calendar/attachment.rs`, `app/src-tauri/src/reading.rs` |
 | Ce que propose le fichier (`attached_calendar`) : sans méthode ou `PUBLISH` seulement (une invitation garde sa carte), fichier importable (`check_importable`) ; un objet : l'événement qui le décrit (`main_event`), sinon leur nombre (série comptée une fois) | `crates/domain/src/calendar/attachment.rs` |
-| Lecture hors des fils asynchrones, en temps borné (`CALENDAR_ATTACHMENT_READ_TIMEOUT`, attente de son tour comprise) ; illisible, démesuré ou trop long : rien n'est proposé ; lecteur partagé (`CalendarAttachmentReader`, dans `CalendarServices`) : une lecture à la fois (sémaphore rendu à la vraie fin de la lecture, même abandonnée : rien ne s'empile derrière une lecture bloquée), au plus `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` parties lues par message, résultat gardé par message et partie (`CALENDAR_ATTACHMENT_CACHE`) et repris par l'aperçu d'import | `crates/application/src/calendar/attachment.rs`, `app/src-tauri/src/calendar.rs` |
+| Lecture hors des fils asynchrones, en temps borné (`CALENDAR_ATTACHMENT_READ_TIMEOUT`, attente de son tour comprise) ; illisible, démesuré ou trop long : rien n'est proposé ; lecteur partagé (`CalendarAttachmentReader`, dans `CalendarServices`) : une lecture à la fois (sémaphore rendu à la vraie fin de la lecture, même abandonnée : rien ne s'empile derrière une lecture bloquée), au plus `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` parties distinctes lues par message, comptées avant leur lecture dans un quota gardé à part du cache pour les `CALENDAR_ATTACHMENT_QUOTA_MESSAGES` derniers messages lus (une partie comptée se relit sans recompter), résultat gardé par message et partie (`CALENDAR_ATTACHMENT_CACHE`) et repris par l'aperçu d'import | `crates/application/src/calendar/attachment.rs`, `app/src-tauri/src/calendar.rs` |
 | Commandes IPC `calendar_attachment` (aperçu court : titre, lieu, début dans le fuseau de l'utilisateur ou date d'une journée entière, nombre d'événements) et `preview_calendar_attachment_import` (aperçu d'import et jeton de `preview_decoded`, source `MailAttachment`, confirmé par `apply_calendar_import`) : message, chemin de partie et fuseau revalidés, partie lue en Rust par le message et son chemin (jamais d'octets ni de chemin de fichier venus de l'interface), au plus `MAX_ICALENDAR_BYTES` | `app/src-tauri/src/calendar/attachment.rs` |
 | Interface : sur une pièce jointe téléchargée qui propose un ajout, aperçu court et bouton « Ajouter à l'agenda » (à côté d'« Ouvrir » et « Enregistrer… ») qui ouvre la fenêtre d'import ; rien à ajouter ou refus : un message ; un aperçu qui mettrait à jour des événements propose d'abord un nouvel agenda | `app/src/components/MessageBody.svelte`, `app/src/lib/calendar-attachment.ts`, `app/src/lib/calendar-import.svelte.ts` (`fromAttachment`), `app/src/lib/app.svelte.ts` (`addAttachmentToCalendar`) |
 
@@ -938,11 +938,13 @@ fichier choisi.
 - Cas d'usage : `crates/application/src/calendar/attachment/tests.rs`
   (lecture, invitation, contenu illisible, lecture trop longue, lecture
   bloquée sans lecture empilée, partie lue une fois, nombre de parties
-  lues par message).
+  lues par message, quota gardé après éviction du cache, partie comptée
+  relue, ouvertures simultanées, échec de lecture, mémoire bornée).
 - Commandes contre SQLite réel : `app/src-tauri/src/calendar/attachment/tests.rs`
   (billet dans le fuseau de l'utilisateur, programme, journée entière,
   invitation, entrées revalidées, ajout puis doublon reconnu par `UID`,
-  réunion de l'utilisateur intacte après un billet piégé) ;
+  réunion de l'utilisateur ou d'un tiers intacte après un billet
+  piégé) ;
   `app/src-tauri/src/reading.rs` (premiers fichiers d'agenda seulement).
 - Message piégé : `crates/application/tests/hostile_message_sql.rs`
   (`trapped_calendar_attachment_cannot_alter_the_database` : `UID`, nom

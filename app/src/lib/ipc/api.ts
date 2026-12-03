@@ -52,6 +52,7 @@ import {
   type ContactImportPreviewDto,
   type ContactExportFormatDto,
   type ContactExportOutcomeDto,
+  type CalendarExportOutcomeDto,
   type ContactExportSelectionDto,
   type DuplicatePolicyDto,
   type ContactFieldsDto,
@@ -224,6 +225,7 @@ export type {
   CivilDateDto,
   PrimaryCalendarNamesDto,
 };
+export type { CalendarExportOutcomeDto };
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
@@ -669,6 +671,24 @@ export const api = {
   /** Supprime l'agenda et ses événements (pas un agenda principal) ;
    * renvoie leur nombre. */
   deleteCalendar: (id: number): Promise<number> => unwrap(commands.deleteCalendar(id)),
+
+  /**
+   * Exporte l'agenda `id` entier dans un fichier iCalendar : ouvre le
+   * sélecteur d'enregistrement (titre et nom du filtre localisés ; Rust
+   * propose le nom du fichier) et écrit le fichier choisi ; `null` si
+   * l'utilisateur annule.
+   */
+  exportCalendar: (
+    id: number,
+    title: string,
+    filter: string,
+  ): Promise<CalendarExportOutcomeDto | null> => unwrap(commands.exportCalendar(id, title, filter)),
+
+  /** Nouveau brouillon portant l'événement `uid` de l'agenda `calendar` en
+   * pièce jointe, envoyé par le compte de l'agenda (« Sur cet ordinateur » :
+   * le compte affiché `account`, sinon le premier). */
+  prepareEventMail: (calendar: number, uid: string, account: number | null): Promise<Draft> =>
+    unwrap(commands.prepareEventMail(calendar, uid, account)),
 
   /** Une page du planning : au plus `limit` occurrences à partir du jour
    * `from`, ou après le curseur `after` rendu par la page précédente,

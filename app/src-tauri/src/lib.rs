@@ -135,6 +135,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::set_calendar_visible,
             calendar::calendar_event_count,
             calendar::delete_calendar,
+            calendar::export::export_calendar,
+            calendar::export::prepare_event_mail,
             calendar::read_calendar_planning,
             calendar::import::preview_calendar_import,
             calendar::import::apply_calendar_import,

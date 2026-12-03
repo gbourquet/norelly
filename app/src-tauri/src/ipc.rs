@@ -268,6 +268,10 @@ pub enum ErrorCodeDto {
     InvitationActionUnavailable,
     /// Le compte n'a pas d'agenda principal.
     CalendarNoPrimary,
+    /// Aucun événement à exporter dans cet agenda.
+    CalendarExportEmpty,
+    /// Agenda trop gros pour un fichier qui se réimporte.
+    CalendarExportTooLarge,
     /// Proposition d'horaire déjà acceptée ou refusée, dépassée par une
     /// modification de la réunion, ou sur une réunion qui se répète.
     CounterNotPending,
@@ -2585,6 +2589,15 @@ pub struct ContactMergePreviewDto {
 pub struct ContactExportOutcomeDto {
     /// Contacts écrits.
     pub exported: u32,
+    /// Nom du fichier écrit.
+    pub file_name: String,
+}
+
+/// Bilan de l'export d'un agenda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarExportOutcomeDto {
+    /// Événements écrits (principaux et occurrences modifiées).
+    pub events: u32,
     /// Nom du fichier écrit.
     pub file_name: String,
 }

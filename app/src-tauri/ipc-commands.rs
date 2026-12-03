@@ -98,6 +98,8 @@ const APP_COMMANDS: &[&str] = &[
     "set_calendar_visible",
     "calendar_event_count",
     "delete_calendar",
+    "export_calendar",
+    "prepare_event_mail",
     "read_calendar_planning",
     "preview_calendar_import",
     "apply_calendar_import",

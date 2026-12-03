@@ -100,6 +100,8 @@ permissions = [
   "allow-set-calendar-visible",
   "allow-calendar-event-count",
   "allow-delete-calendar",
+  "allow-export-calendar",
+  "allow-prepare-event-mail",
   "allow-read-calendar-planning",
   "allow-preview-calendar-import",
   "allow-apply-calendar-import",

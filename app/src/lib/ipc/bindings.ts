@@ -420,6 +420,21 @@ export const commands = {
 	 */
 	deleteCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar", { id })),
 	/**
+	 *  Exporte l'agenda `id` entier (affiché ou masqué) : prépare le fichier,
+	 *  ouvre le sélecteur d'enregistrement du système (titre et nom du filtre
+	 *  localisés par l'interface, nom proposé d'après le nom de l'agenda) et
+	 *  l'écrit à l'emplacement choisi ; `None` si l'utilisateur annule.
+	 */
+	exportCalendar: (id: number, title: string, filter: string) => typedError<CalendarExportOutcomeDto | null, IpcError_Serialize>(__TAURI_INVOKE("export_calendar", { id, title, filter })),
+	/**
+	 *  Nouveau message portant l'événement `uid` de l'agenda `calendar` en
+	 *  pièce jointe iCalendar (série et occurrences modifiées comprises),
+	 *  envoyé par le compte de l'agenda ; pour un agenda « Sur cet
+	 *  ordinateur », par le compte affiché `account` (revalidé), sinon le
+	 *  premier. Le brouillon rendu s'ouvre dans l'éditeur, sans destinataire.
+	 */
+	prepareEventMail: (calendar: number, uid: string, account: number | null) => typedError<DraftDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("prepare_event_mail", { calendar, uid, account })),
+	/**
 	 *  Une page du planning : au plus `limit` occurrences (ramené de 1 à
 	 *  200) des agendas affichés, à partir du jour `from` (occurrences déjà
 	 *  commencées comprises), ou après le curseur `after` rendu par la page
@@ -945,6 +960,14 @@ export type CalendarEventDto_Serialize = {
 export type CalendarEventRefDto = {
 	calendar: number,
 	uid: string,
+};
+
+/**  Bilan de l'export d'un agenda. */
+export type CalendarExportOutcomeDto = {
+	/**  Événements écrits (principaux et occurrences modifiées). */
+	events: number,
+	/**  Nom du fichier écrit. */
+	file_name: string,
 };
 
 /**
@@ -2311,6 +2334,10 @@ export type ErrorCodeDto =
 "invitation_action_unavailable" | 
 /**  Le compte n'a pas d'agenda principal. */
 "calendar_no_primary" | 
+/**  Aucun événement à exporter dans cet agenda. */
+"calendar_export_empty" | 
+/**  Agenda trop gros pour un fichier qui se réimporte. */
+"calendar_export_too_large" | 
 /**
  *  Proposition d'horaire déjà acceptée ou refusée, dépassée par une
  *  modification de la réunion, ou sur une réunion qui se répète.

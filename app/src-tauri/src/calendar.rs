@@ -6,7 +6,8 @@
 //! supprimer) dans [`events`] ; rappels (planificateur, report,
 //! acquittement) dans [`reminders`] ; actions proposées sur la carte
 //! d'une invitation reçue dans [`invitation_actions`] ; import d'un
-//! agenda (aperçu, confirmation) dans [`import`].
+//! agenda (aperçu, confirmation) dans [`import`] ; export d'un agenda et
+//! événement envoyé par mail dans [`export`].
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -16,6 +17,7 @@
 //! (ADR-011).
 
 pub mod events;
+pub mod export;
 pub mod from_mail;
 pub mod import;
 pub mod invitation_actions;

@@ -1994,8 +1994,8 @@ pub enum CalendarStoreError {
 /// `UID` dans son agenda. Supprimer un compte supprime ses agendas ;
 /// supprimer un agenda abonné supprime son abonnement. Les objets d'un
 /// agenda abonné ne s'écrivent que par son rafraîchissement
-/// ([`CalendarSubscriptionStore::replace_feed`]) : créer, remplacer ou
-/// supprimer un de ses objets est refusé (`ReadOnlyCalendar`).
+/// ([`CalendarSubscriptionStore::replace_feed`]) : créer, remplacer,
+/// supprimer ou importer un de ses objets est refusé (`ReadOnlyCalendar`).
 pub trait CalendarStore: Send + Sync {
     /// Enregistre un agenda, principal de son propriétaire si `primary`
     /// (`DuplicatePrimary` s'il en a déjà un).

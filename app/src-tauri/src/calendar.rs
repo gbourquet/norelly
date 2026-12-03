@@ -310,6 +310,11 @@ fn change_error(e: CalendarFailure) -> IpcError {
             field: Some(FieldDto::Calendar),
             ..IpcError::new(ErrorCodeDto::CalendarPrimary)
         },
+        // Agenda abonné : rien ne s'y importe.
+        CalendarFailure::Store(CalendarStoreError::ReadOnlyCalendar) => IpcError {
+            field: Some(FieldDto::Calendar),
+            ..IpcError::new(ErrorCodeDto::CalendarReadOnly)
+        },
         other => failure(other),
     }
 }

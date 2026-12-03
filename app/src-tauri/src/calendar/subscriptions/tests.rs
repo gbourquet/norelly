@@ -205,3 +205,14 @@ fn background_updates_name_the_calendars() {
     let ids: Vec<CalendarId> = [3, 7].into_iter().filter_map(CalendarId::new).collect();
     assert_eq!(event_dto(&ids).calendars, vec![3, 7]);
 }
+
+#[test]
+fn importing_into_a_subscribed_calendar_is_read_only() {
+    let e = crate::calendar::change_error(norelly_application::calendar::CalendarFailure::Store(
+        CalendarStoreError::ReadOnlyCalendar,
+    ));
+    assert_eq!(
+        (e.code, e.field),
+        (ErrorCodeDto::CalendarReadOnly, Some(FieldDto::Calendar))
+    );
+}

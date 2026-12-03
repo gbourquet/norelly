@@ -8,7 +8,8 @@
 //! d'une invitation reçue dans [`invitation_actions`] ; import d'un
 //! agenda (aperçu, confirmation) dans [`import`] ; export d'un agenda et
 //! événement envoyé par mail dans [`export`] ; fichier d'agenda joint à
-//! un mail dans [`attachment`].
+//! un mail dans [`attachment`] ; abonnements aux agendas publiés par lien
+//! dans [`subscriptions`].
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -29,6 +30,7 @@ pub mod notices;
 pub mod occurrences;
 pub mod reminders;
 pub mod search;
+pub mod subscriptions;
 
 use norelly_application::calendar::{
     CalendarFailure, CreateCalendar, EnsurePrimaryCalendars, ManageCalendar, Period,
@@ -46,7 +48,9 @@ use norelly_domain::calendar::period::{PeriodError, local_days};
 use norelly_domain::calendar::planning::{PlanningCursor, PlanningPageSize, PlanningStart};
 use norelly_domain::calendar::time::{Date, Instant, TimeZoneId};
 use norelly_domain::labels::LabelColor;
-use norelly_domain::ports::{CalendarQuery, CalendarStoreError, TimeZones};
+use norelly_domain::ports::{
+    CalendarQuery, CalendarStoreError, CalendarSubscriptionStore, TimeZones,
+};
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use tauri::State;
 
@@ -118,6 +122,7 @@ pub(crate) fn calendar_dto(stored: &StoredCalendar) -> Result<CalendarDto, IpcEr
                 account: id32(account.get())?,
             },
         },
+        subscription: None,
     })
 }
 
@@ -221,14 +226,21 @@ fn period_dto(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_calendars(state: State<'_, AppState>) -> Result<Vec<CalendarDto>, IpcError> {
-    state
-        .calendar
-        .store
+    let store = &state.calendar.store;
+    let subscriptions = store.subscriptions().await.map_err(IpcError::storage)?;
+    store
         .calendars()
         .await
         .map_err(IpcError::storage)?
         .iter()
-        .map(|summary| calendar_dto(&summary.stored))
+        .map(|summary| {
+            let mut dto = calendar_dto(&summary.stored)?;
+            dto.subscription = subscriptions
+                .iter()
+                .find(|s| s.calendar == summary.stored.id)
+                .map(subscriptions::subscription_dto);
+            Ok(dto)
+        })
         .collect()
 }
 

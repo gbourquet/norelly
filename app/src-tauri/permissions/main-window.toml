@@ -130,6 +130,9 @@ permissions = [
   "allow-snooze-reminder",
   "allow-dismiss-reminder",
   "allow-dismiss-all-reminders",
+  "allow-subscribe-calendar",
+  "allow-refresh-calendar-subscription",
+  "allow-unsubscribe-calendar",
   "allow-update-status",
   "allow-install-update",
 ]

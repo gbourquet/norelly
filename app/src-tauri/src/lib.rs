@@ -165,6 +165,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::reminders::snooze_reminder,
             calendar::reminders::dismiss_reminder,
             calendar::reminders::dismiss_all_reminders,
+            calendar::subscriptions::subscribe_calendar,
+            calendar::subscriptions::refresh_calendar_subscription,
+            calendar::subscriptions::unsubscribe_calendar,
             updates::update_status,
             updates::install_update,
         ])
@@ -172,7 +175,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::SyncEventDto,
             ipc::ComposeEventDto,
             ipc::UpdateEventDto,
-            ipc::ReminderEventDto
+            ipc::ReminderEventDto,
+            ipc::CalendarSubscriptionEventDto
         ])
         // Borne du domaine reprise telle quelle par l'interface (cases
         // cochées du carnet) : Rust reste seul juge.
@@ -261,6 +265,15 @@ pub fn run() {
                     }
                 });
             }
+            // Rafraîchissement périodique des agendas abonnés par lien.
+            let handle = app.handle().clone();
+            app.state::<state::AppState>()
+                .subscriptions
+                .start(move |updated| {
+                    handle.state::<state::AppState>().reminders.changed();
+                    let event = calendar::subscriptions::event_dto(&updated);
+                    let _ = tauri_specta::Event::emit(&event, &handle);
+                });
             // Ménage des photos de contact qu'aucun contact ne porte plus.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

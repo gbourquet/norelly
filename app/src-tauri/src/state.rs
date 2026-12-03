@@ -31,6 +31,7 @@ use norelly_tls::TlsClientFactory;
 
 use crate::calendar::CalendarServices;
 use crate::calendar::reminders::ReminderServices;
+use crate::calendar::subscriptions::SubscriptionServices;
 use crate::carddav::CardDavServices;
 use crate::contact_import::PendingImport;
 use crate::mail::MailServices;
@@ -301,6 +302,8 @@ pub struct AppState {
     /// Agenda (ADR-018).
     pub calendar: CalendarServices,
     pub reminders: ReminderServices,
+    /// Agendas abonnés par lien et leur rafraîchissement.
+    pub subscriptions: SubscriptionServices,
     pub local_data: FsAccountDataStore,
     pub test: AppTestConnection,
     pub discover: AppDiscoverSettings,
@@ -449,6 +452,10 @@ impl AppState {
             reminders: ReminderServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 norelly_sqlite::reminders::SqliteReminderStore::new(db.clone()),
+            ),
+            subscriptions: SubscriptionServices::new(
+                norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
+                norelly_webdav::CalendarFeedClient::new(&tls).map_err(|e| e.to_string()),
             ),
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),

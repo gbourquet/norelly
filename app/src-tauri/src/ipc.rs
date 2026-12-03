@@ -272,6 +272,26 @@ pub enum ErrorCodeDto {
     CalendarExportEmpty,
     /// Agenda trop gros pour un fichier qui se réimporte.
     CalendarExportTooLarge,
+    /// Agenda abonné par lien : ses événements ne se créent, ne se
+    /// modifient et ne se suppriment pas ici.
+    CalendarReadOnly,
+    /// Un agenda est déjà abonné à ce lien.
+    CalendarAlreadySubscribed,
+    /// Agenda publié injoignable : réseau, délai dépassé, redirection
+    /// refusée (`detail` : erreur brute).
+    CalendarFeedUnreachable,
+    /// Certificat du serveur de l'agenda publié refusé (`detail` : raison
+    /// brute).
+    CalendarFeedCertificate,
+    /// Aucun agenda (ou plus) à ce lien.
+    CalendarFeedNotFound,
+    /// Le serveur refuse l'accès à l'agenda publié (lien privé, expiré).
+    CalendarFeedRefused,
+    /// Erreur du serveur de l'agenda publié (`detail` : code HTTP).
+    CalendarFeedServerError,
+    /// Le lien ne mène pas à un agenda lisible : contenu qui n'est pas un
+    /// agenda, trop gros, trop d'événements.
+    CalendarFeedInvalid,
     /// Proposition d'horaire déjà acceptée ou refusée, dépassée par une
     /// modification de la réunion, ou sur une réunion qui se répète.
     CounterNotPending,
@@ -351,6 +371,8 @@ pub enum FieldDto {
     CalendarName,
     /// Couleur d'un agenda.
     CalendarColor,
+    /// Lien d'un agenda publié (abonnement).
+    CalendarFeedUrl,
     /// Période de l'agenda demandée (dates, durée).
     Period,
     /// Fuseau horaire de l'utilisateur.
@@ -2700,6 +2722,47 @@ pub struct CalendarDto {
     /// Agenda principal de son propriétaire, créé d'office.
     pub primary: bool,
     pub owner: CalendarOwnerDto,
+    /// Abonnement d'un agenda publié par lien (lecture seule) ; absent
+    /// pour un autre agenda.
+    #[specta(optional)]
+    pub subscription: Option<CalendarSubscriptionDto>,
+}
+
+/// Cause du dernier échec du rafraîchissement d'un agenda abonné.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarFeedFailureDto {
+    Unreachable,
+    Timeout,
+    Certificate,
+    NotFound,
+    Unauthorized,
+    Server,
+    TooLarge,
+    Redirect,
+    NotIcalendar,
+    TooManyEvents,
+}
+
+/// Abonnement d'un agenda publié par lien. L'adresse complète du flux
+/// n'est jamais renvoyée : elle porte souvent un jeton d'accès.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarSubscriptionDto {
+    /// Hôte du flux (et son port s'il n'est pas 443).
+    pub host: String,
+    /// Dernier rafraîchissement réussi, heure UTC `AAAA-MM-JJTHH:MM:SS` ;
+    /// absent avant le premier.
+    pub last_success: Option<String>,
+    /// Cause du dernier échec ; absente après un succès.
+    pub failure: Option<CalendarFeedFailureDto>,
+}
+
+/// Agendas abonnés mis à jour en arrière-plan (rafraîchissement
+/// périodique) : la liste des agendas et la période affichée sont à
+/// relire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
+pub struct CalendarSubscriptionEventDto {
+    pub calendars: Vec<u32>,
 }
 
 /// Bilan d'un import d'agenda : objets (événements et séries) ajoutés,

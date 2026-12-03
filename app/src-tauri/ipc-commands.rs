@@ -128,6 +128,9 @@ const APP_COMMANDS: &[&str] = &[
     "snooze_reminder",
     "dismiss_reminder",
     "dismiss_all_reminders",
+    "subscribe_calendar",
+    "refresh_calendar_subscription",
+    "unsubscribe_calendar",
     "update_status",
     "install_update",
 ];

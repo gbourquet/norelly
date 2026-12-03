@@ -24,7 +24,9 @@
 //! - [`planning`] : prochaines occurrences, lues par pages (curseur) ;
 //! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur) ;
 //! - [`search`] : recherche d'événements (requête, ordre, pages) ;
-//! - [`reminder`] : rappels d'un événement, échéances, manqués, report.
+//! - [`reminder`] : rappels d'un événement, échéances, manqués, report ;
+//! - [`subscription`] : abonnement à un agenda publié par lien (lien du
+//!   flux, validateurs, échéances, lecture seule).
 //!
 //! Le domaine ne lit jamais l'horloge ni la base des fuseaux : l'instant
 //! courant est reçu en paramètre, les fuseaux passent par le port

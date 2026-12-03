@@ -2248,10 +2248,10 @@ fn trapped_attached_ics() -> String {
 async fn trapped_calendar_attachment_cannot_alter_the_database()
 -> Result<(), Box<dyn std::error::Error>> {
     use norelly_application::calendar::attachment::{
-        CALENDAR_ATTACHMENT_READ_TIMEOUT, ReadCalendarAttachment,
+        CALENDAR_ATTACHMENT_READ_TIMEOUT, CalendarAttachmentReader,
     };
     use norelly_application::calendar::import::{
-        ApplyCalendarImport, ImportDestination, PreviewCalendarImport,
+        ApplyCalendarImport, CalendarImportOrigin, ImportDestination, PreviewCalendarImport,
     };
     use norelly_application::reading::{LoadedBody, ReadMessage};
     use norelly_calendar::ICalendarCodec;
@@ -2368,13 +2368,10 @@ async fn trapped_calendar_attachment_cannot_alter_the_database()
     let name = part.name.clone().ok_or("pièce jointe sans nom")?;
     assert!(name.contains("ATTACH DATABASE"), "{name:?}");
     assert!(is_calendar_attachment(&part.media_type, Some(&name)));
-    let found = ReadCalendarAttachment {
-        codec: Arc::clone(&codec),
-        timeout: CALENDAR_ATTACHMENT_READ_TIMEOUT,
-    }
-    .execute(part.bytes)
-    .await
-    .ok_or("fichier joint sans proposition")?;
+    let found = CalendarAttachmentReader::new(Arc::clone(&codec), CALENDAR_ATTACHMENT_READ_TIMEOUT)
+        .decode(part.bytes)
+        .await
+        .ok_or("fichier joint sans proposition")?;
     assert_eq!(found.offer, AttachedCalendar::Several(payloads.len()));
     assert_eq!(found.decoded.skipped, 0);
 
@@ -2385,9 +2382,12 @@ async fn trapped_calendar_attachment_cannot_alter_the_database()
         updated: 0,
         ignored,
     };
-    let preview = PreviewCalendarImport { query: &calendars }
-        .execute(&found.decoded)
-        .await?;
+    let preview = PreviewCalendarImport {
+        accounts: &accounts,
+        query: &calendars,
+    }
+    .execute(CalendarImportOrigin::MailAttachment, &found.decoded)
+    .await?;
     assert_eq!(preview.new_calendar, all(payloads.len(), 0));
     let calendar_name = name.trim_end_matches(".ics").to_owned();
     let apply = ApplyCalendarImport {
@@ -2396,6 +2396,7 @@ async fn trapped_calendar_attachment_cannot_alter_the_database()
     };
     let imported = apply
         .execute(
+            CalendarImportOrigin::MailAttachment,
             &found.decoded,
             ImportDestination::New {
                 owner: CalendarOwner::ThisComputer,
@@ -2407,6 +2408,7 @@ async fn trapped_calendar_attachment_cannot_alter_the_database()
     assert_eq!(imported.counts, all(payloads.len(), 0));
     let again = apply
         .execute(
+            CalendarImportOrigin::MailAttachment,
             &found.decoded,
             ImportDestination::Existing(imported.calendar),
         )

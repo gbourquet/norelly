@@ -79,14 +79,21 @@ pub fn check_export_size(bytes: usize) -> Result<(), CalendarExportError> {
     Ok(())
 }
 
-/// Compte qui envoie par mail un événement d'un agenda de `owner` : celui
-/// de l'agenda ; pour un agenda « Sur cet ordinateur », `fallback` (le
-/// compte affiché, sinon le premier) ; `None` sans compte.
+/// Compte qui envoie par mail un événement d'un agenda de `owner`, parmi
+/// les comptes `accounts` : celui de l'agenda ; pour un agenda « Sur cet
+/// ordinateur », `shown` (le compte affiché) s'il est l'un des comptes,
+/// sinon le premier ; `None` sans compte.
 #[must_use]
-pub fn event_mail_sender(owner: CalendarOwner, fallback: Option<AccountId>) -> Option<AccountId> {
+pub fn event_mail_sender(
+    owner: CalendarOwner,
+    shown: Option<AccountId>,
+    accounts: &[AccountId],
+) -> Option<AccountId> {
     match owner {
         CalendarOwner::Account(account) => Some(account),
-        CalendarOwner::ThisComputer => fallback,
+        CalendarOwner::ThisComputer => shown
+            .filter(|shown| accounts.contains(shown))
+            .or_else(|| accounts.first().copied()),
     }
 }
 
@@ -184,19 +191,27 @@ mod tests {
     fn expediteur_compte_de_l_agenda_sinon_celui_propose() {
         let mine = AccountId::new(2).unwrap();
         let shown = AccountId::new(5).unwrap();
+        let gone = AccountId::new(9).unwrap();
+        let accounts = [mine, shown];
+        let local = CalendarOwner::ThisComputer;
         assert_eq!(
-            event_mail_sender(CalendarOwner::Account(mine), Some(shown)),
+            event_mail_sender(CalendarOwner::Account(mine), Some(shown), &accounts),
             Some(mine)
         );
         assert_eq!(
-            event_mail_sender(CalendarOwner::Account(mine), None),
+            event_mail_sender(CalendarOwner::Account(mine), None, &accounts),
             Some(mine)
         );
+        // « Sur cet ordinateur » : le compte affiché, s'il existe ;
+        // sinon le premier compte ; aucun sans compte.
         assert_eq!(
-            event_mail_sender(CalendarOwner::ThisComputer, Some(shown)),
+            event_mail_sender(local, Some(shown), &accounts),
             Some(shown)
         );
-        assert_eq!(event_mail_sender(CalendarOwner::ThisComputer, None), None);
+        assert_eq!(event_mail_sender(local, None, &accounts), Some(mine));
+        assert_eq!(event_mail_sender(local, Some(gone), &accounts), Some(mine));
+        assert_eq!(event_mail_sender(local, Some(shown), &[]), None);
+        assert_eq!(event_mail_sender(local, None, &[]), None);
     }
 
     #[test]

@@ -20,6 +20,7 @@ import { ContactFormState, ContactsState, DeleteContactsState } from "./contacts
 import { ContactExportState } from "./contact-export.svelte";
 import { ContactDuplicatesState } from "./contact-duplicates.svelte";
 import { ContactImportState } from "./contact-import.svelte";
+import { CalendarImportState } from "./calendar-import.svelte";
 import { CardDavState } from "./carddav.svelte";
 import {
   AddToListState,
@@ -90,7 +91,8 @@ export type DialogName =
   | "contact-duplicates"
   | "carddav"
   | "calendar-edit"
-  | "calendar-delete";
+  | "calendar-delete"
+  | "calendar-import";
 
 export interface AppContext {
   selectedAccount: AccountDto | null;
@@ -437,6 +439,7 @@ class AppState {
     this.personTarget = null;
     this.listTarget = null;
     calendarManager.cancel();
+    calendarImport.close();
   }
 
   /** Ouvre le dialogue d'un agenda : création (pour `owner`, cet
@@ -597,6 +600,9 @@ export const calendarSearch = new CalendarSearchState(api);
 
 /** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
 export const calendarManager = new CalendarManager(api, calendar);
+/** Import d'un agenda : aperçu d'un fichier, agenda de destination,
+ * confirmation. */
+export const calendarImport = new CalendarImportState(api);
 /** Événement de l'agenda : création rapide, fiche, dialogue ; la grille
  * est relue après chaque enregistrement. Un nouvel événement va dans le
  * premier agenda affiché. La fiche d'un événement créé depuis un mail
@@ -1173,6 +1179,25 @@ export function registerAppCommands(): () => void {
       run: async () => {
         await app.showCalendar();
         app.openCalendarForm(null);
+      },
+    }),
+    registry.register({
+      id: "calendar.import",
+      title: m.cmd_calendar_import(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_import_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        try {
+          const shown = await calendarImport.choose(
+            m.calendar_import_pick_title(),
+            m.calendar_import_pick_filter(),
+            calendar.calendars,
+          );
+          if (shown) app.open("calendar-import");
+        } catch (e) {
+          mail.notice = { text: errorText(e), undoable: false };
+        }
       },
     }),
     registry.register({

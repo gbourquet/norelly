@@ -54,6 +54,7 @@
   import MiniCalendar from "./components/MiniCalendar.svelte";
   import CalendarList from "./components/CalendarList.svelte";
   import CalendarDialog from "./components/CalendarDialog.svelte";
+  import CalendarImportDialog from "./components/CalendarImportDialog.svelte";
   import DeleteCalendarDialog from "./components/DeleteCalendarDialog.svelte";
   import EventQuickDialog from "./components/EventQuickDialog.svelte";
   import EventDialog from "./components/EventDialog.svelte";
@@ -70,6 +71,7 @@
     addToList,
     app,
     calendar,
+    calendarImport,
     calendarManager,
     calendarSearch,
     eventEditor,
@@ -1008,6 +1010,24 @@
   accounts={app.accounts}
   manager={calendarManager}
   onClose={() => app.close()}
+/>
+<CalendarImportDialog
+  open={app.dialog === "calendar-import"}
+  form={calendarImport}
+  calendars={calendar.calendars}
+  accounts={app.accounts}
+  onClose={() => app.close()}
+  onImported={(outcome) => {
+    app.close();
+    mail.notice = {
+      text: m.calendar_import_notice({
+        added: outcome.counts.added,
+        updated: outcome.counts.updated,
+      }),
+      undoable: false,
+    };
+    void calendar.loadCalendars().then(() => calendar.load());
+  }}
 />
 <DeleteCalendarDialog
   open={app.dialog === "calendar-delete"}

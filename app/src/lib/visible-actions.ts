@@ -487,7 +487,10 @@ export function calendarToolbar(view: CalendarViewName): {
  * choisit dans le dialogue). Les actions d'un agenda (renommer, couleur,
  * supprimer) sont dans son menu « ⋯ », l'affichage dans sa case. */
 export function calendarListActions(): VisibleAction[] {
-  return [{ command: "calendar.new", icon: CalendarPlusIcon, label: m.calendar_new }];
+  return [
+    { command: "calendar.new", icon: CalendarPlusIcon, label: m.calendar_new },
+    { command: "calendar.import", icon: ImportIcon, label: m.calendar_import },
+  ];
 }
 
 /** Bouton principal du panneau de navigation en mode agenda, à la place

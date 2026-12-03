@@ -346,6 +346,22 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_calendar_exists();
     case "calendar_primary":
       return m.err_calendar_primary();
+    case "calendar_import_too_large":
+      return m.err_calendar_import_too_large();
+    case "calendar_import_too_many_events":
+      return m.err_calendar_import_too_many_events();
+    case "calendar_import_unknown_format":
+      return m.err_calendar_import_unknown_format();
+    case "calendar_import_read_failed":
+      return m.err_calendar_import_read_failed();
+    case "calendar_import_expired":
+      return m.err_calendar_import_expired();
+    case "calendar_import_no_events":
+      return m.err_calendar_import_no_events();
+    case "calendar_import_not_an_agenda":
+      return m.err_calendar_import_not_an_agenda();
+    case "calendar_import_conflict":
+      return m.err_calendar_import_conflict();
     case "event_end_before_start":
       return m.err_event_end_before_start();
     case "event_series_read_only":

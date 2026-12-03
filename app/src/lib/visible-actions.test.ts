@@ -420,10 +420,11 @@ describe("agenda", () => {
     expect(search.label?.()).toBe("Rechercher dans l'agenda");
   });
 
-  it("liste des agendas : un bouton visible pour créer un agenda", () => {
+  it("liste des agendas : des boutons visibles pour créer et importer un agenda", () => {
     const actions = calendarListActions();
-    expect(ids(actions)).toEqual(["calendar.new"]);
+    expect(ids(actions)).toEqual(["calendar.new", "calendar.import"]);
     expect(actions[0]?.label?.()).toBe("Nouvel agenda");
+    expect(actions[1]?.label?.()).toBe("Importer un agenda…");
   });
 
   it("précédent et suivant disent ce qu'ils font selon la vue", () => {

@@ -83,7 +83,7 @@ fn tls_cause<'e>(
 }
 
 /// Problème de certificat à l'origine d'une erreur.
-fn certificate_problem(error: &reqwest::Error) -> Option<String> {
+pub(crate) fn certificate_problem(error: &reqwest::Error) -> Option<String> {
     let tls = tls_cause(error)?;
     matches!(tls, norelly_tls::rustls::Error::InvalidCertificate(_))
         .then(|| format!("{:?}", norelly_tls::certificate_issue(tls)))

@@ -2,22 +2,28 @@
 //! redirection (`Location` reçu d'un serveur hostile) : analyse sans
 //! panique ; une adresse acceptée est toujours en HTTPS, sans
 //! identifiants ni fragment, se relit à l'identique et ne montre jamais
-//! son chemin ni sa requête dans son `Debug`.
+//! son chemin ni sa requête dans son `Debug` ; son origine (seule gardée
+//! en base) se relit à l'identique.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use norelly_domain::calendar::subscription::{FeedUrl, MAX_FEED_REDIRECTS};
+use norelly_domain::calendar::subscription::{FeedOrigin, FeedUrl, MAX_FEED_REDIRECTS};
 
 fn check(url: &FeedUrl) {
-    let full = url.expose();
+    let secret = url.expose();
+    let full = secret.expose();
     assert!(full.starts_with("https://"), "{url:?}");
     assert!(!full.contains('#'), "{url:?}");
-    let reread = FeedUrl::parse(&full).unwrap_or_else(|e| panic!("{url:?} relu : {e}"));
+    let reread = FeedUrl::parse(full).unwrap_or_else(|e| panic!("{url:?} relu : {e}"));
     assert_eq!(&reread, url);
     let shown = format!("{url:?}");
     assert!(
         shown.starts_with(&format!("FeedUrl({}", url.origin())),
         "{shown}"
+    );
+    assert_eq!(
+        FeedOrigin::parse(&url.origin().to_string()).as_ref(),
+        Some(url.origin())
     );
 }
 

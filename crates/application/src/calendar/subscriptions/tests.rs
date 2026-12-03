@@ -1,15 +1,70 @@
-use std::sync::PoisonError;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 
 use norelly_domain::calendar::agenda::{CalendarName, StoredCalendar};
 use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::subscription::{REFRESH_INTERVAL_SECONDS, RETRY_INTERVAL_SECONDS};
 use norelly_domain::calendar::time::Date;
+use norelly_domain::credentials::Secret;
 use norelly_test_support::calendar_contracts::FakeCalendarCodec;
 use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris, single_event};
 use norelly_test_support::calendar_subscription_contracts::{FakeFeedFetcher, feed_url};
 
 use super::*;
+
+/// Faux trousseau : secrets en mémoire ; lectures, écritures ou
+/// suppressions refusées sur demande.
+#[derive(Debug, Default)]
+struct Keyring {
+    secrets: Mutex<BTreeMap<String, String>>,
+    refuse_get: Mutex<bool>,
+    refuse_set: Mutex<bool>,
+    refuse_delete: Mutex<bool>,
+}
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Keyring {
+    fn link(&self, calendar: CalendarId) -> Option<String> {
+        locked(&self.secrets)
+            .get(SecretKey::for_calendar_feed(calendar).as_str())
+            .cloned()
+    }
+
+    fn keys(&self) -> Vec<String> {
+        locked(&self.secrets).keys().cloned().collect()
+    }
+
+    fn refuse(flag: &Mutex<bool>) -> Result<(), SecretStoreError> {
+        if *locked(flag) {
+            return Err(SecretStoreError::Unavailable("verrouillé".into()));
+        }
+        Ok(())
+    }
+}
+
+impl SecretStore for Keyring {
+    async fn get(&self, key: &SecretKey) -> Result<Option<Secret>, SecretStoreError> {
+        Self::refuse(&self.refuse_get)?;
+        Ok(locked(&self.secrets)
+            .get(key.as_str())
+            .cloned()
+            .map(Secret::new))
+    }
+    async fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretStoreError> {
+        Self::refuse(&self.refuse_set)?;
+        locked(&self.secrets).insert(key.as_str().to_owned(), secret.expose().to_owned());
+        Ok(())
+    }
+    async fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
+        Self::refuse(&self.refuse_delete)?;
+        locked(&self.secrets).remove(key.as_str());
+        Ok(())
+    }
+}
 
 /// Faux traducteur partagé (le décodage se fait hors du runtime async,
 /// sur une copie).
@@ -44,7 +99,7 @@ impl CalendarCodec for SharedCodec {
     }
 }
 
-type Subject = Subscriptions<InMemoryCalendarStore, FakeFeedFetcher, SharedCodec>;
+type Subject = Subscriptions<InMemoryCalendarStore, FakeFeedFetcher, SharedCodec, Keyring>;
 
 const FEED: &str = "https://example.org/feries.ics?token=s3cr3t";
 
@@ -64,19 +119,24 @@ fn color() -> LabelColor {
     LabelColor::new(0x13, 0x8d, 0x90)
 }
 
+fn codec() -> SharedCodec {
+    SharedCodec(Arc::new(FakeCalendarCodec::new(
+        Vec::new(),
+        DecodedCalendar {
+            method: None,
+            objects: Vec::new(),
+            skipped: 0,
+        },
+    )))
+}
+
 fn subject() -> Subject {
-    Subscriptions {
-        store: InMemoryCalendarStore::default(),
-        fetcher: FakeFeedFetcher::default(),
-        codec: SharedCodec(Arc::new(FakeCalendarCodec::new(
-            Vec::new(),
-            DecodedCalendar {
-                method: None,
-                objects: Vec::new(),
-                skipped: 0,
-            },
-        ))),
-    }
+    Subscriptions::new(
+        InMemoryCalendarStore::default(),
+        FakeFeedFetcher::default(),
+        codec(),
+        Keyring::default(),
+    )
 }
 
 /// Publie, à `target` (chemin et requête), un flux des objets `uids`.
@@ -148,10 +208,277 @@ async fn subscribing_reads_the_feed_into_a_new_local_calendar() {
     assert!(!stored.primary);
     assert_eq!(uids(&s, stored.id).await, ["a", "b"]);
     let sub = subscription(&s, stored.id).await;
-    assert_eq!(sub.url, feed_url(FEED));
+    assert_eq!(&sub.origin, feed_url(FEED).origin());
     assert_eq!(sub.validators.etag(), Some("\"1\""));
     assert_eq!(sub.last_success, Some(at(0)));
     assert_eq!(sub.failure, None);
+    // Le lien complet, jeton compris, est rangé au trousseau.
+    assert_eq!(s.links.link(stored.id).as_deref(), Some(FEED));
+    assert_eq!(
+        s.links.keys(),
+        vec![format!("calendar-feed:{}", stored.id.get())]
+    );
+}
+
+#[tokio::test]
+async fn without_the_keyring_nothing_is_subscribed() {
+    let s = subject();
+    publish(&s, "/feries.ics?token=s3cr3t", &["a"], None);
+    *locked(&s.links.refuse_set) = true;
+    assert!(matches!(
+        subscribe(&s, "Fériés").await,
+        Err(SubscriptionFailure::Keyring(SecretStoreError::Unavailable(
+            _
+        )))
+    ));
+    assert_eq!(calendars(&s).await, vec![]);
+    assert_eq!(s.store.subscriptions().await, Ok(vec![]));
+    // Aucun lien à effacer : il n'a jamais été rangé.
+    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![]));
+    *locked(&s.links.refuse_set) = false;
+    assert!(subscribe(&s, "Fériés").await.is_ok(), "réessai possible");
+}
+
+#[tokio::test]
+async fn a_refresh_reads_the_link_from_the_keyring() {
+    let s = subject();
+    publish(&s, "/feries.ics?token=s3cr3t", &["a"], None);
+    let id = subscribe(&s, "Fériés")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    let asked = s.fetcher.fetched().len();
+
+    // Trousseau verrouillé : échec gardé, rien n'est demandé au serveur.
+    *locked(&s.links.refuse_get) = true;
+    assert!(matches!(
+        s.refresh(id, at(10)).await,
+        Err(SubscriptionFailure::Keyring(_))
+    ));
+    assert_eq!(
+        subscription(&s, id).await.failure,
+        Some(FeedFailure::LinkUnavailable)
+    );
+    *locked(&s.links.refuse_get) = false;
+
+    // Lien disparu du trousseau : même chose.
+    locked(&s.links.secrets).clear();
+    assert_eq!(
+        s.refresh(id, at(20)).await,
+        Err(SubscriptionFailure::LinkUnavailable)
+    );
+    let sub = subscription(&s, id).await;
+    assert_eq!(sub.failure, Some(FeedFailure::LinkUnavailable));
+    assert_eq!(sub.last_attempt, Some(at(20)));
+    assert_eq!(s.fetcher.fetched().len(), asked);
+    assert_eq!(uids(&s, id).await, ["a"], "dernière version gardée");
+
+    // Lien illisible : même chose.
+    locked(&s.links.secrets).insert(
+        SecretKey::for_calendar_feed(id).as_str().to_owned(),
+        "http://example.org/clair.ics".into(),
+    );
+    assert_eq!(
+        s.refresh(id, at(30)).await,
+        Err(SubscriptionFailure::LinkUnavailable)
+    );
+    assert_eq!(s.fetcher.fetched().len(), asked);
+}
+
+/// Stockage qui ne voit pas les abonnements des autres demandes (deux
+/// abonnements simultanés au même lien).
+struct Racing(InMemoryCalendarStore);
+
+impl CalendarStore for Racing {
+    fn create_calendar(
+        &self,
+        calendar: &Calendar,
+        primary: bool,
+    ) -> impl Future<Output = Result<StoredCalendar, CalendarStoreError>> + Send {
+        self.0.create_calendar(calendar, primary)
+    }
+    fn rename_calendar(
+        &self,
+        id: CalendarId,
+        name: &CalendarName,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.rename_calendar(id, name)
+    }
+    fn set_calendar_color(
+        &self,
+        id: CalendarId,
+        color: LabelColor,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.set_calendar_color(id, color)
+    }
+    fn set_calendar_visible(
+        &self,
+        id: CalendarId,
+        visible: bool,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.set_calendar_visible(id, visible)
+    }
+    fn delete_calendar(
+        &self,
+        id: CalendarId,
+    ) -> impl Future<Output = Result<usize, CalendarStoreError>> + Send {
+        self.0.delete_calendar(id)
+    }
+    fn create_object(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.create_object(calendar, object)
+    }
+    fn replace_object(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.replace_object(calendar, object)
+    }
+    fn delete_object(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+    ) -> impl Future<Output = Result<bool, CalendarStoreError>> + Send {
+        self.0.delete_object(calendar, uid)
+    }
+    fn import_objects(
+        &self,
+        calendar: CalendarId,
+        create: &[CalendarObject],
+        replace: &[CalendarObject],
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.import_objects(calendar, create, replace)
+    }
+}
+
+impl CalendarSubscriptionStore for Racing {
+    fn create_subscription(
+        &self,
+        calendar: &Calendar,
+        url: &FeedUrl,
+    ) -> impl Future<Output = Result<StoredCalendar, CalendarStoreError>> + Send {
+        self.0.create_subscription(calendar, url)
+    }
+    async fn is_subscribed_to(&self, _: &FeedUrl) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+    fn subscriptions(&self) -> impl Future<Output = Result<Vec<Subscription>, StoreError>> + Send {
+        self.0.subscriptions()
+    }
+    fn forgotten_feed_links(
+        &self,
+    ) -> impl Future<Output = Result<Vec<CalendarId>, StoreError>> + Send {
+        self.0.forgotten_feed_links()
+    }
+    fn feed_link_forgotten(
+        &self,
+        calendar: CalendarId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.0.feed_link_forgotten(calendar)
+    }
+    fn replace_feed(
+        &self,
+        calendar: CalendarId,
+        objects: &[CalendarObject],
+        validators: &FeedValidators,
+        at: Instant,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.replace_feed(calendar, objects, validators, at)
+    }
+    fn record_feed_unchanged(
+        &self,
+        calendar: CalendarId,
+        at: Instant,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.record_feed_unchanged(calendar, at)
+    }
+    fn record_feed_failure(
+        &self,
+        calendar: CalendarId,
+        failure: FeedFailure,
+        at: Instant,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send {
+        self.0.record_feed_failure(calendar, failure, at)
+    }
+}
+
+impl CalendarQuery for Racing {
+    fn calendars(
+        &self,
+    ) -> impl Future<Output = Result<Vec<norelly_domain::ports::CalendarSummary>, StoreError>> + Send
+    {
+        self.0.calendars()
+    }
+    fn objects_in(
+        &self,
+        range: norelly_domain::calendar::expansion::ExpansionRange,
+    ) -> impl Future<Output = Result<Vec<norelly_domain::ports::CalendarEntry>, StoreError>> + Send
+    {
+        self.0.objects_in(range)
+    }
+    fn entries_with_uids(
+        &self,
+        uids: &[String],
+    ) -> impl Future<Output = Result<Vec<norelly_domain::ports::CalendarEntry>, StoreError>> + Send
+    {
+        self.0.entries_with_uids(uids)
+    }
+    fn account_object(
+        &self,
+        account: norelly_domain::account::AccountId,
+        uid: &str,
+    ) -> impl Future<Output = Result<Option<norelly_domain::ports::CalendarEntry>, StoreError>> + Send
+    {
+        self.0.account_object(account, uid)
+    }
+    fn object(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+    ) -> impl Future<Output = Result<Option<CalendarObject>, StoreError>> + Send {
+        self.0.object(calendar, uid)
+    }
+    fn calendar_objects(
+        &self,
+        calendar: CalendarId,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<CalendarObject>, StoreError>> + Send {
+        self.0.calendar_objects(calendar, limit)
+    }
+}
+
+#[tokio::test]
+async fn two_simultaneous_subscriptions_to_one_link_make_one_calendar() {
+    let s = Subscriptions::new(
+        Racing(InMemoryCalendarStore::default()),
+        FakeFeedFetcher::default(),
+        codec(),
+        Keyring::default(),
+    );
+    let body = String::from_utf8(
+        s.codec
+            .encode(&[event("a")])
+            .unwrap_or_else(|e| panic!("{e}")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    s.fetcher
+        .model()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .publish("/feries.ics?token=s3cr3t", &body, None, None);
+    let first = s.subscribe(feed_url(FEED), "Fériés", color(), at(0)).await;
+    assert!(first.is_ok(), "{first:?}");
+    assert_eq!(
+        s.subscribe(feed_url(FEED), "Autre", color(), at(0)).await,
+        Err(SubscriptionFailure::Subscription(
+            SubscriptionError::AlreadySubscribed
+        ))
+    );
+    assert_eq!(s.store.0.calendars().await.map(|c| c.len()), Ok(1));
 }
 
 #[tokio::test]
@@ -313,6 +640,56 @@ async fn unsubscribing_removes_the_calendar_and_its_events() {
     assert_eq!(s.unsubscribe(id).await, Ok(2));
     assert_eq!(calendars(&s).await, vec![]);
     assert_eq!(s.store.subscriptions().await, Ok(vec![]));
+    // Son lien quitte le trousseau.
+    assert_eq!(s.links.keys(), Vec::<String>::new());
+    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![]));
+}
+
+#[tokio::test]
+async fn deleting_a_subscribed_calendar_erases_its_link_now_or_later() {
+    let s = subject();
+    publish(&s, "/feries.ics?token=s3cr3t", &["a"], None);
+    publish(&s, "/matchs.ics", &["b"], None);
+    let holidays = subscribe(&s, "Fériés")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    let games = s
+        .subscribe(
+            feed_url("https://example.org/matchs.ics"),
+            "Matchs",
+            color(),
+            at(0),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    // Suppression ordinaire de l'agenda, hors du désabonnement.
+    s.store
+        .delete_calendar(holidays)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(s.forget_links().await, Ok(1));
+    assert_eq!(s.links.link(holidays), None);
+    assert_eq!(
+        s.links.link(games).as_deref(),
+        Some("https://example.org/matchs.ics"),
+        "lien d'un autre abonnement gardé"
+    );
+
+    // Trousseau indisponible : le lien reste à effacer, au plus tard au
+    // prochain démarrage.
+    *locked(&s.links.refuse_delete) = true;
+    assert!(matches!(
+        s.unsubscribe(games).await,
+        Err(SubscriptionFailure::Keyring(_))
+    ));
+    assert_eq!(calendars(&s).await, vec![], "désabonné malgré tout");
+    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![games]));
+    *locked(&s.links.refuse_delete) = false;
+    assert_eq!(s.forget_links().await, Ok(1));
+    assert_eq!(s.links.keys(), Vec::<String>::new());
+    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![]));
 }
 
 #[tokio::test]
@@ -377,6 +754,24 @@ async fn the_scheduler_refreshes_due_subscriptions_and_reports_updates() {
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
     publish(&s, "/feries.ics?token=s3cr3t", &["a", "b"], None);
+    // Un agenda abonné supprimé avant un arrêt : son lien reste au
+    // trousseau jusqu'au démarrage suivant.
+    publish(&s, "/matchs.ics", &["c"], None);
+    let gone = s
+        .subscribe(
+            feed_url("https://example.org/matchs.ics"),
+            "Matchs",
+            color(),
+            at(0),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    s.store
+        .delete_calendar(gone)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(s.links.link(gone).is_some());
     let subscriptions = Arc::new(s);
     let control = Arc::new(SubscriptionControl::default());
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -392,4 +787,6 @@ async fn the_scheduler_refreshes_due_subscriptions_and_reports_updates() {
     task.abort();
     assert_eq!(updated, Some(vec![id]));
     assert_eq!(uids(&subscriptions, id).await, ["a", "b"]);
+    assert_eq!(subscriptions.links.link(gone), None, "ménage au démarrage");
+    assert!(subscriptions.links.link(id).is_some());
 }

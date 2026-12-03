@@ -1,14 +1,24 @@
 //! Abonnements aux agendas publiés par lien : s'abonner, rafraîchir un
-//! abonnement ou ceux qui sont dus, se désabonner ; planificateur tokio
-//! du rafraîchissement ([`run_subscription_scheduler`]).
+//! abonnement ou ceux qui sont dus, se désabonner, effacer du trousseau
+//! les liens des abonnements supprimés ; planificateur tokio du
+//! rafraîchissement ([`run_subscription_scheduler`]).
 //!
-//! Les règles (adresse du flux, nom par défaut, un abonnement par
-//! adresse, échéances, objets gardés d'un flux, cause d'un échec) sont
-//! dans `norelly_domain::calendar::subscription`. Un rafraîchissement
-//! raté garde la dernière version reçue. L'instant courant est reçu en
+//! Les règles (adresse du flux, nom par défaut, échéances, objets gardés
+//! d'un flux, cause d'un échec) sont dans
+//! `norelly_domain::calendar::subscription`. Un rafraîchissement raté
+//! garde la dernière version reçue. L'instant courant est reçu en
 //! paramètre (une fonction pour le planificateur), jamais lu ici ; le
 //! décodage d'un flux (calcul synchrone, jusqu'à 10 Mo) se fait hors du
 //! runtime async.
+//!
+//! Le lien d'un abonnement (adresse complète, souvent un jeton d'accès)
+//! est un secret : rangé au trousseau sous la clé de son agenda
+//! ([`SecretKey::for_calendar_feed`]), relu à chaque rafraîchissement,
+//! jamais écrit dans le stockage (qui n'en garde que l'origine et une
+//! empreinte). Il est effacé au désabonnement ; un agenda abonné supprimé
+//! autrement (ou un effacement raté) laisse son lien à effacer, ce que
+//! fait [`Subscriptions::forget_links`], appelé aussi au démarrage du
+//! planificateur.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,16 +28,17 @@ use norelly_domain::calendar::agenda::{
 };
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use norelly_domain::calendar::subscription::{
-    FeedFailure, FeedUrl, FeedValidators, Subscription, SubscriptionError, check_not_subscribed,
-    feed_objects, next_refresh_at, subscription_name,
+    FeedFailure, FeedUrl, FeedValidators, Subscription, SubscriptionError, feed_objects,
+    next_refresh_at, subscription_name,
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
     CalendarCodec, CalendarFeedFetcher, CalendarQuery, CalendarStore, CalendarStoreError,
-    CalendarSubscriptionStore, FeedError, FeedFetch, StoreError,
+    CalendarSubscriptionStore, FeedError, FeedFetch, SecretKey, SecretStore, SecretStoreError,
+    StoreError,
 };
-use tokio::sync::Notify;
+use tokio::sync::{Mutex, Notify};
 
 /// Échec d'un cas d'usage d'abonnement.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -44,8 +55,26 @@ pub enum SubscriptionFailure {
     /// Flux reçu mais illisible.
     #[error(transparent)]
     Codec(#[from] CalendarCodecError),
+    /// Trousseau indisponible : le lien n'a pu y être rangé, lu ou effacé.
     #[error(transparent)]
-    Store(#[from] CalendarStoreError),
+    Keyring(#[from] SecretStoreError),
+    /// Le lien de l'abonnement manque au trousseau, ou n'y est plus une
+    /// adresse de flux valide.
+    #[error("lien de l'abonnement introuvable dans le trousseau")]
+    LinkUnavailable,
+    #[error(transparent)]
+    Store(CalendarStoreError),
+}
+
+impl From<CalendarStoreError> for SubscriptionFailure {
+    fn from(error: CalendarStoreError) -> Self {
+        match error {
+            CalendarStoreError::AlreadySubscribed => {
+                Self::Subscription(SubscriptionError::AlreadySubscribed)
+            }
+            error => Self::Store(error),
+        }
+    }
 }
 
 impl From<StoreError> for SubscriptionFailure {
@@ -61,6 +90,7 @@ impl SubscriptionFailure {
         match self {
             Self::Feed(error) => Some(error.failure()),
             Self::Codec(error) => Some((*error).into()),
+            Self::Keyring(_) | Self::LinkUnavailable => Some(FeedFailure::LinkUnavailable),
             _ => None,
         }
     }
@@ -75,19 +105,40 @@ pub enum RefreshOutcome {
     Unchanged,
 }
 
-/// Abonnements : stockage, récupération des flux, décodage iCalendar.
+/// Abonnements : stockage, récupération des flux, décodage iCalendar,
+/// trousseau des liens.
 #[derive(Debug)]
-pub struct Subscriptions<S, F, C> {
+pub struct Subscriptions<S, F, C, K> {
     pub store: S,
     pub fetcher: F,
     pub codec: C,
+    /// Trousseau où sont rangés les liens.
+    pub links: K,
+    /// Sérialise l'enregistrement d'un lien et l'effacement des liens à
+    /// oublier : un agenda qui reprend l'identifiant d'un agenda supprimé
+    /// ne voit pas son lien effacé à sa place.
+    links_guard: Mutex<()>,
 }
 
-impl<S, F, C> Subscriptions<S, F, C>
+impl<S, F, C, K> Subscriptions<S, F, C, K> {
+    #[must_use]
+    pub fn new(store: S, fetcher: F, codec: C, links: K) -> Self {
+        Self {
+            store,
+            fetcher,
+            codec,
+            links,
+            links_guard: Mutex::new(()),
+        }
+    }
+}
+
+impl<S, F, C, K> Subscriptions<S, F, C, K>
 where
     S: CalendarStore + CalendarQuery + CalendarSubscriptionStore,
     F: CalendarFeedFetcher,
     C: CalendarCodec + Clone + 'static,
+    K: SecretStore,
 {
     /// Objets d'un flux, décodés hors du runtime async.
     async fn decode(&self, body: Vec<u8>) -> Result<DecodedCalendar, SubscriptionFailure> {
@@ -100,8 +151,9 @@ where
 
     /// S'abonne au flux `url` à l'instant `now` : nouvel agenda « Sur cet
     /// ordinateur », affiché, nommé `name` (sans saisie : l'hôte du flux)
-    /// et de couleur `color`, rempli par le flux. Le flux est lu d'abord :
-    /// injoignable ou illisible, rien n'est créé.
+    /// et de couleur `color`, rempli par le flux ; le lien est rangé au
+    /// trousseau. Le flux est lu d'abord : injoignable ou illisible, rien
+    /// n'est créé ; le trousseau indisponible, non plus.
     pub async fn subscribe(
         &self,
         url: FeedUrl,
@@ -109,7 +161,9 @@ where
         color: LabelColor,
         now: Instant,
     ) -> Result<StoredCalendar, SubscriptionFailure> {
-        check_not_subscribed(&url, &self.store.subscriptions().await?)?;
+        if self.store.is_subscribed_to(&url).await? {
+            return Err(SubscriptionError::AlreadySubscribed.into());
+        }
         let name = subscription_name(name, &url)?;
         let existing: Vec<StoredCalendar> = self
             .store
@@ -134,11 +188,32 @@ where
             visible: true,
             owner: CalendarOwner::ThisComputer,
         };
-        let stored = self.store.create_subscription(&calendar, &url).await?;
+        let stored = {
+            let _guard = self.links_guard.lock().await;
+            let stored = self.store.create_subscription(&calendar, &url).await?;
+            let key = SecretKey::for_calendar_feed(stored.id);
+            if let Err(e) = self.links.set(&key, &url.expose()).await {
+                // Rien n'a été rangé : rien à effacer.
+                self.store.delete_calendar(stored.id).await?;
+                self.store.feed_link_forgotten(stored.id).await?;
+                return Err(e.into());
+            }
+            stored
+        };
         self.store
             .replace_feed(stored.id, &objects, &validators, now)
             .await?;
         Ok(stored)
+    }
+
+    /// Lien de l'abonnement de `calendar`, relu du trousseau.
+    async fn link(&self, calendar: CalendarId) -> Result<FeedUrl, SubscriptionFailure> {
+        let secret = self
+            .links
+            .get(&SecretKey::for_calendar_feed(calendar))
+            .await?
+            .ok_or(SubscriptionFailure::LinkUnavailable)?;
+        FeedUrl::parse(secret.expose()).map_err(|_| SubscriptionFailure::LinkUnavailable)
     }
 
     /// Rafraîchit l'abonnement `subscription` à l'instant `now`. Un échec
@@ -150,11 +225,15 @@ where
         now: Instant,
     ) -> Result<RefreshOutcome, SubscriptionFailure> {
         let calendar = subscription.calendar;
-        let outcome = match self
-            .fetcher
-            .fetch(&subscription.url, &subscription.validators)
-            .await
-        {
+        let fetched = match self.link(calendar).await {
+            Ok(url) => self
+                .fetcher
+                .fetch(&url, &subscription.validators)
+                .await
+                .map_err(SubscriptionFailure::from),
+            Err(failure) => Err(failure),
+        };
+        let outcome = match fetched {
             Ok(FeedFetch::NotModified) => {
                 self.store.record_feed_unchanged(calendar, now).await?;
                 return Ok(RefreshOutcome::Unchanged);
@@ -163,7 +242,7 @@ where
                 .decode(body)
                 .await
                 .map(|decoded| (feed_objects(decoded), validators)),
-            Err(error) => Err(error.into()),
+            Err(failure) => Err(failure),
         };
         match outcome {
             Ok((objects, validators)) => {
@@ -222,8 +301,11 @@ where
     }
 
     /// Se désabonne : l'agenda abonné `calendar` et ses événements sont
-    /// supprimés ; renvoie leur nombre. `NotSubscribed` pour un agenda
-    /// qui n'est pas abonné (il se supprime autrement).
+    /// supprimés, son lien effacé du trousseau ; renvoie le nombre
+    /// d'événements. `NotSubscribed` pour un agenda qui n'est pas abonné
+    /// (il se supprime autrement). Le trousseau indisponible, l'agenda est
+    /// supprimé quand même et l'erreur rendue : son lien sera effacé plus
+    /// tard ([`Self::forget_links`]).
     pub async fn unsubscribe(&self, calendar: CalendarId) -> Result<usize, SubscriptionFailure> {
         let subscribed = self
             .store
@@ -234,7 +316,38 @@ where
         if !subscribed {
             return Err(CalendarStoreError::NotSubscribed.into());
         }
-        Ok(self.store.delete_calendar(calendar).await?)
+        let removed = self.store.delete_calendar(calendar).await?;
+        self.forget_links().await?;
+        Ok(removed)
+    }
+
+    /// Efface du trousseau les liens des agendas abonnés supprimés (par
+    /// un désabonnement ou une suppression ordinaire de l'agenda) ; rend
+    /// leur nombre. Un lien que le trousseau refuse d'effacer reste en
+    /// attente pour la fois suivante, et la première erreur est rendue.
+    pub async fn forget_links(&self) -> Result<usize, SubscriptionFailure> {
+        let _guard = self.links_guard.lock().await;
+        let mut erased = 0;
+        let mut first_error = None;
+        for calendar in self.store.forgotten_feed_links().await? {
+            match self
+                .links
+                .delete(&SecretKey::for_calendar_feed(calendar))
+                .await
+            {
+                Ok(()) => {
+                    self.store.feed_link_forgotten(calendar).await?;
+                    erased += 1;
+                }
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        match first_error {
+            Some(e) => Err(e.into()),
+            None => Ok(erased),
+        }
     }
 }
 
@@ -258,16 +371,17 @@ impl SubscriptionControl {
     }
 }
 
-/// Planificateur du rafraîchissement des abonnements, sans fin : à chaque
-/// réveil, les abonnements dus sont rafraîchis
-/// ([`Subscriptions::refresh_due`]) et les agendas mis à jour passés à
-/// `emit` ; puis attente de la prochaine échéance, au moins
-/// [`MIN_SUBSCRIPTION_PAUSE`], par tranches d'au plus
+/// Planificateur du rafraîchissement des abonnements, sans fin : au
+/// démarrage, les liens des abonnements supprimés sont effacés du
+/// trousseau ([`Subscriptions::forget_links`]) ; à chaque réveil, les
+/// abonnements dus sont rafraîchis ([`Subscriptions::refresh_due`]) et
+/// les agendas mis à jour passés à `emit` ; puis attente de la prochaine
+/// échéance, au moins [`MIN_SUBSCRIPTION_PAUSE`], par tranches d'au plus
 /// [`MAX_SUBSCRIPTION_SLEEP`], interrompue quand les abonnements changent
 /// ([`SubscriptionControl::changed`]). Un échec est journalisé par sa
 /// seule cause, jamais avec l'adresse du flux.
-pub async fn run_subscription_scheduler<S, F, C>(
-    subscriptions: Arc<Subscriptions<S, F, C>>,
+pub async fn run_subscription_scheduler<S, F, C, K>(
+    subscriptions: Arc<Subscriptions<S, F, C, K>>,
     control: Arc<SubscriptionControl>,
     now: impl Fn() -> Instant + Send,
     mut emit: impl FnMut(Vec<CalendarId>) + Send,
@@ -275,8 +389,12 @@ pub async fn run_subscription_scheduler<S, F, C>(
     S: CalendarStore + CalendarQuery + CalendarSubscriptionStore,
     F: CalendarFeedFetcher,
     C: CalendarCodec + Clone + 'static,
+    K: SecretStore,
 {
     let seconds = |d: Duration| i64::try_from(d.as_secs()).unwrap_or(i64::MAX);
+    if let Err(e) = subscriptions.forget_links().await {
+        tracing::warn!(error = %e, "abonnements : liens supprimés non effacés du trousseau");
+    }
     loop {
         let start = now();
         match subscriptions.refresh_due(start).await {

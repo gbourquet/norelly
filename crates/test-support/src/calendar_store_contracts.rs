@@ -45,6 +45,11 @@ struct FakeState {
     objects: BTreeMap<(CalendarId, String), CalendarObject>,
     /// Abonnements, par ordre de création.
     subscriptions: Vec<Subscription>,
+    /// Adresse de chaque abonnement (le stockage réel n'en garde qu'une
+    /// empreinte).
+    feed_urls: BTreeMap<CalendarId, FeedUrl>,
+    /// Agendas abonnés supprimés dont le lien reste à effacer.
+    forgotten_links: std::collections::BTreeSet<CalendarId>,
 }
 
 /// Faux stockage de l'agenda, en mémoire : `CalendarStore` et
@@ -165,6 +170,9 @@ impl CalendarStore for InMemoryCalendarStore {
             return Err(CalendarStoreError::PrimaryCalendar);
         }
         state.calendars.retain(|stored| stored.id != id);
+        if state.feed_urls.remove(&id).is_some() {
+            state.forgotten_links.insert(id);
+        }
         state.subscriptions.retain(|s| s.calendar != id);
         let before = state.objects.len();
         state.objects.retain(|(calendar, _), _| *calendar != id);
@@ -271,17 +279,36 @@ impl CalendarSubscriptionStore for InMemoryCalendarStore {
         calendar: &Calendar,
         url: &FeedUrl,
     ) -> Result<StoredCalendar, CalendarStoreError> {
+        if self.is_subscribed_to(url).await? {
+            return Err(CalendarStoreError::AlreadySubscribed);
+        }
         let stored = self.create_calendar(calendar, false).await?;
-        self.state()
+        let mut state = self.state();
+        state
             .subscriptions
-            .push(Subscription::new(stored.id, url.clone()));
+            .push(Subscription::new(stored.id, url.origin().clone()));
+        state.feed_urls.insert(stored.id, url.clone());
+        state.forgotten_links.remove(&stored.id);
         Ok(stored)
+    }
+
+    async fn is_subscribed_to(&self, url: &FeedUrl) -> Result<bool, StoreError> {
+        Ok(self.state().feed_urls.values().any(|known| known == url))
     }
 
     async fn subscriptions(&self) -> Result<Vec<Subscription>, StoreError> {
         let mut listed = self.state().subscriptions.clone();
         listed.sort_by_key(|s| s.calendar);
         Ok(listed)
+    }
+
+    async fn forgotten_feed_links(&self) -> Result<Vec<CalendarId>, StoreError> {
+        Ok(self.state().forgotten_links.iter().copied().collect())
+    }
+
+    async fn feed_link_forgotten(&self, calendar: CalendarId) -> Result<(), StoreError> {
+        self.state().forgotten_links.remove(&calendar);
+        Ok(())
     }
 
     async fn replace_feed(

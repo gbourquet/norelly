@@ -10,7 +10,7 @@ fn url(raw: &str) -> FeedUrl {
 
 /// Adresse complète, jeton compris.
 fn full(url: &FeedUrl) -> String {
-    url.expose()
+    url.expose().expose().to_owned()
 }
 
 fn at(seconds: i64) -> Instant {
@@ -24,22 +24,22 @@ fn calendar() -> CalendarId {
 #[test]
 fn webcal_devient_https() {
     assert_eq!(
-        url("webcal://example.org/feed.ics").expose(),
+        full(&url("webcal://example.org/feed.ics")),
         "https://example.org/feed.ics"
     );
     assert_eq!(
-        url("WEBCALS://example.org/feed.ics").expose(),
+        full(&url("WEBCALS://example.org/feed.ics")),
         "https://example.org/feed.ics"
     );
     assert_eq!(
-        url("https://example.org:8443/a/b.ics").expose(),
+        full(&url("https://example.org:8443/a/b.ics")),
         "https://example.org:8443/a/b.ics"
     );
     // Sans schéma : HTTPS ; sans chemin : la racine.
-    assert_eq!(url("  example.org ").expose(), "https://example.org/");
+    assert_eq!(full(&url("  example.org ")), "https://example.org/");
     // Port 443 implicite.
     assert_eq!(
-        url("https://example.org:443/x").expose(),
+        full(&url("https://example.org:443/x")),
         "https://example.org/x"
     );
 }
@@ -50,16 +50,16 @@ fn la_requete_est_gardee_le_fragment_retire() {
         "webcal://calendar.example.com/ical/abc%40group/private-123/basic.ics?token=s3cr3t&lang=fr#top",
     );
     assert_eq!(
-        feed.expose(),
+        full(&feed),
         "https://calendar.example.com/ical/abc%40group/private-123/basic.ics?token=s3cr3t&lang=fr"
     );
     // Espace et caractères hors ASCII encodés ; requête vide : absente.
     assert_eq!(
-        url("https://example.org/f.ics?q=été 1").expose(),
+        full(&url("https://example.org/f.ics?q=été 1")),
         "https://example.org/f.ics?q=%C3%A9t%C3%A9%201"
     );
     assert_eq!(
-        url("https://example.org/f.ics?").expose(),
+        full(&url("https://example.org/f.ics?")),
         "https://example.org/f.ics"
     );
 }
@@ -118,9 +118,48 @@ fn le_jeton_ne_sort_jamais_du_debug() {
     let shown = format!("{feed:?}");
     assert!(!shown.contains("s3cr3t"), "{shown}");
     assert!(shown.contains("example.org:8443"), "{shown}");
-    assert_eq!(feed.origin(), "https://example.org:8443");
+    assert_eq!(feed.origin().to_string(), "https://example.org:8443");
     assert_eq!(feed.host().as_str(), "example.org");
     assert_eq!(feed.port(), 8443);
+    assert_eq!(full(&feed.clone()), full(&feed));
+}
+
+#[test]
+fn l_origine_se_stocke_sans_le_jeton_et_se_relit() {
+    for (raw, shown) in [
+        ("webcal://example.org/f.ics?token=s3cr3t", "example.org"),
+        ("https://Example.org:8443/f.ics", "example.org:8443"),
+        ("https://[2001:db8::1]:8443/f.ics", "[2001:db8::1]:8443"),
+        ("https://[::1]/f.ics", "[::1]"),
+    ] {
+        let origin = url(raw).origin().clone();
+        let stored = origin.to_string();
+        assert!(!stored.contains("s3cr3t"), "{stored}");
+        assert_eq!(FeedOrigin::parse(&stored), Some(origin.clone()), "{raw}");
+        assert_eq!(origin.authority(), shown);
+    }
+    // Toute autre forme est refusée à la relecture.
+    for stored in [
+        "",
+        "https://example.org/",
+        "https://example.org/f.ics",
+        "https://example.org?t=1",
+        "webcal://example.org",
+        "example.org",
+        "https://example.org:443",
+        "http://example.org",
+    ] {
+        assert_eq!(FeedOrigin::parse(stored), None, "{stored}");
+    }
+}
+
+#[test]
+fn le_lien_d_un_abonnement_est_range_au_trousseau_sous_son_agenda() {
+    assert_eq!(
+        crate::ports::SecretKey::for_calendar_feed(calendar()).as_str(),
+        "calendar-feed:4"
+    );
+    assert_eq!(FeedFailure::LinkUnavailable.code(), "link_unavailable");
 }
 
 #[test]
@@ -128,20 +167,20 @@ fn redirections_en_https_seulement_et_limitees() {
     let feed = url("https://example.org/cal/feed.ics?t=1");
     assert_eq!(
         feed.redirect("https://cdn.example.net/x.ics?t=2", 0)
-            .map(|u| u.expose()),
+            .map(|u| full(&u)),
         Some("https://cdn.example.net/x.ics?t=2".to_owned())
     );
     assert_eq!(
-        feed.redirect("/autre.ics", 0).map(|u| u.expose()),
+        feed.redirect("/autre.ics", 0).map(|u| full(&u)),
         Some("https://example.org/autre.ics".to_owned())
     );
     assert_eq!(
-        feed.redirect("voisin.ics?x=1", 0).map(|u| u.expose()),
+        feed.redirect("voisin.ics?x=1", 0).map(|u| full(&u)),
         Some("https://example.org/cal/voisin.ics?x=1".to_owned())
     );
     assert_eq!(
         feed.redirect("//cdn.example.net/y.ics", 0)
-            .map(|u| u.expose()),
+            .map(|u| full(&u)),
         Some("https://cdn.example.net/y.ics".to_owned())
     );
     // Jamais en clair, ni vers un autre schéma, ni au-delà de la limite.
@@ -177,7 +216,7 @@ fn codes_des_echecs_stables() {
 
 #[test]
 fn echeance_du_rafraichissement() {
-    let mut s = Subscription::new(calendar(), url("https://example.org/f.ics"));
+    let mut s = Subscription::new(calendar(), url("https://example.org/f.ics").origin().clone());
     // Jamais essayé : tout de suite.
     assert_eq!(s.next_refresh(), None);
     assert!(s.refresh_due(at(0)));
@@ -199,7 +238,7 @@ fn echeance_du_rafraichissement() {
 #[test]
 fn prochain_reveil_du_rafraichissement() {
     assert_eq!(next_refresh_at(&[], at(0)), None);
-    let mut done = Subscription::new(calendar(), url("https://example.org/a.ics"));
+    let mut done = Subscription::new(calendar(), url("https://example.org/a.ics").origin().clone());
     done.last_attempt = Some(at(0));
     assert_eq!(
         next_refresh_at(std::slice::from_ref(&done), at(10)),
@@ -212,24 +251,25 @@ fn prochain_reveil_du_rafraichissement() {
         Some(at(RETRY_INTERVAL_SECONDS))
     );
     // Un abonnement dû : maintenant.
-    let fresh = Subscription::new(calendar(), url("https://example.org/b.ics"));
+    let fresh = Subscription::new(calendar(), url("https://example.org/b.ics").origin().clone());
     assert_eq!(next_refresh_at(&[done, fresh], at(10)), Some(at(10)));
 }
 
 #[test]
-fn une_adresse_ne_s_abonne_qu_une_fois() {
-    let existing = [Subscription::new(
-        calendar(),
-        url("https://example.org/f.ics?t=1"),
-    )];
-    assert_eq!(
-        check_not_subscribed(&url("webcal://example.org/f.ics?t=1"), &existing),
-        Err(SubscriptionError::AlreadySubscribed)
-    );
-    assert_eq!(
-        check_not_subscribed(&url("https://example.org/f.ics?t=2"), &existing),
-        Ok(())
-    );
+fn une_meme_adresse_s_ecrit_d_une_seule_facon() {
+    // Le stockage reconnaît un abonnement en double à l'empreinte de
+    // l'adresse mise en forme : ses variantes d'écriture doivent donner la
+    // même adresse.
+    let canonical = url("https://example.org/f.ics?t=1");
+    for variant in [
+        "webcal://example.org/f.ics?t=1",
+        "WEBCALS://EXAMPLE.org:443/f.ics?t=1#haut",
+        "  example.org/f.ics?t=1 ",
+    ] {
+        assert_eq!(url(variant), canonical, "{variant}");
+        assert_eq!(full(&url(variant)), full(&canonical), "{variant}");
+    }
+    assert_ne!(url("https://example.org/f.ics?t=2"), canonical);
 }
 
 #[test]
@@ -296,7 +336,7 @@ fn un_agenda_abonne_est_en_lecture_seule() {
     let other = CalendarId::new(9).unwrap();
     let subscriptions = [Subscription::new(
         calendar(),
-        url("https://example.org/f.ics"),
+        url("https://example.org/f.ics").origin().clone(),
     )];
     assert!(is_read_only(calendar(), &subscriptions));
     assert!(!is_read_only(other, &subscriptions));
@@ -306,13 +346,13 @@ fn un_agenda_abonne_est_en_lecture_seule() {
 #[test]
 fn un_lien_dans_la_requete_n_est_pas_un_schema() {
     assert_eq!(
-        url("example.org/f.ics?retour=https://autre.example/").expose(),
+        full(&url("example.org/f.ics?retour=https://autre.example/")),
         "https://example.org/f.ics?retour=https://autre.example/"
     );
     let feed = url("https://example.org/cal/f.ics");
     assert_eq!(
         feed.redirect("/g.ics?retour=http://autre.example/", 0)
-            .map(|u| u.expose()),
+            .map(|u| full(&u)),
         Some("https://example.org/g.ics?retour=http://autre.example/".to_owned())
     );
 }
@@ -354,10 +394,10 @@ fn les_rappels_d_un_flux_ne_sont_jamais_repris() {
 #[test]
 fn une_adresse_ipv6_litterale_se_relit() {
     let feed = url("https://[2001:db8::1]:8443/f.ics?t=1");
-    assert_eq!(feed.origin(), "https://[2001:db8::1]:8443");
+    assert_eq!(feed.origin().to_string(), "https://[2001:db8::1]:8443");
     assert_eq!(url(&full(&feed)), feed);
     let default_port = url("webcal://[::1]/f.ics");
-    assert_eq!(default_port.origin(), "https://[::1]");
+    assert_eq!(default_port.origin().to_string(), "https://[::1]");
     assert_eq!(url(&full(&default_port)), default_port);
 }
 

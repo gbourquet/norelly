@@ -1141,6 +1141,7 @@
   "err_calendar_feed_refused": "Le site refuse l'accès à cet agenda : le lien est peut-être privé ou expiré.",
   "err_calendar_feed_server_error": "Le site qui publie cet agenda a répondu par une erreur. Réessayez plus tard.",
   "err_calendar_feed_invalid": "Ce lien ne mène pas à un agenda lisible (ou l'agenda est trop gros).",
+  "err_calendar_feed_link_unavailable": "Le lien de cet agenda est introuvable dans le trousseau du système. Désabonnez-vous, puis abonnez-vous de nouveau avec le même lien.",
   "field_event": "événement",
   "field_event_title": "titre de l'événement",
   "field_event_times": "début et fin de l'événement",

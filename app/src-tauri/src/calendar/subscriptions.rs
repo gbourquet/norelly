@@ -7,8 +7,9 @@
 //! (`FeedUrl::parse` : `webcal://` traduit en `https://`, jamais en
 //! clair), comme le nom (`subscription_name`) et la couleur
 //! (`LabelColor::parse`). L'adresse complète du flux (souvent un jeton)
-//! ne repart jamais vers l'interface ni dans un journal : seul son hôte
-//! est montré. Les refus deviennent des codes (ADR-011).
+//! est rangée au trousseau par le cas d'usage ; elle ne repart jamais vers
+//! l'interface ni dans un journal : seul son hôte est montré. Les refus
+//! deviennent des codes (ADR-011).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +24,9 @@ use norelly_domain::calendar::subscription::{
     FeedFailure, FeedUrl, Subscription, SubscriptionError,
 };
 use norelly_domain::labels::LabelColor;
-use norelly_domain::ports::{CalendarStoreError, CalendarSubscriptionStore, FeedError};
+use norelly_domain::ports::{
+    CalendarFeedFetcher, CalendarStoreError, CalendarSubscriptionStore, FeedError, FeedFetch,
+};
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_webdav::CalendarFeedClient;
 use tauri::State;
@@ -34,55 +37,81 @@ use crate::ipc::{
     CalendarDto, CalendarFeedFailureDto, CalendarSubscriptionDto, CalendarSubscriptionEventDto,
     ErrorCodeDto, FieldDto, IpcError, id32,
 };
-use crate::state::AppState;
+use crate::state::{AppSecrets, AppState};
+
+/// Client des flux : HTTPS, ou la raison de son absence (TLS
+/// indisponible), rendue comme un serveur injoignable.
+#[derive(Debug)]
+pub enum AppFeedFetcher {
+    Https(CalendarFeedClient),
+    Unavailable(String),
+}
+
+impl CalendarFeedFetcher for AppFeedFetcher {
+    async fn fetch(
+        &self,
+        url: &FeedUrl,
+        validators: &norelly_domain::calendar::subscription::FeedValidators,
+    ) -> Result<FeedFetch, FeedError> {
+        match self {
+            Self::Https(client) => client.fetch(url, validators).await,
+            Self::Unavailable(reason) => Err(FeedError::Network(reason.clone())),
+        }
+    }
+}
 
 /// Abonnements de l'application : stockage SQLite, client HTTPS des
-/// flux, décodage iCalendar réel.
-pub type AppSubscriptions = Subscriptions<SqliteCalendarStore, CalendarFeedClient, ICalendarCodec>;
+/// flux, décodage iCalendar réel, trousseau des liens.
+pub type AppSubscriptions =
+    Subscriptions<SqliteCalendarStore, AppFeedFetcher, ICalendarCodec, AppSecrets>;
 
 /// Abonnements et pilotage de leur planificateur.
 #[derive(Debug)]
 pub struct SubscriptionServices {
-    /// Abonnements, ou la raison de l'absence du client HTTPS (TLS
-    /// indisponible).
-    subscriptions: Result<Arc<AppSubscriptions>, String>,
+    subscriptions: Arc<AppSubscriptions>,
     pub control: Arc<SubscriptionControl>,
     started: AtomicBool,
 }
 
 impl SubscriptionServices {
     #[must_use]
-    pub fn new(store: SqliteCalendarStore, client: Result<CalendarFeedClient, String>) -> Self {
+    pub fn new(
+        store: SqliteCalendarStore,
+        client: Result<CalendarFeedClient, String>,
+        secrets: AppSecrets,
+    ) -> Self {
+        let fetcher = match client {
+            Ok(client) => AppFeedFetcher::Https(client),
+            Err(reason) => AppFeedFetcher::Unavailable(reason),
+        };
         Self {
-            subscriptions: client.map(|fetcher| {
-                Arc::new(Subscriptions {
-                    store,
-                    fetcher,
-                    codec: ICalendarCodec,
-                })
-            }),
+            subscriptions: Arc::new(Subscriptions::new(store, fetcher, ICalendarCodec, secrets)),
             control: Arc::new(SubscriptionControl::default()),
             started: AtomicBool::new(false),
         }
     }
 
-    fn get(&self) -> Result<&Arc<AppSubscriptions>, IpcError> {
-        self.subscriptions
-            .as_ref()
-            .map_err(|e| IpcError::new(ErrorCodeDto::CalendarFeedUnreachable).with_detail(e))
+    fn get(&self) -> &Arc<AppSubscriptions> {
+        &self.subscriptions
+    }
+
+    /// Efface du trousseau les liens des agendas abonnés supprimés (après
+    /// la suppression ordinaire d'un agenda) ; un échec est journalisé,
+    /// l'effacement est réessayé au prochain démarrage.
+    pub async fn forget_links(&self) {
+        if let Err(e) = self.subscriptions.forget_links().await {
+            tracing::warn!(error = %e, "abonnements : lien supprimé non effacé du trousseau");
+        }
     }
 
     /// Lance le planificateur du rafraîchissement (une fois) ; les
     /// agendas mis à jour passent par `emit`.
     pub fn start(&self, emit: impl FnMut(Vec<CalendarId>) + Send + 'static) {
-        let Ok(subscriptions) = &self.subscriptions else {
-            return;
-        };
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
         tauri::async_runtime::spawn(run_subscription_scheduler(
-            Arc::clone(subscriptions),
+            Arc::clone(&self.subscriptions),
             Arc::clone(&self.control),
             system_now,
             emit,
@@ -112,18 +141,15 @@ fn failure_dto(failure: FeedFailure) -> CalendarFeedFailureDto {
         FeedFailure::Redirect => CalendarFeedFailureDto::Redirect,
         FeedFailure::NotICalendar => CalendarFeedFailureDto::NotIcalendar,
         FeedFailure::TooManyEvents => CalendarFeedFailureDto::TooManyEvents,
+        FeedFailure::LinkUnavailable => CalendarFeedFailureDto::LinkUnavailable,
     }
 }
 
 /// Abonnement pour l'interface : l'hôte du flux, jamais son adresse
 /// complète.
 pub(crate) fn subscription_dto(subscription: &Subscription) -> CalendarSubscriptionDto {
-    let origin = subscription.url.origin();
     CalendarSubscriptionDto {
-        host: origin
-            .strip_prefix("https://")
-            .unwrap_or(&origin)
-            .to_owned(),
+        host: subscription.origin.authority(),
         last_success: subscription.last_success.map(|at| at.to_utc().to_string()),
         failure: subscription.failure.map(failure_dto),
     }
@@ -165,6 +191,10 @@ fn subscription_error(e: SubscriptionFailure) -> IpcError {
         },
         SubscriptionFailure::Feed(e) => feed_error(e),
         SubscriptionFailure::Codec(_) => IpcError::new(ErrorCodeDto::CalendarFeedInvalid),
+        SubscriptionFailure::Keyring(e) => {
+            IpcError::new(ErrorCodeDto::SecretStore).with_detail(e.to_string())
+        }
+        SubscriptionFailure::LinkUnavailable => IpcError::new(ErrorCodeDto::SecretStore),
         SubscriptionFailure::Store(
             CalendarStoreError::NotSubscribed | CalendarStoreError::UnknownCalendar,
         ) => IpcError::not_found(FieldDto::Calendar),
@@ -192,7 +222,7 @@ pub async fn subscribe_calendar(
     let color =
         LabelColor::parse(&color).ok_or_else(|| IpcError::invalid(FieldDto::CalendarColor))?;
     let services = &state.subscriptions;
-    let subscriptions = services.get()?;
+    let subscriptions = services.get();
     let stored = subscriptions
         .subscribe(url, &name, color, system_now())
         .await
@@ -222,7 +252,7 @@ pub async fn refresh_calendar_subscription(
     let id = calendar_id(id)?;
     let services = &state.subscriptions;
     let outcome = services
-        .get()?
+        .get()
         .refresh(id, system_now())
         .await
         .map_err(subscription_error)?;
@@ -242,7 +272,7 @@ pub async fn unsubscribe_calendar(state: State<'_, AppState>, id: u32) -> Result
     let id = calendar_id(id)?;
     let n = state
         .subscriptions
-        .get()?
+        .get()
         .unsubscribe(id)
         .await
         .map_err(subscription_error)?;

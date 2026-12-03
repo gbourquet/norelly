@@ -73,6 +73,62 @@ async fn sqlite_subscription_store_passes_contract() -> Result<(), CalendarStore
     Ok(())
 }
 
+#[test]
+fn a_feed_fingerprint_is_the_sha256_of_the_canonical_link() {
+    use norelly_domain::calendar::subscription::FeedUrl;
+    let url = |raw: &str| FeedUrl::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+    // SHA-256 de « https://example.org/f.ics?token=s3cr3t ».
+    let expected = "d64f71065fe7ee2127ecebb8ab5ccae917be7c2c6aa7a260fb80561902c424f1";
+    let fingerprint =
+        subscriptions::feed_fingerprint(&url("https://example.org/f.ics?token=s3cr3t"));
+    assert_eq!(fingerprint.len(), 64);
+    assert!(
+        fingerprint
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
+    assert_eq!(
+        subscriptions::feed_fingerprint(&url("webcal://EXAMPLE.org:443/f.ics?token=s3cr3t#x")),
+        fingerprint
+    );
+    assert_ne!(
+        subscriptions::feed_fingerprint(&url("https://example.org/f.ics?token=autre")),
+        fingerprint
+    );
+    assert_eq!(fingerprint, expected);
+}
+
+#[tokio::test]
+async fn the_feed_link_never_reaches_the_database() -> Result<(), CalendarStoreError> {
+    use norelly_domain::calendar::subscription::FeedUrl;
+    use norelly_domain::ports::CalendarSubscriptionStore;
+    let db = database().await?;
+    let store = SqliteCalendarStore::new(db.clone());
+    let url = FeedUrl::parse("webcal://example.org/prive-s3cr3t/f.ics?token=s3cr3t")
+        .unwrap_or_else(|e| panic!("{e}"));
+    store
+        .create_subscription(&calendar("Fériés", CalendarOwner::ThisComputer), &url)
+        .await?;
+    let rows: Vec<String> = db
+        .read(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT origin || ' ' || fingerprint || ' ' || coalesce(etag, '') \
+                     FROM calendar_subscriptions",
+                )
+                .map_err(store_error)?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(store_error)?;
+            rows.collect::<Result<_, _>>().map_err(store_error)
+        })
+        .await?;
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].contains("s3cr3t"), "{rows:?}");
+    assert!(rows[0].starts_with("https://example.org "), "{rows:?}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn sqlite_calendar_period_passes_contract() -> Result<(), CalendarStoreError> {
     let db = database().await?;

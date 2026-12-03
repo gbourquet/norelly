@@ -416,7 +416,8 @@ export const commands = {
 	calendarEventCount: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("calendar_event_count", { id })),
 	/**
 	 *  Supprime l'agenda et ses événements ; renvoie leur nombre. Un agenda
-	 *  principal ne se supprime pas.
+	 *  principal ne se supprime pas. Un agenda abonné voit son lien effacé du
+	 *  trousseau.
 	 */
 	deleteCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar", { id })),
 	/**
@@ -1099,7 +1100,9 @@ export type CalendarExportOutcomeDto = {
 };
 
 /**  Cause du dernier échec du rafraîchissement d'un agenda abonné. */
-export type CalendarFeedFailureDto = "unreachable" | "timeout" | "certificate" | "not_found" | "unauthorized" | "server" | "too_large" | "redirect" | "not_icalendar" | "too_many_events";
+export type CalendarFeedFailureDto = "unreachable" | "timeout" | "certificate" | "not_found" | "unauthorized" | "server" | "too_large" | "redirect" | "not_icalendar" | "too_many_events" | 
+/**  Le lien n'est plus lisible dans le trousseau du système. */
+"link_unavailable";
 
 /**
  *  Bilan d'un import d'agenda : objets (événements et séries) ajoutés,

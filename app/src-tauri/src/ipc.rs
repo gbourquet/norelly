@@ -2742,6 +2742,8 @@ pub enum CalendarFeedFailureDto {
     Redirect,
     NotIcalendar,
     TooManyEvents,
+    /// Le lien n'est plus lisible dans le trousseau du système.
+    LinkUnavailable,
 }
 
 /// Abonnement d'un agenda publié par lien. L'adresse complète du flux

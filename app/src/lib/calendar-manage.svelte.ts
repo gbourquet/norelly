@@ -80,6 +80,8 @@ export function feedFailureText(failure: CalendarFeedFailureDto): string {
     case "timeout":
     case "redirect":
       return m.err_calendar_feed_unreachable();
+    case "link_unavailable":
+      return m.err_calendar_feed_link_unavailable();
   }
 }
 

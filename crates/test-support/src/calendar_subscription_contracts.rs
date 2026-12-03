@@ -44,8 +44,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Chemin et requête d'une adresse complète.
 fn target_of(url: &FeedUrl) -> String {
     let full = url.expose();
-    let origin = url.origin();
-    full.strip_prefix(&origin).unwrap_or(&full).to_owned()
+    let origin = url.origin().to_string();
+    let full = full.expose();
+    full.strip_prefix(&origin).unwrap_or(full).to_owned()
 }
 
 impl FakeFeedFetcher {
@@ -181,14 +182,32 @@ where
     );
     let local = store.create_calendar(&calendar("Perso"), false).await?;
     let url = feed_url("https://example.org/feries.ics?token=s3cr3t");
+    assert!(!store.is_subscribed_to(&url).await?);
     let holidays = store.create_subscription(&calendar("Fériés"), &url).await?;
     assert!(!holidays.primary);
     assert_eq!(holidays.calendar, calendar("Fériés"));
     assert_eq!(
         store.subscriptions().await?,
-        vec![Subscription::new(holidays.id, url.clone())],
+        vec![Subscription::new(holidays.id, url.origin().clone())],
         "abonnement jamais rafraîchi"
     );
+
+    // Une adresse ne s'abonne qu'une fois, quelle que soit son écriture ;
+    // le refus ne crée rien.
+    let same = feed_url("webcal://EXAMPLE.org/feries.ics?token=s3cr3t#x");
+    assert!(store.is_subscribed_to(&same).await?);
+    assert!(
+        !store
+            .is_subscribed_to(&feed_url("https://example.org/feries.ics?token=autre"))
+            .await?
+    );
+    let before = store.calendars().await?.len();
+    assert_eq!(
+        store.create_subscription(&calendar("Doublon"), &same).await,
+        Err(CalendarStoreError::AlreadySubscribed)
+    );
+    assert_eq!(store.calendars().await?.len(), before, "doublon créé");
+    assert_eq!(store.forgotten_feed_links().await?, vec![]);
     let listed = store.calendars().await?;
     assert!(
         listed.iter().any(|c| c.stored == holidays),
@@ -217,7 +236,7 @@ where
         .await?;
     assert_eq!(store.object(holidays.id, "a@feed").await?, Some(a.clone()));
     assert_eq!(store.object(holidays.id, "b@feed").await?, Some(b.clone()));
-    let mut expected = Subscription::new(holidays.id, url.clone());
+    let mut expected = Subscription::new(holidays.id, url.origin().clone());
     expected.validators = v1.clone();
     expected.last_attempt = Some(at(10));
     expected.last_success = Some(at(10));
@@ -313,7 +332,8 @@ where
     store.create_object(local.id, &b).await?;
     assert!(store.delete_object(local.id, "b@feed").await?);
 
-    // Se désabonner : l'agenda, ses événements et l'abonnement partent.
+    // Se désabonner : l'agenda, ses événements et l'abonnement partent ;
+    // son lien reste à effacer du trousseau jusqu'à ce que ce soit fait.
     let second = store
         .create_subscription(
             &calendar("Matchs"),
@@ -325,10 +345,25 @@ where
         store.subscriptions().await?,
         vec![Subscription::new(
             second.id,
-            feed_url("https://example.org/matchs.ics")
+            feed_url("https://example.org/matchs.ics").origin().clone()
         )]
     );
     assert_eq!(store.object(holidays.id, "a@feed").await?, None);
+    assert!(!store.is_subscribed_to(&url).await?, "adresse libérée");
+    assert_eq!(store.forgotten_feed_links().await?, vec![holidays.id]);
+    // Un agenda ordinaire supprimé n'a pas de lien.
+    store.delete_calendar(local.id).await?;
+    assert_eq!(store.forgotten_feed_links().await?, vec![holidays.id]);
+    store.feed_link_forgotten(holidays.id).await?;
+    assert_eq!(store.forgotten_feed_links().await?, vec![]);
+    store.feed_link_forgotten(holidays.id).await?;
+
+    // Un nouvel abonnement n'est jamais dans la liste des liens à effacer
+    // (même si son agenda reprend l'identifiant d'un agenda supprimé).
+    assert_eq!(store.delete_calendar(second.id).await?, 0);
+    let again = store.create_subscription(&calendar("Fériés"), &url).await?;
+    let pending = store.forgotten_feed_links().await?;
+    assert!(!pending.contains(&again.id), "{pending:?}");
     Ok(())
 }
 

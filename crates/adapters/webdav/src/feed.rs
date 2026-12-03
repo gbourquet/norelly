@@ -84,7 +84,10 @@ impl CalendarFeedClient {
         url: &FeedUrl,
         validators: &FeedValidators,
     ) -> Result<reqwest::Response, FeedError> {
-        let mut request = self.http.get(url.expose()).header(ACCEPT, ACCEPTED);
+        let mut request = self
+            .http
+            .get(url.expose().expose())
+            .header(ACCEPT, ACCEPTED);
         if let Some(etag) = validators.etag() {
             request = request.header(IF_NONE_MATCH, etag);
         }

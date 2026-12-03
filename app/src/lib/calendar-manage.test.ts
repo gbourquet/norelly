@@ -336,9 +336,11 @@ describe("gestion des agendas", () => {
       "redirect",
       "not_icalendar",
       "too_many_events",
+      "link_unavailable",
     ] as const) {
       expect(feedFailureText(failure).length).toBeGreaterThan(0);
     }
     expect(feedFailureText("unauthorized")).toMatch(/refuse/);
+    expect(feedFailureText("link_unavailable")).toMatch(/trousseau/);
   });
 });

@@ -154,6 +154,13 @@ impl SecretKey {
         Self(format!("account:{}:{}", id.get(), protocol.as_str()))
     }
 
+    /// Clé du lien (adresse complète, jeton compris) de l'agenda abonné
+    /// `calendar` : `calendar-feed:12`.
+    #[must_use]
+    pub fn for_calendar_feed(calendar: crate::calendar::agenda::CalendarId) -> Self {
+        Self(format!("calendar-feed:{}", calendar.get()))
+    }
+
     /// Clé libre : non vide, sans caractère de contrôle, 1024 octets au plus.
     pub fn parse(raw: &str) -> Result<Self, SecretKeyError> {
         if raw.is_empty() || raw.len() > 1024 || raw.chars().any(char::is_control) {
@@ -1984,6 +1991,9 @@ pub enum CalendarStoreError {
     /// L'agenda n'est pas un abonnement.
     #[error("agenda non abonné")]
     NotSubscribed,
+    /// Un agenda est déjà abonné à cette adresse.
+    #[error("déjà abonné à ce lien")]
+    AlreadySubscribed,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -2144,17 +2154,45 @@ pub trait CalendarFeedFetcher: Send + Sync {
 /// Abonnements aux agendas publiés par lien : un agenda « Sur cet
 /// ordinateur », en lecture seule, rempli par son flux. Supprimer l'agenda
 /// ([`CalendarStore::delete_calendar`]) supprime l'abonnement.
+///
+/// L'adresse complète du flux (souvent un jeton d'accès) n'est jamais
+/// stockée ici : elle va au trousseau ([`SecretStore`], clé
+/// [`SecretKey::for_calendar_feed`]). Le stockage n'en garde que
+/// l'origine (affichage) et une empreinte, qui suffit à reconnaître une
+/// adresse déjà abonnée. Il retient aussi les agendas abonnés supprimés
+/// dont le lien reste à effacer du trousseau, quel que soit le chemin de
+/// la suppression.
 pub trait CalendarSubscriptionStore: Send + Sync {
     /// Enregistre l'agenda `calendar` (pas principal) abonné à `url`,
-    /// jamais rafraîchi, d'un seul tenant.
+    /// jamais rafraîchi, d'un seul tenant. `AlreadySubscribed` si un agenda
+    /// l'est déjà à cette adresse ; rien n'est écrit.
     fn create_subscription(
         &self,
         calendar: &Calendar,
         url: &FeedUrl,
     ) -> impl Future<Output = Result<StoredCalendar, CalendarStoreError>> + Send;
 
+    /// Un agenda est abonné à l'adresse `url`.
+    fn is_subscribed_to(
+        &self,
+        url: &FeedUrl,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// Abonnements, par agenda.
     fn subscriptions(&self) -> impl Future<Output = Result<Vec<Subscription>, StoreError>> + Send;
+
+    /// Agendas abonnés supprimés dont le lien n'a pas encore été effacé du
+    /// trousseau, par identifiant ; jamais un agenda abonné existant.
+    fn forgotten_feed_links(
+        &self,
+    ) -> impl Future<Output = Result<Vec<CalendarId>, StoreError>> + Send;
+
+    /// Le lien de l'agenda abonné supprimé `calendar` a été effacé du
+    /// trousseau ; sans effet s'il n'était pas en attente.
+    fn feed_link_forgotten(
+        &self,
+        calendar: CalendarId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Rafraîchissement réussi à l'instant `at`, d'un seul tenant : le
     /// contenu de l'agenda devient `objects` (un par `UID` ; ceux qui n'y

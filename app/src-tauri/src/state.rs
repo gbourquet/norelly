@@ -405,8 +405,14 @@ impl AppState {
             Ok(r) => AppSrvResolver::System(Box::new(r)),
             Err(e) => AppSrvResolver::Unavailable(e),
         };
+        // Les tests rangent leurs secrets sous un autre service : ils ne
+        // lisent ni n'effacent jamais ceux de l'application installée.
+        #[cfg(not(test))]
+        let system = SystemSecretStore::open();
+        #[cfg(test)]
+        let system = SystemSecretStore::with_service("io.github.gbourquet.Norelly.tests");
         let secrets = Arc::new(AppSecretStore::new(
-            SystemSecretStore::open(),
+            system,
             FileSecretStore::new(data_dir.join("mots-de-passe.json")),
         ));
         let oauth = match HttpOAuthClient::new(&tls, SystemBrowser) {
@@ -456,6 +462,7 @@ impl AppState {
             subscriptions: SubscriptionServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 norelly_webdav::CalendarFeedClient::new(&tls).map_err(|e| e.to_string()),
+                Arc::clone(&secrets),
             ),
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),

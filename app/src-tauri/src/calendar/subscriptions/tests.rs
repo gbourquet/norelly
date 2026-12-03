@@ -177,6 +177,16 @@ fn failures_become_codes_without_the_link() {
             SubscriptionFailure::Calendar(CalendarError::NameTaken),
             ErrorCodeDto::CalendarExists,
         ),
+        (
+            SubscriptionFailure::Keyring(norelly_domain::ports::SecretStoreError::Unavailable(
+                "verrouillé".into(),
+            )),
+            ErrorCodeDto::SecretStore,
+        ),
+        (
+            SubscriptionFailure::LinkUnavailable,
+            ErrorCodeDto::SecretStore,
+        ),
     ];
     for (failure, expected) in cases {
         assert_eq!(
@@ -198,6 +208,18 @@ fn an_event_of_a_subscribed_calendar_is_read_only() {
         (e.code, e.field),
         (ErrorCodeDto::CalendarReadOnly, Some(FieldDto::Calendar))
     );
+}
+
+#[test]
+fn a_subscription_shows_its_host_and_a_lost_link() {
+    let id = CalendarId::new(5).unwrap_or_else(|| panic!("identifiant"));
+    let url = FeedUrl::parse("https://[2001:db8::1]:8443/f.ics?token=s3cr3t")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut subscription = Subscription::new(id, url.origin().clone());
+    subscription.failure = Some(FeedFailure::LinkUnavailable);
+    let dto = subscription_dto(&subscription);
+    assert_eq!(dto.host, "[2001:db8::1]:8443");
+    assert_eq!(dto.failure, Some(CalendarFeedFailureDto::LinkUnavailable));
 }
 
 #[test]

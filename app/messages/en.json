@@ -1141,6 +1141,7 @@
   "err_calendar_feed_refused": "The site refuses access to this calendar: the link may be private or expired.",
   "err_calendar_feed_server_error": "The site publishing this calendar answered with an error. Try again later.",
   "err_calendar_feed_invalid": "This link does not lead to a readable calendar (or the calendar is too large).",
+  "err_calendar_feed_link_unavailable": "The link of this calendar cannot be found in the system keyring. Unsubscribe, then subscribe again with the same link.",
   "field_event": "event",
   "field_event_title": "event title",
   "field_event_times": "event start and end",

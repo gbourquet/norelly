@@ -23,6 +23,7 @@ use super::codec::{CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES};
 use super::object::CalendarObject;
 use super::time::Instant;
 use crate::carddav::{DavUrlError, canonical_path, split_authority};
+use crate::credentials::Secret;
 use crate::endpoint::Host;
 use crate::reading::is_public_address;
 
@@ -84,12 +85,69 @@ impl From<DavUrlError> for FeedUrlError {
 /// ([`Host`]), port, chemin absolu en ASCII sans `.` ni `..`, requête
 /// gardée (souvent un jeton), fragment retiré (jamais envoyé), sans
 /// identifiants.
-#[derive(Clone, PartialEq, Eq, Hash)]
+///
+/// Le chemin et la requête sont gardés comme un secret ([`Secret`] :
+/// effacé à la destruction, masqué dans `Debug`).
+#[derive(Clone)]
 pub struct FeedUrl {
+    origin: FeedOrigin,
+    /// Chemin, suivi de `?` et de la requête s'il y en a une.
+    target: Secret,
+}
+
+impl PartialEq for FeedUrl {
+    fn eq(&self, other: &Self) -> bool {
+        self.origin == other.origin && self.target.expose() == other.target.expose()
+    }
+}
+
+impl Eq for FeedUrl {}
+
+impl std::hash::Hash for FeedUrl {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.origin.hash(state);
+        self.target.expose().hash(state);
+    }
+}
+
+/// Origine d'un flux (`https://hôte[:port]`, crochets autour d'une
+/// adresse IPv6), sans chemin ni requête : ce qui peut s'afficher, se
+/// journaliser ou se stocker en clair.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FeedOrigin {
     host: Host,
     port: Option<u16>,
-    path: String,
-    query: Option<String>,
+}
+
+impl FeedOrigin {
+    /// Origine écrite par son `Display` (relue d'un stockage) ; `None`
+    /// pour toute autre forme.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let url = FeedUrl::parse(raw).ok()?;
+        (url.origin.to_string() == raw && url.target.expose() == "/").then_some(url.origin)
+    }
+
+    #[must_use]
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    /// Hôte, et port s'il n'est pas 443 (`exemple.org:8443`, `[::1]`) :
+    /// ce que l'interface montre d'un abonnement.
+    #[must_use]
+    pub fn authority(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}:{port}", self.host),
+            None => self.host.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for FeedOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "https://{}", self.authority())
+    }
 }
 
 /// Requête d'une adresse, sous une forme envoyable : `%XX` gardés,
@@ -172,58 +230,53 @@ impl FeedUrl {
             return Err(FeedUrlError::InvalidHost);
         }
         let (host, port) = split_authority(authority)?;
+        let mut target = canonical_path(path, true)?;
+        if let Some(query) = query {
+            target.push('?');
+            target.push_str(&query);
+        }
         Ok(Self {
-            host,
-            port,
-            path: canonical_path(path, true)?,
-            query,
+            origin: FeedOrigin { host, port },
+            target: Secret::new(target),
         })
     }
 
     #[must_use]
     pub fn host(&self) -> &Host {
-        &self.host
+        &self.origin.host
     }
 
     /// Port (443 par défaut).
     #[must_use]
     pub fn port(&self) -> u16 {
-        self.port.unwrap_or(443)
+        self.origin.port.unwrap_or(443)
     }
 
-    /// Origine (`https://hôte[:port]`), sans chemin ni requête : ce qui
-    /// peut s'afficher ou se journaliser.
+    /// Origine, sans chemin ni requête : ce qui peut s'afficher, se
+    /// journaliser ou se stocker en clair.
     #[must_use]
-    pub fn origin(&self) -> String {
-        match self.port {
-            Some(port) => format!("https://{}:{port}", self.host),
-            None => format!("https://{}", self.host),
-        }
+    pub fn origin(&self) -> &FeedOrigin {
+        &self.origin
     }
 
     /// Adresse complète, jeton compris : pour la requête HTTPS et le
-    /// stockage seulement, jamais pour un journal ou une erreur.
+    /// trousseau seulement, jamais pour un journal, une erreur ou la base.
     #[must_use]
-    pub fn expose(&self) -> String {
-        let mut url = self.origin();
-        url.push_str(&self.path);
-        if let Some(query) = &self.query {
-            url.push('?');
-            url.push_str(query);
-        }
-        url
+    pub fn expose(&self) -> Secret {
+        Secret::new(format!("{}{}", self.origin, self.target.expose()))
     }
 
     /// Même hôte et même port que `other`.
     #[must_use]
     pub fn same_origin(&self, other: &Self) -> bool {
-        self.host == other.host && self.port == other.port
+        self.origin == other.origin
     }
 
     /// L'hôte est une adresse IP littérale hors d'Internet (boucle locale,
     /// réseau privé, lien local…, [`is_public_address`]).
     fn is_local_address(&self) -> bool {
-        self.host
+        self.origin
+            .host
             .as_str()
             .parse::<IpAddr>()
             .is_ok_and(|ip| !is_public_address(ip))
@@ -264,7 +317,9 @@ impl FeedUrl {
         } else if location.starts_with('/') {
             format!("{}{location}", self.origin())
         } else {
-            let dir = &self.path[..=self.path.rfind('/')?];
+            let target = self.target.expose();
+            let path = target.split_once('?').map_or(target, |(path, _)| path);
+            let dir = &path[..=path.rfind('/')?];
             format!("{}{dir}{location}", self.origin())
         };
         Self::parse(&target).ok()
@@ -351,10 +406,13 @@ pub enum FeedFailure {
     NotICalendar,
     /// Trop d'événements dans le flux.
     TooManyEvents,
+    /// Le lien de l'abonnement n'est plus lisible dans le trousseau
+    /// (trousseau verrouillé, effacé ou remplacé).
+    LinkUnavailable,
 }
 
 impl FeedFailure {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Unreachable,
         Self::Timeout,
         Self::Certificate,
@@ -365,6 +423,7 @@ impl FeedFailure {
         Self::Redirect,
         Self::NotICalendar,
         Self::TooManyEvents,
+        Self::LinkUnavailable,
     ];
 
     /// Code stable de la cause (stockage, IPC).
@@ -381,6 +440,7 @@ impl FeedFailure {
             Self::Redirect => "redirect",
             Self::NotICalendar => "not_icalendar",
             Self::TooManyEvents => "too_many_events",
+            Self::LinkUnavailable => "link_unavailable",
         }
     }
 
@@ -402,13 +462,16 @@ impl From<CalendarCodecError> for FeedFailure {
     }
 }
 
-/// Abonnement enregistré : l'agenda qu'il remplit, l'adresse du flux, les
+/// Abonnement enregistré : l'agenda qu'il remplit, l'origine du flux, les
 /// validateurs du dernier flux reçu, le dernier essai, le dernier succès
-/// et la cause du dernier échec (effacée par un succès).
+/// et la cause du dernier échec (effacée par un succès). L'adresse
+/// complète du flux n'en fait pas partie : elle est rangée dans le
+/// trousseau, sous la clé de l'agenda
+/// ([`crate::ports::SecretKey::for_calendar_feed`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subscription {
     pub calendar: CalendarId,
-    pub url: FeedUrl,
+    pub origin: FeedOrigin,
     pub validators: FeedValidators,
     pub last_attempt: Option<Instant>,
     pub last_success: Option<Instant>,
@@ -418,10 +481,10 @@ pub struct Subscription {
 impl Subscription {
     /// Abonnement jamais rafraîchi.
     #[must_use]
-    pub fn new(calendar: CalendarId, url: FeedUrl) -> Self {
+    pub fn new(calendar: CalendarId, origin: FeedOrigin) -> Self {
         Self {
             calendar,
-            url,
+            origin,
             validators: FeedValidators::default(),
             last_attempt: None,
             last_success: None,
@@ -483,23 +546,12 @@ pub fn next_refresh_at(subscriptions: &[Subscription], now: Instant) -> Option<I
 /// Abonnement refusé.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SubscriptionError {
-    /// Un agenda est déjà abonné à cette adresse.
+    /// Un agenda est déjà abonné à cette adresse (même adresse une fois
+    /// mise en forme par [`FeedUrl::parse`] : `webcal://` et `https://`
+    /// se valent). Vérifié par le stockage, qui ne garde de l'adresse
+    /// qu'une empreinte ([`crate::ports::CalendarSubscriptionStore`]).
     #[error("déjà abonné à ce lien")]
     AlreadySubscribed,
-}
-
-/// L'adresse `url` n'est pas déjà celle d'un abonnement de `existing`.
-///
-/// # Errors
-/// [`SubscriptionError::AlreadySubscribed`] sinon.
-pub fn check_not_subscribed(
-    url: &FeedUrl,
-    existing: &[Subscription],
-) -> Result<(), SubscriptionError> {
-    if existing.iter().any(|subscription| subscription.url == *url) {
-        return Err(SubscriptionError::AlreadySubscribed);
-    }
-    Ok(())
 }
 
 /// Nom d'un nouvel agenda abonné : celui saisi, ou, sans saisie, le nom

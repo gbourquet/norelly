@@ -3,20 +3,53 @@
 //! Un abonnement est une ligne de `calendar_subscriptions` liée à son
 //! agenda. Le rafraîchissement remplace tout le contenu de l'agenda dans
 //! une transaction : objets précédents supprimés, objets du flux écrits,
-//! validateurs et instants à jour. L'adresse du flux (jeton compris)
-//! n'est jamais journalisée : une ligne illisible est signalée par son
-//! seul identifiant.
+//! validateurs et instants à jour.
+//!
+//! L'adresse du flux (souvent un jeton d'accès) n'entre jamais dans la
+//! base : elle est rangée au trousseau par le cas d'usage. La ligne n'en
+//! garde que l'origine (`https://hôte[:port]`, pour l'affichage) et une
+//! empreinte SHA-256 de l'adresse mise en forme ([`feed_fingerprint`]),
+//! unique : un même lien ne s'abonne qu'une fois, même par deux demandes
+//! simultanées. Supprimer un abonnement, par quelque chemin que ce soit,
+//! inscrit son agenda dans `calendar_feed_links_to_forget` (déclencheur) :
+//! son lien reste à effacer du trousseau. Une ligne illisible est signalée
+//! par son seul identifiant.
+
+use std::fmt::Write as _;
 
 use norelly_domain::calendar::agenda::{Calendar, CalendarId, StoredCalendar};
 use norelly_domain::calendar::object::CalendarObject;
-use norelly_domain::calendar::subscription::{FeedFailure, FeedUrl, FeedValidators, Subscription};
+use norelly_domain::calendar::subscription::{
+    FeedFailure, FeedOrigin, FeedUrl, FeedValidators, Subscription,
+};
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{CalendarStoreError, CalendarSubscriptionStore, StoreError};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
+use sha2::{Digest, Sha256};
 
 use super::{ObjectRow, SqliteCalendarStore, owner_column, skip_corrupted};
 use crate::contact_lists::tolerant;
 use crate::store_error;
+
+/// Empreinte d'une adresse de flux : SHA-256, en hexadécimal minuscule, de
+/// l'adresse mise en forme par le domaine ([`FeedUrl::parse`] : les
+/// écritures d'un même lien ont la même). Elle reconnaît un lien déjà
+/// abonné sans le garder.
+pub(crate) fn feed_fingerprint(url: &FeedUrl) -> String {
+    let digest = Sha256::digest(url.expose().expose().as_bytes());
+    digest.iter().fold(String::with_capacity(64), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
+}
+
+/// Violation de l'index unique des empreintes : déjà abonné.
+fn is_unique_violation(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(e, _) if e.code == ErrorCode::ConstraintViolation
+    )
+}
 
 /// L'agenda `calendar` est abonné : ses objets ne s'écrivent que par
 /// le rafraîchissement.
@@ -43,20 +76,20 @@ fn read_subscription(r: &Row<'_>) -> rusqlite::Result<Option<Subscription>> {
         tolerant(r.get::<_, Option<i64>>(5))?,
         tolerant(r.get::<_, Option<String>>(6))?,
     );
-    let (Some(url), Some(etag), Some(modified), Some(attempt), Some(success), Some(failure)) =
+    let (Some(origin), Some(etag), Some(modified), Some(attempt), Some(success), Some(failure)) =
         fields
     else {
         skip_corrupted("calendar_subscriptions", id, &"type de colonne");
         return Ok(None);
     };
     let instant = |seconds: Option<i64>| seconds.and_then(|s| Instant::from_unix_seconds(s).ok());
-    let (Some(calendar), Ok(url)) = (CalendarId::new(id), FeedUrl::parse(&url)) else {
-        skip_corrupted("calendar_subscriptions", id, &"agenda ou adresse");
+    let (Some(calendar), Some(origin)) = (CalendarId::new(id), FeedOrigin::parse(&origin)) else {
+        skip_corrupted("calendar_subscriptions", id, &"agenda ou origine");
         return Ok(None);
     };
     Ok(Some(Subscription {
         calendar,
-        url,
+        origin,
         validators: FeedValidators::new(etag.as_deref(), modified.as_deref()),
         last_attempt: instant(attempt),
         last_success: instant(success),
@@ -103,7 +136,8 @@ impl CalendarSubscriptionStore for SqliteCalendarStore {
         url: &FeedUrl,
     ) -> Result<StoredCalendar, CalendarStoreError> {
         let calendar = calendar.clone();
-        let url = url.expose();
+        let origin = url.origin().to_string();
+        let fingerprint = feed_fingerprint(url);
         self.db
             .run(move |c| {
                 let tx = c.transaction().map_err(store_error)?;
@@ -119,22 +153,51 @@ impl CalendarSubscriptionStore for SqliteCalendarStore {
                 )
                 .map_err(store_error)?;
                 let raw = tx.last_insert_rowid();
+                if let Err(e) = tx.execute(
+                    "INSERT INTO calendar_subscriptions (calendar_id, origin, fingerprint) \
+                     VALUES (?1, ?2, ?3)",
+                    params![raw, origin, fingerprint],
+                ) {
+                    // La transaction abandonnée retire aussi l'agenda.
+                    return Ok(Err(if is_unique_violation(&e) {
+                        CalendarStoreError::AlreadySubscribed
+                    } else {
+                        CalendarStoreError::Store(store_error(e))
+                    }));
+                }
+                // Un agenda qui reprend l'identifiant d'un agenda abonné
+                // supprimé : son lien, rangé ensuite, n'est pas à effacer.
                 tx.execute(
-                    "INSERT INTO calendar_subscriptions (calendar_id, url) VALUES (?1, ?2)",
-                    params![raw, url],
+                    "DELETE FROM calendar_feed_links_to_forget WHERE calendar_id = ?1",
+                    [raw],
                 )
                 .map_err(store_error)?;
                 tx.commit().map_err(store_error)?;
                 let id = CalendarId::new(raw)
                     .ok_or_else(|| StoreError(format!("identifiant d'agenda {raw}")))?;
-                Ok(StoredCalendar {
+                Ok(Ok(StoredCalendar {
                     id,
                     calendar,
                     primary: false,
-                })
+                }))
+            })
+            .await?
+    }
+
+    async fn is_subscribed_to(&self, url: &FeedUrl) -> Result<bool, StoreError> {
+        let fingerprint = feed_fingerprint(url);
+        self.db
+            .read(move |c| {
+                c.query_row(
+                    "SELECT 1 FROM calendar_subscriptions WHERE fingerprint = ?1",
+                    [fingerprint],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map(|found| found.is_some())
+                .map_err(store_error)
             })
             .await
-            .map_err(CalendarStoreError::from)
     }
 
     async fn subscriptions(&self) -> Result<Vec<Subscription>, StoreError> {
@@ -142,7 +205,7 @@ impl CalendarSubscriptionStore for SqliteCalendarStore {
             .read(|c| {
                 let mut stmt = c
                     .prepare_cached(
-                        "SELECT calendar_id, url, etag, last_modified, last_attempt, \
+                        "SELECT calendar_id, origin, etag, last_modified, last_attempt, \
                          last_success, failure \
                          FROM calendar_subscriptions ORDER BY calendar_id",
                     )
@@ -153,6 +216,42 @@ impl CalendarSubscriptionStore for SqliteCalendarStore {
                     listed.extend(row.map_err(store_error)?);
                 }
                 Ok(listed)
+            })
+            .await
+    }
+
+    async fn forgotten_feed_links(&self) -> Result<Vec<CalendarId>, StoreError> {
+        self.db
+            .read(|c| {
+                let mut stmt = c
+                    .prepare_cached(
+                        "SELECT f.calendar_id FROM calendar_feed_links_to_forget f \
+                         WHERE NOT EXISTS (SELECT 1 FROM calendar_subscriptions s \
+                         WHERE s.calendar_id = f.calendar_id) \
+                         ORDER BY f.calendar_id",
+                    )
+                    .map_err(store_error)?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, i64>(0))
+                    .map_err(store_error)?;
+                let mut listed = Vec::new();
+                for row in rows {
+                    listed.extend(CalendarId::new(row.map_err(store_error)?));
+                }
+                Ok(listed)
+            })
+            .await
+    }
+
+    async fn feed_link_forgotten(&self, calendar: CalendarId) -> Result<(), StoreError> {
+        self.db
+            .run(move |c| {
+                c.execute(
+                    "DELETE FROM calendar_feed_links_to_forget WHERE calendar_id = ?1",
+                    [calendar.get()],
+                )
+                .map(|_| ())
+                .map_err(store_error)
             })
             .await
     }

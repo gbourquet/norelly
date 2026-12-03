@@ -449,7 +449,8 @@ pub async fn calendar_event_count(state: State<'_, AppState>, id: u32) -> Result
 }
 
 /// Supprime l'agenda et ses événements ; renvoie leur nombre. Un agenda
-/// principal ne se supprime pas.
+/// principal ne se supprime pas. Un agenda abonné voit son lien effacé du
+/// trousseau.
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32, IpcError> {
@@ -460,6 +461,7 @@ pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32,
     .delete(id)
     .await
     .map_err(change_error)?;
+    state.subscriptions.forget_links().await;
     state.reminders.changed();
     count(n)
 }

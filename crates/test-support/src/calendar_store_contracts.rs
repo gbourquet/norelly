@@ -238,6 +238,21 @@ impl CalendarStore for InMemoryCalendarStore {
 }
 
 impl CalendarQuery for InMemoryCalendarStore {
+    async fn calendar_objects(
+        &self,
+        calendar: CalendarId,
+        limit: usize,
+    ) -> Result<Vec<CalendarObject>, StoreError> {
+        Ok(self
+            .state()
+            .objects
+            .iter()
+            .filter(|((c, _), _)| *c == calendar)
+            .map(|(_, object)| object.clone())
+            .take(limit)
+            .collect())
+    }
+
     async fn account_object(
         &self,
         account: AccountId,
@@ -737,6 +752,26 @@ where
         ],
         "nombre d'objets par agenda"
     );
+
+    // Tous les objets d'un agenda, même masqué, au plus `limit` (export).
+    store.set_calendar_visible(work.id, false).await?;
+    let sorted = |mut objects: Vec<CalendarObject>| {
+        objects.sort_by(|a, b| a.uid().cmp(b.uid()));
+        objects
+    };
+    assert_eq!(
+        sorted(store.calendar_objects(work.id, 10).await?),
+        sorted(std::iter::once(rich.clone()).chain(other_shapes()).collect()),
+        "objets de l'agenda masqué"
+    );
+    store.set_calendar_visible(work.id, true).await?;
+    assert_eq!(store.calendar_objects(work.id, 2).await?.len(), 2, "borne");
+    assert_eq!(
+        store.calendar_objects(local.id, 10).await?,
+        vec![rich.clone()]
+    );
+    assert_eq!(store.calendar_objects(subscriptions.id, 10).await?, vec![]);
+    assert_eq!(store.calendar_objects(unknown(), 10).await?, vec![]);
 
     // Remplacement : série sans son occurrence modifiée, autre titre.
     let mut master = rich

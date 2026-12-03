@@ -618,6 +618,38 @@ fn event_rows(
 }
 
 impl CalendarQuery for SqliteCalendarStore {
+    async fn calendar_objects(
+        &self,
+        calendar: CalendarId,
+        limit: usize,
+    ) -> Result<Vec<CalendarObject>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = self
+            .db
+            .read(move |c| {
+                event_rows(
+                    c,
+                    "WITH found (id) AS ( \
+                         SELECT id FROM calendar_objects WHERE calendar_id = ?1 \
+                         ORDER BY id LIMIT ?2 \
+                     ) \
+                     SELECT o.id, o.calendar_id, o.uid, e.position, \
+                         CASE WHEN octet_length(e.data) <= ?3 THEN e.data END, e.extra, \
+                         octet_length(e.data) > ?3 \
+                     FROM found \
+                     JOIN calendar_objects o ON o.id = found.id \
+                     JOIN calendar_events e ON e.object_id = o.id \
+                     ORDER BY o.id, e.position",
+                    params![calendar.get(), limit, max_event_data_bytes()],
+                )
+            })
+            .await?;
+        Ok(assemble(rows)
+            .into_iter()
+            .map(|entry| entry.object)
+            .collect())
+    }
+
     async fn calendars(&self) -> Result<Vec<CalendarSummary>, StoreError> {
         self.db
             .read(|c| {

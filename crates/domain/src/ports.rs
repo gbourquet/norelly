@@ -2073,6 +2073,15 @@ pub trait CalendarQuery: Send + Sync {
         range: ExpansionRange,
     ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
 
+    /// Objets de l'agenda `calendar`, affiché ou masqué, au plus
+    /// `limit`, dans un ordre quelconque (de quoi l'exporter) ;
+    /// liste vide pour un agenda inconnu.
+    fn calendar_objects(
+        &self,
+        calendar: CalendarId,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<CalendarObject>, StoreError>> + Send;
+
     /// Objet `uid` de l'agenda `calendar`, s'il y est.
     fn object(
         &self,

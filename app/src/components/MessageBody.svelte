@@ -530,15 +530,27 @@
     list-style: none;
   }
 
+  /* Nom, taille et boutons sur une ligne ; l'aperçu d'un fichier d'agenda
+     sur la suivante, sous le nom, pour que rien ne soit tassé. */
   .attachments li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1) var(--space-2);
     padding: var(--space-1) 0;
   }
 
+  .attachments li .btn,
+  .size {
+    flex: none;
+    white-space: nowrap;
+  }
+
   .offer {
+    order: 1;
+    flex-basis: 100%;
     min-width: 0;
+    padding-left: calc(14px + var(--space-2));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -547,6 +559,7 @@
   }
 
   .name {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

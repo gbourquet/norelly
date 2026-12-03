@@ -287,6 +287,8 @@
     margin-top: var(--space-1);
     padding: var(--space-1);
     justify-content: flex-start;
+    /* Libellé trop long pour le panneau : à la ligne, aligné à gauche. */
+    text-align: left;
   }
 
   /* Agenda abonné : icône discrète ; un échec en couleur d'alerte. */

@@ -1,4 +1,4 @@
-//! Fichier iCalendar reçu (import, invitation, CalDAV) : lecture sans
+//! Fichier iCalendar (ou vCalendar 1.0) reçu (import, invitation, CalDAV) : lecture sans
 //! panique, bornes respectées, réécriture relisible ; un VEVENT réécrit
 //! n'a ni propriété à valeur unique en double, ni composant imbriqué qui
 //! n'a pas sa place dans un VEVENT, ni lien vers un mail.
@@ -88,7 +88,17 @@ fn check_written(text: &str) {
     assert!(stack.is_empty(), "composant non fermé : {text}");
 }
 
+/// En-tête d'un fichier vCalendar 1.0, ajouté devant l'entrée pour que le
+/// fuzzing parcoure aussi la traduction vers iCalendar.
+const VCALENDAR_1_HEADER: &[u8] = b"BEGIN:VCALENDAR\r\nVERSION:1.0\r\n";
+
 fuzz_target!(|bytes: &[u8]| {
+    check(bytes);
+    check(&[VCALENDAR_1_HEADER, bytes].concat());
+});
+
+/// Lecture de `bytes`, puis réécriture et relecture.
+fn check(bytes: &[u8]) {
     let Ok(decoded) = ICalendarCodec.decode(bytes) else {
         return;
     };
@@ -112,4 +122,4 @@ fuzz_target!(|bytes: &[u8]| {
     check_written(std::str::from_utf8(&written).expect("écriture en UTF-8"));
     let again = ICalendarCodec.decode(&written).expect("fichier écrit relu");
     assert_eq!(again.objects.len(), decoded.objects.len());
-});
+}

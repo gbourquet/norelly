@@ -415,6 +415,12 @@ calendar** button:
 
 No reply is sent. Adding the same file twice does not create duplicates.
 
+If the file would change appointments already in a calendar, the window
+first offers **A new calendar…**; choose that calendar to see which
+appointments would change. A file received by email never changes a
+meeting you organise or an invitation you received, and never adds its
+own reminders.
+
 ### Renaming, changing the colour, deleting
 
 Click the **⋯** button to the right of a calendar:

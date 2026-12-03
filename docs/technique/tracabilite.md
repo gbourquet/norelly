@@ -867,10 +867,12 @@ Décisions : ADR-018 ; flux de l'import d'un carnet (ADR-012).
 |---|---|
 | Fichier importable (`check_importable`) : au moins un objet (`NoEvents`), au plus `MAX_ICALENDAR_EVENTS` événements principaux et occurrences modifiées (`TooManyEvents`, revérifié quel que soit le décodeur), pas un message iTIP autre que `PUBLISH`, `REQUEST`, `ADD` (`NotAnAgenda`) | `crates/domain/src/calendar/import.rs` |
 | Plan (`plan_calendar_import`) : objets comparés à ceux de même `UID` de l'agenda de destination, événement par événement (principal à principal, occurrence modifiée à celle de même `RECURRENCE-ID`) ; absent : ajouté ; même contenu (`same_content` : hors `DTSTAMP`, `LAST-MODIFIED`, `CREATED` (lignes repliées comprises, hors sous-composants) et marques du poste) : ignoré ; version plus ancienne (`Revision` : `SEQUENCE` puis `DTSTAMP`) : ignoré ; sinon pris, avec les marques du poste de l'événement remplacé (`Event::with_local_marks_of`) ; événements de l'agenda absents du fichier gardés ; objet fusionné invalide : objet du fichier en entier ; `UID` répété dans le fichier : ignoré ; aucune marque du poste posée par un fichier (`without_local_marks`) | `crates/domain/src/calendar/import.rs`, `crates/domain/src/calendar/event.rs` |
+| Source de l'import (`ImportSource`) : quelle que soit la source, un objet de l'agenda reçu par invitation (un événement marqué `invitation`) n'est jamais remplacé, compté ignoré (`ImportSource::protects`) ; pièce jointe d'un mail (`MailAttachment`) : jamais une réunion dont l'organisateur, dans l'agenda ou dans le fichier, est une adresse des comptes (`organizer_is_own`, partagé avec `organized_by_own`), rappels de l'expéditeur retirés (`without_reminders`), ceux de l'utilisateur gardés pour un objet remplacé (`with_reminders_of`), comparaison faite après ce retrait ; fichier choisi : rappels du fichier gardés, réunion de l'utilisateur remplacée (sauvegarde réimportée) | `crates/domain/src/calendar/import.rs`, `crates/domain/src/calendar/itip/updates.rs` |
+| Bilan sans construire les objets (`count_calendar_import`) : mêmes chiffres que le plan (même parcours `walk`), objets de l'agenda passés par référence, titres d'au plus `MAX_UPDATED_TITLES` objets modifiés | `crates/domain/src/calendar/import.rs` |
 | Écriture par lot (`CalendarStore::import_objects`) : tout ou rien dans une transaction (`UnknownCalendar`, `DuplicateUid`, `UnknownObject`) ; lecture par `UID` dans tous les agendas (`CalendarQuery::entries_with_uids` : identifiants et `UID` lus d'abord, contenu des seuls objets cherchés) ; suite `calendar_import_contract` jouée contre le faux et SQLite | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/calendar.rs`, `crates/test-support/src/calendar_store_contracts.rs` |
-| Cas d'usage, quel que soit l'origine des octets et le décodeur (entrée `DecodedCalendar`) : aperçu chiffré pour chaque agenda et pour un nouvel agenda (`PreviewCalendarImport`) ; import (`ApplyCalendarImport`) dans un agenda existant ou un nouvel agenda (`CreateCalendar` : nom libre, compte existant), plan recalculé contre l'agenda relu, relu et recalculé si l'agenda change avant l'écriture (`plan_outdated`, au plus `MAX_CALENDAR_IMPORT_ATTEMPTS`), nouvel agenda retiré si l'import échoue | `crates/application/src/calendar/import.rs` |
-| Commandes IPC `preview_calendar_import` (sélecteur natif, fichier ordinaire lu en Rust, `MAX_ICALENDAR_BYTES` vérifié avant lecture et lecture bornée, `read_bounded_file` commun avec l'import d'un carnet ; décodage hors des fils asynchrones ; aperçu chiffré et jeton ; nom de fichier nettoyé), `apply_calendar_import` (destination revalidée par le domaine avant de consommer le jeton : `CalendarId::new`, `CalendarName::new`, `LabelColor::parse`, `AccountId::new` ; jeton à usage unique, rendu après un échec ; rappels replanifiés), `discard_calendar_import` ; `preview_decoded` pour toute autre source d'octets ; créneau d'aperçu générique (`PendingImport<T>`) partagé avec l'import d'un carnet ; codes `calendar_import_too_large`, `calendar_import_too_many_events`, `calendar_import_unknown_format`, `calendar_import_read_failed`, `calendar_import_expired`, `calendar_import_no_events`, `calendar_import_not_an_agenda`, `calendar_import_conflict` | `app/src-tauri/src/calendar/import.rs`, `app/src-tauri/src/contact_import.rs`, `app/src-tauri/src/ipc.rs` |
-| Interface : bouton « Importer un agenda… » sous la liste des agendas, commande `calendar.import` ; aperçu (fichier, nombre d'événements, agenda de destination ou nouvel agenda nommé d'après le fichier, ajoutés, mis à jour, laissés de côté, illisibles), import impossible sans rien à écrire ou sans nom, erreur gardée pour réessayer | `app/src/lib/calendar-import.svelte.ts`, `CalendarImportDialog.svelte`, `visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` |
+| Cas d'usage, quel que soit l'origine des octets et le décodeur (entrée `DecodedCalendar`) : source (`CalendarImportOrigin` : fichier ou pièce jointe, adresses des comptes lues pour une pièce jointe) ; aperçu chiffré pour chaque agenda et pour un nouvel agenda (`PreviewCalendarImport` : objets lus une fois, rangés par agenda, comptés sans copie, titres des objets modifiés) ; import (`ApplyCalendarImport`) dans un agenda existant ou un nouvel agenda (`CreateCalendar` : nom libre, compte existant), plan recalculé contre l'agenda relu, relu et recalculé si l'agenda change avant l'écriture (`plan_outdated`, au plus `MAX_CALENDAR_IMPORT_ATTEMPTS`), nouvel agenda retiré si l'import échoue | `crates/application/src/calendar/import.rs` |
+| Commandes IPC `preview_calendar_import` (sélecteur natif, fichier ordinaire lu en Rust, `MAX_ICALENDAR_BYTES` vérifié avant lecture et lecture bornée, `read_bounded_file` commun avec l'import d'un carnet ; décodage hors des fils asynchrones ; aperçu chiffré et jeton ; nom de fichier nettoyé), `apply_calendar_import` (destination revalidée par le domaine avant de consommer le jeton : `CalendarId::new`, `CalendarName::new`, `LabelColor::parse`, `AccountId::new` ; jeton à usage unique, rendu après un échec ; rappels replanifiés), `discard_calendar_import` ; `preview_decoded` pour toute autre source d'octets, source gardée avec le jeton jusqu'à l'import ; titres des objets modifiés nettoyés (`server_text`, `CalendarImportTargetDto.updated_titles`) ; créneau d'aperçu générique (`PendingImport<T>`) partagé avec l'import d'un carnet ; codes `calendar_import_too_large`, `calendar_import_too_many_events`, `calendar_import_unknown_format`, `calendar_import_read_failed`, `calendar_import_expired`, `calendar_import_no_events`, `calendar_import_not_an_agenda`, `calendar_import_conflict` | `app/src-tauri/src/calendar/import.rs`, `app/src-tauri/src/contact_import.rs`, `app/src-tauri/src/ipc.rs` |
+| Interface : bouton « Importer un agenda… » sous la liste des agendas, commande `calendar.import` ; aperçu (fichier, nombre d'événements, agenda de destination ou nouvel agenda nommé d'après le fichier, ajoutés, mis à jour, laissés de côté, illisibles, titres des événements modifiés dans l'agenda choisi), import impossible sans rien à écrire ou sans nom, erreur gardée pour réessayer | `app/src/lib/calendar-import.svelte.ts`, `CalendarImportDialog.svelte`, `visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` |
 
 ### Clés des messages
 
@@ -884,7 +886,10 @@ Décisions : ADR-018 ; flux de l'import d'un carnet (ADR-012).
 
 - Domaine : `crates/domain/src/calendar/import/tests.rs` (ajoutés,
   ignorés, mis à jour, plus anciens, occurrences modifiées, marques du
-  poste, fichier refusé).
+  poste, fichier refusé ; invitation reçue jamais remplacée par un
+  fichier ni une pièce jointe, réunion de l'utilisateur protégée d'une
+  pièce jointe, rappels de l'expéditeur écartés, comptage identique au
+  plan, titres bornés).
 - Exports réels de Google Agenda, Outlook (fuseau « Romance Standard
   Time »), Apple Calendrier et Thunderbird (`VTIMEZONE` embarqués, tâche
   ignorée) lus puis planifiés : `crates/adapters/calendar/tests/import_samples.rs`
@@ -892,7 +897,8 @@ Décisions : ADR-018 ; flux de l'import d'un carnet (ADR-012).
 - Écriture par lot : `calendar_import_contract` (faux et SQLite).
 - Cas d'usage contre les faux : `crates/application/src/calendar/import/tests.rs`
   (aperçu par agenda, nouvel agenda, nom pris, agenda modifié pendant
-  l'import, abandon, nouvel agenda retiré).
+  l'import, abandon, nouvel agenda retiré, pièce jointe sans effet sur
+  une réunion de l'utilisateur).
 - Commandes : `app/src-tauri/src/calendar/import/tests.rs` (codes,
   destination revalidée, lecture bornée, jeton).
 - Fuzzing : `fuzz/fuzz_targets/calendar_import.rs` (décodage puis plan,
@@ -912,11 +918,11 @@ fichier choisi.
 
 | Règle | Où |
 |---|---|
-| Pièce jointe d'agenda (`is_calendar_attachment`) : type `text/calendar` ou `application/ics`, ou nom en `.ics` quel que soit le type annoncé ; signalée par `AttachmentDto.calendar` | `crates/domain/src/calendar/attachment.rs`, `app/src-tauri/src/reading.rs` |
+| Pièce jointe d'agenda (`is_calendar_attachment`) : type `text/calendar` ou `application/ics`, ou nom en `.ics` quel que soit le type annoncé ; signalée par `AttachmentDto.calendar` pour les `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` premières seulement (`calendar_attachments_to_read`) | `crates/domain/src/calendar/attachment.rs`, `app/src-tauri/src/reading.rs` |
 | Ce que propose le fichier (`attached_calendar`) : sans méthode ou `PUBLISH` seulement (une invitation garde sa carte), fichier importable (`check_importable`) ; un objet : l'événement qui le décrit (`main_event`), sinon leur nombre (série comptée une fois) | `crates/domain/src/calendar/attachment.rs` |
-| Lecture hors des fils asynchrones, en temps borné (`CALENDAR_ATTACHMENT_READ_TIMEOUT`) ; illisible, démesuré ou trop long : rien n'est proposé (`ReadCalendarAttachment`) | `crates/application/src/calendar/attachment.rs` |
-| Commandes IPC `calendar_attachment` (aperçu court : titre, lieu, début dans le fuseau de l'utilisateur ou date d'une journée entière, nombre d'événements) et `preview_calendar_attachment_import` (aperçu d'import et jeton de `preview_decoded`, confirmé par `apply_calendar_import`) : message, chemin de partie et fuseau revalidés, partie lue en Rust par le message et son chemin (jamais d'octets ni de chemin de fichier venus de l'interface), au plus `MAX_ICALENDAR_BYTES` | `app/src-tauri/src/calendar/attachment.rs` |
-| Interface : sur une pièce jointe téléchargée qui propose un ajout, aperçu court et bouton « Ajouter à l'agenda » (à côté d'« Ouvrir » et « Enregistrer… ») qui ouvre la fenêtre d'import ; rien à ajouter ou refus : un message | `app/src/components/MessageBody.svelte`, `app/src/lib/calendar-attachment.ts`, `app/src/lib/calendar-import.svelte.ts` (`fromAttachment`), `app/src/lib/app.svelte.ts` (`addAttachmentToCalendar`) |
+| Lecture hors des fils asynchrones, en temps borné (`CALENDAR_ATTACHMENT_READ_TIMEOUT`, attente de son tour comprise) ; illisible, démesuré ou trop long : rien n'est proposé ; lecteur partagé (`CalendarAttachmentReader`, dans `CalendarServices`) : une lecture à la fois (sémaphore rendu à la vraie fin de la lecture, même abandonnée : rien ne s'empile derrière une lecture bloquée), au plus `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` parties lues par message, résultat gardé par message et partie (`CALENDAR_ATTACHMENT_CACHE`) et repris par l'aperçu d'import | `crates/application/src/calendar/attachment.rs`, `app/src-tauri/src/calendar.rs` |
+| Commandes IPC `calendar_attachment` (aperçu court : titre, lieu, début dans le fuseau de l'utilisateur ou date d'une journée entière, nombre d'événements) et `preview_calendar_attachment_import` (aperçu d'import et jeton de `preview_decoded`, source `MailAttachment`, confirmé par `apply_calendar_import`) : message, chemin de partie et fuseau revalidés, partie lue en Rust par le message et son chemin (jamais d'octets ni de chemin de fichier venus de l'interface), au plus `MAX_ICALENDAR_BYTES` | `app/src-tauri/src/calendar/attachment.rs` |
+| Interface : sur une pièce jointe téléchargée qui propose un ajout, aperçu court et bouton « Ajouter à l'agenda » (à côté d'« Ouvrir » et « Enregistrer… ») qui ouvre la fenêtre d'import ; rien à ajouter ou refus : un message ; un aperçu qui mettrait à jour des événements propose d'abord un nouvel agenda | `app/src/components/MessageBody.svelte`, `app/src/lib/calendar-attachment.ts`, `app/src/lib/calendar-import.svelte.ts` (`fromAttachment`), `app/src/lib/app.svelte.ts` (`addAttachmentToCalendar`) |
 
 ### Clés des messages
 
@@ -928,10 +934,14 @@ fichier choisi.
   noms, sans méthode, `PUBLISH` à un ou plusieurs événements, invitations
   écartées, fichier refusé).
 - Cas d'usage : `crates/application/src/calendar/attachment/tests.rs`
-  (lecture, invitation, contenu illisible, lecture trop longue).
+  (lecture, invitation, contenu illisible, lecture trop longue, lecture
+  bloquée sans lecture empilée, partie lue une fois, nombre de parties
+  lues par message).
 - Commandes contre SQLite réel : `app/src-tauri/src/calendar/attachment/tests.rs`
   (billet dans le fuseau de l'utilisateur, programme, journée entière,
-  invitation, entrées revalidées, ajout puis doublon reconnu par `UID`).
+  invitation, entrées revalidées, ajout puis doublon reconnu par `UID`,
+  réunion de l'utilisateur intacte après un billet piégé) ;
+  `app/src-tauri/src/reading.rs` (premiers fichiers d'agenda seulement).
 - Message piégé : `crates/application/tests/hostile_message_sql.rs`
   (`trapped_calendar_attachment_cannot_alter_the_database` : `UID`, nom
   de fichier, titres, textes et propriétés `X-` porteurs de charges SQL,

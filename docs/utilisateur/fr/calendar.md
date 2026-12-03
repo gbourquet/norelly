@@ -433,6 +433,12 @@ et un bouton **Ajouter à l'agenda** :
 Aucune réponse n'est envoyée. Ajouter deux fois le même fichier ne crée
 pas de doublon.
 
+Si le fichier changerait des rendez-vous déjà dans un agenda, la fenêtre
+propose d'abord **Un nouvel agenda…** ; choisissez cet agenda pour voir
+quels rendez-vous seraient changés. Un fichier reçu par mail ne change
+jamais une réunion que vous organisez ni une invitation reçue, et ne vous
+impose pas ses rappels.
+
 ### Renommer, changer la couleur, supprimer
 
 Cliquez sur le bouton **⋯** à droite d'un agenda :

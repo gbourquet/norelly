@@ -392,6 +392,36 @@ en le complétant (`plan_import`).
   - charges d'injection dans l'`UID`, les noms, commentaires et
     propriétés inconnues d'une invitation, d'une réponse et d'une
     proposition couvertes par `hostile_message_sql.rs`.
+- Fichiers d'agenda joints à un mail (billet, programme ; ADR-018,
+  `crates/domain/src/calendar/import.rs`, `calendar/attachment.rs`) :
+  écrits par l'expéditeur, ils s'ajoutent par l'import, sur action
+  explicite, mais jamais avec plus de pouvoir qu'une invitation :
+  - l'import (fichier choisi ou pièce jointe) ne remplace jamais un
+    événement reçu par invitation : seuls les messages de son
+    organisateur connu le modifient, avec les contrôles iTIP ci-dessus
+    (sinon la marque « invitation reçue » resterait sur un contenu, un
+    lien de visio et un organisateur choisis par l'expéditeur) ; il est
+    compté parmi les objets laissés de côté ;
+  - une pièce jointe (`ImportSource::MailAttachment`) ne remplace jamais
+    une réunion dont l'organisateur, dans l'agenda ou dans le fichier,
+    est une adresse des comptes (`organizer_is_own`) ;
+  - ses rappels (`VALARM` affichés ou opaques) ne sont jamais repris :
+    objet ajouté sans rappel, objet remplacé avec les rappels de
+    l'utilisateur ; la comparaison avec l'agenda se fait après ce
+    retrait ;
+  - un fichier choisi par l'utilisateur garde ses rappels et peut
+    remplacer une réunion de l'utilisateur (sauvegarde réimportée) ;
+  - l'aperçu nomme (titres nettoyés par `server_text`, affichés échappés)
+    au plus `MAX_UPDATED_TITLES` événements que l'import modifierait ;
+    l'interface propose alors d'abord un nouvel agenda ;
+  - travail borné à l'ouverture d'un message : au plus
+    `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` fichiers lus par message,
+    résultat gardé par message et partie (rouvrir le message ou demander
+    l'aperçu ne relit rien), une seule lecture à la fois : une lecture
+    qui dépasse `CALENDAR_ATTACHMENT_READ_TIMEOUT` continue hors du
+    runtime mais garde la place, et les suivantes abandonnent au lieu de
+    s'empiler (`CalendarAttachmentReader`) ; l'aperçu compte chaque
+    agenda sans copier ses objets (`count_calendar_import`).
 - Agenda, iCalendar reçu (ADR-018, `crates/adapters/calendar/src/codec.rs`) :
   une propriété à valeur unique d'un VEVENT (RFC 5545 § 3.6.1 : `UID`,
   `DTSTART`, `DTEND` ou `DURATION`, `RRULE`, `RECURRENCE-ID`, `SUMMARY`,
@@ -797,8 +827,12 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   passage), `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs`,
   `calendar_import.rs` ; import d'un agenda :
   `crates/domain/src/calendar/import.rs` (plan, marques du poste jamais
-  posées par un fichier), `app/src-tauri/src/calendar/import.rs` (fichier
-  choisi lu en Rust, borné, jeton à usage unique) ;
+  posées par un fichier, objets protégés selon la source, rappels de
+  l'expéditeur), `app/src-tauri/src/calendar/import.rs` (fichier
+  choisi lu en Rust, borné, jeton à usage unique, source gardée avec le
+  jeton) ; fichier d'agenda joint : `crates/domain/src/calendar/attachment.rs`,
+  `crates/application/src/calendar/attachment.rs` (lecture bornée,
+  sérialisée, gardée), `app/src-tauri/src/calendar/attachment.rs` ;
 - agendas abonnés par lien : `crates/domain/src/calendar/subscription.rs`
   (lien du flux, redirections, lecture seule),
   `crates/adapters/webdav/src/feed.rs` (requête HTTPS du flux),

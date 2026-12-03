@@ -97,6 +97,11 @@ toutes, comme dans Gmail ou Outlook.
   que l'agenda ne revient jamais sur une modification plus récente, faite
   dans Norelly ou ailleurs. Une série et ses occurrences déplacées sont
   comparées une à une.
+- Quand l'import modifierait des événements de l'agenda choisi, la
+  fenêtre en nomme quelques-uns.
+- Un événement reçu par invitation n'est jamais modifié par un import :
+  seuls les messages de son organisateur le mettent à jour. Il est
+  compté parmi les événements laissés de côté.
 - Les fuseaux horaires du fichier sont respectés, y compris les noms de
   fuseaux propres à Outlook (« Romance Standard Time » devient l'heure
   de Paris).
@@ -124,6 +129,19 @@ toutes, comme dans Gmail ou Outlook.
   l'agenda (ou d'un nouvel agenda, nommé d'après le fichier), puis ce qui
   sera ajouté, mis à jour ou laissé de côté. Ajouter deux fois le même
   billet ne crée pas de doublon. Aucune réponse n'est envoyée.
+- Un fichier reçu par mail est écrit par son expéditeur : il ne peut pas
+  changer n'importe quoi dans l'agenda.
+  - Il ne modifie jamais une réunion organisée par l'utilisateur, ni un
+    événement reçu par invitation : ils sont laissés de côté.
+  - Ses rappels ne sont jamais repris : un événement ajouté n'en a
+    aucun, un événement mis à jour garde ceux que l'utilisateur avait
+    mis.
+  - S'il modifierait des événements déjà dans un agenda, la fenêtre
+    propose d'abord un nouvel agenda ; en choisissant cet agenda,
+    l'utilisateur voit le nom des événements qui seraient modifiés.
+- Seuls les premiers fichiers d'agenda d'un message proposent un ajout ;
+  les suivants restent des pièces jointes ordinaires. Un fichier lu une
+  fois n'est pas relu à chaque ouverture du message.
 - Une vraie invitation (demande, réponse, annulation) garde sa carte en
   tête du message et ses boutons de réponse ; sa pièce jointe ne propose
   pas d'ajout. Un fichier illisible ou démesuré reste une pièce jointe

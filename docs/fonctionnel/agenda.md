@@ -167,7 +167,13 @@ sites publient leur agenda sous forme de lien (`webcal://…` ou
 - L'agenda abonné se range **Sur cet ordinateur** avec sa couleur. Une
   icône le signale : lecture seule, mis à jour automatiquement, et le nom
   du site qui le publie ; le lien lui-même n'est jamais affiché (il
-  contient souvent un code d'accès privé).
+  contient souvent un code d'accès privé). Il est gardé dans le trousseau
+  du système, comme les mots de passe des comptes, et en est effacé quand
+  on se désabonne ou qu'on supprime l'agenda. Si le trousseau ne répond
+  pas, l'abonnement n'est pas créé ; si le lien n'y est plus, les mises à
+  jour s'arrêtent et une icône d'alerte invite à se réabonner.
+- Les rappels que le site aurait mis dans ses événements ne sont pas
+  repris : un agenda abonné ne déclenche jamais de notification.
 - Il se met à jour tout seul, plusieurs fois par jour pendant que
   Norelly est ouvert, et dès le lancement si sa dernière mise à jour est
   ancienne ; une mise à jour qui échoue est réessayée plus tôt. Un

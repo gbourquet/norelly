@@ -477,6 +477,13 @@ If an update fails (connection lost, site down), a warning icon says so
 next to the calendar: the last version received stays on screen and
 Norelly tries again a little later.
 
+The link often contains a private access code: Norelly keeps it in the
+system keyring, like the passwords of your accounts, and never shows it.
+If the warning icon says the link cannot be found in the keyring,
+unsubscribe, then subscribe again with the same link. Reminders set by
+the site are not kept: a subscribed calendar never sends you
+notifications.
+
 ## Importing an old calendar file (.vcs)
 
 An old Outlook or an old phone sometimes exports its calendar as a `.vcs`

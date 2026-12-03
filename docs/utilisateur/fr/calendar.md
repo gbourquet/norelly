@@ -501,6 +501,13 @@ Si une mise à jour échoue (connexion coupée, site en panne), une icône
 d'alerte le signale à côté de l'agenda : la dernière version reçue reste
 affichée et Norelly réessaie un peu plus tard.
 
+Le lien contient souvent un code d'accès privé : Norelly le garde dans le
+trousseau du système, comme les mots de passe de vos comptes, et ne
+l'affiche jamais. Si l'icône d'alerte indique que le lien est introuvable
+dans le trousseau, désabonnez-vous puis abonnez-vous de nouveau avec le
+même lien. Les rappels prévus par le site ne sont pas repris : un agenda
+abonné ne vous envoie pas de notification.
+
 ## Importer un ancien fichier d'agenda (.vcs)
 
 Un vieil Outlook ou un ancien téléphone exporte parfois l'agenda dans un

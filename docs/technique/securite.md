@@ -780,14 +780,42 @@ reçus de l'interface ; types MIME recalculés.
 - Redirections : jamais suivies par le client HTTP ; chaque cible est
   revalidée par le domaine (`FeedUrl::redirect`) : HTTPS seulement, 5 au
   plus. Une autre origine est permise (le flux est public, aucun secret
-  n'est présenté) ; limite acceptée : le lien, choisi par l'utilisateur,
-  peut viser le réseau local.
+  n'est présenté), sauf, depuis un hôte qui n'est pas lui-même une adresse
+  IP locale, une adresse IP littérale de boucle locale, de réseau privé,
+  de lien local ou réservée (`is_public_address`, la règle du proxy des
+  images distantes) : un serveur public ne fait pas sonder le réseau de
+  l'utilisateur. Les validateurs (`If-None-Match`, `If-Modified-Since`)
+  ne sont renvoyés qu'à l'origine qui les a donnés
+  (`FeedValidators::toward`). Limites acceptées : le lien, choisi par
+  l'utilisateur, peut viser le réseau local ; un nom DNS public qui se
+  résout en adresse privée (rebinding) n'est pas détecté.
 - Secret du lien : un lien privé porte souvent un jeton (chemin ou
-  requête). Il est gardé en base (`calendar_subscriptions.url`) pour être
-  relu à chaque rafraîchissement, mais jamais journalisé, jamais dans une
-  erreur (erreurs `reqwest` sans adresse, `FeedError` sans adresse), ni
-  au retour de l'IPC (seul l'hôte est renvoyé) ; `FeedUrl` n'a pas de
-  `Display` et son `Debug` ne montre que l'origine.
+  requête). Il est rangé **au trousseau** (`SecretStore`, clé
+  `calendar-feed:<agenda>`, avec le repli fichier consenti de la
+  dérogation du 2026-11-02 quand aucun trousseau ne répond), relu à chaque
+  rafraîchissement, jamais dans SQLite : `calendar_subscriptions` ne garde
+  que l'origine (`https://hôte[:port]`, affichage) et une empreinte
+  SHA-256 de l'adresse mise en forme (`feed_fingerprint`, index unique :
+  un lien ne s'abonne qu'une fois, même par deux demandes simultanées,
+  refus traduit en `calendar_already_subscribed`). Le trousseau
+  indisponible, l'abonnement n'est pas créé ; un lien perdu ou illisible
+  au rafraîchissement est un échec gardé (`link_unavailable`), sans
+  requête. Le lien est effacé du trousseau au désabonnement ; toute
+  suppression d'un abonnement (désabonnement, suppression ordinaire de
+  l'agenda, effacement raté) l'inscrit par déclencheur dans
+  `calendar_feed_links_to_forget`, vidé après la suppression d'un agenda
+  et au démarrage (`Subscriptions::forget_links`), sous un verrou partagé
+  avec l'enregistrement d'un lien (un agenda qui reprend l'identifiant
+  d'un agenda supprimé garde le sien). En mémoire, chemin et requête sont
+  un `Secret` (effacé à la destruction) ; le lien n'est jamais journalisé,
+  jamais dans une erreur (erreurs `reqwest` sans adresse, `FeedError` sans
+  adresse), ni au retour de l'IPC (seul l'hôte est renvoyé) ; `FeedUrl`
+  n'a pas de `Display` et son `Debug` ne montre que l'origine. Les tests
+  de l'application rangent leurs secrets sous un service de trousseau à
+  part (`io.github.gbourquet.Norelly.tests`).
+- Rappels : les `VALARM` d'un flux ne sont jamais repris
+  (`feed_objects` → `without_reminders`) : l'éditeur d'un flux ne peut
+  pas déclencher de notification sur le poste.
 - Réponses hostiles : corps borné avant et pendant la lecture (10 Mio,
   comme un fichier iCalendar), décodé hors du runtime async par le
   traducteur iCalendar (10 000 événements au plus, objets revalidés par le
@@ -799,7 +827,9 @@ reçus de l'interface ; types MIME recalculés.
   d'un de ses événements sont refusés par le stockage et par les cas
   d'usage (`check_writable`), et l'interface ne les propose pas.
 - Fuzzing : `fuzz/fuzz_targets/feed_url.rs` (lien saisi et cible d'une
-  redirection).
+  redirection, origine relue). Injection SQL : scénario abonnement de
+  `crates/application/tests/hostile_message_sql.rs` (lien, nom,
+  validateurs, causes d'échec et événements d'un flux piégés).
 
 ## Fichiers sensibles
 

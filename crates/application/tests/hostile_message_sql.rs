@@ -2384,12 +2384,9 @@ async fn trapped_calendar_attachment_cannot_alter_the_database()
         updated: 0,
         ignored,
     };
-    let preview = PreviewCalendarImport {
-        accounts: &accounts,
-        query: &calendars,
-    }
-    .execute(CalendarImportOrigin::MailAttachment, &found.decoded)
-    .await?;
+    let preview = PreviewCalendarImport { query: &calendars }
+        .execute(CalendarImportOrigin::MailAttachment, &found.decoded)
+        .await?;
     assert_eq!(preview.new_calendar, all(payloads.len(), 0));
     let calendar_name = name.trim_end_matches(".ics").to_owned();
     let apply = ApplyCalendarImport {

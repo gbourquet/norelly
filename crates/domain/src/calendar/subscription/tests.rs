@@ -216,7 +216,10 @@ fn codes_des_echecs_stables() {
 
 #[test]
 fn echeance_du_rafraichissement() {
-    let mut s = Subscription::new(calendar(), url("https://example.org/f.ics").origin().clone());
+    let mut s = Subscription::new(
+        calendar(),
+        url("https://example.org/f.ics").origin().clone(),
+    );
     // Jamais essayé : tout de suite.
     assert_eq!(s.next_refresh(), None);
     assert!(s.refresh_due(at(0)));
@@ -238,7 +241,10 @@ fn echeance_du_rafraichissement() {
 #[test]
 fn prochain_reveil_du_rafraichissement() {
     assert_eq!(next_refresh_at(&[], at(0)), None);
-    let mut done = Subscription::new(calendar(), url("https://example.org/a.ics").origin().clone());
+    let mut done = Subscription::new(
+        calendar(),
+        url("https://example.org/a.ics").origin().clone(),
+    );
     done.last_attempt = Some(at(0));
     assert_eq!(
         next_refresh_at(std::slice::from_ref(&done), at(10)),
@@ -251,7 +257,10 @@ fn prochain_reveil_du_rafraichissement() {
         Some(at(RETRY_INTERVAL_SECONDS))
     );
     // Un abonnement dû : maintenant.
-    let fresh = Subscription::new(calendar(), url("https://example.org/b.ics").origin().clone());
+    let fresh = Subscription::new(
+        calendar(),
+        url("https://example.org/b.ics").origin().clone(),
+    );
     assert_eq!(next_refresh_at(&[done, fresh], at(10)), Some(at(10)));
 }
 

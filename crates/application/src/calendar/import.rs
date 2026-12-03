@@ -17,12 +17,10 @@
 //!
 //! La source des objets ([`CalendarImportOrigin`] : fichier choisi ou
 //! pièce jointe d'un mail) est passée au domaine, qui en tire ce qu'un
-//! import peut remplacer ; pour une pièce jointe, les adresses des
-//! comptes de l'utilisateur sont lues pour cela.
+//! import peut remplacer.
 
 use std::collections::HashMap;
 
-use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{CalendarId, CalendarName, CalendarOwner};
 use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::import::{
@@ -72,29 +70,12 @@ pub enum CalendarImportOrigin {
     MailAttachment,
 }
 
-/// Adresses des comptes de l'utilisateur, dont la règle d'import d'une
-/// pièce jointe a besoin ; aucune pour un fichier.
-async fn own_addresses(
-    accounts: &impl AccountRepository,
-    origin: CalendarImportOrigin,
-) -> Result<Vec<EmailAddress>, CalendarImportFailure> {
-    Ok(match origin {
-        CalendarImportOrigin::File => Vec::new(),
-        CalendarImportOrigin::MailAttachment => accounts
-            .list()
-            .await
-            .map_err(CalendarFailure::from)?
-            .iter()
-            .map(|account| account.address().clone())
-            .collect(),
-    })
-}
-
-/// La source du domaine pour `origin`, avec les adresses `own`.
-fn source(origin: CalendarImportOrigin, own: &[EmailAddress]) -> ImportSource<'_> {
-    match origin {
-        CalendarImportOrigin::File => ImportSource::File,
-        CalendarImportOrigin::MailAttachment => ImportSource::MailAttachment { own },
+impl From<CalendarImportOrigin> for ImportSource {
+    fn from(origin: CalendarImportOrigin) -> Self {
+        match origin {
+            CalendarImportOrigin::File => Self::File,
+            CalendarImportOrigin::MailAttachment => Self::MailAttachment,
+        }
     }
 }
 
@@ -128,20 +109,18 @@ pub struct CalendarImportPreview {
 /// agenda, puis comptés pour chacun par le domaine
 /// ([`count_calendar_import`]) sans être copiés ni réécrits.
 #[derive(Debug)]
-pub struct PreviewCalendarImport<'a, A, Q> {
-    pub accounts: &'a A,
+pub struct PreviewCalendarImport<'a, Q> {
     pub query: &'a Q,
 }
 
-impl<A: AccountRepository, Q: CalendarQuery> PreviewCalendarImport<'_, A, Q> {
+impl<Q: CalendarQuery> PreviewCalendarImport<'_, Q> {
     pub async fn execute(
         &self,
         origin: CalendarImportOrigin,
         decoded: &DecodedCalendar,
     ) -> Result<CalendarImportPreview, CalendarImportFailure> {
         check_importable(decoded)?;
-        let own = own_addresses(self.accounts, origin).await?;
-        let source = source(origin, &own);
+        let source = ImportSource::from(origin);
         let entries = self.query.entries_with_uids(&import_uids(decoded)).await?;
         let mut by_calendar: HashMap<CalendarId, Vec<&CalendarObject>> = HashMap::new();
         for entry in &entries {
@@ -207,8 +186,7 @@ impl<A: AccountRepository, S: CalendarStore + CalendarQuery> ApplyCalendarImport
         destination: ImportDestination,
     ) -> Result<CalendarImportOutcome, CalendarImportFailure> {
         check_importable(decoded)?;
-        let own = own_addresses(self.accounts, origin).await?;
-        let source = source(origin, &own);
+        let source = ImportSource::from(origin);
         let (calendar, created) = match destination {
             ImportDestination::Existing(id) => {
                 let known = self.store.calendars().await?;
@@ -244,7 +222,7 @@ impl<A: AccountRepository, S: CalendarStore + CalendarQuery> ApplyCalendarImport
     async fn write(
         &self,
         decoded: &DecodedCalendar,
-        source: ImportSource<'_>,
+        source: ImportSource,
         calendar: CalendarId,
     ) -> Result<CalendarImportCounts, CalendarImportFailure> {
         let uids = import_uids(decoded);

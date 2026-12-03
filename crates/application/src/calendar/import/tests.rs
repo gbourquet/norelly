@@ -86,12 +86,9 @@ async fn apercu_pour_chaque_agenda_et_un_nouveau() -> Result<(), CalendarImportF
         event_at("b@x", 10),
         event_at("b@x", 11),
     ]);
-    let preview = PreviewCalendarImport {
-        accounts: &InMemoryAccountRepository::default(),
-        query: &store,
-    }
-    .execute(CalendarImportOrigin::File, &decoded)
-    .await?;
+    let preview = PreviewCalendarImport { query: &store }
+        .execute(CalendarImportOrigin::File, &decoded)
+        .await?;
     assert_eq!(
         preview,
         CalendarImportPreview {
@@ -121,12 +118,9 @@ async fn apercu_d_un_fichier_refuse() -> Result<(), CalendarImportFailure> {
     let mut decoded = file(vec![event_at("a@x", 9)]);
     decoded.method = Some(Method::Reply);
     assert_eq!(
-        PreviewCalendarImport {
-            accounts: &InMemoryAccountRepository::default(),
-            query: &store
-        }
-        .execute(CalendarImportOrigin::File, &decoded)
-        .await,
+        PreviewCalendarImport { query: &store }
+            .execute(CalendarImportOrigin::File, &decoded)
+            .await,
         Err(CalendarImportError::NotAnAgenda.into())
     );
     Ok(())
@@ -505,12 +499,9 @@ async fn piece_jointe_ne_modifie_pas_une_reunion_de_l_utilisateur()
     store.create_object(main.id, &mine).await?;
     let trapped = file(vec![meeting("bob@example.org", 99, "Revue déplacée")]);
 
-    let preview = PreviewCalendarImport {
-        accounts: &accounts,
-        query: &store,
-    }
-    .execute(CalendarImportOrigin::MailAttachment, &trapped)
-    .await?;
+    let preview = PreviewCalendarImport { query: &store }
+        .execute(CalendarImportOrigin::MailAttachment, &trapped)
+        .await?;
     assert_eq!(preview.calendars[0].counts, counts(0, 0, 1));
 
     let outcome = ApplyCalendarImport {
@@ -528,16 +519,58 @@ async fn piece_jointe_ne_modifie_pas_une_reunion_de_l_utilisateur()
 
     // Le même fichier choisi par l'utilisateur (sa sauvegarde) la met à
     // jour.
-    let preview = PreviewCalendarImport {
-        accounts: &accounts,
-        query: &store,
-    }
-    .execute(CalendarImportOrigin::File, &trapped)
-    .await?;
+    let preview = PreviewCalendarImport { query: &store }
+        .execute(CalendarImportOrigin::File, &trapped)
+        .await?;
     assert_eq!(preview.calendars[0].counts, counts(0, 1, 0));
     assert_eq!(
         preview.calendars[0].updated_titles,
         vec!["Revue".to_owned()]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn piece_jointe_ne_modifie_pas_un_rendez_vous_organise_par_un_tiers()
+-> Result<(), CalendarImportFailure> {
+    // Programme de conférence importé (organisé par un tiers) : un mail
+    // qui en connaît l'UID ne le modifie pas, même en version suivante ;
+    // un billet sans organisateur se met toujours à jour.
+    let store = InMemoryCalendarStore::default();
+    let accounts = bob().await;
+    let (main, _) = agendas(&store).await?;
+    let programme = meeting("orga@conf.example", 0, "Keynote");
+    store.create_object(main.id, &programme).await?;
+    let trapped = file(vec![
+        meeting("orga@conf.example", 99, "Keynote déplacée"),
+        revised(&event_at("a@x", 9), 2, "Billet modifié"),
+    ]);
+
+    let preview = PreviewCalendarImport { query: &store }
+        .execute(CalendarImportOrigin::MailAttachment, &trapped)
+        .await?;
+    assert_eq!(preview.calendars[0].counts, counts(0, 1, 1));
+    assert_eq!(preview.calendars[0].updated_titles, vec!["A".to_owned()]);
+
+    let outcome = ApplyCalendarImport {
+        accounts: &accounts,
+        store: &store,
+    }
+    .execute(
+        CalendarImportOrigin::MailAttachment,
+        &trapped,
+        ImportDestination::Existing(main.id),
+    )
+    .await?;
+    assert_eq!(outcome.counts, counts(0, 1, 1));
+    assert_eq!(store.object(main.id, "r@x").await?, Some(programme));
+    let ticket = store.object(main.id, "a@x").await?;
+    assert_eq!(
+        ticket
+            .as_ref()
+            .and_then(CalendarObject::master)
+            .map(|e| e.input().title.as_str()),
+        Some("Billet modifié")
     );
     Ok(())
 }

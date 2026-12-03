@@ -153,7 +153,6 @@ pub(crate) async fn preview_decoded(
     decoded: DecodedCalendar,
 ) -> Result<CalendarImportPreviewDto, IpcError> {
     let preview = PreviewCalendarImport {
-        accounts: &state.accounts,
         query: &state.calendar.store,
     }
     .execute(origin, &decoded)

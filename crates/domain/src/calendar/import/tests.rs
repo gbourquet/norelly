@@ -5,7 +5,7 @@ use crate::account::AccountId;
 use crate::address::EmailAddress;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
 use crate::calendar::event::{EventEnd, EventInput, EventTime};
-use crate::calendar::itip::{Organizer, ReceivedInvitation};
+use crate::calendar::itip::{Attendee, Organizer, ReceivedInvitation};
 use crate::calendar::mail_link::MailLink;
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
 use crate::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
@@ -346,19 +346,8 @@ fn address(raw: &str) -> EmailAddress {
     EmailAddress::parse(raw).unwrap()
 }
 
-/// Adresses des comptes de l'utilisateur.
-fn own() -> [EmailAddress; 1] {
-    [address("bob@example.org")]
-}
-
 fn from_mail(decoded: &DecodedCalendar, existing: &[CalendarObject]) -> CalendarImportPlan {
-    let own = own();
-    plan_calendar_import(
-        decoded,
-        existing,
-        ImportSource::MailAttachment { own: &own },
-    )
-    .unwrap()
+    plan_calendar_import(decoded, existing, ImportSource::MailAttachment).unwrap()
 }
 
 fn reminder(offset_seconds: i64) -> Reminder {
@@ -452,6 +441,125 @@ fn fichier_remplace_une_reunion_de_l_utilisateur() {
     newer.title = "Revue déplacée".to_owned();
     let plan = planned(&file(vec![single(newer.clone())]), &[single(mine)]);
     assert_eq!(plan.replace, vec![single(newer)]);
+}
+
+/// `input` organisé par un tiers (programme de conférence importé).
+fn organized(mut input: EventInput) -> EventInput {
+    input.organizer = Some(Organizer::new(address("orga@conf.example")));
+    input
+}
+
+/// `input` avec un participant, sans organisateur.
+fn attended(mut input: EventInput) -> EventInput {
+    input.attendees = vec![Attendee::new(address("alice@example.com"))];
+    input
+}
+
+/// Version suivante de `input`, d'un autre titre.
+fn retitled(mut input: EventInput) -> EventInput {
+    input.sequence += 5;
+    input.title = "Programme piégé".to_owned();
+    input
+}
+
+#[test]
+fn piece_jointe_ne_remplace_pas_un_evenement_organise_par_un_tiers() {
+    // Programme de conférence importé : un expéditeur qui connaît l'UID
+    // ne le remplace pas, même avec une SEQUENCE plus haute.
+    let known = organized(input("a@x", 0, 100));
+    let plan = from_mail(
+        &file(vec![single(retitled(known.clone()))]),
+        &[single(known)],
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+}
+
+#[test]
+fn piece_jointe_ne_remplace_pas_un_objet_avec_organisateur_dans_le_fichier_seulement() {
+    let known = input("a@x", 0, 100);
+    let plan = from_mail(
+        &file(vec![single(organized(retitled(known.clone())))]),
+        &[single(known)],
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+}
+
+#[test]
+fn piece_jointe_ne_remplace_pas_un_objet_avec_participants_dans_l_agenda_seulement() {
+    let known = attended(input("a@x", 0, 100));
+    let plan = from_mail(
+        &file(vec![single(retitled(input("a@x", 0, 100)))]),
+        &[single(known)],
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+}
+
+#[test]
+fn piece_jointe_ne_touche_pas_une_serie_dont_une_occurrence_a_des_participants() {
+    // L'événement principal de l'agenda est nu, mais une occurrence
+    // modifiée (RECURRENCE-ID) a des participants : l'objet est protégé,
+    // que le fichier vise l'occurrence ou l'événement principal.
+    let known = object(
+        Some(weekly("s@x", 0, 100)),
+        vec![attended(moved("s@x", 1, 0, 100))],
+    );
+    let plan = from_mail(
+        &file(vec![object(None, vec![moved("s@x", 1, 9, 900)])]),
+        std::slice::from_ref(&known),
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+    let plan = from_mail(
+        &file(vec![object(
+            Some(retitled(weekly("s@x", 0, 100))),
+            Vec::new(),
+        )]),
+        &[known],
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+}
+
+#[test]
+fn piece_jointe_ne_passe_pas_par_une_occurrence_organisee_dans_le_fichier() {
+    // Série nue dans l'agenda ; le fichier y ajoute une occurrence
+    // modifiée organisée par un tiers : ignoré.
+    let known = object(Some(weekly("s@x", 0, 100)), Vec::new());
+    let plan = from_mail(
+        &file(vec![object(None, vec![organized(moved("s@x", 1, 9, 900))])]),
+        &[known],
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+}
+
+#[test]
+fn piece_jointe_met_a_jour_une_serie_sans_organisateur_ni_participants() {
+    // Billet ou réservation sans organisateur : toujours mis à jour.
+    let known = object(Some(weekly("s@x", 0, 100)), Vec::new());
+    let plan = from_mail(
+        &file(vec![object(None, vec![moved("s@x", 1, 9, 900)])]),
+        &[known],
+    );
+    assert_eq!(plan.counts().updated, 1, "{plan:?}");
+}
+
+#[test]
+fn fichier_remplace_un_evenement_organise_par_un_tiers() {
+    // L'import d'un fichier choisi ne change pas.
+    let known = organized(attended(input("a@x", 0, 100)));
+    let newer = retitled(known.clone());
+    let plan = planned(&file(vec![single(newer.clone())]), &[single(known)]);
+    assert_eq!(plan.replace, vec![single(newer)]);
+}
+
+#[test]
+fn piece_jointe_ajoute_un_nouvel_objet_meme_avec_organisateur() {
+    // La règle ne vise que les objets déjà dans l'agenda.
+    let plan = from_mail(&file(vec![single(organized(input("a@x", 0, 100)))]), &[]);
+    assert_eq!(plan.counts().added, 1);
 }
 
 #[test]
@@ -550,16 +658,31 @@ fn fixtures() -> Vec<(DecodedCalendar, Vec<CalendarObject>)> {
             file(vec![single(input("a@x", 0, 1)), single(input("a@x", 1, 2))]),
             Vec::new(),
         ),
+        (
+            file(vec![single(retitled(organized(input("o@x", 0, 1))))]),
+            vec![single(organized(input("o@x", 0, 1)))],
+        ),
+        (
+            file(vec![single(organized(retitled(input("f@x", 0, 1))))]),
+            vec![single(input("f@x", 0, 1))],
+        ),
+        (
+            file(vec![single(retitled(input("p@x", 0, 1)))]),
+            vec![single(attended(input("p@x", 0, 1)))],
+        ),
+        (
+            file(vec![object(None, vec![moved("s@x", 1, 9, 900)])]),
+            vec![object(
+                Some(weekly("s@x", 0, 100)),
+                vec![attended(moved("s@x", 1, 0, 100))],
+            )],
+        ),
     ]
 }
 
 #[test]
 fn comptage_identique_au_plan() {
-    let own = own();
-    for source in [
-        ImportSource::File,
-        ImportSource::MailAttachment { own: &own },
-    ] {
+    for source in [ImportSource::File, ImportSource::MailAttachment] {
         for (decoded, existing) in fixtures() {
             let plan = plan_calendar_import(&decoded, &existing, source).unwrap();
             let refs: Vec<&CalendarObject> = existing.iter().collect();

@@ -28,9 +28,12 @@
 //! (comptés ignorés), selon sa source ([`ImportSource`]) :
 //! - quelle que soit la source, un objet reçu par invitation : seuls les
 //!   messages de son organisateur le mettent à jour (contrôles iTIP) ;
-//! - d'une pièce jointe de mail (écrite par son expéditeur), une réunion
-//!   dont l'organisateur, dans l'agenda ou dans le fichier, est une
-//!   adresse de l'utilisateur.
+//! - d'une pièce jointe de mail (écrite par son expéditeur, qui peut
+//!   connaître l'`UID` d'un objet de l'agenda), tout objet qui a un
+//!   organisateur ou des participants, dans l'agenda ou dans le fichier,
+//!   sur l'un quelconque de ses événements (principal ou occurrence
+//!   modifiée) : une pièce jointe ne met à jour qu'un rendez-vous
+//!   personnel (billet, réservation).
 //!
 //! Une pièce jointe n'apporte jamais les rappels de son expéditeur : un
 //! objet ajouté n'en a aucun, un objet remplacé garde ceux de
@@ -47,10 +50,9 @@ use std::collections::{HashMap, HashSet};
 
 use super::codec::{DecodedCalendar, MAX_ICALENDAR_EVENTS};
 use super::event::{Event, OpaqueProperties};
-use super::itip::updates::{Revision, organizer_is_own};
+use super::itip::updates::Revision;
 use super::itip::{Method, main_event};
 use super::object::CalendarObject;
-use crate::address::EmailAddress;
 use crate::ports::CalendarStoreError;
 
 /// Nombre maximal de tentatives d'un import : un agenda qui a changé entre
@@ -74,12 +76,11 @@ pub enum CalendarImportError {
 
 /// D'où viennent les objets importés.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImportSource<'a> {
+pub enum ImportSource {
     /// Fichier choisi par l'utilisateur dans le sélecteur du système.
     File,
-    /// Pièce jointe d'un mail reçu, écrite par son expéditeur ; `own` :
-    /// les adresses des comptes de l'utilisateur.
-    MailAttachment { own: &'a [EmailAddress] },
+    /// Pièce jointe d'un mail reçu, écrite par son expéditeur.
+    MailAttachment,
 }
 
 /// Ce qu'un import fera : objets ajoutés, mis à jour, ignorés.
@@ -158,28 +159,23 @@ pub fn import_uids(decoded: &DecodedCalendar) -> Vec<String> {
         .collect()
 }
 
-impl ImportSource<'_> {
+impl ImportSource {
     /// L'objet de l'agenda `known` ne se remplace jamais par l'objet
     /// `incoming` de cette source :
     /// - un objet reçu par invitation (un de ses événements en porte la
     ///   marque) ne change que par les messages de son organisateur,
     ///   jamais par un import : sa marque garderait la réponse destinée à
     ///   l'organisateur annoncé par le fichier ;
-    /// - une pièce jointe ne touche jamais à une réunion de l'utilisateur
-    ///   (organisateur, dans l'agenda ou dans le fichier, qui est une
-    ///   adresse de ses comptes).
+    /// - une pièce jointe ne touche qu'aux objets sans organisateur ni
+    ///   participants ([`is_meeting`]), dans l'agenda comme dans le
+    ///   fichier : son expéditeur ne modifie ni une réunion de
+    ///   l'utilisateur ni un rendez-vous organisé par un tiers.
     fn protects(self, incoming: &CalendarObject, known: &CalendarObject) -> bool {
-        let received = known
-            .master()
-            .into_iter()
-            .chain(known.overrides())
-            .any(|event| event.input().invitation.is_some());
+        let received = events(known).any(|event| event.input().invitation.is_some());
         received
             || match self {
                 Self::File => false,
-                Self::MailAttachment { own } => {
-                    organizer_is_own(known, own) || organizer_is_own(incoming, own)
-                }
+                Self::MailAttachment => is_meeting(known) || is_meeting(incoming),
             }
     }
 
@@ -191,8 +187,8 @@ impl ImportSource<'_> {
         match (self, known) {
             (Self::File, None) => event.without_local_marks(),
             (Self::File, Some(known)) => event.with_local_marks_of(known),
-            (Self::MailAttachment { .. }, None) => event.without_local_marks().without_reminders(),
-            (Self::MailAttachment { .. }, Some(known)) => event
+            (Self::MailAttachment, None) => event.without_local_marks().without_reminders(),
+            (Self::MailAttachment, Some(known)) => event
                 .without_reminders()
                 .with_reminders_of(known)
                 .with_local_marks_of(known),
@@ -211,6 +207,20 @@ impl ImportSource<'_> {
     }
 }
 
+/// Événements d'un objet : le principal puis les occurrences modifiées.
+fn events(object: &CalendarObject) -> impl Iterator<Item = &Event> {
+    object.master().into_iter().chain(object.overrides())
+}
+
+/// Un des événements de `object` (principal ou occurrence modifiée) a un
+/// organisateur ou des participants.
+fn is_meeting(object: &CalendarObject) -> bool {
+    events(object).any(|event| {
+        let input = event.input();
+        input.organizer.is_some() || !input.attendees.is_empty()
+    })
+}
+
 /// Ce que l'import fait d'un objet du fichier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fate {
@@ -225,7 +235,7 @@ enum Fate {
 pub fn plan_calendar_import(
     decoded: &DecodedCalendar,
     existing: &[CalendarObject],
-    source: ImportSource<'_>,
+    source: ImportSource,
 ) -> Result<CalendarImportPlan, CalendarImportError> {
     let mut plan = CalendarImportPlan::default();
     let known: Vec<&CalendarObject> = existing.iter().collect();
@@ -262,7 +272,7 @@ pub struct CalendarImportSummary {
 pub fn count_calendar_import(
     decoded: &DecodedCalendar,
     existing: &[&CalendarObject],
-    source: ImportSource<'_>,
+    source: ImportSource,
 ) -> Result<CalendarImportSummary, CalendarImportError> {
     let mut summary = CalendarImportSummary::default();
     walk(decoded, existing, source, |_, known, fate| match fate {
@@ -288,7 +298,7 @@ pub fn count_calendar_import(
 fn walk<'a>(
     decoded: &'a DecodedCalendar,
     existing: &[&'a CalendarObject],
-    source: ImportSource<'_>,
+    source: ImportSource,
     mut visit: impl FnMut(&'a CalendarObject, Option<&'a CalendarObject>, Fate),
 ) -> Result<(), CalendarImportError> {
     check_importable(decoded)?;
@@ -313,15 +323,11 @@ fn walk<'a>(
 
 /// Au moins un événement du fichier `incoming` est pris à la place de son
 /// pendant dans `known`, ou ajouté s'il n'en a pas.
-fn takes(incoming: &CalendarObject, known: &CalendarObject, source: ImportSource<'_>) -> bool {
-    incoming
-        .master()
-        .into_iter()
-        .chain(incoming.overrides())
-        .any(|event| match exact_counterpart(known, event) {
-            Some(slot) => source.supersedes(event, slot).is_some(),
-            None => true,
-        })
+fn takes(incoming: &CalendarObject, known: &CalendarObject, source: ImportSource) -> bool {
+    events(incoming).any(|event| match exact_counterpart(known, event) {
+        Some(slot) => source.supersedes(event, slot).is_some(),
+        None => true,
+    })
 }
 
 /// L'objet dont chaque événement est transformé par `f`.
@@ -353,11 +359,11 @@ fn exact_counterpart<'a>(known: &'a CalendarObject, event: &Event) -> Option<&'a
 fn merged(
     incoming: &CalendarObject,
     known: &CalendarObject,
-    source: ImportSource<'_>,
+    source: ImportSource,
 ) -> CalendarObject {
     let mut master = known.master().cloned();
     let mut overrides = known.overrides().to_vec();
-    for event in incoming.master().into_iter().chain(incoming.overrides()) {
+    for event in events(incoming) {
         let slot = match event.recurrence_id() {
             None => master.as_mut(),
             Some(key) => overrides

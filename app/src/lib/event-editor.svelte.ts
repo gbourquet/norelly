@@ -107,6 +107,17 @@ export interface EventEditorOptions {
   /** Réunions : invités et invitations ; absent, le dialogue n'en
    * propose pas. */
   meeting?: MeetingOptions;
+  /** Envoi d'un événement par mail ; absent, la fiche ne le propose pas. */
+  mail?: EventMailOptions;
+}
+
+/** Envoi d'un événement par mail depuis sa fiche. */
+export interface EventMailOptions {
+  /** L'envoi est possible (au moins un compte). */
+  available: () => boolean;
+  /** Ouvre un nouveau message portant l'événement `uid` de l'agenda
+   * `calendar` en pièce jointe. */
+  send: (calendar: number, uid: string) => Promise<void>;
 }
 
 /** Réunions organisées depuis le dialogue. */
@@ -812,6 +823,29 @@ export class EventEditorState {
       await this.#api.openExternal(url);
     } catch (e) {
       this.error = errorText(e);
+    }
+  }
+
+  /** La fiche propose d'envoyer l'événement par mail. */
+  get canMail(): boolean {
+    return this.event !== null && this.#options.mail?.available() === true;
+  }
+
+  /** Ouvre un nouveau message portant l'événement de la fiche en pièce
+   * jointe (la fiche se ferme) ; un refus reste affiché dans la fiche. */
+  async sendByMail(): Promise<void> {
+    const event = this.event;
+    const mail = this.#options.mail;
+    if (event === null || mail === undefined || this.busy) return;
+    this.busy = true;
+    this.error = null;
+    try {
+      await mail.send(event.calendar, event.uid);
+      this.close();
+    } catch (e) {
+      this.error = errorText(e);
+    } finally {
+      this.busy = false;
     }
   }
 

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AccountDto, CalendarDto, CalendarOwnerDto } from "./ipc/api";
+import type {
+  AccountDto,
+  CalendarDto,
+  CalendarExportOutcomeDto,
+  CalendarOwnerDto,
+} from "./ipc/api";
 import { IpcFailure } from "./errors";
 import {
   CALENDAR_COLORS,
@@ -41,6 +46,16 @@ function fakeApi() {
     setCalendarVisible: vi.fn(async (id: number, visible: boolean) => undefined),
     calendarEventCount: vi.fn(async (id: number) => 4),
     deleteCalendar: vi.fn(async (id: number) => 4),
+    exportCalendar: vi.fn(
+      async (
+        id: number,
+        title: string,
+        filter: string,
+      ): Promise<CalendarExportOutcomeDto | null> => ({
+        events: 12,
+        file_name: "Agenda 4.ics",
+      }),
+    ),
     /* eslint-enable @typescript-eslint/no-unused-vars */
   } satisfies CalendarManageApi;
 }
@@ -183,6 +198,33 @@ describe("gestion des agendas", () => {
     expect(await manager.confirmDelete()).toBe(false);
     expect(manager.deletion?.error).not.toBeNull();
     expect(manager.deletion?.busy).toBe(false);
+  });
+
+  it("exporte un agenda et dit où il est enregistré", async () => {
+    const { api, manager } = setup();
+    manager.error = "ancien échec";
+    await manager.exportCalendar(cal(4, LOCAL));
+    expect(api.exportCalendar).toHaveBeenCalledTimes(1);
+    const [id, title, filter] = api.exportCalendar.mock.calls[0] ?? [];
+    expect(id).toBe(4);
+    expect(title).toContain("Agenda 4");
+    expect(filter).toContain(".ics");
+    expect(manager.error).toBeNull();
+    expect(manager.notice).toContain("Agenda 4.ics");
+    expect(manager.notice).toContain("12");
+  });
+
+  it("export annulé : rien à dire ; refusé : l'erreur est affichée", async () => {
+    const { api, manager } = setup();
+    api.exportCalendar.mockResolvedValueOnce(null);
+    await manager.exportCalendar(cal(4, LOCAL));
+    expect(manager.notice).toBeNull();
+    expect(manager.error).toBeNull();
+
+    api.exportCalendar.mockRejectedValueOnce(new IpcFailure("calendar_export_empty"));
+    await manager.exportCalendar(cal(4, LOCAL));
+    expect(manager.notice).toBeNull();
+    expect(manager.error).not.toBeNull();
   });
 
   it("palette : couleurs distinctes, chacune nommée", () => {

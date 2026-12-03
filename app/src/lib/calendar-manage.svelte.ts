@@ -15,6 +15,7 @@ export type CalendarManageApi = Pick<
   | "setCalendarVisible"
   | "calendarEventCount"
   | "deleteCalendar"
+  | "exportCalendar"
 >;
 
 /** Ce que la gestion relit après un changement : la liste des agendas et
@@ -125,8 +126,10 @@ export class CalendarManager {
 
   form = $state<CalendarForm | null>(null);
   deletion = $state<CalendarDeletion | null>(null);
-  /** Échec d'un changement immédiat (afficher ou masquer). */
+  /** Échec d'un changement immédiat (afficher ou masquer, exporter). */
   error = $state<string | null>(null);
+  /** Bilan du dernier export enregistré. */
+  notice = $state<string | null>(null);
 
   constructor(api: CalendarManageApi, view: CalendarReload) {
     this.#api = api;
@@ -216,6 +219,30 @@ export class CalendarManager {
       return false;
     } finally {
       deletion.busy = false;
+    }
+  }
+
+  /** Exporte `calendar` entier dans un fichier choisi dans le sélecteur
+   * d'enregistrement du système ; le bilan (ou le refus) s'affiche sous
+   * la liste. Annulé : rien n'est dit. */
+  async exportCalendar(calendar: CalendarDto): Promise<void> {
+    this.error = null;
+    this.notice = null;
+    try {
+      const outcome = await this.#api.exportCalendar(
+        calendar.id,
+        m.calendar_export_pick_title({ name: calendar.name }),
+        m.calendar_export_filter(),
+      );
+      if (outcome !== null) {
+        this.notice = m.calendar_export_notice({
+          name: calendar.name,
+          file: outcome.file_name,
+          count: outcome.events,
+        });
+      }
+    } catch (e) {
+      this.error = errorText(e);
     }
   }
 

@@ -243,6 +243,8 @@ describe("traduction des erreurs IPC", () => {
       event_not_organizer: true,
       invitation_action_unavailable: true,
       calendar_no_primary: true,
+      calendar_export_empty: true,
+      calendar_export_too_large: true,
       counter_not_pending: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;

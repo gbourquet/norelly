@@ -550,3 +550,44 @@ describe("rappels", () => {
     expect(meeting.reminders).toEqual([before(10)]);
   });
 });
+
+describe("envoyer un événement par mail", () => {
+  function withMail(available = true) {
+    const { api, saved } = setup();
+    const send = vi.fn<(calendar: number, uid: string) => Promise<void>>(async () => undefined);
+    const editor = new EventEditorState(api, {
+      zone: () => "Europe/Paris",
+      defaultCalendar: () => 1,
+      onSaved: saved,
+      mail: { available: () => available, send },
+    });
+    return { editor, send };
+  }
+
+  it("la fiche propose l'envoi et ouvre un message, puis se ferme", async () => {
+    const { editor, send } = withMail();
+    await editor.show(2, "abc@norelly");
+    expect(editor.canMail).toBe(true);
+    await editor.sendByMail();
+    expect(send).toHaveBeenCalledWith(2, "abc@norelly");
+    expect(editor.mode).toBe("closed");
+  });
+
+  it("sans compte, ou sans le service, l'envoi n'est pas proposé", async () => {
+    const { editor } = withMail(false);
+    await editor.show(2, "abc@norelly");
+    expect(editor.canMail).toBe(false);
+    const { editor: plain } = setup();
+    await plain.show(2, "abc@norelly");
+    expect(plain.canMail).toBe(false);
+  });
+
+  it("un refus reste affiché dans la fiche", async () => {
+    const { editor, send } = withMail();
+    send.mockRejectedValueOnce(new IpcFailure("not_found", "event"));
+    await editor.show(2, "abc@norelly");
+    await editor.sendByMail();
+    expect(editor.mode).toBe("details");
+    expect(editor.error).not.toBeNull();
+  });
+});

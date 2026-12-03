@@ -1,13 +1,14 @@
 <script lang="ts" generics="C">
   // Agendas du panneau de navigation, groupés par propriétaire (« Sur cet
   // ordinateur », puis chaque compte) : case pour afficher ou masquer,
-  // couleur, nom, menu « ⋯ » (renommer, couleur, supprimer ; pas de
-  // suppression pour un agenda principal), puis « Nouvel agenda ».
+  // couleur, nom, menu « ⋯ » (renommer, couleur, exporter, supprimer ;
+  // pas de suppression pour un agenda principal), puis « Nouvel agenda ».
   import { DropdownMenu } from "bits-ui";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PaletteIcon from "@lucide/svelte/icons/palette";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
+  import DownloadIcon from "@lucide/svelte/icons/download";
   import { m } from "../lib/paraglide/messages.js";
   import type { AccountDto, CalendarDto } from "../lib/ipc/api";
   import type { CommandRegistry } from "../lib/commands/registry";
@@ -85,6 +86,13 @@
                   <PaletteIcon size={16} aria-hidden="true" />
                   <span class="menu-label">{m.calendar_recolor()}</span>
                 </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  class="menu-item"
+                  onSelect={() => void manager.exportCalendar(calendar)}
+                >
+                  <DownloadIcon size={16} aria-hidden="true" />
+                  <span class="menu-label">{m.calendar_export()}</span>
+                </DropdownMenu.Item>
                 {#if !calendar.primary}
                   <DropdownMenu.Separator class="menu-separator" />
                   <DropdownMenu.Item class="menu-item" onSelect={() => onDelete(calendar)}>
@@ -101,6 +109,9 @@
   {/each}
   {#if manager.error}
     <p class="error" role="alert">{manager.error}</p>
+  {/if}
+  {#if manager.notice}
+    <p class="notice" role="status">{manager.notice}</p>
   {/if}
   {#each actions as action (action.command)}
     {@const d = describe(action.command, action.label?.())}
@@ -236,5 +247,12 @@
     margin: var(--space-1) 0;
     color: var(--color-danger);
     font-size: var(--font-size-sm);
+  }
+
+  .notice {
+    margin: var(--space-1) 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+    overflow-wrap: anywhere;
   }
 </style>

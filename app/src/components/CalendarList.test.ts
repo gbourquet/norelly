@@ -35,6 +35,7 @@ function fakeApi() {
     setCalendarVisible: vi.fn(async () => undefined),
     calendarEventCount: vi.fn(async () => 3),
     deleteCalendar: vi.fn(async () => 3),
+    exportCalendar: vi.fn(async () => ({ events: 5, file_name: "Sport.ics" })),
   } satisfies CalendarManageApi;
 }
 
@@ -118,13 +119,17 @@ describe("liste des agendas", () => {
 
   it("le menu d'un agenda principal ne propose pas de le supprimer", async () => {
     show();
-    expect(entries(await openMenu("Agenda"))).toEqual(["Renommer…", "Changer la couleur…"]);
+    expect(entries(await openMenu("Agenda"))).toEqual([
+      "Renommer…",
+      "Changer la couleur…",
+      "Exporter…",
+    ]);
   });
 
   it("le menu d'un autre agenda propose de le renommer, le recolorer, le supprimer", async () => {
     const { onEdit, onDelete } = show();
     let menu = await openMenu("Sport");
-    expect(entries(menu)).toEqual(["Renommer…", "Changer la couleur…", "Supprimer…"]);
+    expect(entries(menu)).toEqual(["Renommer…", "Changer la couleur…", "Exporter…", "Supprimer…"]);
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Supprimer…" }));
     expect(onDelete).toHaveBeenCalledWith(calendars[2]);
     expect(onEdit).not.toHaveBeenCalled();
@@ -134,6 +139,17 @@ describe("liste des agendas", () => {
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Changer la couleur…" }));
     expect(onEdit).toHaveBeenCalledTimes(2);
     expect(onEdit).toHaveBeenLastCalledWith(calendars[2]);
+  });
+
+  it("« Exporter… » enregistre l'agenda et dit où", async () => {
+    const { api } = show();
+    const menu = await openMenu("Sport");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Exporter…" }));
+    await waitFor(() =>
+      expect(api.exportCalendar).toHaveBeenCalledWith(3, expect.any(String), expect.any(String)),
+    );
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Sport.ics");
   });
 
   it("dit pourquoi un agenda n'a pas pu être affiché ou masqué", async () => {

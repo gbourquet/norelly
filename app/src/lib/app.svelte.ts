@@ -514,6 +514,17 @@ class AppState {
     }
   }
 
+  /** Nouveau message portant l'événement `uid` de l'agenda `calendar` en
+   * pièce jointe, du compte de l'agenda (« Sur cet ordinateur » : le
+   * compte affiché, sinon le premier, choisi par Rust). Un refus remonte à
+   * l'appelant (la fiche de l'événement l'affiche). */
+  async mailEvent(calendar: number, uid: string): Promise<void> {
+    const draft = await api.prepareEventMail(calendar, uid, this.selectedAccountId);
+    this.composeKind = "new";
+    compose.resume(draft);
+    this.dialog = "compose";
+  }
+
   /** Reprend un brouillon du dossier « Brouillons » écrit ailleurs. */
   async resumeRemoteDraft(account: number, message: number): Promise<void> {
     try {
@@ -621,6 +632,11 @@ export const eventEditor = new EventEditorState(api, {
     api,
     defaultSender: (id) => defaultSender(id, calendar.calendars, app.accounts),
     locale: () => activeLocale(),
+  },
+  // « Envoyer par mail » : proposé dès qu'un compte peut envoyer.
+  mail: {
+    available: () => app.accounts.length > 0,
+    send: (id, uid) => app.mailEvent(id, uid),
   },
 });
 

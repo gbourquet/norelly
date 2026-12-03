@@ -374,6 +374,10 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_invitation_action_unavailable();
     case "calendar_no_primary":
       return m.err_calendar_no_primary();
+    case "calendar_export_empty":
+      return m.err_calendar_export_empty();
+    case "calendar_export_too_large":
+      return m.err_calendar_export_too_large();
     case "counter_not_pending":
       return m.err_counter_not_pending();
     case "internal":

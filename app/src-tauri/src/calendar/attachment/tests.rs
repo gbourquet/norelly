@@ -264,15 +264,15 @@ async fn a_ticket_is_added_to_the_calendar_through_the_import() {
     assert_eq!(counts, Some((0, 1)));
 }
 
-/// Réunion `revue@norelly.test` d'Alice (l'utilisateur), version
+/// Réunion `revue@norelly.test` organisée par `organizer`, version
 /// `sequence`, à `start`.
-fn alice_meeting(sequence: u32, start: &str) -> String {
+fn meeting(organizer: &str, sequence: u32, start: &str) -> String {
     vcalendar(
         None,
         &[format!(
             "BEGIN:VEVENT\r\nUID:revue@norelly.test\r\nDTSTAMP:20250601T080000Z\r\n\
 SEQUENCE:{sequence}\r\nDTSTART;TZID=Europe/Paris:{start}\r\nSUMMARY:Revue\r\n\
-ORGANIZER:mailto:alice@example.com\r\n\
+ORGANIZER:mailto:{organizer}\r\n\
 ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:mallory@example.net\r\nEND:VEVENT\r\n"
         )],
     )
@@ -280,6 +280,20 @@ ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:mallory@example.net\r\nEND:VEVENT\r\n"
 
 #[tokio::test]
 async fn an_attachment_never_rewrites_a_meeting_of_the_user() {
+    // Alice est l'utilisateur.
+    attachment_leaves_meeting_intact("alice@example.com").await;
+}
+
+#[tokio::test]
+async fn an_attachment_never_rewrites_a_meeting_organised_by_a_third_party() {
+    // Programme d'une conférence déjà dans l'agenda : un mail qui en
+    // connaît l'UID ne le modifie pas.
+    attachment_leaves_meeting_intact("orga@conf.test").await;
+}
+
+/// Réunion organisée par `organizer` déjà dans l'agenda, puis fichier
+/// joint de même UID en version 99 : comptée ignorée, laissée intacte.
+async fn attachment_leaves_meeting_intact(organizer: &str) {
     use crate::calendar::import::{apply_calendar_import, decode_calendar};
     use crate::ipc::CalendarImportDestinationDto;
     use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
@@ -301,7 +315,7 @@ async fn an_attachment_never_rewrites_a_meeting_of_the_user() {
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
-    let original = decode_calendar(alice_meeting(0, "20250611T093000").as_bytes())
+    let original = decode_calendar(meeting(organizer, 0, "20250611T093000").as_bytes())
         .unwrap_or_else(|e| panic!("{e:?}"));
     let original = original
         .objects
@@ -313,7 +327,7 @@ async fn an_attachment_never_rewrites_a_meeting_of_the_user() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let trapped = alice_meeting(99, "20250611T030000");
+    let trapped = meeting(organizer, 99, "20250611T030000");
     let message = downloaded(&t, raw("application/octet-stream", "billet.ics", &trapped)).await;
     let preview = preview_calendar_attachment_import(t.state(), message, "2".into())
         .await

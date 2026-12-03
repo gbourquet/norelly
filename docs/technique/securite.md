@@ -410,7 +410,14 @@ en le complétant (`plan_import`).
     l'utilisateur ou d'un programme organisé par un tiers ne peut ni le
     réécrire avec une `SEQUENCE` plus haute, ni le transformer en
     réunion. Un objet nouveau s'ajoute (sans rappels) ; un billet sans
-    organisateur se met à jour ;
+    organisateur se met à jour. Limite voulue : un expéditeur qui connaît
+    l'`UID` d'un rendez-vous personnel (sans organisateur ni
+    participants) peut le remplacer par une pièce jointe. Atténuations :
+    l'import reste une action explicite, l'aperçu nomme les événements
+    modifiés et propose d'abord un nouvel agenda (où rien n'est
+    remplacé), les rappels de l'utilisateur sont gardés, et le résultat
+    compte les mises à jour (scénario « un billet modifié… » de
+    `app/e2e/specs/calendar-attachment.e2e.mjs`) ;
   - ses rappels (`VALARM` affichés ou opaques) ne sont jamais repris :
     objet ajouté sans rappel, objet remplacé avec les rappels de
     l'utilisateur ; la comparaison avec l'agenda se fait après ce
@@ -800,20 +807,27 @@ reçus de l'interface ; types MIME recalculés.
   images distantes), et `localhost` ou `*.localhost` (sauf depuis
   `localhost` même) : un serveur public ne fait pas sonder le réseau de
   l'utilisateur. Défense en profondeur contre les noms : quand le flux est
-  public (`FeedUrl::redirects_stay_public` : ni adresse IP locale, ni
-  `localhost`, et première réponse servie par une adresse publique), les
-  redirections passent par un second client dont la résolution DNS ne
-  rend que des adresses publiques (`PublicOnly`, un nom qui mène au
-  réseau local, rebinding compris, est refusé) et sans mandataire (la
-  résolution s'y ferait hors de ce filtre). Les validateurs
-  (`If-None-Match`, `If-Modified-Since`) ne sont renvoyés qu'à l'origine
-  qui les a donnés (`FeedValidators::toward`). Limites acceptées : le
-  lien, choisi par l'utilisateur, peut viser le réseau local, et ses
-  redirections restent alors libres ; la première requête passe par le
-  mandataire du système s'il y en a un (sa résolution n'est pas filtrée),
-  et un flux servi par un mandataire du réseau local garde des
-  redirections non filtrées ; derrière un mandataire public obligatoire,
-  la redirection d'un flux public, faite sans mandataire, peut échouer.
+  public (`FeedUrl::redirects_stay_public` : aucun mandataire, ni adresse
+  IP locale, ni `localhost`, et première réponse servie par une adresse
+  publique), les redirections passent par un second client dont la
+  résolution DNS ne rend que des adresses publiques (`PublicOnly`, un nom
+  qui mène au réseau local, rebinding compris, est refusé) et sans
+  mandataire (la résolution s'y ferait hors de ce filtre). Derrière un
+  mandataire (`HTTPS_PROXY`, `https_proxy`, `ALL_PROXY` ou `all_proxy`
+  renseignée, que le client HTTP honore ; détecté au point d'assemblage,
+  `https_proxy_configured` dans `state.rs`), l'adresse de la première
+  réponse est celle du mandataire : les redirections restent sur le
+  client du mandataire, jamais en direct, pour ne pas dévoiler l'adresse
+  réelle de l'utilisateur. Les validateurs (`If-None-Match`,
+  `If-Modified-Since`) ne sont renvoyés qu'à l'origine qui les a donnés
+  (`FeedValidators::toward`). Limites acceptées : le lien, choisi par
+  l'utilisateur, peut viser le réseau local, et ses redirections restent
+  alors libres ; derrière un mandataire, la première requête et les
+  redirections passent par lui et leurs noms ne sont pas filtrés à la
+  résolution (seules les adresses IP littérales locales et `localhost`
+  restent refusées par le domaine) ; `NO_PROXY` est ignoré par prudence :
+  un flux qu'il exclurait du mandataire est traité comme mandaté (filtre
+  DNS perdu, adresse réelle jamais dévoilée).
 - Secret du lien : un lien privé porte souvent un jeton (chemin ou
   requête). Il est rangé **au trousseau** (`SecretStore`, clé
   `calendar-feed-link:<lien>`, avec le repli fichier consenti de la
@@ -839,9 +853,22 @@ reçus de l'interface ; types MIME recalculés.
   indisponible, l'effacement échoue au lieu d'être tenu pour fait, alors
   que la suppression du mot de passe d'un compte reste tolérée). Cet
   effacement (`Subscriptions::forget_links`) est lancé en tâche de fond
-  après un désabonnement ou la suppression d'un agenda (une invite de
+  après un désabonnement, la suppression d'un agenda ou un abonnement
+  raté par une erreur du trousseau propre à son lien (une invite de
   déverrouillage ne retient pas l'interface ; arrêté en route, il reprend
-  au démarrage suivant) et au démarrage. Un trousseau du système
+  au démarrage suivant), et au démarrage dans une tâche à part du
+  planificateur (une invite laissée ouverte ne retient pas les
+  rafraîchissements). Un trousseau verrouillé (accès refusé) ou
+  indisponible arrête l'effacement au premier refus
+  (`SecretStoreError::concerns_whole_keyring`) : une seule invite pour
+  tous les liens ; un abonnement raté pour cette raison ne relance pas
+  l'effacement. Une erreur propre à une clé laisse effacer les autres.
+  Les demandes arrivées pendant un effacement ne l'attendent pas : elles
+  lui sont confiées et donnent au plus une passe de plus. Limite
+  acceptée : sans trousseau du système (secrets rangés dans le fichier
+  consenti), aucun lien ne sort de la liste à effacer (un trousseau qui
+  reviendrait pourrait encore le contenir) ; l'avertissement n'est
+  journalisé qu'une fois par session. Un trousseau du système
   introuvable au lancement est recherché de nouveau au plus toutes les
   30 secondes (`KEYRING_REOPEN_DELAY`) : un service démarré après
   l'application est trouvé sans redémarrage (pour tous les secrets, comme

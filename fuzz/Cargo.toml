@@ -92,3 +92,10 @@ path = "fuzz_targets/calendar_import.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "feed_url"
+path = "fuzz_targets/feed_url.rs"
+test = false
+doc = false
+bench = false

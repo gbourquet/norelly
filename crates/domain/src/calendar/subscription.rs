@@ -123,6 +123,18 @@ fn canonical_query(query: &str) -> Result<Option<String>, FeedUrlError> {
     Ok((!out.is_empty()).then_some(out))
 }
 
+/// Schéma d'une adresse absolue (`schéma://reste`) et le reste ; `None`
+/// si l'adresse n'en a pas (un `://` plus loin, dans un chemin ou une
+/// requête, n'est pas un schéma).
+fn split_scheme(raw: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = raw.split_once("://")?;
+    let valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    valid.then_some((scheme, rest))
+}
+
 impl FeedUrl {
     /// Adresse saisie ou collée par l'utilisateur.
     pub fn parse(raw: &str) -> Result<Self, FeedUrlError> {
@@ -133,16 +145,15 @@ impl FeedUrl {
         if raw.chars().count() > MAX_FEED_URL_CHARS {
             return Err(FeedUrlError::TooLong);
         }
-        let rest = match raw.find("://") {
-            Some(i) => {
-                let scheme = &raw[..i];
+        let rest = match split_scheme(raw) {
+            Some((scheme, rest)) => {
                 let known = ["https", "webcal", "webcals"]
                     .iter()
                     .any(|s| scheme.eq_ignore_ascii_case(s));
                 if !known {
                     return Err(FeedUrlError::NotHttps);
                 }
-                &raw[i + 3..]
+                rest
             }
             None => raw,
         };
@@ -215,7 +226,7 @@ impl FeedUrl {
         if location.is_empty() {
             return None;
         }
-        let target = if let Some((scheme, _)) = location.split_once("://") {
+        let target = if let Some((scheme, _)) = split_scheme(location) {
             if !scheme.eq_ignore_ascii_case("https") {
                 return None;
             }

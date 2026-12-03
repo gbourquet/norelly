@@ -289,8 +289,25 @@ fn un_flux_illisible_garde_sa_cause() {
 #[test]
 fn un_agenda_abonne_est_en_lecture_seule() {
     let other = CalendarId::new(9).unwrap();
-    let subscriptions = [Subscription::new(calendar(), url("https://example.org/f.ics"))];
+    let subscriptions = [Subscription::new(
+        calendar(),
+        url("https://example.org/f.ics"),
+    )];
     assert!(is_read_only(calendar(), &subscriptions));
     assert!(!is_read_only(other, &subscriptions));
     assert!(!is_read_only(calendar(), &[]));
+}
+
+#[test]
+fn un_lien_dans_la_requete_n_est_pas_un_schema() {
+    assert_eq!(
+        url("example.org/f.ics?retour=https://autre.example/").expose(),
+        "https://example.org/f.ics?retour=https://autre.example/"
+    );
+    let feed = url("https://example.org/cal/f.ics");
+    assert_eq!(
+        feed.redirect("/g.ics?retour=http://autre.example/", 0)
+            .map(|u| u.expose()),
+        Some("https://example.org/g.ics?retour=http://autre.example/".to_owned())
+    );
 }

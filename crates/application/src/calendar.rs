@@ -4,7 +4,8 @@
 //! simples dans [`events`] ; import d'un agenda dans [`import`], fichier
 //! d'agenda joint à un mail dans [`attachment`] ; export d'un agenda et
 //! événement envoyé par mail dans [`export`] ; rappels et leur
-//! planificateur dans [`reminders`].
+//! planificateur dans [`reminders`] ; abonnements aux agendas publiés par
+//! lien et leur planificateur dans [`subscriptions`].
 //!
 //! Les règles (plage d'un objet, bornes du développement, coût d'un calcul
 //! et budget d'un passage, pagination du planning, agendas principaux)
@@ -25,6 +26,7 @@ pub mod proposal;
 pub mod reminders;
 pub mod reply;
 pub mod search;
+pub mod subscriptions;
 
 use norelly_domain::account::{Account, AccountId};
 use norelly_domain::calendar::agenda::{

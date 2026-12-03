@@ -18,10 +18,11 @@ use norelly_domain::calendar::series::{
     EditScope, OccurrenceChoice, SeriesChange, check_target, delete_occurrence, edit_occurrence,
     shown_occurrence,
 };
+use norelly_domain::calendar::subscription::is_read_only;
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::ports::{
-    CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, ItipComposer, OutboxId,
-    OutboxStore, RecurrenceExpander, StoreError, TimeZones,
+    CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, CalendarSubscriptionStore,
+    ItipComposer, OutboxId, OutboxStore, RecurrenceExpander, StoreError, TimeZones,
 };
 
 use norelly_domain::calendar::notices::{
@@ -54,8 +55,36 @@ impl From<StoreError> for EventFailure {
     }
 }
 
+/// Aucun des agendas `calendars` n'est abonné (en lecture seule) ;
+/// sinon `ReadOnlyCalendar`, avant toute écriture.
+async fn check_writable<S: CalendarSubscriptionStore>(
+    store: &S,
+    calendars: &[CalendarId],
+) -> Result<(), EventFailure> {
+    let subscriptions = store.subscriptions().await?;
+    if calendars
+        .iter()
+        .any(|calendar| is_read_only(*calendar, &subscriptions))
+    {
+        return Err(CalendarStoreError::ReadOnlyCalendar.into());
+    }
+    Ok(())
+}
+
+/// L'événement `object` de l'agenda `calendar` se modifie : événement ou
+/// série (pas une occurrence modifiée reçue sans sa série), d'un agenda
+/// qui n'est pas abonné.
+async fn editable_in<Q: CalendarSubscriptionStore>(
+    query: &Q,
+    calendar: CalendarId,
+    object: &CalendarObject,
+) -> Result<bool, EventFailure> {
+    Ok(editable_event(object).is_ok()
+        && !is_read_only(calendar, &query.subscriptions().await?))
+}
+
 /// Un événement lu, et s'il se modifie (événement ou série) ou non
-/// (occurrence modifiée reçue sans sa série).
+/// (occurrence modifiée reçue sans sa série, agenda abonné).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventView {
     pub object: CalendarObject,
@@ -116,7 +145,7 @@ pub struct ReadEvent<'a, Q> {
     pub query: &'a Q,
 }
 
-impl<Q: CalendarQuery> ReadEvent<'_, Q> {
+impl<Q: CalendarQuery + CalendarSubscriptionStore> ReadEvent<'_, Q> {
     pub async fn execute(
         &self,
         calendar: CalendarId,
@@ -127,7 +156,7 @@ impl<Q: CalendarQuery> ReadEvent<'_, Q> {
             .object(calendar, uid)
             .await?
             .ok_or(EventFailure::NotFound)?;
-        let editable = editable_event(&object).is_ok();
+        let editable = editable_in(self.query, calendar, &object).await?;
         Ok(EventView { object, editable })
     }
 }
@@ -140,7 +169,9 @@ pub struct UpdateEvent<'a, S, Z> {
     pub zones: &'a Z,
 }
 
-impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
+impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
+    UpdateEvent<'_, S, Z>
+{
     /// Remplace l'événement `uid` de l'agenda `calendar` d'après le
     /// brouillon, dans l'agenda `target` ; le rend. Vers un autre agenda,
     /// l'événement y est d'abord créé, puis retiré de l'ancien : un échec
@@ -171,6 +202,7 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
         target: CalendarId,
         edited: &CalendarObject,
     ) -> Result<(), EventFailure> {
+        check_writable(self.store, &[calendar, target]).await?;
         if target == calendar {
             self.store.replace_object(calendar, edited).await?;
         } else {
@@ -211,7 +243,9 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
     }
 }
 
-impl<S: CalendarStore + CalendarQuery, Z: TimeZones> UpdateEvent<'_, S, Z> {
+impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
+    UpdateEvent<'_, S, Z>
+{
     /// Comme [`Self::execute`], en prévenant les participants de la
     /// réunion (`notices` : mise à jour à tous, annulation aux
     /// participants retirés), messages préparés avant l'enregistrement
@@ -315,7 +349,9 @@ pub struct ReadOccurrence<'a, Q, Z, X> {
     pub expander: &'a X,
 }
 
-impl<Q: CalendarQuery, Z: TimeZones, X: RecurrenceExpander> ReadOccurrence<'_, Q, Z, X> {
+impl<Q: CalendarQuery + CalendarSubscriptionStore, Z: TimeZones, X: RecurrenceExpander>
+    ReadOccurrence<'_, Q, Z, X>
+{
     pub async fn execute(
         &self,
         calendar: CalendarId,
@@ -328,7 +364,7 @@ impl<Q: CalendarQuery, Z: TimeZones, X: RecurrenceExpander> ReadOccurrence<'_, Q
             .await?
             .ok_or(EventFailure::NotFound)?;
         let event = shown_occurrence(&object, key, self.zones, self.expander)?;
-        let editable = editable_event(&object).is_ok();
+        let editable = editable_in(self.query, calendar, &object).await?;
         Ok(OccurrenceView {
             object,
             event,

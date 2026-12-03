@@ -160,6 +160,19 @@ fn object_id(c: &Connection, calendar: CalendarId, uid: &str) -> Result<Option<i
     .map_err(store_error)
 }
 
+/// Ligne d'un nouvel objet `uid` de l'agenda `calendar`, sans
+/// événement ni plage (à écrire ensuite par [`ObjectRow::write`]).
+fn insert_object(tx: &Transaction<'_>, calendar: CalendarId, uid: &str) -> Result<i64, StoreError> {
+    tx.execute(
+        "INSERT INTO calendar_objects \
+         (calendar_id, uid, span_start, span_end, long_span) \
+         VALUES (?1, ?2, 0, NULL, 1)",
+        params![calendar.get(), uid],
+    )
+    .map_err(store_error)?;
+    Ok(tx.last_insert_rowid())
+}
+
 fn owner_column(owner: CalendarOwner) -> Option<i64> {
     match owner {
         CalendarOwner::ThisComputer => None,
@@ -325,14 +338,7 @@ impl CalendarStore for SqliteCalendarStore {
                 if object_id(&tx, calendar, &row.uid)?.is_some() {
                     return Ok(Err(CalendarStoreError::DuplicateUid));
                 }
-                tx.execute(
-                    "INSERT INTO calendar_objects \
-                     (calendar_id, uid, span_start, span_end, long_span) \
-                     VALUES (?1, ?2, 0, NULL, 1)",
-                    params![calendar.get(), row.uid],
-                )
-                .map_err(store_error)?;
-                let id = tx.last_insert_rowid();
+                let id = insert_object(&tx, calendar, &row.uid)?;
                 row.write(&tx, id)?;
                 tx.commit().map_err(store_error)?;
                 Ok(Ok(()))
@@ -376,6 +382,46 @@ impl CalendarStore for SqliteCalendarStore {
             })
             .await?;
         Ok(deleted > 0)
+    }
+
+    async fn import_objects(
+        &self,
+        calendar: CalendarId,
+        create: &[CalendarObject],
+        replace: &[CalendarObject],
+    ) -> Result<(), CalendarStoreError> {
+        let create = create
+            .iter()
+            .map(ObjectRow::of)
+            .collect::<Result<Vec<_>, _>>()?;
+        let replace = replace
+            .iter()
+            .map(ObjectRow::of)
+            .collect::<Result<Vec<_>, _>>()?;
+        self.db
+            .run(move |c| {
+                // Un refus abandonne la transaction : rien n'est écrit.
+                let tx = c.transaction().map_err(store_error)?;
+                if !calendar_exists(&tx, calendar)? {
+                    return Ok(Err(CalendarStoreError::UnknownCalendar));
+                }
+                for row in &replace {
+                    let Some(id) = object_id(&tx, calendar, &row.uid)? else {
+                        return Ok(Err(CalendarStoreError::UnknownObject));
+                    };
+                    row.write(&tx, id)?;
+                }
+                for row in &create {
+                    if object_id(&tx, calendar, &row.uid)?.is_some() {
+                        return Ok(Err(CalendarStoreError::DuplicateUid));
+                    }
+                    let id = insert_object(&tx, calendar, &row.uid)?;
+                    row.write(&tx, id)?;
+                }
+                tx.commit().map_err(store_error)?;
+                Ok(Ok(()))
+            })
+            .await?
     }
 }
 
@@ -526,6 +572,15 @@ const OBJECT: &str = "SELECT o.id, o.calendar_id, o.uid, e.position, \
      WHERE o.calendar_id = ?1 AND o.uid = ?2 \
      ORDER BY e.position";
 
+/// Lignes de l'objet d'identifiant `?1`, JSON borné à `?2` octets.
+const OBJECT_BY_ID: &str = "SELECT o.id, o.calendar_id, o.uid, e.position, \
+         CASE WHEN octet_length(e.data) <= ?2 THEN e.data END, e.extra, \
+         octet_length(e.data) > ?2 \
+     FROM calendar_objects o \
+     JOIN calendar_events e ON e.object_id = o.id \
+     WHERE o.id = ?1 \
+     ORDER BY e.position";
+
 /// Lignes de l'objet `uid` de l'agenda `calendar`.
 fn object_rows(
     c: &Connection,
@@ -626,6 +681,42 @@ impl CalendarQuery for SqliteCalendarStore {
             .read(move |c| object_rows(c, calendar, &uid))
             .await?;
         Ok(assemble(rows).pop().map(|entry| entry.object))
+    }
+
+    async fn entries_with_uids(&self, uids: &[String]) -> Result<Vec<CalendarEntry>, StoreError> {
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted: std::collections::HashSet<String> = uids.iter().cloned().collect();
+        let rows = self
+            .db
+            .read(move |c| {
+                // Les identifiants et UID seulement d'abord : le contenu
+                // n'est lu que pour les objets cherchés.
+                let mut stmt = c
+                    .prepare_cached("SELECT id, uid FROM calendar_objects ORDER BY id")
+                    .map_err(store_error)?;
+                let ids = stmt
+                    .query_map([], |r| Ok((r.get::<_, i64>(0)?, tolerant(r.get::<_, String>(1))?)))
+                    .map_err(store_error)?
+                    .filter_map(|row| match row {
+                        Ok((id, Some(uid))) if wanted.contains(&uid) => Some(Ok(id)),
+                        Ok(_) => None,
+                        Err(e) => Some(Err(store_error(e))),
+                    })
+                    .collect::<Result<Vec<i64>, StoreError>>()?;
+                let mut rows = Vec::new();
+                for id in ids {
+                    rows.extend(event_rows(
+                        c,
+                        OBJECT_BY_ID,
+                        params![id, max_event_data_bytes()],
+                    )?);
+                }
+                Ok(rows)
+            })
+            .await?;
+        Ok(assemble(rows))
     }
 
     async fn account_object(

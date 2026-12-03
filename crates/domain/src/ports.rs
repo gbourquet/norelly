@@ -2026,6 +2026,19 @@ pub trait CalendarStore: Send + Sync {
         calendar: CalendarId,
         uid: &str,
     ) -> impl Future<Output = Result<bool, CalendarStoreError>> + Send;
+
+    /// Import d'un agenda ([`crate::calendar::import`]) : enregistre dans
+    /// l'agenda `calendar` les nouveaux objets `create` et remplace par
+    /// chaque objet de `replace` l'objet de même `UID`, d'un seul tenant
+    /// (rien n'est écrit en cas de refus). `UnknownCalendar` ;
+    /// `DuplicateUid` si un objet de `create` y est déjà (ou y figure deux
+    /// fois) ; `UnknownObject` si un objet de `replace` n'y est pas.
+    fn import_objects(
+        &self,
+        calendar: CalendarId,
+        create: &[CalendarObject],
+        replace: &[CalendarObject],
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
 }
 
 /// Ligne de la liste des agendas.
@@ -2066,6 +2079,14 @@ pub trait CalendarQuery: Send + Sync {
         calendar: CalendarId,
         uid: &str,
     ) -> impl Future<Output = Result<Option<CalendarObject>, StoreError>> + Send;
+
+    /// Objets dont l'`UID` est l'un de `uids`, dans tous les agendas,
+    /// affichés ou masqués, dans un ordre quelconque : ceux qu'un import
+    /// compare au fichier ([`crate::calendar::import`]).
+    fn entries_with_uids(
+        &self,
+        uids: &[String],
+    ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
 
     /// Objet `uid` dans les agendas du compte `account`, affichés ou
     /// masqués (l'événement d'une invitation reçue par ce compte) : celui

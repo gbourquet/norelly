@@ -21,6 +21,7 @@ import { $, expect } from "@wdio/globals";
 import {
   address,
   chooseOption,
+  importDestination,
   addTestAccount,
   appendMessages,
   expungeMessages,
@@ -201,7 +202,7 @@ describe("fichier d'agenda joint à un mail", () => {
     const preview = dialog("Importer un agenda");
     await preview.waitForDisplayed({ timeout: 20000 });
     await expect(preview.$("p*=billet.ics : 1 événement(s)")).toBeDisplayed();
-    await chooseOption(preview, preview.$("select"), "new");
+    await chooseOption(preview, importDestination(preview), "new");
     await expect(preview.$('input[type="text"]')).toHaveValue("billet");
     await preview.$("button=Importer").click();
     await preview.waitForDisplayed({ reverse: true, timeout: 20000 });
@@ -213,7 +214,7 @@ describe("fichier d'agenda joint à un mail", () => {
     await list.$("button*=Ajouter à l'agenda").click();
     const preview = dialog("Importer un agenda");
     await preview.waitForDisplayed({ timeout: 20000 });
-    const select = preview.$("select");
+    const select = importDestination(preview);
     const option = select.$("option=billet");
     await chooseOption(preview, select, await option.getAttribute("value"));
     await expect(preview.$("p=Tout est déjà dans cet agenda : rien à importer.")).toBeDisplayed();
@@ -233,8 +234,8 @@ describe("fichier d'agenda joint à un mail", () => {
     const preview = dialog("Importer un agenda");
     await preview.waitForDisplayed({ timeout: 20000 });
     // Une pièce jointe qui modifierait un événement : nouvel agenda proposé.
-    await expect(preview.$("select")).toHaveValue("new");
-    const select = preview.$("select");
+    await expect(importDestination(preview)).toHaveValue("new");
+    const select = importDestination(preview);
     const option = select.$("option=billet");
     await chooseOption(preview, select, await option.getAttribute("value"));
     await expect(preview.$("p=Événements de cet agenda qui seront modifiés :")).toBeDisplayed();
@@ -248,7 +249,7 @@ describe("fichier d'agenda joint à un mail", () => {
     await list.$("button*=Ajouter à l'agenda").click();
     const preview = dialog("Importer un agenda");
     await preview.waitForDisplayed({ timeout: 20000 });
-    await chooseOption(preview, preview.$("select"), "new");
+    await chooseOption(preview, importDestination(preview), "new");
     await preview.$('input[type="text"]').setValue("réunions");
     await preview.$("button=Importer").click();
     await preview.waitForDisplayed({ reverse: true, timeout: 20000 });
@@ -259,7 +260,7 @@ describe("fichier d'agenda joint à un mail", () => {
     await list.$("button*=Ajouter à l'agenda").click();
     const preview = dialog("Importer un agenda");
     await preview.waitForDisplayed({ timeout: 20000 });
-    const select = preview.$("select");
+    const select = importDestination(preview);
     const option = select.$("option=réunions");
     await chooseOption(preview, select, await option.getAttribute("value"));
     await expect(preview.$("p=Tout est déjà dans cet agenda : rien à importer.")).toBeDisplayed();

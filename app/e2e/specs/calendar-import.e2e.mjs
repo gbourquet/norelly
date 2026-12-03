@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { $, expect } from "@wdio/globals";
 import {
   chooseOption,
+  importDestination,
   openMenu,
   pickFile,
   removeCalendarIfPresent,
@@ -57,7 +58,7 @@ describe("import d'un agenda", () => {
     const preview = await importFile("google.ics");
     await expect(preview.$("p*=google.ics : 3 événement(s)")).toBeDisplayed();
     await expect(preview.$("span=3 événement(s) ajouté(s)")).toBeDisplayed();
-    await chooseOption(preview, preview.$("select"), "new");
+    await chooseOption(preview, importDestination(preview), "new");
     const name = preview.$('input[type="text"]');
     await expect(name).toHaveValue("google");
     await preview.$("button=Importer").click();
@@ -70,7 +71,7 @@ describe("import d'un agenda", () => {
 
   it("réimporté dans le même agenda : rien à importer", async () => {
     const preview = await importFile("google.ics");
-    const select = preview.$("select");
+    const select = importDestination(preview);
     const option = select.$("option=google");
     await chooseOption(preview, select, await option.getAttribute("value"));
     await expect(
@@ -89,7 +90,7 @@ describe("import d'un agenda", () => {
   it("importe un ancien fichier vCalendar (.vcs) d'Outlook comme un .ics", async () => {
     const preview = await importFile("outlook.vcs");
     await expect(preview.$("p*=outlook.vcs : 2 événement(s)")).toBeDisplayed();
-    await chooseOption(preview, preview.$("select"), "new");
+    await chooseOption(preview, importDestination(preview), "new");
     await expect(preview.$('input[type="text"]')).toHaveValue("outlook");
     await expect(preview.$("span=2 événement(s) ajouté(s)")).toBeDisplayed();
     await preview.$("button=Importer").click();
@@ -98,7 +99,7 @@ describe("import d'un agenda", () => {
 
     // Réimporté dans cet agenda : rien en double.
     const again = await importFile("outlook.vcs");
-    const select = again.$("select");
+    const select = importDestination(again);
     const option = select.$("option=outlook");
     await chooseOption(again, select, await option.getAttribute("value"));
     await expect(again.$("p=Tout est déjà dans cet agenda : rien à importer.")).toBeDisplayed();

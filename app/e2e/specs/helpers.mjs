@@ -136,6 +136,11 @@ export async function chooseOption(dialog, select, value) {
   await dialog.$(".modal-title").click();
 }
 
+/** Liste « Importer dans » de la fenêtre d'import d'un agenda (un nouvel
+ * agenda ajoute la liste « Rattaché à » quand un compte existe). */
+export const importDestination = (dialog) =>
+  dialog.$('//label[span[normalize-space()="Importer dans"]]//select');
+
 /**
  * Retire l'agenda `name` s'il existe, par son menu « ⋯ » : « Supprimer… »,
  * ou « Se désabonner… » pour un agenda abonné, puis confirmation. Sert au

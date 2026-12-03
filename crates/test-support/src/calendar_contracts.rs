@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
+use norelly_domain::calendar::agenda::CalendarName;
 use norelly_domain::calendar::codec::{
     CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
 };
@@ -1064,6 +1065,19 @@ impl CalendarCodec for FakeCalendarCodec {
         Ok(self.export(None, objects))
     }
 
+    fn encode_calendar(
+        &self,
+        name: &CalendarName,
+        objects: &[CalendarObject],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        let _ = (name, stamp);
+        if event_count(objects) > MAX_ICALENDAR_EVENTS {
+            return Err(CalendarCodecError::TooManyEvents);
+        }
+        Ok(self.export(None, objects))
+    }
+
     fn encode_itip(
         &self,
         method: Method,
@@ -1262,6 +1276,32 @@ pub fn calendar_codec_contract(
     let too_many: Vec<CalendarObject> = (0..=MAX_ICALENDAR_EVENTS).map(one).collect();
     assert_eq!(
         codec.encode(&too_many),
+        Err(CalendarCodecError::TooManyEvents)
+    );
+
+    // Export d'un agenda entier : relu en les mêmes objets (à
+    // l'horodatage près), sans méthode iTIP ni lien vers un mail.
+    let name = CalendarName::new("Travail, perso").unwrap_or_else(|_| panic!("nom"));
+    let mut objects = expected.objects.clone();
+    objects.push(linked.clone());
+    let written = codec
+        .encode_calendar(&name, &objects, itip_stamp())
+        .unwrap_or_else(|e| panic!("export refusé : {e}"));
+    let decoded = codec
+        .decode(&written)
+        .unwrap_or_else(|e| panic!("relecture de l'export refusée : {e}"));
+    assert_eq!(decoded.method, None);
+    assert_eq!(decoded.skipped, 0);
+    assert_eq!(
+        decoded.objects.iter().map(without_stamp).collect::<Vec<_>>(),
+        objects
+            .iter()
+            .map(|o| without_stamp(&without_local_marks(o)))
+            .collect::<Vec<_>>(),
+        "export relu différent"
+    );
+    assert_eq!(
+        codec.encode_calendar(&name, &too_many, itip_stamp()),
         Err(CalendarCodecError::TooManyEvents)
     );
 }

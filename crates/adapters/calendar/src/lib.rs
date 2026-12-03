@@ -23,6 +23,7 @@ mod text;
 mod vcal;
 mod zones;
 
+use norelly_domain::calendar::agenda::CalendarName;
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedCalendar};
 use norelly_domain::calendar::expansion::{
     Expansion, ExpansionError, ExpansionRange, OccurrenceLimit,
@@ -78,6 +79,15 @@ impl CalendarCodec for ICalendarCodec {
 
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
         codec::encode(objects)
+    }
+
+    fn encode_calendar(
+        &self,
+        name: &CalendarName,
+        objects: &[CalendarObject],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        codec::encode_calendar(name, objects, stamp)
     }
 
     fn encode_itip(

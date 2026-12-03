@@ -1927,6 +1927,23 @@ pub trait CalendarCodec: Send + Sync {
     /// objets.
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError>;
 
+    /// Export d'un agenda entier : un fichier iCalendar (RFC 5545, sans
+    /// méthode iTIP) que les autres agendas savent importer, nommé `name`
+    /// (`X-WR-CALNAME`), portant `objects` et la description (VTIMEZONE)
+    /// de chaque fuseau utilisé ; un événement qui n'a pas d'horodatage
+    /// (`DTSTAMP`, obligatoire) reçoit `stamp`. Propriétés inconnues
+    /// réécrites, marques propres au poste jamais écrites, lignes pliées à
+    /// 75 octets. Relu par [`Self::decode`], il rend les mêmes objets (à
+    /// l'horodatage près, gardé parmi les propriétés inconnues). Plus de
+    /// [`crate::calendar::codec::MAX_ICALENDAR_EVENTS`] événements :
+    /// `TooManyEvents`.
+    fn encode_calendar(
+        &self,
+        name: &CalendarName,
+        objects: &[CalendarObject],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError>;
+
     /// Message iTIP (RFC 5546) : un VCALENDAR de méthode `method`
     /// (`METHOD`) portant `object`, chaque événement horodaté de l'envoi
     /// `stamp` (`DTSTAMP`, à la place de celui qu'il portait) ; relu par

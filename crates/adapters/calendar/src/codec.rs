@@ -10,6 +10,7 @@ use calcard_next::icalendar::{
     ICalendarTransparency, ICalendarValue,
 };
 use calcard_next::{Entry, Parser};
+use norelly_domain::calendar::agenda::CalendarName;
 use norelly_domain::calendar::codec::{
     CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
 };
@@ -701,11 +702,48 @@ pub(crate) fn encode_itip(
     object: &CalendarObject,
     stamp: Instant,
 ) -> Result<Vec<u8>, CalendarCodecError> {
-    write(Some((method, stamp)), std::slice::from_ref(object))
+    write(&Mode::Itip(method, stamp), std::slice::from_ref(object))
 }
 
 pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
-    write(None, objects)
+    write(&Mode::File, objects)
+}
+
+/// Export d'un agenda entier nommé `name`, horodaté `stamp`.
+pub(crate) fn encode_calendar(
+    name: &CalendarName,
+    objects: &[CalendarObject],
+    stamp: Instant,
+) -> Result<Vec<u8>, CalendarCodecError> {
+    write(&Mode::Export(name, stamp), objects)
+}
+
+/// Forme d'un fichier écrit.
+enum Mode<'a> {
+    /// Fichier simple, événements tels qu'ils sont.
+    File,
+    /// Message iTIP de cette méthode, chaque événement horodaté de l'envoi.
+    Itip(Method, Instant),
+    /// Export d'un agenda de ce nom, un événement sans horodatage horodaté
+    /// de l'export.
+    Export(&'a CalendarName, Instant),
+}
+
+/// Nom d'agenda que lisent Google, Outlook et Apple à l'import.
+const CALENDAR_NAME_PROPERTY: &str = "X-WR-CALNAME";
+
+/// Horodate le VEVENT `id` de `stamp` (`DTSTAMP`, juste après l'`UID`)
+/// s'il ne l'est pas déjà.
+fn stamp_if_missing(calendar: &mut ICalendar, id: u32, stamp: Instant) {
+    let stamped = calendar.components.get(id as usize).is_some_and(|event| {
+        event
+            .entries
+            .iter()
+            .any(|entry| entry.name == ICalendarProperty::Dtstamp)
+    });
+    if !stamped {
+        restamp(calendar, id, stamp);
+    }
 }
 
 /// Horodate le VEVENT `id` de `stamp` (`DTSTAMP`, juste après l'`UID`), à
@@ -723,12 +761,8 @@ fn restamp(calendar: &mut ICalendar, id: u32, stamp: Instant) {
     }
 }
 
-/// Fichier iCalendar portant `objects` ; message iTIP de méthode et
-/// d'horodatage `itip`.
-fn write(
-    itip: Option<(Method, Instant)>,
-    objects: &[CalendarObject],
-) -> Result<Vec<u8>, CalendarCodecError> {
+/// Fichier iCalendar portant `objects`, de la forme `mode`.
+fn write(mode: &Mode<'_>, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
     let events: usize = objects
         .iter()
         .map(|o| usize::from(o.master().is_some()) + o.overrides().len())
@@ -737,14 +771,23 @@ fn write(
         return Err(CalendarCodecError::TooManyEvents);
     }
     let mut calendar = new_calendar();
-    if let (Some((method, _)), Some(root)) = (itip, calendar.components.first_mut()) {
-        root.entries.push(method_entry(method));
+    if let Some(root) = calendar.components.first_mut() {
+        match mode {
+            Mode::File => {}
+            Mode::Itip(method, _) => root.entries.push(method_entry(*method)),
+            Mode::Export(name, _) => root.entries.push(
+                ICalendarEntry::new(ICalendarProperty::Other(CALENDAR_NAME_PROPERTY.to_owned()))
+                    .with_value(name.as_str().to_owned()),
+            ),
+        }
     }
     for object in objects {
         for event in object.master().into_iter().chain(object.overrides()) {
             let id = push_event(&mut calendar, event.input(), true);
-            if let Some((_, stamp)) = itip {
-                restamp(&mut calendar, id, stamp);
+            match mode {
+                Mode::File => {}
+                Mode::Itip(_, stamp) => restamp(&mut calendar, id, *stamp),
+                Mode::Export(_, stamp) => stamp_if_missing(&mut calendar, id, *stamp),
             }
         }
     }

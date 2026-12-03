@@ -15,7 +15,9 @@
 //! depuis le mail, puis cherché), et des invitations reçues par mail
 //! (`UID`, noms, commentaires et propriétés inconnues d'une invitation,
 //! d'une réponse, d'une proposition d'horaire) jusqu'à l'agenda et à leur
-//! carte. Elles doivent être stockées comme de
+//! carte, et d'un fichier d'agenda joint à un mail (`UID`, nom de fichier,
+//! titres, textes, propriétés `X-`) importé dans un nouvel agenda puis
+//! réimporté. Elles doivent être stockées comme de
 //! simples données : schéma inchangé, base intègre, aucune autre ligne touchée, valeurs relues à
 //! l'identique (une fois assainies pour l'affichage).
 //!
@@ -2183,5 +2185,264 @@ async fn trapped_invitations_cannot_alter_the_database() -> Result<(), Box<dyn s
     assert_eq!(counters, 1, "proposition d'horaire relue");
     assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
     assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    Ok(())
+}
+
+/// Charges d'un fichier d'agenda joint : celles des invitations, plus une
+/// rupture du JSON stocké.
+fn attachment_payloads() -> Vec<&'static str> {
+    ITIP_PAYLOADS.iter().copied().chain([PAYLOADS[5]]).collect()
+}
+
+/// Texte iCalendar échappé (RFC 5545 § 3.3.11).
+fn ics_text(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace(';', "\\;")
+        .replace(',', "\\,")
+}
+
+/// `UID` piégé de l'événement `n` du fichier joint.
+fn attached_uid(n: usize) -> String {
+    format!(
+        "pj-{n}{}@example.com",
+        ITIP_PAYLOADS[n % ITIP_PAYLOADS.len()]
+    )
+}
+
+/// Fichier d'agenda publié (`METHOD:PUBLISH`, billet ou programme) dont
+/// chaque événement porte une charge en `UID`, titre, lieu, description
+/// et propriété `X-`.
+fn trapped_attached_ics() -> String {
+    let mut ics =
+        String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Piege//FR\r\nMETHOD:PUBLISH\r\n");
+    for (n, payload) in attachment_payloads().iter().enumerate() {
+        let text = ics_text(payload);
+        ics.push_str(&format!(
+            "BEGIN:VEVENT\r\n\
+             UID:{}\r\n\
+             DTSTAMP:20261101T090000Z\r\n\
+             DTSTART:202611{:02}T100000Z\r\n\
+             DTEND:202611{:02}T110000Z\r\n\
+             SUMMARY:{text}\r\n\
+             LOCATION:{text}\r\n\
+             DESCRIPTION:{text}\r\n\
+             X-PIEGE:{text}\r\n\
+             END:VEVENT\r\n",
+            ics_text(&attached_uid(n)),
+            10 + n,
+            10 + n,
+        ));
+    }
+    ics.push_str("END:VCALENDAR\r\n");
+    ics
+}
+
+/// Message piégé → pièce jointe `.ics` (nom de fichier piégé) lue par le
+/// vrai décodeur → aperçu → import dans un nouvel agenda nommé d'après
+/// le fichier, puis réimport dans cet agenda : `UID`, nom de fichier,
+/// titres, textes et propriétés `X-` passent par `calendars`,
+/// `calendar_objects` et leurs requêtes ; ils y restent de simples
+/// données.
+#[tokio::test]
+async fn trapped_calendar_attachment_cannot_alter_the_database()
+-> Result<(), Box<dyn std::error::Error>> {
+    use norelly_application::calendar::attachment::{
+        CALENDAR_ATTACHMENT_READ_TIMEOUT, ReadCalendarAttachment,
+    };
+    use norelly_application::calendar::import::{
+        ApplyCalendarImport, ImportDestination, PreviewCalendarImport,
+    };
+    use norelly_application::reading::{LoadedBody, ReadMessage};
+    use norelly_calendar::ICalendarCodec;
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::calendar::attachment::{AttachedCalendar, is_calendar_attachment};
+    use norelly_domain::calendar::import::CalendarImportCounts;
+    use norelly_domain::fetch_policy::PartPath;
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{CalendarCodec, CalendarQuery, CalendarStore};
+    use norelly_render::mime::{Source, part_content};
+    use norelly_sqlite::calendar::SqliteCalendarStore;
+    use std::sync::Arc;
+
+    let pwned = std::path::Path::new("/tmp/pwn.db");
+    let l = local("sql-injection-ics-attachment").await;
+    let schema_before = l.db.schema().await?;
+    let accounts = SqliteAccountRepository::new(l.db.clone());
+    let accounts_before = accounts.list().await?;
+    let codec: Arc<dyn CalendarCodec> = Arc::new(ICalendarCodec);
+    let payloads = attachment_payloads();
+
+    // Agenda local avec un témoin qui ne doit pas bouger.
+    let calendars = SqliteCalendarStore::new(l.db.clone());
+    let color = LabelColor::new(0x33, 0x66, 0xcc);
+    let local_calendar = calendars
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Local")?,
+                color,
+                visible: true,
+                owner: CalendarOwner::ThisComputer,
+            },
+            true,
+        )
+        .await?
+        .id;
+    let witness = codec
+        .decode(
+            trapped_ics("PUBLISH", "temoin@norelly", OWN, OWN, "ACCEPTED", "Témoin").as_bytes(),
+        )?
+        .objects
+        .into_iter()
+        .next()
+        .ok_or("témoin absent")?;
+    calendars.create_object(local_calendar, &witness).await?;
+
+    // Le serveur : un mail dont la pièce jointe `.ics` porte un nom piégé.
+    let file_name = format!("{}.ics", PAYLOADS[3].replace('"', "'"));
+    let raw = format!(
+        "From: Billetterie <billets@example.com>\r\n\
+         To: {OWN}\r\n\
+         Subject: Vos billets\r\n\
+         Message-ID: <billets@example.com>\r\n\
+         Date: Mon, 2 Nov 2026 10:00:00 +0000\r\n\
+         MIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"b\"\r\n\
+         \r\n\
+         --b\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\
+         \r\n\
+         Programme joint\r\n\
+         --b\r\n\
+         Content-Type: text/calendar; charset=utf-8; name=\"{file_name}\"\r\n\
+         Content-Disposition: attachment; filename=\"{file_name}\"\r\n\
+         \r\n\
+         {}\
+         --b--\r\n",
+        trapped_attached_ics()
+    );
+    let imap = FakeImap::new();
+    imap.append("INBOX", raw.as_bytes(), Flags::default(), 1_700_000_000);
+    let sync = SyncAccount {
+        account: l.account,
+        store: &*l.store,
+        blobs: &*l.blobs,
+        policy: FetchPolicy::default(),
+        text: Arc::new(norelly_render::search_text::MimeTextExtractor),
+        invitations: None,
+    };
+    let mut session = imap.session()?;
+    let ext = session.enable_sync_extensions().await?;
+    sync.sync_all(&mut session, ext, |_, _| {}).await?;
+    let inbox = l
+        .store
+        .tree(l.account)
+        .await?
+        .into_iter()
+        .find(|n| n.name.is_inbox())
+        .ok_or("INBOX absente")?;
+    let message = l
+        .store
+        .page(inbox.id, None, 10)
+        .await?
+        .items
+        .into_iter()
+        .next()
+        .ok_or("message absent")?;
+
+    // Pièce jointe lue depuis le corps stocké, puis par le vrai décodeur.
+    let prefs = SqliteReadingPreferences::new(l.db.clone());
+    let loaded = ReadMessage {
+        locator: &*l.store,
+        blobs: &*l.blobs,
+        prefs: &prefs,
+    }
+    .load(message.id)
+    .await?
+    .ok_or("message non chargé")?;
+    let LoadedBody::Full(body) = loaded.body else {
+        return Err("corps incomplet".into());
+    };
+    let part = part_content(&Source::Full(&body), &PartPath::parse("2").ok_or("chemin")?)
+        .ok_or("pièce jointe absente")?;
+    let name = part.name.clone().ok_or("pièce jointe sans nom")?;
+    assert!(name.contains("ATTACH DATABASE"), "{name:?}");
+    assert!(is_calendar_attachment(&part.media_type, Some(&name)));
+    let found = ReadCalendarAttachment {
+        codec: Arc::clone(&codec),
+        timeout: CALENDAR_ATTACHMENT_READ_TIMEOUT,
+    }
+    .execute(part.bytes)
+    .await
+    .ok_or("fichier joint sans proposition")?;
+    assert_eq!(found.offer, AttachedCalendar::Several(payloads.len()));
+    assert_eq!(found.decoded.skipped, 0);
+
+    // Aperçu, import dans un nouvel agenda nommé d'après le fichier, puis
+    // réimport dans cet agenda (rien ne change).
+    let all = |added, ignored| CalendarImportCounts {
+        added,
+        updated: 0,
+        ignored,
+    };
+    let preview = PreviewCalendarImport { query: &calendars }
+        .execute(&found.decoded)
+        .await?;
+    assert_eq!(preview.new_calendar, all(payloads.len(), 0));
+    let calendar_name = name.trim_end_matches(".ics").to_owned();
+    let apply = ApplyCalendarImport {
+        accounts: &accounts,
+        store: &calendars,
+    };
+    let imported = apply
+        .execute(
+            &found.decoded,
+            ImportDestination::New {
+                owner: CalendarOwner::ThisComputer,
+                name: CalendarName::new(&calendar_name)?,
+                color,
+            },
+        )
+        .await?;
+    assert_eq!(imported.counts, all(payloads.len(), 0));
+    let again = apply
+        .execute(
+            &found.decoded,
+            ImportDestination::Existing(imported.calendar),
+        )
+        .await?;
+    assert_eq!(again.counts, all(0, payloads.len()), "réimporté");
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert!(!pwned.exists(), "ATTACH exécuté");
+    let summaries = calendars.calendars().await?;
+    assert_eq!(summaries.len(), 2, "agendas modifiés");
+    let created = summaries
+        .iter()
+        .find(|s| s.stored.id == imported.calendar)
+        .ok_or("agenda importé absent")?;
+    assert_eq!(created.stored.calendar.name.as_str(), calendar_name);
+    assert_eq!(
+        calendars.object(local_calendar, "temoin@norelly").await?,
+        Some(witness),
+        "témoin modifié"
+    );
+
+    // Événements relus à l'identique.
+    for (n, payload) in payloads.iter().enumerate() {
+        let stored = calendars
+            .object(imported.calendar, &attached_uid(n))
+            .await?
+            .ok_or_else(|| format!("événement {n} absent"))?;
+        let event = stored.master().ok_or("sans événement")?.input();
+        assert_eq!(event.title, *payload);
+        assert_eq!(event.location, *payload);
+        assert_eq!(event.description, *payload);
+        let unfolded = event.extra.as_str().replace("\r\n ", "");
+        assert!(unfolded.contains(&ics_text(payload)), "{:?}", event.extra);
+    }
     Ok(())
 }

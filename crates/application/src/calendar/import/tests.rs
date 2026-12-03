@@ -1,16 +1,17 @@
 use std::sync::Mutex;
 
 use norelly_domain::account::AccountId;
+use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{Calendar, CalendarError, StoredCalendar};
 use norelly_domain::calendar::event::{Event, EventInput};
 use norelly_domain::calendar::expansion::ExpansionRange;
-use norelly_domain::calendar::itip::Method;
+use norelly_domain::calendar::itip::{Method, Organizer};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::time::Date;
 use norelly_domain::ports::{CalendarEntry, CalendarSummary};
 use norelly_test_support::calendar_contracts::FakeTimeZones;
 use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris, single_event};
-use norelly_test_support::contracts::InMemoryAccountRepository;
+use norelly_test_support::contracts::{InMemoryAccountRepository, sample_account};
 
 use super::*;
 
@@ -85,9 +86,12 @@ async fn apercu_pour_chaque_agenda_et_un_nouveau() -> Result<(), CalendarImportF
         event_at("b@x", 10),
         event_at("b@x", 11),
     ]);
-    let preview = PreviewCalendarImport { query: &store }
-        .execute(&decoded)
-        .await?;
+    let preview = PreviewCalendarImport {
+        accounts: &InMemoryAccountRepository::default(),
+        query: &store,
+    }
+    .execute(CalendarImportOrigin::File, &decoded)
+    .await?;
     assert_eq!(
         preview,
         CalendarImportPreview {
@@ -98,10 +102,12 @@ async fn apercu_pour_chaque_agenda_et_un_nouveau() -> Result<(), CalendarImportF
                 CalendarImportTarget {
                     calendar: main.id,
                     counts: counts(1, 1, 1),
+                    updated_titles: vec!["A".to_owned()],
                 },
                 CalendarImportTarget {
                     calendar: work.id,
                     counts: counts(2, 0, 1),
+                    updated_titles: Vec::new(),
                 },
             ],
         }
@@ -115,9 +121,12 @@ async fn apercu_d_un_fichier_refuse() -> Result<(), CalendarImportFailure> {
     let mut decoded = file(vec![event_at("a@x", 9)]);
     decoded.method = Some(Method::Reply);
     assert_eq!(
-        PreviewCalendarImport { query: &store }
-            .execute(&decoded)
-            .await,
+        PreviewCalendarImport {
+            accounts: &InMemoryAccountRepository::default(),
+            query: &store
+        }
+        .execute(CalendarImportOrigin::File, &decoded)
+        .await,
         Err(CalendarImportError::NotAnAgenda.into())
     );
     Ok(())
@@ -134,7 +143,11 @@ async fn import_dans_un_agenda_existant() -> Result<(), CalendarImportFailure> {
         accounts: &accounts,
         store: &store,
     }
-    .execute(&decoded, ImportDestination::Existing(main.id))
+    .execute(
+        CalendarImportOrigin::File,
+        &decoded,
+        ImportDestination::Existing(main.id),
+    )
     .await?;
     assert_eq!(
         outcome,
@@ -154,7 +167,11 @@ async fn import_dans_un_agenda_existant() -> Result<(), CalendarImportFailure> {
         accounts: &accounts,
         store: &store,
     }
-    .execute(&decoded, ImportDestination::Existing(main.id))
+    .execute(
+        CalendarImportOrigin::File,
+        &decoded,
+        ImportDestination::Existing(main.id),
+    )
     .await?;
     assert_eq!(again.counts, counts(0, 0, 2));
     Ok(())
@@ -172,6 +189,7 @@ async fn import_dans_un_agenda_inconnu_refuse() -> Result<(), CalendarImportFail
             store: &store,
         }
         .execute(
+            CalendarImportOrigin::File,
             &file(vec![event_at("b@x", 10)]),
             ImportDestination::Existing(work.id)
         )
@@ -196,7 +214,9 @@ async fn import_dans_un_nouvel_agenda() -> Result<(), CalendarImportFailure> {
         color: LabelColor::new(0x13, 0x8d, 0x90),
     };
     let decoded = file(vec![event_at("a@x", 9), event_at("b@x", 10)]);
-    let outcome = apply.execute(&decoded, destination.clone()).await?;
+    let outcome = apply
+        .execute(CalendarImportOrigin::File, &decoded, destination.clone())
+        .await?;
     assert_eq!(outcome.counts, counts(2, 0, 0));
     let created = store
         .calendars()
@@ -210,7 +230,9 @@ async fn import_dans_un_nouvel_agenda() -> Result<(), CalendarImportFailure> {
 
     // Nom déjà pris : rien n'est créé.
     assert_eq!(
-        apply.execute(&decoded, destination).await,
+        apply
+            .execute(CalendarImportOrigin::File, &decoded, destination)
+            .await,
         Err(CalendarFailure::Calendar(CalendarError::NameTaken).into())
     );
     assert_eq!(store.calendars().await?.len(), 3);
@@ -218,6 +240,7 @@ async fn import_dans_un_nouvel_agenda() -> Result<(), CalendarImportFailure> {
     // Fichier refusé : aucun agenda créé.
     let refused = apply
         .execute(
+            CalendarImportOrigin::File,
             &file(Vec::new()),
             ImportDestination::New {
                 owner: CalendarOwner::ThisComputer,
@@ -385,6 +408,7 @@ async fn agenda_modifie_pendant_l_import_relu() -> Result<(), CalendarImportFail
         store: &store,
     }
     .execute(
+        CalendarImportOrigin::File,
         &file(vec![revised(&event_at("b@x", 10), 1, "B du fichier")]),
         ImportDestination::Existing(main.id),
     )
@@ -408,6 +432,7 @@ async fn agenda_toujours_modifie_import_abandonne() -> Result<(), CalendarImport
         store: &store,
     }
     .execute(
+        CalendarImportOrigin::File,
         &file(vec![
             event_at("c@x", 10),
             revised(&event_at("b@x", 10), 1, "B"),
@@ -431,6 +456,7 @@ async fn nouvel_agenda_retire_si_l_import_echoue() -> Result<(), CalendarImportF
         store: &store,
     }
     .execute(
+        CalendarImportOrigin::File,
         &file(vec![event_at("b@x", 10)]),
         ImportDestination::New {
             owner: CalendarOwner::ThisComputer,
@@ -441,5 +467,77 @@ async fn nouvel_agenda_retire_si_l_import_echoue() -> Result<(), CalendarImportF
     .await;
     assert_eq!(outcome, Err(CalendarStoreError::DuplicateUid.into()));
     assert_eq!(store.calendars().await?.len(), 2, "agenda créé retiré");
+    Ok(())
+}
+
+/// Réunion `r@x` organisée par `organizer`, de titre `title`, version
+/// `sequence`.
+fn meeting(organizer: &str, sequence: u32, title: &str) -> CalendarObject {
+    let base = event_at("r@x", 14);
+    let master = base.master().unwrap_or_else(|| panic!("principal"));
+    let mut input: EventInput = master.input().clone();
+    input.sequence = sequence;
+    input.title = title.to_owned();
+    input.organizer = Some(Organizer::new(
+        EmailAddress::parse(organizer).unwrap_or_else(|e| panic!("{e}")),
+    ));
+    CalendarObject::single(Event::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}")))
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Comptes de l'utilisateur : `bob@example.org`.
+async fn bob() -> InMemoryAccountRepository {
+    let accounts = InMemoryAccountRepository::default();
+    accounts
+        .insert(&sample_account("bob@example.org", false))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    accounts
+}
+
+#[tokio::test]
+async fn piece_jointe_ne_modifie_pas_une_reunion_de_l_utilisateur()
+-> Result<(), CalendarImportFailure> {
+    let store = InMemoryCalendarStore::default();
+    let accounts = bob().await;
+    let (main, _) = agendas(&store).await?;
+    let mine = meeting("bob@example.org", 0, "Revue");
+    store.create_object(main.id, &mine).await?;
+    let trapped = file(vec![meeting("bob@example.org", 99, "Revue déplacée")]);
+
+    let preview = PreviewCalendarImport {
+        accounts: &accounts,
+        query: &store,
+    }
+    .execute(CalendarImportOrigin::MailAttachment, &trapped)
+    .await?;
+    assert_eq!(preview.calendars[0].counts, counts(0, 0, 1));
+
+    let outcome = ApplyCalendarImport {
+        accounts: &accounts,
+        store: &store,
+    }
+    .execute(
+        CalendarImportOrigin::MailAttachment,
+        &trapped,
+        ImportDestination::Existing(main.id),
+    )
+    .await?;
+    assert_eq!(outcome.counts, counts(0, 0, 1));
+    assert_eq!(store.object(main.id, "r@x").await?, Some(mine));
+
+    // Le même fichier choisi par l'utilisateur (sa sauvegarde) la met à
+    // jour.
+    let preview = PreviewCalendarImport {
+        accounts: &accounts,
+        query: &store,
+    }
+    .execute(CalendarImportOrigin::File, &trapped)
+    .await?;
+    assert_eq!(preview.calendars[0].counts, counts(0, 1, 0));
+    assert_eq!(
+        preview.calendars[0].updated_titles,
+        vec!["Revue".to_owned()]
+    );
     Ok(())
 }

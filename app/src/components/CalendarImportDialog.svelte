@@ -152,6 +152,16 @@
               </li>
             {/if}
           </ul>
+          {#if counts.updated > 0 && form.updatedTitles.length > 0}
+            <div class="changed">
+              <p>{m.calendar_import_updated_titles()}</p>
+              <ul>
+                {#each form.updatedTitles as title, i (i)}
+                  <li>{title}</li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
         </section>
       {/if}
       {#if form.nothingToImport}
@@ -252,6 +262,25 @@
 
   .warning {
     color: var(--color-warning);
+  }
+
+  /* Événements de l'agenda que l'import modifierait (titres échappés). */
+  .changed {
+    margin-top: var(--space-2);
+    color: var(--color-text-muted);
+  }
+
+  .changed p {
+    margin: 0;
+  }
+
+  .changed ul {
+    margin: var(--space-1) 0 0;
+    padding-left: var(--space-4);
+  }
+
+  .changed li {
+    overflow-wrap: anywhere;
   }
 
   .note {

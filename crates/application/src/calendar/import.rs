@@ -14,12 +14,20 @@
 //! ([`norelly_domain::calendar::import::plan_outdated`]) est relu et le
 //! plan recalculé, au plus [`MAX_CALENDAR_IMPORT_ATTEMPTS`] fois. Un
 //! nouvel agenda dont l'import échoue est supprimé.
+//!
+//! La source des objets ([`CalendarImportOrigin`] : fichier choisi ou
+//! pièce jointe d'un mail) est passée au domaine, qui en tire ce qu'un
+//! import peut remplacer ; pour une pièce jointe, les adresses des
+//! comptes de l'utilisateur sont lues pour cela.
 
+use std::collections::HashMap;
+
+use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{CalendarId, CalendarName, CalendarOwner};
 use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::import::{
-    CalendarImportCounts, CalendarImportError, MAX_CALENDAR_IMPORT_ATTEMPTS, check_importable,
-    import_uids, plan_calendar_import, plan_outdated,
+    CalendarImportCounts, CalendarImportError, ImportSource, MAX_CALENDAR_IMPORT_ATTEMPTS,
+    check_importable, count_calendar_import, import_uids, plan_calendar_import, plan_outdated,
 };
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::labels::LabelColor;
@@ -54,11 +62,50 @@ impl From<StoreError> for CalendarImportFailure {
     }
 }
 
-/// Ce qu'un import ferait dans un agenda existant.
+/// D'où viennent les objets importés : la règle du domaine en dépend
+/// ([`ImportSource`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarImportOrigin {
+    /// Fichier choisi par l'utilisateur.
+    File,
+    /// Pièce jointe d'un mail reçu.
+    MailAttachment,
+}
+
+/// Adresses des comptes de l'utilisateur, dont la règle d'import d'une
+/// pièce jointe a besoin ; aucune pour un fichier.
+async fn own_addresses(
+    accounts: &impl AccountRepository,
+    origin: CalendarImportOrigin,
+) -> Result<Vec<EmailAddress>, CalendarImportFailure> {
+    Ok(match origin {
+        CalendarImportOrigin::File => Vec::new(),
+        CalendarImportOrigin::MailAttachment => accounts
+            .list()
+            .await
+            .map_err(CalendarFailure::from)?
+            .iter()
+            .map(|account| account.address().clone())
+            .collect(),
+    })
+}
+
+/// La source du domaine pour `origin`, avec les adresses `own`.
+fn source(origin: CalendarImportOrigin, own: &[EmailAddress]) -> ImportSource<'_> {
+    match origin {
+        CalendarImportOrigin::File => ImportSource::File,
+        CalendarImportOrigin::MailAttachment => ImportSource::MailAttachment { own },
+    }
+}
+
+/// Ce qu'un import ferait dans un agenda existant.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarImportTarget {
     pub calendar: CalendarId,
     pub counts: CalendarImportCounts,
+    /// Titres des objets de l'agenda que l'import modifierait (au plus
+    /// [`norelly_domain::calendar::import::MAX_UPDATED_TITLES`]).
+    pub updated_titles: Vec<String>,
 }
 
 /// Aperçu d'un import.
@@ -76,38 +123,48 @@ pub struct CalendarImportPreview {
 
 /// Cas d'usage : aperçu de l'import d'un fichier lu, pour chaque agenda
 /// de destination possible.
+///
+/// Les objets de l'agenda de même `UID` sont lus une fois, rangés par
+/// agenda, puis comptés pour chacun par le domaine
+/// ([`count_calendar_import`]) sans être copiés ni réécrits.
 #[derive(Debug)]
-pub struct PreviewCalendarImport<'a, Q> {
+pub struct PreviewCalendarImport<'a, A, Q> {
+    pub accounts: &'a A,
     pub query: &'a Q,
 }
 
-impl<Q: CalendarQuery> PreviewCalendarImport<'_, Q> {
+impl<A: AccountRepository, Q: CalendarQuery> PreviewCalendarImport<'_, A, Q> {
     pub async fn execute(
         &self,
+        origin: CalendarImportOrigin,
         decoded: &DecodedCalendar,
     ) -> Result<CalendarImportPreview, CalendarImportFailure> {
         check_importable(decoded)?;
+        let own = own_addresses(self.accounts, origin).await?;
+        let source = source(origin, &own);
         let entries = self.query.entries_with_uids(&import_uids(decoded)).await?;
-        let plan_in = |calendar: Option<CalendarId>| {
-            let existing: Vec<CalendarObject> = entries
-                .iter()
-                .filter(|entry| Some(entry.calendar) == calendar)
-                .map(|entry| entry.object.clone())
-                .collect();
-            plan_calendar_import(decoded, &existing).map(|plan| plan.counts())
-        };
+        let mut by_calendar: HashMap<CalendarId, Vec<&CalendarObject>> = HashMap::new();
+        for entry in &entries {
+            by_calendar
+                .entry(entry.calendar)
+                .or_default()
+                .push(&entry.object);
+        }
         let mut calendars = Vec::new();
         for summary in self.query.calendars().await? {
             let calendar = summary.stored.id;
+            let existing = by_calendar.get(&calendar).map_or(&[][..], Vec::as_slice);
+            let summary = count_calendar_import(decoded, existing, source)?;
             calendars.push(CalendarImportTarget {
                 calendar,
-                counts: plan_in(Some(calendar))?,
+                counts: summary.counts,
+                updated_titles: summary.updated_titles,
             });
         }
         Ok(CalendarImportPreview {
             objects: decoded.objects.len(),
             invalid: decoded.skipped,
-            new_calendar: plan_in(None)?,
+            new_calendar: count_calendar_import(decoded, &[], source)?.counts,
             calendars,
         })
     }
@@ -145,10 +202,13 @@ pub struct ApplyCalendarImport<'a, A, S> {
 impl<A: AccountRepository, S: CalendarStore + CalendarQuery> ApplyCalendarImport<'_, A, S> {
     pub async fn execute(
         &self,
+        origin: CalendarImportOrigin,
         decoded: &DecodedCalendar,
         destination: ImportDestination,
     ) -> Result<CalendarImportOutcome, CalendarImportFailure> {
         check_importable(decoded)?;
+        let own = own_addresses(self.accounts, origin).await?;
+        let source = source(origin, &own);
         let (calendar, created) = match destination {
             ImportDestination::Existing(id) => {
                 let known = self.store.calendars().await?;
@@ -167,7 +227,7 @@ impl<A: AccountRepository, S: CalendarStore + CalendarQuery> ApplyCalendarImport
                 (stored.id, true)
             }
         };
-        let outcome = self.write(decoded, calendar).await;
+        let outcome = self.write(decoded, source, calendar).await;
         if outcome.is_err() && created {
             // Nouvel agenda vide laissé par un import échoué : retiré
             // (son échec n'efface pas celui de l'import).
@@ -184,6 +244,7 @@ impl<A: AccountRepository, S: CalendarStore + CalendarQuery> ApplyCalendarImport
     async fn write(
         &self,
         decoded: &DecodedCalendar,
+        source: ImportSource<'_>,
         calendar: CalendarId,
     ) -> Result<CalendarImportCounts, CalendarImportFailure> {
         let uids = import_uids(decoded);
@@ -197,7 +258,7 @@ impl<A: AccountRepository, S: CalendarStore + CalendarQuery> ApplyCalendarImport
                 .filter(|entry| entry.calendar == calendar)
                 .map(|entry| entry.object)
                 .collect();
-            let plan = plan_calendar_import(decoded, &existing)?;
+            let plan = plan_calendar_import(decoded, &existing, source)?;
             if plan.is_noop() {
                 return Ok(plan.counts());
             }

@@ -30,6 +30,24 @@ fn file(method: Option<Method>, objects: Vec<CalendarObject>) -> DecodedCalendar
 }
 
 #[test]
+fn only_the_first_calendar_attachments_of_a_message_are_read() {
+    let mut attachments = vec![("application/pdf", Some("facture.pdf"))];
+    attachments.extend(std::iter::repeat_n(
+        ("text/calendar", None),
+        MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE + 2,
+    ));
+    attachments.push(("image/png", None));
+    let read = calendar_attachments_to_read(attachments);
+    let mut expected = vec![false];
+    expected.extend(std::iter::repeat_n(
+        true,
+        MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE,
+    ));
+    expected.extend([false, false, false]);
+    assert_eq!(read, expected);
+}
+
+#[test]
 fn calendar_types_and_ics_names_are_calendar_attachments() {
     assert!(is_calendar_attachment("text/calendar", None));
     assert!(is_calendar_attachment(

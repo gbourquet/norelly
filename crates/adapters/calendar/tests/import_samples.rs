@@ -9,7 +9,7 @@ use norelly_calendar::ICalendarCodec;
 use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::import::{
-    CalendarImportCounts, check_importable, plan_calendar_import,
+    CalendarImportCounts, ImportSource, check_importable, plan_calendar_import,
 };
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::ports::CalendarCodec;
@@ -37,9 +37,9 @@ fn imports_then_ignores(text: &str, added: usize) -> DecodedCalendar {
     let decoded = decode(text);
     assert_eq!(decoded.skipped, 0, "événements écartés");
     assert_eq!(check_importable(&decoded), Ok(()));
-    let plan = plan_calendar_import(&decoded, &[]).unwrap();
+    let plan = plan_calendar_import(&decoded, &[], ImportSource::File).unwrap();
     assert_eq!(plan.counts(), counts(added, 0, 0));
-    let again = plan_calendar_import(&decode(text), &plan.create).unwrap();
+    let again = plan_calendar_import(&decode(text), &plan.create, ImportSource::File).unwrap();
     assert_eq!(again.counts(), counts(0, 0, added), "réimporté");
     decoded
 }
@@ -69,7 +69,8 @@ fn export_de_google_agenda() {
         1,
     );
     assert_ne!(edited, GOOGLE);
-    let plan = plan_calendar_import(&decode(&edited), &decoded.objects).unwrap();
+    let plan =
+        plan_calendar_import(&decode(&edited), &decoded.objects, ImportSource::File).unwrap();
     assert_eq!(plan.counts(), counts(0, 1, 2));
 }
 

@@ -1148,6 +1148,12 @@ export type CalendarImportPreviewDto = {
 export type CalendarImportTargetDto = {
 	calendar: number,
 	counts: CalendarImportCountsDto,
+	/**
+	 *  Titres (texte brut, à afficher échappé) de quelques objets de
+	 *  l'agenda que l'import modifierait, au plus
+	 *  `MAX_UPDATED_TITLES`.
+	 */
+	updated_titles: string[],
 };
 
 /**

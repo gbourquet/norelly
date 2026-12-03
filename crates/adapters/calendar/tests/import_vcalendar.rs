@@ -13,7 +13,7 @@ use norelly_domain::calendar::codec::{
 };
 use norelly_domain::calendar::event::{Event, EventEnd, EventTime, Transparency};
 use norelly_domain::calendar::import::{
-    CalendarImportCounts, check_importable, plan_calendar_import,
+    CalendarImportCounts, ImportSource, check_importable, plan_calendar_import,
 };
 use norelly_domain::calendar::recurrence::{Frequency, RecurrenceEnd, WeekdayNum};
 use norelly_domain::calendar::reminder::{ReminderAnchor, ReminderTrigger};
@@ -42,9 +42,10 @@ fn imports_then_ignores(text: &str, added: usize) -> DecodedCalendar {
     let decoded = decode(text.as_bytes());
     assert_eq!(decoded.skipped, 0, "événements écartés");
     assert_eq!(check_importable(&decoded), Ok(()));
-    let plan = plan_calendar_import(&decoded, &[]).unwrap();
+    let plan = plan_calendar_import(&decoded, &[], ImportSource::File).unwrap();
     assert_eq!(plan.counts(), counts(added, 0, 0));
-    let again = plan_calendar_import(&decode(text.as_bytes()), &plan.create).unwrap();
+    let again =
+        plan_calendar_import(&decode(text.as_bytes()), &plan.create, ImportSource::File).unwrap();
     assert_eq!(again.counts(), counts(0, 0, added), "réimporté");
     decoded
 }

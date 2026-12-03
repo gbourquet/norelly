@@ -17,8 +17,8 @@ use std::path::Path;
 
 use norelly_application::calendar::CalendarFailure;
 use norelly_application::calendar::import::{
-    ApplyCalendarImport, CalendarImportFailure, CalendarImportPreview, ImportDestination,
-    PreviewCalendarImport,
+    ApplyCalendarImport, CalendarImportFailure, CalendarImportOrigin, CalendarImportPreview,
+    ImportDestination, PreviewCalendarImport,
 };
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES};
 use norelly_domain::calendar::import::{CalendarImportCounts, CalendarImportError};
@@ -35,8 +35,9 @@ use crate::ipc::{
 };
 use crate::state::{AppState, calendar_codec};
 
-/// Objets lus d'un aperçu d'import d'agenda, en attente de confirmation.
-pub type PendingCalendarImport = PendingImport<DecodedCalendar>;
+/// Objets lus d'un aperçu d'import d'agenda et leur source (fichier
+/// choisi ou pièce jointe), en attente de confirmation.
+pub type PendingCalendarImport = PendingImport<(DecodedCalendar, CalendarImportOrigin)>;
 
 /// Extensions proposées par le sélecteur : iCalendar, et vCalendar 1.0
 /// (`.vcs`, vieux Outlook et téléphones), traduit par le décodeur.
@@ -73,6 +74,11 @@ pub(crate) fn preview_dto(
                 Ok(CalendarImportTargetDto {
                     calendar: id32(target.calendar.get())?,
                     counts: counts_dto(target.counts),
+                    updated_titles: target
+                        .updated_titles
+                        .iter()
+                        .map(|title| server_text(title.as_bytes()))
+                        .collect(),
                 })
             })
             .collect::<Result<_, IpcError>>()?,
@@ -136,21 +142,24 @@ fn destination(dto: CalendarImportDestinationDto) -> Result<ImportDestination, I
     })
 }
 
-/// Aperçu de l'import d'un contenu déjà lu (`file_name` : nom du fichier
-/// ou de la pièce jointe) : chiffré pour chaque agenda, gardé en attente
-/// de confirmation (l'aperçu précédent est périmé).
+/// Aperçu de l'import d'un contenu déjà lu, venu de `origin` (`file_name` :
+/// nom du fichier ou de la pièce jointe) : chiffré pour chaque agenda,
+/// gardé avec sa source en attente de confirmation (l'aperçu précédent est
+/// périmé).
 pub(crate) async fn preview_decoded(
     state: &AppState,
+    origin: CalendarImportOrigin,
     file_name: &str,
     decoded: DecodedCalendar,
 ) -> Result<CalendarImportPreviewDto, IpcError> {
     let preview = PreviewCalendarImport {
+        accounts: &state.accounts,
         query: &state.calendar.store,
     }
-    .execute(&decoded)
+    .execute(origin, &decoded)
     .await
     .map_err(import_error)?;
-    let token = state.calendar.imports.remember(decoded);
+    let token = state.calendar.imports.remember((decoded, origin));
     preview_dto(token, file_name, &preview)
 }
 
@@ -184,7 +193,9 @@ pub async fn preview_calendar_import(
     let decoded = tokio::task::spawn_blocking(move || decode_calendar(&read_calendar_file(&path)?))
         .await
         .map_err(IpcError::internal)??;
-    preview_decoded(&state, &file_name, decoded).await.map(Some)
+    preview_decoded(&state, CalendarImportOrigin::File, &file_name, decoded)
+        .await
+        .map(Some)
 }
 
 /// Importe les objets de l'aperçu `token` dans `destination`, en une
@@ -198,14 +209,14 @@ pub async fn apply_calendar_import(
 ) -> Result<CalendarImportOutcomeDto, IpcError> {
     let destination = self::destination(destination)?;
     let pending = &state.calendar.imports;
-    let decoded = pending
+    let (decoded, origin) = pending
         .take(token)
         .ok_or_else(|| IpcError::new(ErrorCodeDto::CalendarImportExpired))?;
     let outcome = ApplyCalendarImport {
         accounts: &state.accounts,
         store: &state.calendar.store,
     }
-    .execute(&decoded, destination)
+    .execute(origin, &decoded, destination)
     .await;
     match outcome {
         Ok(outcome) => {
@@ -216,7 +227,7 @@ pub async fn apply_calendar_import(
             })
         }
         Err(e) => {
-            pending.restore(token, decoded);
+            pending.restore(token, (decoded, origin));
             Err(import_error(e))
         }
     }

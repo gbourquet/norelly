@@ -2776,10 +2776,14 @@ pub struct CalendarImportCountsDto {
 }
 
 /// Bilan d'un import dans un agenda existant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct CalendarImportTargetDto {
     pub calendar: u32,
     pub counts: CalendarImportCountsDto,
+    /// Titres (texte brut, à afficher échappé) de quelques objets de
+    /// l'agenda que l'import modifierait, au plus
+    /// `MAX_UPDATED_TITLES`.
+    pub updated_titles: Vec<String>,
 }
 
 /// Aperçu d'un import d'agenda : à confirmer par

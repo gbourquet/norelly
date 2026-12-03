@@ -8,14 +8,14 @@ use std::collections::HashSet;
 
 use libfuzzer_sys::fuzz_target;
 use norelly_calendar::ICalendarCodec;
-use norelly_domain::calendar::import::plan_calendar_import;
+use norelly_domain::calendar::import::{ImportSource, count_calendar_import, plan_calendar_import};
 use norelly_domain::ports::CalendarCodec;
 
 fuzz_target!(|bytes: &[u8]| {
     let Ok(decoded) = ICalendarCodec.decode(bytes) else {
         return;
     };
-    let Ok(plan) = plan_calendar_import(&decoded, &[]) else {
+    let Ok(plan) = plan_calendar_import(&decoded, &[], ImportSource::File) else {
         return;
     };
     assert!(plan.replace.is_empty(), "mise à jour dans un agenda vide");
@@ -29,10 +29,15 @@ fuzz_target!(|bytes: &[u8]| {
             assert!(event.input().invitation.is_none(), "invitation reçue");
         }
     }
-    let again = plan_calendar_import(&decoded, &plan.create).expect("réimport");
+    let again = plan_calendar_import(&decoded, &plan.create, ImportSource::File).expect("réimport");
     assert!(
         again.is_noop(),
         "réimport du même fichier : {:?}",
         again.counts()
     );
+    // Le bilan de l'aperçu, calculé sans construire les objets, est
+    // celui du plan.
+    let known: Vec<_> = plan.create.iter().collect();
+    let summary = count_calendar_import(&decoded, &known, ImportSource::File).expect("bilan");
+    assert_eq!(summary.counts, again.counts(), "bilan différent du plan");
 });

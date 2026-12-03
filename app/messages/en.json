@@ -1062,6 +1062,7 @@
   "calendar_import_summary": "What the import will do",
   "calendar_import_added": "{count} event(s) added",
   "calendar_import_updated": "{count} event(s) updated",
+  "calendar_import_updated_titles": "Events in this calendar that will be changed:",
   "calendar_import_ignored": "{count} event(s) already in the calendar, left out",
   "calendar_import_invalid": "{count} unreadable event(s), left out",
   "calendar_import_nothing": "Everything is already in this calendar: nothing to import.",

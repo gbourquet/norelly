@@ -2,11 +2,13 @@
 
 use super::*;
 use crate::account::AccountId;
+use crate::address::EmailAddress;
 use crate::calendar::event::tests::{ZoneTable, day, paris, wall};
 use crate::calendar::event::{EventEnd, EventInput, EventTime};
-use crate::calendar::itip::ReceivedInvitation;
+use crate::calendar::itip::{Organizer, ReceivedInvitation};
 use crate::calendar::mail_link::MailLink;
 use crate::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
+use crate::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
 use crate::calendar::time::Instant;
 use crate::ports::StoreError;
 
@@ -80,7 +82,7 @@ fn linked(mut input: EventInput) -> EventInput {
 }
 
 fn planned(decoded: &DecodedCalendar, existing: &[CalendarObject]) -> CalendarImportPlan {
-    plan_calendar_import(decoded, existing).unwrap()
+    plan_calendar_import(decoded, existing, ImportSource::File).unwrap()
 }
 
 #[test]
@@ -237,7 +239,7 @@ fn fichier_vide_ou_illisible_refuse() {
         Err(CalendarImportError::NoEvents)
     );
     assert_eq!(
-        plan_calendar_import(&decoded, &[]),
+        plan_calendar_import(&decoded, &[], ImportSource::File),
         Err(CalendarImportError::NoEvents)
     );
 }
@@ -323,16 +325,275 @@ fn horodatages_et_marques_hors_du_contenu() {
     assert!(!same_content(&event(a), &event(c)), "SEQUENCE compte");
 }
 
+/// Événement marqué reçu par invitation et lié à un mail.
+fn received(input: EventInput) -> CalendarObject {
+    CalendarObject::single(event(input).received(ReceivedInvitation::new(None), Some(link())))
+        .unwrap()
+}
+
+/// Version suivante, piégée, de l'événement `a@x` : autre horaire, autre
+/// lien de visio, autre organisateur.
+fn trapped() -> EventInput {
+    let mut newer = input("a@x", 99, 900);
+    newer.start = at(1, 3);
+    newer.end = Some(EventEnd::At(at(1, 4)));
+    newer.conference = "https://visio.example.net/piege".to_owned();
+    newer.organizer = Some(Organizer::new(address("mallory@example.net")));
+    newer
+}
+
+fn address(raw: &str) -> EmailAddress {
+    EmailAddress::parse(raw).unwrap()
+}
+
+/// Adresses des comptes de l'utilisateur.
+fn own() -> [EmailAddress; 1] {
+    [address("bob@example.org")]
+}
+
+fn from_mail(decoded: &DecodedCalendar, existing: &[CalendarObject]) -> CalendarImportPlan {
+    let own = own();
+    plan_calendar_import(
+        decoded,
+        existing,
+        ImportSource::MailAttachment { own: &own },
+    )
+    .unwrap()
+}
+
+fn reminder(offset_seconds: i64) -> Reminder {
+    Reminder::new(ReminderTrigger::Relative {
+        anchor: ReminderAnchor::Start,
+        offset_seconds,
+    })
+    .unwrap()
+}
+
+/// Un rappel sonore, que le modèle garde opaque, entre deux propriétés
+/// inconnues.
+const SENDER_ALARM: &str = "X-A:1\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\n\
+TRIGGER:-PT5M\r\nEND:VALARM\r\nX-B:2\r\n";
+
+/// `input` avec les rappels de l'expéditeur : un rappel affiché et un
+/// rappel sonore opaque.
+fn with_sender_alarms(mut input: EventInput) -> EventInput {
+    input.reminders = vec![reminder(-60)];
+    input.extra = OpaqueProperties::new(SENDER_ALARM.to_owned()).unwrap();
+    input
+}
+
+/// `input` sans aucun rappel, propriétés inconnues de l'expéditeur
+/// gardées.
+fn without_alarms(mut input: EventInput) -> EventInput {
+    input.reminders.clear();
+    input.extra = OpaqueProperties::new("X-A:1\r\nX-B:2\r\n".to_owned()).unwrap();
+    input
+}
+
 #[test]
-fn invitation_recue_gardee_par_la_mise_a_jour() {
-    let invitation = ReceivedInvitation::new(None);
-    let known = CalendarObject::single(
-        event(input("a@x", 0, 100)).received(invitation.clone(), Some(link())),
+fn fichier_ne_remplace_jamais_une_invitation_recue() {
+    // Seuls les messages de son organisateur mettent à jour un événement
+    // reçu par invitation : sa marque garderait sinon la réponse
+    // destinée à l'organisateur annoncé par le fichier.
+    let known = received(input("a@x", 0, 100));
+    let plan = planned(&file(vec![single(trapped())]), &[known]);
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+}
+
+#[test]
+fn piece_jointe_ne_remplace_jamais_une_invitation_recue() {
+    let known = received(input("a@x", 0, 100));
+    let plan = from_mail(&file(vec![single(trapped())]), &[known]);
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+}
+
+#[test]
+fn piece_jointe_ne_touche_pas_une_occurrence_d_une_invitation_recue() {
+    let known = CalendarObject::new(
+        Some(event(weekly("s@x", 0, 100)).received(ReceivedInvitation::new(None), None)),
+        Vec::new(),
     )
     .unwrap();
-    let mut newer = input("a@x", 1, 200);
-    newer.title = "Nouvelle version".to_owned();
-    let plan = planned(&file(vec![single(newer.clone())]), &[known]);
-    let expected = CalendarObject::single(event(newer).received(invitation, Some(link()))).unwrap();
-    assert_eq!(plan.replace, vec![expected]);
+    let plan = from_mail(
+        &file(vec![object(None, vec![moved("s@x", 1, 9, 900)])]),
+        &[known],
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+}
+
+#[test]
+fn piece_jointe_ne_remplace_jamais_une_reunion_de_l_utilisateur() {
+    let mut mine = input("a@x", 0, 100);
+    mine.organizer = Some(Organizer::new(address("BOB@example.org")));
+    let plan = from_mail(&file(vec![single(trapped())]), &[single(mine)]);
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+
+    // Ni par un fichier joint qui se dit organisé par l'utilisateur.
+    let mut spoofed = trapped();
+    spoofed.organizer = Some(Organizer::new(address("bob@example.org")));
+    let plan = from_mail(
+        &file(vec![single(spoofed)]),
+        &[single(input("a@x", 0, 100))],
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+}
+
+#[test]
+fn fichier_remplace_une_reunion_de_l_utilisateur() {
+    // Sauvegarde de l'utilisateur réimportée : ses propres réunions
+    // reprennent la version du fichier.
+    let mut mine = input("a@x", 0, 100);
+    mine.organizer = Some(Organizer::new(address("bob@example.org")));
+    let mut newer = mine.clone();
+    newer.sequence = 1;
+    newer.title = "Revue déplacée".to_owned();
+    let plan = planned(&file(vec![single(newer.clone())]), &[single(mine)]);
+    assert_eq!(plan.replace, vec![single(newer)]);
+}
+
+#[test]
+fn piece_jointe_ajoutee_sans_les_rappels_de_l_expediteur() {
+    let plan = from_mail(
+        &file(vec![single(with_sender_alarms(input("a@x", 0, 100)))]),
+        &[],
+    );
+    assert_eq!(
+        plan.create,
+        vec![single(without_alarms(input("a@x", 0, 100)))]
+    );
+}
+
+#[test]
+fn piece_jointe_remplace_en_gardant_les_rappels_de_l_utilisateur() {
+    let mut known = linked(input("a@x", 0, 100));
+    known.reminders = vec![reminder(-900)];
+    let mut newer = with_sender_alarms(input("a@x", 1, 200));
+    newer.title = "Train retardé".to_owned();
+    let plan = from_mail(&file(vec![single(newer.clone())]), &[single(known)]);
+    let mut expected = linked(without_alarms(newer));
+    expected.reminders = vec![reminder(-900)];
+    assert_eq!(plan.replace, vec![single(expected)]);
+}
+
+#[test]
+fn piece_jointe_differente_par_ses_seuls_rappels_ignoree() {
+    let mut known = input("a@x", 0, 100);
+    known.reminders = vec![reminder(-900)];
+    known.extra = OpaqueProperties::new("X-A:1\r\nX-B:2\r\n".to_owned()).unwrap();
+    let plan = from_mail(
+        &file(vec![single(with_sender_alarms(input("a@x", 0, 100)))]),
+        &[single(known)],
+    );
+    assert!(plan.is_noop(), "{plan:?}");
+    assert_eq!(plan.counts().ignored, 1);
+}
+
+#[test]
+fn fichier_garde_ses_rappels() {
+    let alarms = with_sender_alarms(input("a@x", 0, 100));
+    let plan = planned(&file(vec![single(alarms.clone())]), &[]);
+    assert_eq!(plan.create, vec![single(alarms)]);
+}
+
+/// Jeux d'essai du comptage : fichier, agenda.
+fn fixtures() -> Vec<(DecodedCalendar, Vec<CalendarObject>)> {
+    let mut newer = input("a@x", 2, 200);
+    newer.title = "Revue reportée".to_owned();
+    let mut mine = input("m@x", 0, 100);
+    mine.organizer = Some(Organizer::new(address("bob@example.org")));
+    let mut mine_newer = mine.clone();
+    mine_newer.sequence = 1;
+    mine_newer.title = "Autre".to_owned();
+    vec![
+        (
+            file(vec![
+                single(input("a@x", 0, 100)),
+                single(input("b@x", 0, 100)),
+            ]),
+            vec![single(input("autre@x", 0, 1))],
+        ),
+        (
+            file(vec![single(input("a@x", 0, 999))]),
+            vec![single(input("a@x", 0, 100))],
+        ),
+        (
+            file(vec![single(newer)]),
+            vec![single(input("a@x", 1, 100))],
+        ),
+        (
+            file(vec![single(input("a@x", 1, 500))]),
+            vec![single(input("a@x", 3, 100))],
+        ),
+        (
+            file(vec![object(
+                Some(weekly("s@x", 0, 300)),
+                vec![moved("s@x", 2, 0, 300)],
+            )]),
+            vec![object(
+                Some(weekly("s@x", 0, 100)),
+                vec![moved("s@x", 1, 0, 100)],
+            )],
+        ),
+        (
+            file(vec![single(trapped())]),
+            vec![received(input("a@x", 0, 100))],
+        ),
+        (file(vec![single(mine_newer)]), vec![single(mine)]),
+        (
+            file(vec![single(with_sender_alarms(input("a@x", 0, 100)))]),
+            vec![single(input("a@x", 0, 100))],
+        ),
+        (
+            file(vec![single(input("a@x", 0, 1)), single(input("a@x", 1, 2))]),
+            Vec::new(),
+        ),
+    ]
+}
+
+#[test]
+fn comptage_identique_au_plan() {
+    let own = own();
+    for source in [
+        ImportSource::File,
+        ImportSource::MailAttachment { own: &own },
+    ] {
+        for (decoded, existing) in fixtures() {
+            let plan = plan_calendar_import(&decoded, &existing, source).unwrap();
+            let refs: Vec<&CalendarObject> = existing.iter().collect();
+            let summary = count_calendar_import(&decoded, &refs, source).unwrap();
+            assert_eq!(summary.counts, plan.counts(), "{source:?} {existing:?}");
+        }
+    }
+}
+
+#[test]
+fn comptage_nomme_les_evenements_mis_a_jour() {
+    let mut newer = input("a@x", 2, 200);
+    newer.title = "Revue reportée".to_owned();
+    let mut known = input("a@x", 1, 100);
+    known.title = "Revue de projet".to_owned();
+    let summary = count_calendar_import(
+        &file(vec![single(newer), single(input("b@x", 0, 1))]),
+        &[&single(known)],
+        ImportSource::File,
+    )
+    .unwrap();
+    assert_eq!(summary.updated_titles, vec!["Revue de projet".to_owned()]);
+
+    // Au plus MAX_UPDATED_TITLES titres.
+    let known: Vec<CalendarObject> = (0..MAX_UPDATED_TITLES + 3)
+        .map(|i| single(input(&format!("{i}@x"), 0, 1)))
+        .collect();
+    let decoded = file(
+        (0..MAX_UPDATED_TITLES + 3)
+            .map(|i| single(input(&format!("{i}@x"), 1, 2)))
+            .collect(),
+    );
+    let refs: Vec<&CalendarObject> = known.iter().collect();
+    let summary = count_calendar_import(&decoded, &refs, ImportSource::File).unwrap();
+    assert_eq!(summary.counts.updated, MAX_UPDATED_TITLES + 3);
+    assert_eq!(summary.updated_titles.len(), MAX_UPDATED_TITLES);
 }

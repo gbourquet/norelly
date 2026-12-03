@@ -24,8 +24,12 @@ function preview(over: Partial<CalendarImportPreviewDto> = {}): CalendarImportPr
     invalid: 1,
     new_calendar: { added: 5, updated: 0, ignored: 0 },
     calendars: [
-      { calendar: 1, counts: { added: 2, updated: 1, ignored: 2 } },
-      { calendar: 2, counts: { added: 0, updated: 0, ignored: 5 } },
+      {
+        calendar: 1,
+        counts: { added: 2, updated: 1, ignored: 2 },
+        updated_titles: ["Revue de projet"],
+      },
+      { calendar: 2, counts: { added: 0, updated: 0, ignored: 5 }, updated_titles: [] },
     ],
     ...over,
   };
@@ -135,7 +139,15 @@ describe("import d'un agenda", () => {
   });
 
   it("pièce jointe d'un mail : même aperçu, agenda nommé d'après la pièce", async () => {
-    const api = fakeApi(preview({ file_name: "billet.ics" }));
+    const api = fakeApi(
+      preview({
+        file_name: "billet.ics",
+        calendars: [
+          { calendar: 1, counts: { added: 1, updated: 0, ignored: 0 }, updated_titles: [] },
+          { calendar: 2, counts: { added: 1, updated: 0, ignored: 0 }, updated_titles: [] },
+        ],
+      }),
+    );
     const state = new CalendarImportState(api);
     expect(await state.fromAttachment(12, "2", calendars)).toBe(true);
     expect(api.previewCalendarAttachmentImport).toHaveBeenCalledWith(12, "2");
@@ -150,5 +162,23 @@ describe("import d'un agenda", () => {
     const state = new CalendarImportState(fakeApi(null));
     expect(await state.fromAttachment(12, "2", calendars)).toBe(false);
     expect(state.preview).toBeNull();
+  });
+});
+
+describe("pièce jointe qui modifierait des événements", () => {
+  it("propose un nouvel agenda et nomme les événements modifiés", async () => {
+    const state = new CalendarImportState(fakeApi(preview({ file_name: "billet.ics" })));
+    expect(await state.fromAttachment(12, "2", calendars)).toBe(true);
+    expect(state.target).toBe("new");
+    expect(state.updatedTitles).toEqual([]);
+    state.target = 1;
+    expect(state.updatedTitles).toEqual(["Revue de projet"]);
+  });
+
+  it("un fichier choisi garde le premier agenda proposé", async () => {
+    const state = new CalendarImportState(fakeApi());
+    await state.choose("t", "f", calendars);
+    expect(state.target).toBe(1);
+    expect(state.updatedTitles).toEqual(["Revue de projet"]);
   });
 });

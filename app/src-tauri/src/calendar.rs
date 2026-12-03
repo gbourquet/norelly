@@ -32,6 +32,11 @@ pub mod reminders;
 pub mod search;
 pub mod subscriptions;
 
+use std::sync::Arc;
+
+use norelly_application::calendar::attachment::{
+    CALENDAR_ATTACHMENT_READ_TIMEOUT, CalendarAttachmentReader,
+};
 use norelly_application::calendar::{
     CalendarFailure, CreateCalendar, EnsurePrimaryCalendars, ManageCalendar, Period,
     PlanningFailure, PrimaryCalendarNames, ReadPeriod, ReadPlanning,
@@ -69,6 +74,8 @@ pub struct CalendarServices {
     pub expander: CalcardExpander,
     /// Aperçu d'import en attente de confirmation.
     pub imports: import::PendingCalendarImport,
+    /// Lecture des fichiers d'agenda joints aux mails (bornée, gardée).
+    pub attachments: CalendarAttachmentReader,
 }
 
 impl CalendarServices {
@@ -79,6 +86,10 @@ impl CalendarServices {
             zones: JiffTimeZones,
             expander: CalcardExpander,
             imports: import::PendingCalendarImport::default(),
+            attachments: CalendarAttachmentReader::new(
+                Arc::new(crate::state::calendar_codec()),
+                CALENDAR_ATTACHMENT_READ_TIMEOUT,
+            ),
         }
     }
 }

@@ -10,9 +10,8 @@
 
 use std::sync::Arc;
 
-use norelly_application::calendar::attachment::{
-    CALENDAR_ATTACHMENT_READ_TIMEOUT, CalendarAttachment, ReadCalendarAttachment,
-};
+use norelly_application::calendar::attachment::{AttachmentContent, CalendarAttachment};
+use norelly_application::calendar::import::CalendarImportOrigin;
 use norelly_domain::calendar::attachment::{AttachedCalendar, is_calendar_attachment};
 use norelly_domain::calendar::codec::MAX_ICALENDAR_BYTES;
 use norelly_domain::calendar::event::{Event, EventTime};
@@ -28,42 +27,37 @@ use crate::ipc::{
 };
 use crate::state::AppState;
 
-/// Fichier d'agenda joint lu, et son nom (annoncé ou dérivé du type).
-pub(crate) struct ReadAttachment {
-    pub name: Option<String>,
-    pub read: CalendarAttachment,
-}
-
 /// Le fichier d'agenda joint `part` du message `message`, s'il propose
 /// un ajout à l'agenda ; `None` sinon (autre pièce jointe, invitation,
-/// contenu illisible ou démesuré). Une partie différée est d'abord
-/// téléchargée.
+/// contenu illisible ou démesuré, fichiers d'agenda du message déjà lus
+/// en nombre maximal). Une partie différée est d'abord téléchargée ; une
+/// partie déjà lue n'est ni relue ni décodée de nouveau (lecteur partagé,
+/// `CalendarAttachmentReader`).
 pub(crate) async fn read_calendar_attachment(
     state: &AppState,
     message: u32,
     part: &str,
-) -> Result<Option<ReadAttachment>, IpcError> {
+) -> Result<Option<Arc<CalendarAttachment>>, IpcError> {
     let id =
         MessageId::new(i64::from(message)).ok_or_else(|| IpcError::invalid(FieldDto::Message))?;
     let path = PartPath::parse(part).ok_or_else(|| IpcError::invalid(FieldDto::Part))?;
-    let content = state
-        .mail
-        .part(id, &path)
-        .await?
-        .ok_or_else(|| IpcError::not_found(FieldDto::Part))?;
-    if !is_calendar_attachment(&content.media_type, content.name.as_deref())
-        || content.bytes.len() > MAX_ICALENDAR_BYTES
-    {
-        return Ok(None);
-    }
-    let name = content.name;
-    Ok(ReadCalendarAttachment {
-        codec: Arc::new(crate::state::calendar_codec()),
-        timeout: CALENDAR_ATTACHMENT_READ_TIMEOUT,
-    }
-    .execute(content.bytes)
-    .await
-    .map(|read| ReadAttachment { name, read }))
+    let fetch = async {
+        let content = state
+            .mail
+            .part(id, &path)
+            .await?
+            .ok_or_else(|| IpcError::not_found(FieldDto::Part))?;
+        if !is_calendar_attachment(&content.media_type, content.name.as_deref())
+            || content.bytes.len() > MAX_ICALENDAR_BYTES
+        {
+            return Ok(None);
+        }
+        Ok(Some(AttachmentContent {
+            name: content.name,
+            bytes: content.bytes,
+        }))
+    };
+    state.calendar.attachments.read(id, &path, fetch).await
 }
 
 /// Début de `event` : sa date pour une journée entière, sinon l'heure
@@ -117,7 +111,7 @@ pub async fn calendar_attachment(
     let zone = user_zone(&state, &zone)?;
     Ok(read_calendar_attachment(&state, message, &part)
         .await?
-        .map(|found| attachment_dto(&found.read.offer, &zone, &state.calendar.zones)))
+        .map(|found| attachment_dto(&found.offer, &zone, &state.calendar.zones)))
 }
 
 /// Aperçu de l'import du fichier d'agenda joint `part` du message
@@ -133,10 +127,16 @@ pub async fn preview_calendar_attachment_import(
     let Some(found) = read_calendar_attachment(&state, message, &part).await? else {
         return Ok(None);
     };
-    let name = found.name.unwrap_or_default();
-    preview_decoded(&state, &name, found.read.decoded)
-        .await
-        .map(Some)
+    // Le fichier déjà lu à l'ouverture du message est repris tel quel.
+    let name = found.name.clone().unwrap_or_default();
+    preview_decoded(
+        &state,
+        CalendarImportOrigin::MailAttachment,
+        &name,
+        found.decoded.clone(),
+    )
+    .await
+    .map(Some)
 }
 
 #[cfg(test)]

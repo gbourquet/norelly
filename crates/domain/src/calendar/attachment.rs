@@ -36,6 +36,31 @@ pub fn is_calendar_attachment(media_type: &str, name: Option<&str>) -> bool {
         })
 }
 
+/// Nombre maximal de fichiers d'agenda joints lus par message : les
+/// suivants restent des pièces jointes ordinaires (un message hostile ne
+/// fait pas lire des centaines de fichiers à son ouverture).
+pub const MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE: usize = 3;
+
+/// Pour chaque pièce jointe d'un message (type, nom), dans l'ordre : est-ce
+/// un fichier d'agenda à lire ([`is_calendar_attachment`]), parmi les
+/// [`MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE`] premiers.
+#[must_use]
+pub fn calendar_attachments_to_read<'a>(
+    attachments: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) -> Vec<bool> {
+    let mut left = MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE;
+    attachments
+        .into_iter()
+        .map(|(media_type, name)| {
+            let read = left > 0 && is_calendar_attachment(media_type, name);
+            if read {
+                left -= 1;
+            }
+            read
+        })
+        .collect()
+}
+
 /// Ce qu'un fichier d'agenda joint propose d'ajouter à l'agenda.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachedCalendar {

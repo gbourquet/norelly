@@ -53,6 +53,13 @@ export class CalendarImportState {
     const target = this.target;
     return preview.calendars.find((c) => c.calendar === target)?.counts ?? null;
   });
+  /** Titres des événements de l'agenda choisi que l'import modifierait. */
+  readonly updatedTitles = $derived.by<string[]>(() => {
+    const preview = this.preview;
+    const target = this.target;
+    if (preview === null || target === "new") return [];
+    return preview.calendars.find((c) => c.calendar === target)?.updated_titles ?? [];
+  });
   /** Rien à ajouter ni à mettre à jour dans l'agenda choisi. */
   readonly nothingToImport = $derived(
     this.counts !== null && this.counts.added + this.counts.updated === 0,
@@ -73,18 +80,25 @@ export class CalendarImportState {
    * (un nouvel agenda s'il n'y en a pas). Un fichier refusé lève l'erreur
    * (code traduit par l'appelant). */
   async choose(title: string, filter: string, calendars: CalendarDto[]): Promise<boolean> {
-    return this.#show(await this.#api.previewCalendarImport(title, filter), calendars);
+    return this.#show(await this.#api.previewCalendarImport(title, filter), calendars, false);
   }
 
   /** Affiche l'aperçu `preview` (aucun si `null`) ; l'agenda proposé est
-   * le premier de `calendars`. */
-  #show(preview: CalendarImportPreviewDto | null, calendars: CalendarDto[]): boolean {
+   * le premier de `calendars`, sauf pour une pièce jointe (`fromMail`)
+   * qui modifierait des événements d'un agenda : un nouvel agenda est
+   * alors proposé, l'utilisateur choisit lui-même d'écraser les siens. */
+  #show(
+    preview: CalendarImportPreviewDto | null,
+    calendars: CalendarDto[],
+    fromMail: boolean,
+  ): boolean {
     this.error = null;
     this.busy = false;
     this.preview = preview;
     if (preview === null) return false;
     const first = calendars.find((c) => preview.calendars.some((t) => t.calendar === c.id));
-    this.target = first?.id ?? "new";
+    const wouldUpdate = preview.calendars.some((t) => t.counts.updated > 0);
+    this.target = fromMail && wouldUpdate ? "new" : (first?.id ?? "new");
     this.newName = nameOf(preview.file_name);
     this.newColor = CALENDAR_COLORS[0]?.hex ?? "#3366cc";
     this.newOwner = { kind: "this_computer" };
@@ -95,7 +109,11 @@ export class CalendarImportState {
    * `message` ; vrai si un aperçu est à afficher, faux s'il ne propose
    * rien. */
   async fromAttachment(message: number, part: string, calendars: CalendarDto[]): Promise<boolean> {
-    return this.#show(await this.#api.previewCalendarAttachmentImport(message, part), calendars);
+    return this.#show(
+      await this.#api.previewCalendarAttachmentImport(message, part),
+      calendars,
+      true,
+    );
   }
 
   /** Importe l'aperçu dans l'agenda choisi ; renvoie le bilan, sinon

@@ -30,10 +30,12 @@ fn preview_counts_each_destination() -> Result<(), IpcError> {
             CalendarImportTarget {
                 calendar: id(1),
                 counts: counts(4, 2, 6),
+                updated_titles: vec!["Revue\u{202e}".to_owned()],
             },
             CalendarImportTarget {
                 calendar: id(7),
                 counts: counts(11, 0, 1),
+                updated_titles: Vec::new(),
             },
         ],
     };
@@ -58,6 +60,7 @@ fn preview_counts_each_destination() -> Result<(), IpcError> {
                         updated: 2,
                         ignored: 6,
                     },
+                    updated_titles: vec![server_text("Revue\u{202e}".as_bytes())],
                 },
                 CalendarImportTargetDto {
                     calendar: 7,
@@ -66,6 +69,7 @@ fn preview_counts_each_destination() -> Result<(), IpcError> {
                         updated: 0,
                         ignored: 1,
                     },
+                    updated_titles: Vec::new(),
                 },
             ],
         }
@@ -208,8 +212,11 @@ fn pending_calendar_is_taken_once() {
         objects: Vec::new(),
         skipped: 1,
     };
-    let token = pending.remember(decoded.clone());
-    assert_eq!(pending.take(token), Some(decoded));
+    let token = pending.remember((decoded.clone(), CalendarImportOrigin::MailAttachment));
+    assert_eq!(
+        pending.take(token),
+        Some((decoded, CalendarImportOrigin::MailAttachment))
+    );
     assert_eq!(pending.take(token), None);
 }
 

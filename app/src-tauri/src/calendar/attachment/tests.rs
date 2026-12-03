@@ -264,6 +264,91 @@ async fn a_ticket_is_added_to_the_calendar_through_the_import() {
     assert_eq!(counts, Some((0, 1)));
 }
 
+/// Réunion `revue@norelly.test` d'Alice (l'utilisateur), version
+/// `sequence`, à `start`.
+fn alice_meeting(sequence: u32, start: &str) -> String {
+    vcalendar(
+        None,
+        &[format!(
+            "BEGIN:VEVENT\r\nUID:revue@norelly.test\r\nDTSTAMP:20250601T080000Z\r\n\
+SEQUENCE:{sequence}\r\nDTSTART;TZID=Europe/Paris:{start}\r\nSUMMARY:Revue\r\n\
+ORGANIZER:mailto:alice@example.com\r\n\
+ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:mallory@example.net\r\nEND:VEVENT\r\n"
+        )],
+    )
+}
+
+#[tokio::test]
+async fn an_attachment_never_rewrites_a_meeting_of_the_user() {
+    use crate::calendar::import::{apply_calendar_import, decode_calendar};
+    use crate::ipc::CalendarImportDestinationDto;
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{CalendarQuery, CalendarStore};
+
+    let t = test_app().await;
+    let store = &t.state().calendar.store;
+    let calendar = store
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Travail").unwrap_or_else(|e| panic!("{e}")),
+                color: LabelColor::new(0x33, 0x66, 0xcc),
+                visible: true,
+                owner: CalendarOwner::ThisComputer,
+            },
+            true,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    let original = decode_calendar(alice_meeting(0, "20250611T093000").as_bytes())
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let original = original
+        .objects
+        .first()
+        .cloned()
+        .unwrap_or_else(|| panic!("objet"));
+    store
+        .create_object(calendar, &original)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let trapped = alice_meeting(99, "20250611T030000");
+    let message = downloaded(&t, raw("application/octet-stream", "billet.ics", &trapped)).await;
+    let preview = preview_calendar_attachment_import(t.state(), message, "2".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("aperçu attendu"));
+    let target = preview
+        .calendars
+        .iter()
+        .find(|c| c.calendar == id32(calendar.get()).unwrap_or_else(|e| panic!("{e:?}")))
+        .unwrap_or_else(|| panic!("agenda"));
+    assert_eq!(
+        (target.counts.updated, target.counts.ignored),
+        (0, 1),
+        "{preview:?}"
+    );
+    let outcome = apply_calendar_import(
+        t.state(),
+        preview.token,
+        CalendarImportDestinationDto::Existing {
+            calendar: target.calendar,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(outcome.counts.updated, 0);
+    assert_eq!(
+        store
+            .object(calendar, "revue@norelly.test")
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        Some(original),
+        "réunion intacte"
+    );
+}
+
 #[tokio::test]
 async fn an_invitation_attachment_is_not_imported() {
     let t = test_app().await;

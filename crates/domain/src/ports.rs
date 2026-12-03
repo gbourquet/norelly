@@ -24,6 +24,7 @@ use crate::calendar::object::CalendarObject;
 use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
 use crate::calendar::reply::RecordedResponse;
 use crate::calendar::search::EventQuery;
+use crate::calendar::subscription::{FeedFailure, FeedUrl, FeedValidators, Subscription};
 use crate::calendar::time::{DateTime, Instant, TimeZoneId};
 use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
 use crate::capabilities::ServerCapabilities;
@@ -1976,6 +1977,13 @@ pub enum CalendarStoreError {
     /// Aucun objet de ce `UID` dans l'agenda.
     #[error("objet d'agenda inconnu")]
     UnknownObject,
+    /// Agenda abonné : ses événements ne viennent que de son flux
+    /// ([`CalendarSubscriptionStore`]).
+    #[error("agenda en lecture seule")]
+    ReadOnlyCalendar,
+    /// L'agenda n'est pas un abonnement.
+    #[error("agenda non abonné")]
+    NotSubscribed,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -1983,7 +1991,11 @@ pub enum CalendarStoreError {
 /// Écritures des agendas et de leurs objets (ADR-018). Une série est
 /// enregistrée comme règle et exceptions ; ses occurrences sont calculées
 /// à la lecture ([`RecurrenceExpander`]). Un objet est désigné par son
-/// `UID` dans son agenda. Supprimer un compte supprime ses agendas.
+/// `UID` dans son agenda. Supprimer un compte supprime ses agendas ;
+/// supprimer un agenda abonné supprime son abonnement. Les objets d'un
+/// agenda abonné ne s'écrivent que par son rafraîchissement
+/// ([`CalendarSubscriptionStore::replace_feed`]) : créer, remplacer ou
+/// supprimer un de ses objets est refusé (`ReadOnlyCalendar`).
 pub trait CalendarStore: Send + Sync {
     /// Enregistre un agenda, principal de son propriétaire si `primary`
     /// (`DuplicatePrimary` s'il en a déjà un).
@@ -2055,6 +2067,124 @@ pub trait CalendarStore: Send + Sync {
         calendar: CalendarId,
         create: &[CalendarObject],
         replace: &[CalendarObject],
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+}
+
+/// Flux iCalendar récupéré.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeedFetch {
+    /// Inchangé depuis les validateurs envoyés (`304 Not Modified`).
+    NotModified,
+    /// Contenu du flux (au plus
+    /// [`crate::calendar::subscription::MAX_FEED_BYTES`] octets) et ses
+    /// validateurs.
+    Fetched {
+        body: Vec<u8>,
+        validators: FeedValidators,
+    },
+}
+
+/// Récupération d'un flux refusée. Ne contient jamais l'adresse du flux
+/// (elle porte souvent un jeton).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FeedError {
+    /// Certificat du serveur refusé (raison brute).
+    #[error("certificat refusé : {0}")]
+    Certificate(String),
+    /// Serveur injoignable (erreur brute, sans l'adresse).
+    #[error("serveur injoignable : {0}")]
+    Network(String),
+    #[error("délai dépassé")]
+    Timeout,
+    #[error("flux introuvable")]
+    NotFound,
+    #[error("accès refusé")]
+    Unauthorized,
+    /// Réponse d'erreur du serveur (code HTTP).
+    #[error("réponse du serveur : {0}")]
+    Server(u16),
+    #[error("flux trop gros")]
+    TooLarge,
+    /// Redirection hors HTTPS, ou trop de redirections.
+    #[error("redirection refusée")]
+    Redirect,
+}
+
+impl FeedError {
+    /// Cause gardée de l'échec.
+    #[must_use]
+    pub const fn failure(&self) -> FeedFailure {
+        match self {
+            Self::Certificate(_) => FeedFailure::Certificate,
+            Self::Network(_) => FeedFailure::Unreachable,
+            Self::Timeout => FeedFailure::Timeout,
+            Self::NotFound => FeedFailure::NotFound,
+            Self::Unauthorized => FeedFailure::Unauthorized,
+            Self::Server(_) => FeedFailure::Server,
+            Self::TooLarge => FeedFailure::TooLarge,
+            Self::Redirect => FeedFailure::Redirect,
+        }
+    }
+}
+
+/// Récupération conditionnelle d'un flux iCalendar publié par lien, en
+/// HTTPS : certificats vérifiés sans exception, ni cookie ni `Referer`,
+/// identifiant de logiciel neutre, taille bornée, redirections suivies en
+/// HTTPS seulement et limitées ([`FeedUrl::redirect`]).
+pub trait CalendarFeedFetcher: Send + Sync {
+    /// Flux de `url` ; `NotModified` s'il n'a pas changé depuis
+    /// `validators` (`If-None-Match`, `If-Modified-Since`).
+    fn fetch(
+        &self,
+        url: &FeedUrl,
+        validators: &FeedValidators,
+    ) -> impl Future<Output = Result<FeedFetch, FeedError>> + Send;
+}
+
+/// Abonnements aux agendas publiés par lien : un agenda « Sur cet
+/// ordinateur », en lecture seule, rempli par son flux. Supprimer l'agenda
+/// ([`CalendarStore::delete_calendar`]) supprime l'abonnement.
+pub trait CalendarSubscriptionStore: Send + Sync {
+    /// Enregistre l'agenda `calendar` (pas principal) abonné à `url`,
+    /// jamais rafraîchi, d'un seul tenant.
+    fn create_subscription(
+        &self,
+        calendar: &Calendar,
+        url: &FeedUrl,
+    ) -> impl Future<Output = Result<StoredCalendar, CalendarStoreError>> + Send;
+
+    /// Abonnements, par agenda.
+    fn subscriptions(&self) -> impl Future<Output = Result<Vec<Subscription>, StoreError>> + Send;
+
+    /// Rafraîchissement réussi à l'instant `at`, d'un seul tenant : le
+    /// contenu de l'agenda devient `objects` (un par `UID` ; ceux qui n'y
+    /// sont plus sont supprimés), les validateurs `validators`, dernier
+    /// essai et dernier succès `at`, échec effacé. `NotSubscribed` pour un
+    /// agenda qui n'est pas abonné ; rien n'est écrit.
+    fn replace_feed(
+        &self,
+        calendar: CalendarId,
+        objects: &[CalendarObject],
+        validators: &FeedValidators,
+        at: Instant,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Flux inchangé à l'instant `at` : dernier essai et dernier succès
+    /// `at`, échec effacé, contenu gardé.
+    fn record_feed_unchanged(
+        &self,
+        calendar: CalendarId,
+        at: Instant,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Échec `failure` à l'instant `at` : dernier essai `at`, cause
+    /// gardée ; le contenu (dernière version reçue) et les validateurs
+    /// restent.
+    fn record_feed_failure(
+        &self,
+        calendar: CalendarId,
+        failure: FeedFailure,
+        at: Instant,
     ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
 }
 

@@ -1,0 +1,465 @@
+//! Abonnement à un agenda publié par lien (`webcal://` ou `https://`) :
+//! adresse du flux, validateurs du rafraîchissement conditionnel,
+//! échéance du prochain rafraîchissement, objets gardés d'un flux. Sans
+//! E/S : la récupération passe par le port
+//! [`crate::ports::CalendarFeedFetcher`], l'instant courant est reçu en
+//! paramètre.
+//!
+//! Un agenda abonné est en lecture seule : ses événements ne viennent que
+//! du flux, chaque rafraîchissement remplace tout son contenu. Il est
+//! rangé « Sur cet ordinateur ».
+//!
+//! L'adresse d'un flux porte souvent un jeton d'accès (dans son chemin ou
+//! sa requête) : elle est traitée comme un secret. Son `Debug` ne montre
+//! que l'origine, elle n'a pas de `Display` ; seule [`FeedUrl::expose`]
+//! la rend en entier, pour la requête et le stockage.
+
+use std::collections::HashSet;
+use std::fmt;
+
+use super::agenda::{CalendarError, CalendarId, CalendarName, MAX_CALENDAR_NAME_CHARS};
+use super::codec::{DecodedCalendar, MAX_ICALENDAR_BYTES};
+use super::object::CalendarObject;
+use super::time::Instant;
+use crate::carddav::{DavUrlError, canonical_path, split_authority};
+use crate::endpoint::Host;
+
+/// Longueur maximale de l'adresse d'un flux, en caractères.
+pub const MAX_FEED_URL_CHARS: usize = 2048;
+/// Redirections suivies au plus pour atteindre un flux.
+pub const MAX_FEED_REDIRECTS: usize = 5;
+/// Taille maximale d'un flux lu, en octets : celle d'un fichier iCalendar.
+pub const MAX_FEED_BYTES: usize = MAX_ICALENDAR_BYTES;
+/// Longueur maximale d'un validateur (`ETag`, `Last-Modified`) gardé.
+pub const MAX_FEED_VALIDATOR_CHARS: usize = 256;
+/// Délai entre deux rafraîchissements réussis d'un abonnement : quatre
+/// heures.
+pub const REFRESH_INTERVAL_SECONDS: i64 = 4 * 3600;
+/// Délai avant de réessayer après un échec : trente minutes.
+pub const RETRY_INTERVAL_SECONDS: i64 = 30 * 60;
+
+/// Adresse de flux refusée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FeedUrlError {
+    #[error("adresse vide")]
+    Empty,
+    #[error("adresse trop longue")]
+    TooLong,
+    /// Seuls `webcal://`, `webcals://` et `https://` sont permis : un flux
+    /// n'est jamais lu en clair.
+    #[error("adresse ni webcal ni HTTPS")]
+    NotHttps,
+    /// Identifiants dans l'adresse.
+    #[error("identifiants dans l'adresse")]
+    UserInfo,
+    #[error("nom d'hôte invalide")]
+    InvalidHost,
+    #[error("port invalide")]
+    InvalidPort,
+    #[error("chemin invalide")]
+    InvalidPath,
+    #[error("requête invalide")]
+    InvalidQuery,
+}
+
+impl From<DavUrlError> for FeedUrlError {
+    fn from(error: DavUrlError) -> Self {
+        match error {
+            DavUrlError::Empty => Self::Empty,
+            DavUrlError::TooLong => Self::TooLong,
+            DavUrlError::NotHttps => Self::NotHttps,
+            DavUrlError::UserInfo => Self::UserInfo,
+            DavUrlError::InvalidHost => Self::InvalidHost,
+            DavUrlError::InvalidPort => Self::InvalidPort,
+            DavUrlError::QueryOrFragment => Self::InvalidQuery,
+            DavUrlError::InvalidPath => Self::InvalidPath,
+        }
+    }
+}
+
+/// Adresse HTTPS d'un flux iCalendar : `webcal://` et `webcals://`
+/// traduits en `https://` (sans schéma, HTTPS est supposé), hôte validé
+/// ([`Host`]), port, chemin absolu en ASCII sans `.` ni `..`, requête
+/// gardée (souvent un jeton), fragment retiré (jamais envoyé), sans
+/// identifiants.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct FeedUrl {
+    host: Host,
+    port: Option<u16>,
+    path: String,
+    query: Option<String>,
+}
+
+/// Requête d'une adresse, sous une forme envoyable : `%XX` gardés,
+/// espace et caractères hors ASCII encodés, caractères de contrôle
+/// refusés ; vide : absente.
+fn canonical_query(query: &str) -> Result<Option<String>, FeedUrlError> {
+    let bytes = query.as_bytes();
+    let mut out = String::with_capacity(query.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%' {
+            let hex = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_hexdigit);
+            if !hex(i + 1) || !hex(i + 2) {
+                return Err(FeedUrlError::InvalidQuery);
+            }
+            out.push_str(&query[i..i + 3]);
+            i += 3;
+            continue;
+        }
+        if b.is_ascii_graphic() && b != b'#' {
+            out.push(char::from(b));
+        } else if b == b' ' || !b.is_ascii() {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            return Err(FeedUrlError::InvalidQuery);
+        }
+        i += 1;
+    }
+    if out.chars().count() > MAX_FEED_URL_CHARS {
+        return Err(FeedUrlError::TooLong);
+    }
+    Ok((!out.is_empty()).then_some(out))
+}
+
+impl FeedUrl {
+    /// Adresse saisie ou collée par l'utilisateur.
+    pub fn parse(raw: &str) -> Result<Self, FeedUrlError> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err(FeedUrlError::Empty);
+        }
+        if raw.chars().count() > MAX_FEED_URL_CHARS {
+            return Err(FeedUrlError::TooLong);
+        }
+        let rest = match raw.find("://") {
+            Some(i) => {
+                let scheme = &raw[..i];
+                let known = ["https", "webcal", "webcals"]
+                    .iter()
+                    .any(|s| scheme.eq_ignore_ascii_case(s));
+                if !known {
+                    return Err(FeedUrlError::NotHttps);
+                }
+                &raw[i + 3..]
+            }
+            None => raw,
+        };
+        let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
+        let (rest, query) = match rest.split_once('?') {
+            Some((before, query)) => (before, canonical_query(query)?),
+            None => (rest, None),
+        };
+        let (authority, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, "/"),
+        };
+        if authority.is_empty() {
+            return Err(FeedUrlError::InvalidHost);
+        }
+        let (host, port) = split_authority(authority)?;
+        Ok(Self {
+            host,
+            port,
+            path: canonical_path(path, true)?,
+            query,
+        })
+    }
+
+    #[must_use]
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    /// Port (443 par défaut).
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(443)
+    }
+
+    /// Origine (`https://hôte[:port]`), sans chemin ni requête : ce qui
+    /// peut s'afficher ou se journaliser.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        match self.port {
+            Some(port) => format!("https://{}:{port}", self.host),
+            None => format!("https://{}", self.host),
+        }
+    }
+
+    /// Adresse complète, jeton compris : pour la requête HTTPS et le
+    /// stockage seulement, jamais pour un journal ou une erreur.
+    #[must_use]
+    pub fn expose(&self) -> String {
+        let mut url = self.origin();
+        url.push_str(&self.path);
+        if let Some(query) = &self.query {
+            url.push('?');
+            url.push_str(query);
+        }
+        url
+    }
+
+    /// Cible d'une redirection reçue de cette adresse (`location` :
+    /// adresse HTTPS complète, chemin absolu ou relatif), après `followed`
+    /// redirections : en HTTPS seulement, dans la limite de
+    /// [`MAX_FEED_REDIRECTS`] ; sinon `None`. Le flux est public (aucun
+    /// identifiant n'est envoyé) : une autre origine est permise.
+    #[must_use]
+    pub fn redirect(&self, location: &str, followed: usize) -> Option<Self> {
+        if followed >= MAX_FEED_REDIRECTS {
+            return None;
+        }
+        let location = location.trim();
+        if location.is_empty() {
+            return None;
+        }
+        let target = if let Some((scheme, _)) = location.split_once("://") {
+            if !scheme.eq_ignore_ascii_case("https") {
+                return None;
+            }
+            location.to_owned()
+        } else if let Some(rest) = location.strip_prefix("//") {
+            format!("https://{rest}")
+        } else if location.starts_with('/') {
+            format!("{}{location}", self.origin())
+        } else {
+            let dir = &self.path[..=self.path.rfind('/')?];
+            format!("{}{dir}{location}", self.origin())
+        };
+        Self::parse(&target).ok()
+    }
+}
+
+impl fmt::Debug for FeedUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "FeedUrl({}/…)", self.origin())
+    }
+}
+
+/// Validateurs du dernier flux reçu (`ETag`, `Last-Modified`), renvoyés
+/// au rafraîchissement suivant (`If-None-Match`, `If-Modified-Since`) :
+/// un flux inchangé n'est pas retéléchargé. Une valeur vide, trop longue
+/// ou hors ASCII visible est écartée.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedValidators {
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+fn validator(raw: Option<&str>, space: bool) -> Option<String> {
+    let raw = raw?.trim();
+    let valid = !raw.is_empty()
+        && raw.chars().count() <= MAX_FEED_VALIDATOR_CHARS
+        && raw.bytes().all(|b| b.is_ascii_graphic() || (space && b == b' '));
+    valid.then(|| raw.to_owned())
+}
+
+impl FeedValidators {
+    #[must_use]
+    pub fn new(etag: Option<&str>, last_modified: Option<&str>) -> Self {
+        Self {
+            etag: validator(etag, false),
+            last_modified: validator(last_modified, true),
+        }
+    }
+
+    #[must_use]
+    pub fn etag(&self) -> Option<&str> {
+        self.etag.as_deref()
+    }
+
+    #[must_use]
+    pub fn last_modified(&self) -> Option<&str> {
+        self.last_modified.as_deref()
+    }
+}
+
+/// Cause du dernier échec d'un rafraîchissement, gardée pour l'affichage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FeedFailure {
+    /// Serveur injoignable (réseau, nom inconnu, connexion coupée).
+    Unreachable,
+    Timeout,
+    /// Certificat du serveur refusé.
+    Certificate,
+    /// Le flux n'existe pas (ou plus) à cette adresse.
+    NotFound,
+    /// Le serveur refuse l'accès (lien expiré, jeton révoqué).
+    Unauthorized,
+    /// Réponse d'erreur du serveur.
+    Server,
+    /// Flux de plus de [`MAX_FEED_BYTES`] octets.
+    TooLarge,
+    /// Redirection refusée (hors HTTPS, ou trop de redirections).
+    Redirect,
+    /// Le contenu n'est pas un agenda iCalendar.
+    NotICalendar,
+    /// Trop d'événements dans le flux.
+    TooManyEvents,
+}
+
+impl FeedFailure {
+    const ALL: [Self; 10] = [
+        Self::Unreachable,
+        Self::Timeout,
+        Self::Certificate,
+        Self::NotFound,
+        Self::Unauthorized,
+        Self::Server,
+        Self::TooLarge,
+        Self::Redirect,
+        Self::NotICalendar,
+        Self::TooManyEvents,
+    ];
+
+    /// Code stable de la cause (stockage, IPC).
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Unreachable => "unreachable",
+            Self::Timeout => "timeout",
+            Self::Certificate => "certificate",
+            Self::NotFound => "not_found",
+            Self::Unauthorized => "unauthorized",
+            Self::Server => "server",
+            Self::TooLarge => "too_large",
+            Self::Redirect => "redirect",
+            Self::NotICalendar => "not_icalendar",
+            Self::TooManyEvents => "too_many_events",
+        }
+    }
+
+    /// Cause d'après son code ; `None` s'il est inconnu.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|failure| failure.code() == code)
+    }
+}
+
+/// Abonnement enregistré : l'agenda qu'il remplit, l'adresse du flux, les
+/// validateurs du dernier flux reçu, le dernier essai, le dernier succès
+/// et la cause du dernier échec (effacée par un succès).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subscription {
+    pub calendar: CalendarId,
+    pub url: FeedUrl,
+    pub validators: FeedValidators,
+    pub last_attempt: Option<Instant>,
+    pub last_success: Option<Instant>,
+    pub failure: Option<FeedFailure>,
+}
+
+impl Subscription {
+    /// Abonnement jamais rafraîchi.
+    #[must_use]
+    pub fn new(calendar: CalendarId, url: FeedUrl) -> Self {
+        Self {
+            calendar,
+            url,
+            validators: FeedValidators::default(),
+            last_attempt: None,
+            last_success: None,
+            failure: None,
+        }
+    }
+
+    /// Échéance du prochain rafraîchissement : [`REFRESH_INTERVAL_SECONDS`]
+    /// après le dernier essai réussi, [`RETRY_INTERVAL_SECONDS`] après un
+    /// échec ; `None` s'il n'a jamais été essayé (tout de suite).
+    #[must_use]
+    pub fn next_refresh(&self) -> Option<Instant> {
+        let last = self.last_attempt?;
+        let delay = if self.failure.is_some() {
+            RETRY_INTERVAL_SECONDS
+        } else {
+            REFRESH_INTERVAL_SECONDS
+        };
+        Some(Instant::saturating_from_unix_seconds(
+            last.unix_seconds().saturating_add(delay),
+        ))
+    }
+
+    /// Le rafraîchissement est dû à l'instant `now` ; aussi quand
+    /// l'horloge a reculé avant le dernier essai (elle a été changée).
+    #[must_use]
+    pub fn refresh_due(&self, now: Instant) -> bool {
+        match (self.next_refresh(), self.last_attempt) {
+            (Some(at), Some(last)) => now >= at || now < last,
+            _ => true,
+        }
+    }
+}
+
+/// Prochain réveil du rafraîchissement d'abonnements à l'instant `now` :
+/// la plus proche échéance ([`Subscription::next_refresh`]), au plus tôt
+/// `now` ; `None` sans abonnement.
+#[must_use]
+pub fn next_refresh_at(subscriptions: &[Subscription], now: Instant) -> Option<Instant> {
+    subscriptions
+        .iter()
+        .map(|subscription| {
+            if subscription.refresh_due(now) {
+                now
+            } else {
+                subscription.next_refresh().unwrap_or(now)
+            }
+        })
+        .min()
+}
+
+/// Abonnement refusé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SubscriptionError {
+    /// Un agenda est déjà abonné à cette adresse.
+    #[error("déjà abonné à ce lien")]
+    AlreadySubscribed,
+}
+
+/// L'adresse `url` n'est pas déjà celle d'un abonnement de `existing`.
+///
+/// # Errors
+/// [`SubscriptionError::AlreadySubscribed`] sinon.
+pub fn check_not_subscribed(
+    url: &FeedUrl,
+    existing: &[Subscription],
+) -> Result<(), SubscriptionError> {
+    if existing.iter().any(|subscription| subscription.url == *url) {
+        return Err(SubscriptionError::AlreadySubscribed);
+    }
+    Ok(())
+}
+
+/// Nom d'un nouvel agenda abonné : celui saisi, ou, sans saisie, le nom
+/// d'hôte du flux (raccourci à [`MAX_CALENDAR_NAME_CHARS`] caractères).
+///
+/// # Errors
+/// Le nom saisi est refusé ([`CalendarName::new`]).
+pub fn subscription_name(raw: &str, url: &FeedUrl) -> Result<CalendarName, CalendarError> {
+    if raw.trim().is_empty() {
+        let host: String = url
+            .host()
+            .as_str()
+            .chars()
+            .take(MAX_CALENDAR_NAME_CHARS)
+            .collect();
+        return CalendarName::new(&host);
+    }
+    CalendarName::new(raw)
+}
+
+/// Objets gardés d'un flux lu : un seul par `UID` (le premier), le flux
+/// remplaçant tout le contenu de l'agenda.
+#[must_use]
+pub fn feed_objects(decoded: DecodedCalendar) -> Vec<CalendarObject> {
+    let mut seen = HashSet::new();
+    decoded
+        .objects
+        .into_iter()
+        .filter(|object| seen.insert(object.uid().to_owned()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

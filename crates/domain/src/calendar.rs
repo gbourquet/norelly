@@ -56,5 +56,6 @@ pub mod repeat;
 pub mod reply;
 pub mod search;
 pub mod series;
+pub mod subscription;
 pub mod time;
 pub mod zone;

@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [mime_message, sanitize_html, sanitize_css, autoconfig_xml, search_query, contact_import, contact_export, ical_parse, rrule_expand]
+        target: [mime_message, sanitize_html, sanitize_css, autoconfig_xml, search_query, contact_import, contact_export, ical_parse, rrule_expand, calendar_import]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -85,3 +85,10 @@ path = "fuzz_targets/rrule_expand.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "calendar_import"
+path = "fuzz_targets/calendar_import.rs"
+test = false
+doc = false
+bench = false

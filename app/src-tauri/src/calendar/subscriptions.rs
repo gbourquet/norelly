@@ -98,16 +98,14 @@ impl SubscriptionServices {
     /// Lance, sans l'attendre, l'effacement du trousseau des liens des
     /// abonnements supprimés (après un désabonnement ou la suppression
     /// d'un agenda) : une invite de déverrouillage du trousseau ne retient
-    /// pas la réponse à l'interface. Un échec est journalisé ; le lien
-    /// reste à effacer, au plus tard au prochain démarrage. Arrêtée en
-    /// route, la tâche reprend au démarrage suivant.
+    /// pas la réponse à l'interface. Lancée pendant un autre effacement,
+    /// elle lui est confiée (une passe de plus) et se termine aussitôt. Un
+    /// échec est journalisé ; le lien reste à effacer, au plus tard au
+    /// prochain démarrage. Arrêtée en route, la tâche reprend au démarrage
+    /// suivant.
     pub fn forget_links_later(&self) -> tauri::async_runtime::JoinHandle<()> {
         let subscriptions = Arc::clone(&self.subscriptions);
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = subscriptions.forget_links().await {
-                tracing::warn!(error = %e, "abonnements : lien supprimé non effacé du trousseau");
-            }
-        })
+        tauri::async_runtime::spawn(async move { subscriptions.forget_links_reported().await })
     }
 
     /// Lance le planificateur du rafraîchissement (une fois) ; les
@@ -215,7 +213,9 @@ fn calendar_id(raw: u32) -> Result<CalendarId, IpcError> {
 /// S'abonne à l'agenda publié au lien `url` (`webcal://` ou `https://`) :
 /// nouvel agenda « Sur cet ordinateur », en lecture seule, nommé `name`
 /// (vide : l'hôte du lien), de couleur `#rrggbb` `color`, rempli tout de
-/// suite ; un lien injoignable ou illisible ne crée rien.
+/// suite ; un lien injoignable ou illisible ne crée rien. Raté parce que
+/// le trousseau a refusé le lien (hors verrouillage ou indisponibilité),
+/// l'effacement des liens est relancé ensuite, sans attendre.
 #[tauri::command]
 #[specta::specta]
 pub async fn subscribe_calendar(
@@ -229,10 +229,19 @@ pub async fn subscribe_calendar(
         LabelColor::parse(&color).ok_or_else(|| IpcError::invalid(FieldDto::CalendarColor))?;
     let services = &state.subscriptions;
     let subscriptions = services.get();
-    let stored = subscriptions
+    let stored = match subscriptions
         .subscribe(url, &name, color, system_now())
         .await
-        .map_err(subscription_error)?;
+    {
+        Ok(stored) => stored,
+        Err(failure) => {
+            // Lien peut-être rangé en partie, laissé à effacer.
+            if failure.relaunches_forgetting() {
+                services.forget_links_later();
+            }
+            return Err(subscription_error(failure));
+        }
+    };
     state.reminders.changed();
     services.control.changed();
     let mut dto = calendar_dto(&stored)?;

@@ -24,6 +24,13 @@ struct Keyring {
     /// Écriture retenue (invite de déverrouillage sans réponse) : signale
     /// `entered`, puis attend `release`.
     held_set: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    /// Suppression retenue, comme `held_set`.
+    held_delete: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    /// Erreur rendue par les suppressions (toutes, ou celle de la seule
+    /// clé donnée).
+    delete_failure: Mutex<Option<(SecretStoreError, Option<String>)>>,
+    /// Suppressions demandées.
+    delete_attempts: Mutex<usize>,
 }
 
 fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -68,6 +75,18 @@ impl SecretStore for Keyring {
         Ok(())
     }
     async fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
+        *locked(&self.delete_attempts) += 1;
+        let held = locked(&self.held_delete).clone();
+        if let Some((entered, release)) = held {
+            entered.notify_one();
+            release.notified().await;
+        }
+        let failure = locked(&self.delete_failure).clone();
+        if let Some((error, only)) = failure
+            && only.is_none_or(|only| only == key.as_str())
+        {
+            return Err(error);
+        }
         Self::refuse(&self.refuse_delete)?;
         locked(&self.secrets).remove(key.as_str());
         Ok(())
@@ -816,14 +835,19 @@ async fn the_scheduler_refreshes_due_subscriptions_and_reports_updates() {
         },
     ));
     let updated = rx.recv().await;
+    // Le ménage se fait dans une tâche à part : attendu, sans fin.
+    let mut erased = false;
+    for _ in 0..100 {
+        if subscriptions.links.link(gone_link).is_none() {
+            erased = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     task.abort();
     assert_eq!(updated, Some(vec![id]));
     assert_eq!(uids(&subscriptions, id).await, ["a", "b"]);
-    assert_eq!(
-        subscriptions.links.link(gone_link),
-        None,
-        "ménage au démarrage"
-    );
+    assert!(erased, "ménage au démarrage");
     assert!(subscriptions.links.link(kept_link).is_some());
 }
 
@@ -960,4 +984,174 @@ async fn erasing_old_links_never_waits_for_a_subscription_held_by_the_keyring() 
         Some("https://example.org/matchs.ics"),
         "lien du nouvel abonnement effacé"
     );
+}
+
+/// Abonne puis supprime un agenda par nom de `names` : autant de liens
+/// à effacer, rendus dans l'ordre.
+async fn forgotten_links(s: &Subject, names: &[&str]) -> Vec<FeedLinkId> {
+    let mut links = Vec::new();
+    for name in names {
+        publish(s, &format!("/{name}.ics"), &["a"], None);
+        let id = s
+            .subscribe(
+                feed_url(&format!("https://example.org/{name}.ics")),
+                name,
+                color(),
+                at(0),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .id;
+        links.push(link_of(s, id).await);
+        s.store
+            .delete_calendar(id)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    links
+}
+
+/// Retient les suppressions du faux trousseau : rend (entrée, libération).
+fn hold_deletes(s: &Subject) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+    let (entered, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    *locked(&s.links.held_delete) = Some((Arc::clone(&entered), Arc::clone(&release)));
+    (entered, release)
+}
+
+/// Trousseau verrouillé (invite refusée) ou indisponible : l'effacement
+/// s'arrête au premier refus, qui vaut pour tous les liens, au lieu de
+/// rouvrir une invite par lien ; tous restent à effacer.
+#[tokio::test]
+async fn a_locked_keyring_is_asked_once_for_all_links() {
+    for error in [
+        SecretStoreError::AccessDenied("refusé".into()),
+        SecretStoreError::Unavailable("absent".into()),
+    ] {
+        let s = subject();
+        let links = forgotten_links(&s, &["un", "deux", "trois", "quatre", "cinq"]).await;
+        *locked(&s.links.delete_failure) = Some((error.clone(), None));
+        assert_eq!(
+            s.forget_links().await,
+            Err(SubscriptionFailure::Keyring(error.clone()))
+        );
+        assert_eq!(*locked(&s.links.delete_attempts), 1, "{error}");
+        assert_eq!(s.store.forgotten_feed_links().await.map(|l| l.len()), Ok(5));
+        // Le trousseau revenu, tous sont effacés.
+        *locked(&s.links.delete_failure) = None;
+        assert_eq!(s.forget_links().await, Ok(5));
+        for link in links {
+            assert_eq!(s.links.link(link), None);
+        }
+    }
+}
+
+/// Une erreur propre à une clé n'empêche pas d'effacer les autres liens :
+/// la première erreur est rendue, le lien en cause reste à effacer.
+#[tokio::test]
+async fn a_broken_key_does_not_hold_back_the_other_links() {
+    let s = subject();
+    let links = forgotten_links(&s, &["un", "deux", "trois", "quatre", "cinq"]).await;
+    let broken = links[1];
+    let key = SecretKey::for_calendar_feed(broken).as_str().to_owned();
+    let error = SecretStoreError::Backend("clé abîmée".into());
+    *locked(&s.links.delete_failure) = Some((error.clone(), Some(key)));
+    assert_eq!(
+        s.forget_links().await,
+        Err(SubscriptionFailure::Keyring(error))
+    );
+    assert_eq!(*locked(&s.links.delete_attempts), 5);
+    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![broken]));
+    assert_eq!(s.links.keys().len(), 1);
+}
+
+/// Les demandes d'effacement arrivées pendant une passe ne l'attendent
+/// pas : elles sont fusionnées en une seule passe de plus, faite par
+/// l'effacement en cours, qui efface aussi le lien apparu entre-temps.
+#[tokio::test]
+async fn requests_during_an_erasure_are_merged_into_one_more_pass() {
+    let s = Arc::new(subject());
+    let first = forgotten_links(&s, &["un"]).await;
+    let (entered, release) = hold_deletes(&s);
+    let running = tokio::spawn({
+        let s = Arc::clone(&s);
+        async move { s.forget_links().await }
+    });
+    entered.notified().await;
+    // Pendant l'invite : un autre agenda abonné supprimé, trois demandes.
+    let second = forgotten_links(&s, &["deux"]).await;
+    for _ in 0..3 {
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), s.forget_links()).await,
+            Ok(Ok(0)),
+            "demande retenue par l'effacement en cours"
+        );
+    }
+    *locked(&s.links.held_delete) = None;
+    release.notify_one();
+    assert_eq!(running.await.unwrap_or_else(|e| panic!("{e}")), Ok(2));
+    assert_eq!(*locked(&s.links.delete_attempts), 2, "passes rejouées");
+    assert_eq!(s.links.link(first[0]), None);
+    assert_eq!(s.links.link(second[0]), None);
+    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![]));
+}
+
+/// Une invite du trousseau laissée ouverte au démarrage (effacement des
+/// anciens liens) ne retient pas les rafraîchissements dus.
+#[tokio::test]
+async fn a_keyring_prompt_at_startup_does_not_hold_back_refreshes() {
+    let s = subject();
+    forgotten_links(&s, &["vieux"]).await;
+    publish(&s, "/feries.ics?token=s3cr3t", &["a"], None);
+    let id = subscribe(&s, "Fériés")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    publish(&s, "/feries.ics?token=s3cr3t", &["a", "b"], None);
+    let (entered, release) = hold_deletes(&s);
+    let subscriptions = Arc::new(s);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(run_subscription_scheduler(
+        Arc::clone(&subscriptions),
+        Arc::new(SubscriptionControl::default()),
+        || at(REFRESH_INTERVAL_SECONDS),
+        move |updated| {
+            let _ = tx.send(updated);
+        },
+    ));
+    let updated = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
+    entered.notified().await;
+    task.abort();
+    release.notify_one();
+    assert_eq!(updated, Ok(Some(vec![id])), "rafraîchissement retenu");
+}
+
+/// Après un abonnement raté par une erreur du trousseau propre à son lien,
+/// l'effacement est relancé (le lien a pu être rangé en partie) ; pas
+/// quand le trousseau est verrouillé ou indisponible (une nouvelle invite
+/// s'ouvrirait), ni pour un autre échec.
+#[test]
+fn a_failed_subscription_relaunches_the_erasure_unless_the_keyring_is_locked() {
+    let keyring = SubscriptionFailure::Keyring;
+    assert!(keyring(SecretStoreError::Backend("x".into())).relaunches_forgetting());
+    assert!(!keyring(SecretStoreError::AccessDenied("x".into())).relaunches_forgetting());
+    assert!(!keyring(SecretStoreError::Unavailable("x".into())).relaunches_forgetting());
+    assert!(!SubscriptionFailure::Feed(FeedError::Timeout).relaunches_forgetting());
+    assert!(!SubscriptionFailure::LinkUnavailable.relaunches_forgetting());
+}
+
+/// Sans trousseau du système, les liens restent à effacer : l'avertissement
+/// n'est journalisé qu'une fois par session ; les autres échecs, chaque
+/// fois.
+#[test]
+fn an_unavailable_keyring_is_reported_once_per_session() {
+    let s = subject();
+    let unavailable = SubscriptionFailure::Keyring(SecretStoreError::Unavailable("x".into()));
+    let denied = SubscriptionFailure::Keyring(SecretStoreError::AccessDenied("x".into()));
+    assert!(s.worth_reporting(&unavailable));
+    assert!(!s.worth_reporting(&unavailable));
+    assert!(s.worth_reporting(&denied));
+    assert!(s.worth_reporting(&denied));
 }

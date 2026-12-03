@@ -186,6 +186,16 @@ pub enum SecretStoreError {
     Backend(String),
 }
 
+impl SecretStoreError {
+    /// L'erreur vaut pour tout le trousseau (indisponible, accès refusé :
+    /// chaque nouvel essai pourrait rouvrir l'invite de déverrouillage),
+    /// et non pour la seule clé visée.
+    #[must_use]
+    pub fn concerns_whole_keyring(&self) -> bool {
+        matches!(self, Self::Unavailable(_) | Self::AccessDenied(_))
+    }
+}
+
 /// Stockage des secrets (trousseau du système). Seul endroit où un mot de
 /// passe est conservé.
 pub trait SecretStore: Send + Sync {
@@ -3293,6 +3303,16 @@ mod tests {
         assert_eq!(PageSize::new(MAX_PAGE_SIZE + 1), PageSize::MAX);
         assert_eq!(PageSize::new(u32::MAX).get(), MAX_PAGE_SIZE);
         assert_eq!(PageSize::new(MAX_PAGE_SIZE).get(), MAX_PAGE_SIZE);
+    }
+
+    /// Trousseau indisponible ou accès refusé (invite de déverrouillage
+    /// refusée) : toutes les clés échoueraient de même ; une erreur du
+    /// trousseau proprement dite ne vise que sa clé.
+    #[test]
+    fn some_keyring_errors_concern_every_key() {
+        assert!(SecretStoreError::Unavailable("absent".into()).concerns_whole_keyring());
+        assert!(SecretStoreError::AccessDenied("refusé".into()).concerns_whole_keyring());
+        assert!(!SecretStoreError::Backend("clé abîmée".into()).concerns_whole_keyring());
     }
 
     #[test]

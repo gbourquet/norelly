@@ -27,6 +27,7 @@
 //! sérialisé avec l'abonnement.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use norelly_domain::calendar::agenda::{
@@ -100,6 +101,16 @@ impl SubscriptionFailure {
             _ => None,
         }
     }
+
+    /// Après cet échec d'un abonnement, l'effacement des liens est à
+    /// relancer : le trousseau a refusé le lien (rangé peut-être en
+    /// partie, laissé à effacer) pour une raison propre à sa clé. Pas
+    /// quand le trousseau est verrouillé ou indisponible : relancer
+    /// rouvrirait aussitôt l'invite de déverrouillage.
+    #[must_use]
+    pub fn relaunches_forgetting(&self) -> bool {
+        matches!(self, Self::Keyring(e) if !e.concerns_whole_keyring())
+    }
 }
 
 /// Issue d'un rafraîchissement réussi.
@@ -120,10 +131,16 @@ pub struct Subscriptions<S, F, C, K> {
     pub codec: C,
     /// Trousseau où sont rangés les liens.
     pub links: K,
-    /// Un seul effacement des liens à la fois (deux effacements lancés
-    /// coup sur coup ne demandent pas deux fois le déverrouillage du
-    /// trousseau) ; jamais tenu par l'abonnement ni le rafraîchissement.
+    /// Un seul effacement des liens à la fois ; les demandes arrivées
+    /// pendant un effacement lui sont confiées (`forget_requested`) au lieu
+    /// de l'attendre puis de rejouer la liste. Jamais tenu par l'abonnement
+    /// ni le rafraîchissement.
     forget_guard: Mutex<()>,
+    /// Un effacement a été demandé depuis le début de la dernière passe :
+    /// relu en fin de passe par l'effacement en cours.
+    forget_requested: AtomicBool,
+    /// L'indisponibilité du trousseau a déjà été journalisée.
+    unavailable_reported: AtomicBool,
 }
 
 impl<S, F, C, K> Subscriptions<S, F, C, K> {
@@ -135,6 +152,8 @@ impl<S, F, C, K> Subscriptions<S, F, C, K> {
             codec,
             links,
             forget_guard: Mutex::new(()),
+            forget_requested: AtomicBool::new(false),
+            unavailable_reported: AtomicBool::new(false),
         }
     }
 }
@@ -331,13 +350,43 @@ where
 
     /// Efface du trousseau les liens des abonnements supprimés (par un
     /// désabonnement, une suppression ordinaire de l'agenda ou un
-    /// abonnement raté) ; rend leur nombre. Un lien n'est tenu pour effacé
-    /// que si le trousseau l'a effacé : refusé (trousseau verrouillé,
-    /// indisponible), il reste en attente pour la fois suivante, et la
-    /// première erreur est rendue. Arrêté en route, il reprend au
-    /// démarrage suivant (effacer un lien déjà effacé ne change rien).
+    /// abonnement raté) ; rend le nombre de liens effacés par cet appel.
+    /// Un lien n'est tenu pour effacé que si le trousseau l'a effacé :
+    /// refusé, il reste en attente pour la fois suivante, et la première
+    /// erreur est rendue. Un trousseau verrouillé (accès refusé) ou
+    /// indisponible arrête l'effacement au premier refus, qui vaut pour
+    /// tous les liens (une invite de déverrouillage par lien sinon) ; une
+    /// erreur propre à une clé n'empêche pas d'effacer les autres.
+    ///
+    /// Les demandes sont fusionnées : pendant un effacement, une nouvelle
+    /// demande rend `Ok(0)` aussitôt, sans l'attendre, et l'effacement en
+    /// cours fait une passe de plus à la fin de la sienne (une seule pour
+    /// toutes les demandes arrivées pendant une passe), sauf s'il a
+    /// échoué. Arrêté en route, l'effacement reprend au démarrage suivant
+    /// (effacer un lien déjà effacé ne change rien).
     pub async fn forget_links(&self) -> Result<usize, SubscriptionFailure> {
-        let _guard = self.forget_guard.lock().await;
+        self.forget_requested.store(true, Ordering::SeqCst);
+        let mut erased = 0;
+        loop {
+            let Ok(guard) = self.forget_guard.try_lock() else {
+                // L'effacement en cours relira la demande.
+                return Ok(erased);
+            };
+            while self.forget_requested.swap(false, Ordering::SeqCst) {
+                erased += self.forget_pass().await?;
+            }
+            drop(guard);
+            // Une demande arrivée entre la dernière relecture et la fin de
+            // l'effacement n'a pas trouvé le verrou libre : elle est
+            // reprise ici.
+            if !self.forget_requested.load(Ordering::SeqCst) {
+                return Ok(erased);
+            }
+        }
+    }
+
+    /// Une passe d'effacement des liens en attente ; rend leur nombre.
+    async fn forget_pass(&self) -> Result<usize, SubscriptionFailure> {
         let mut erased = 0;
         let mut first_error = None;
         for link in self.store.forgotten_feed_links().await? {
@@ -346,6 +395,7 @@ where
                     self.store.feed_link_forgotten(link).await?;
                     erased += 1;
                 }
+                Err(e) if e.concerns_whole_keyring() => return Err(e.into()),
                 Err(e) => {
                     first_error.get_or_insert(e);
                 }
@@ -354,6 +404,33 @@ where
         match first_error {
             Some(e) => Err(e.into()),
             None => Ok(erased),
+        }
+    }
+
+    /// Lance [`Self::forget_links`] et journalise son échec, par sa seule
+    /// cause ; sans trousseau du système (secrets rangés dans le fichier
+    /// consenti), les liens restent à effacer à chaque fois : cette
+    /// indisponibilité n'est signalée qu'une fois par session.
+    pub async fn forget_links_reported(&self) {
+        match self.forget_links().await {
+            Err(e) if self.worth_reporting(&e) => {
+                tracing::warn!(error = %e, "abonnements : liens supprimés non effacés du trousseau");
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "abonnements : liens supprimés toujours à effacer");
+            }
+            Ok(_) => {}
+        }
+    }
+
+    /// Faut-il journaliser l'échec `failure` d'un effacement ? Toujours,
+    /// sauf l'indisponibilité du trousseau, une fois déjà signalée.
+    fn worth_reporting(&self, failure: &SubscriptionFailure) -> bool {
+        match failure {
+            SubscriptionFailure::Keyring(SecretStoreError::Unavailable(_)) => {
+                !self.unavailable_reported.swap(true, Ordering::SeqCst)
+            }
+            _ => true,
         }
     }
 }
@@ -379,8 +456,10 @@ impl SubscriptionControl {
 }
 
 /// Planificateur du rafraîchissement des abonnements, sans fin : au
-/// démarrage, les liens des abonnements supprimés sont effacés du
-/// trousseau ([`Subscriptions::forget_links`]) ; à chaque réveil, les
+/// démarrage, l'effacement du trousseau des liens des abonnements
+/// supprimés est lancé dans une tâche à part
+/// ([`Subscriptions::forget_links_reported`]), qu'une invite de
+/// déverrouillage laissée ouverte ne bloque qu'elle ; à chaque réveil, les
 /// abonnements dus sont rafraîchis ([`Subscriptions::refresh_due`]) et
 /// les agendas mis à jour passés à `emit` ; puis attente de la prochaine
 /// échéance, au moins [`MIN_SUBSCRIPTION_PAUSE`], par tranches d'au plus
@@ -393,15 +472,18 @@ pub async fn run_subscription_scheduler<S, F, C, K>(
     now: impl Fn() -> Instant + Send,
     mut emit: impl FnMut(Vec<CalendarId>) + Send,
 ) where
-    S: CalendarStore + CalendarQuery + CalendarSubscriptionStore,
-    F: CalendarFeedFetcher,
+    S: CalendarStore + CalendarQuery + CalendarSubscriptionStore + 'static,
+    F: CalendarFeedFetcher + 'static,
     C: CalendarCodec + Clone + 'static,
-    K: SecretStore,
+    K: SecretStore + 'static,
 {
     let seconds = |d: Duration| i64::try_from(d.as_secs()).unwrap_or(i64::MAX);
-    if let Err(e) = subscriptions.forget_links().await {
-        tracing::warn!(error = %e, "abonnements : liens supprimés non effacés du trousseau");
-    }
+    // Une tâche à part : une invite de déverrouillage laissée ouverte ne
+    // retient pas les rafraîchissements.
+    tokio::spawn({
+        let subscriptions = Arc::clone(&subscriptions);
+        async move { subscriptions.forget_links_reported().await }
+    });
     loop {
         let start = now();
         match subscriptions.refresh_due(start).await {

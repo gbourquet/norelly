@@ -19,11 +19,19 @@ fn code<T: std::fmt::Debug>(r: Result<T, IpcError>) -> (ErrorCodeDto, Option<Fie
 
 const SECRET_LINK: &str = "webcal://example.org/prive-s3cr3t/basic.ics?token=s3cr3t";
 
-/// Agenda abonné à `SECRET_LINK`, rafraîchi une fois avec un événement.
+/// Agenda abonné à `SECRET_LINK`, rafraîchi une fois avec un événement,
+/// son lien rangé au trousseau (en mémoire, propre à `t`).
 async fn subscribed(t: &TestApp) -> CalendarId {
+    subscribed_with_link(t).await.0
+}
+
+async fn subscribed_with_link(
+    t: &TestApp,
+) -> (CalendarId, norelly_domain::calendar::subscription::FeedLinkId) {
+    use norelly_domain::ports::{SecretKey, SecretStore};
     let store = &t.state().calendar.store;
     let url = FeedUrl::parse(SECRET_LINK).unwrap_or_else(|e| panic!("{e}"));
-    let stored = store
+    let (stored, link) = store
         .create_subscription(
             &Calendar {
                 name: CalendarName::new("Fériés").unwrap_or_else(|e| panic!("{e}")),
@@ -46,7 +54,60 @@ async fn subscribed(t: &TestApp) -> CalendarId {
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    stored.id
+    t.state()
+        .secrets
+        .set(&SecretKey::for_calendar_feed(link), &url.expose())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    (stored.id, link)
+}
+
+/// Lien encore au trousseau de `t`.
+async fn stored_link(
+    t: &TestApp,
+    link: norelly_domain::calendar::subscription::FeedLinkId,
+) -> Option<String> {
+    use norelly_domain::ports::{SecretKey, SecretStore};
+    t.state()
+        .secrets
+        .get(&SecretKey::for_calendar_feed(link))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .map(|s| s.expose().to_owned())
+}
+
+/// Attend (5 s au plus) que le lien `link` ait quitté le trousseau de `t`.
+async fn link_erased(
+    t: &TestApp,
+    link: norelly_domain::calendar::subscription::FeedLinkId,
+) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while stored_link(t, link).await.is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+/// Se désabonner ou supprimer l'agenda répond sans attendre le trousseau ;
+/// le lien en est effacé ensuite, en tâche de fond.
+#[tokio::test]
+async fn unsubscribing_or_deleting_erases_the_link_afterwards() {
+    let t = test_app().await;
+    let (id, link) = subscribed_with_link(&t).await;
+    assert!(stored_link(&t, link).await.is_some());
+    let raw = u32::try_from(id.get()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(unsubscribe_calendar(t.state(), raw).await.ok(), Some(1));
+    assert!(link_erased(&t, link).await, "lien resté au trousseau");
+
+    let (id, link) = subscribed_with_link(&t).await;
+    let raw = u32::try_from(id.get()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        crate::calendar::delete_calendar(t.state(), raw).await.ok(),
+        Some(1)
+    );
+    assert!(link_erased(&t, link).await, "lien resté au trousseau");
 }
 
 #[tokio::test]
@@ -215,7 +276,9 @@ fn a_subscription_shows_its_host_and_a_lost_link() {
     let id = CalendarId::new(5).unwrap_or_else(|| panic!("identifiant"));
     let url = FeedUrl::parse("https://[2001:db8::1]:8443/f.ics?token=s3cr3t")
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut subscription = Subscription::new(id, url.origin().clone());
+    let link = norelly_domain::calendar::subscription::FeedLinkId::new(2)
+        .unwrap_or_else(|| panic!("lien"));
+    let mut subscription = Subscription::new(id, link, url.origin().clone());
     subscription.failure = Some(FeedFailure::LinkUnavailable);
     let dto = subscription_dto(&subscription);
     assert_eq!(dto.host, "[2001:db8::1]:8443");

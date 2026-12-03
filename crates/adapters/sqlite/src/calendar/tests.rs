@@ -129,6 +129,35 @@ async fn the_feed_link_never_reaches_the_database() -> Result<(), CalendarStoreE
     Ok(())
 }
 
+/// SQLite reprend l'identifiant du dernier agenda supprimé : le nouvel
+/// abonnement qui le reprend a un autre lien, et le lien de l'ancien
+/// reste à effacer.
+#[tokio::test]
+async fn a_reused_calendar_id_never_reuses_a_feed_link() -> Result<(), CalendarStoreError> {
+    use norelly_domain::calendar::subscription::FeedUrl;
+    use norelly_domain::ports::CalendarSubscriptionStore;
+    let db = database().await?;
+    let store = SqliteCalendarStore::new(db.clone());
+    let url = |raw: &str| FeedUrl::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+    let (old, old_link) = store
+        .create_subscription(
+            &calendar("Fériés", CalendarOwner::ThisComputer),
+            &url("https://example.org/feries.ics"),
+        )
+        .await?;
+    store.delete_calendar(old.id).await?;
+    let (new, new_link) = store
+        .create_subscription(
+            &calendar("Matchs", CalendarOwner::ThisComputer),
+            &url("https://example.org/matchs.ics"),
+        )
+        .await?;
+    assert_eq!(new.id, old.id, "identifiant d'agenda repris par SQLite");
+    assert_ne!(new_link, old_link);
+    assert_eq!(store.forgotten_feed_links().await?, vec![old_link]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn sqlite_calendar_period_passes_contract() -> Result<(), CalendarStoreError> {
     let db = database().await?;

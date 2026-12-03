@@ -23,7 +23,9 @@ use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
 use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
-use norelly_domain::calendar::subscription::{FeedFailure, FeedUrl, FeedValidators, Subscription};
+use norelly_domain::calendar::subscription::{
+    FeedFailure, FeedLinkId, FeedUrl, FeedValidators, Subscription,
+};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
@@ -40,6 +42,10 @@ use crate::calendar_contracts::FakeTimeZones;
 #[derive(Debug, Default)]
 struct FakeState {
     last_id: i64,
+    /// Identifiants d'agenda repris comme SQLite (le plus grand plus un) :
+    /// un agenda créé après la suppression du dernier reprend son
+    /// identifiant.
+    reuse_ids: bool,
     /// Dans l'ordre de création.
     calendars: Vec<StoredCalendar>,
     objects: BTreeMap<(CalendarId, String), CalendarObject>,
@@ -48,8 +54,10 @@ struct FakeState {
     /// Adresse de chaque abonnement (le stockage réel n'en garde qu'une
     /// empreinte).
     feed_urls: BTreeMap<CalendarId, FeedUrl>,
-    /// Agendas abonnés supprimés dont le lien reste à effacer.
-    forgotten_links: std::collections::BTreeSet<CalendarId>,
+    /// Dernier identifiant de lien donné : jamais repris.
+    last_link: i64,
+    /// Liens des abonnements supprimés qui restent à effacer.
+    forgotten_links: std::collections::BTreeSet<FeedLinkId>,
 }
 
 /// Faux stockage de l'agenda, en mémoire : `CalendarStore` et
@@ -60,6 +68,15 @@ pub struct InMemoryCalendarStore {
 }
 
 impl InMemoryCalendarStore {
+    /// Faux qui reprend les identifiants d'agenda comme SQLite (`rowid`
+    /// sans `AUTOINCREMENT` : le plus grand existant plus un).
+    #[must_use]
+    pub fn reusing_ids() -> Self {
+        let store = Self::default();
+        store.state().reuse_ids = true;
+        store
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -121,7 +138,11 @@ impl CalendarStore for InMemoryCalendarStore {
         {
             return Err(CalendarStoreError::DuplicatePrimary);
         }
-        state.last_id += 1;
+        state.last_id = if state.reuse_ids {
+            state.calendars.iter().map(|c| c.id.get()).max().unwrap_or(0) + 1
+        } else {
+            state.last_id + 1
+        };
         let id = CalendarId::new(state.last_id).ok_or_else(|| fail("identifiant"))?;
         let stored = StoredCalendar {
             id,
@@ -170,9 +191,14 @@ impl CalendarStore for InMemoryCalendarStore {
             return Err(CalendarStoreError::PrimaryCalendar);
         }
         state.calendars.retain(|stored| stored.id != id);
-        if state.feed_urls.remove(&id).is_some() {
-            state.forgotten_links.insert(id);
-        }
+        state.feed_urls.remove(&id);
+        let gone: Vec<FeedLinkId> = state
+            .subscriptions
+            .iter()
+            .filter(|s| s.calendar == id)
+            .map(|s| s.link)
+            .collect();
+        state.forgotten_links.extend(gone);
         state.subscriptions.retain(|s| s.calendar != id);
         let before = state.objects.len();
         state.objects.retain(|(calendar, _), _| *calendar != id);
@@ -278,18 +304,19 @@ impl CalendarSubscriptionStore for InMemoryCalendarStore {
         &self,
         calendar: &Calendar,
         url: &FeedUrl,
-    ) -> Result<StoredCalendar, CalendarStoreError> {
+    ) -> Result<(StoredCalendar, FeedLinkId), CalendarStoreError> {
         if self.is_subscribed_to(url).await? {
             return Err(CalendarStoreError::AlreadySubscribed);
         }
         let stored = self.create_calendar(calendar, false).await?;
         let mut state = self.state();
+        state.last_link += 1;
+        let link = FeedLinkId::new(state.last_link).ok_or_else(|| fail("lien"))?;
         state
             .subscriptions
-            .push(Subscription::new(stored.id, url.origin().clone()));
+            .push(Subscription::new(stored.id, link, url.origin().clone()));
         state.feed_urls.insert(stored.id, url.clone());
-        state.forgotten_links.remove(&stored.id);
-        Ok(stored)
+        Ok((stored, link))
     }
 
     async fn is_subscribed_to(&self, url: &FeedUrl) -> Result<bool, StoreError> {
@@ -302,12 +329,12 @@ impl CalendarSubscriptionStore for InMemoryCalendarStore {
         Ok(listed)
     }
 
-    async fn forgotten_feed_links(&self) -> Result<Vec<CalendarId>, StoreError> {
+    async fn forgotten_feed_links(&self) -> Result<Vec<FeedLinkId>, StoreError> {
         Ok(self.state().forgotten_links.iter().copied().collect())
     }
 
-    async fn feed_link_forgotten(&self, calendar: CalendarId) -> Result<(), StoreError> {
-        self.state().forgotten_links.remove(&calendar);
+    async fn feed_link_forgotten(&self, link: FeedLinkId) -> Result<(), StoreError> {
+        self.state().forgotten_links.remove(&link);
         Ok(())
     }
 

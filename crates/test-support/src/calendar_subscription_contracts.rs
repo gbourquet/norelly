@@ -183,12 +183,16 @@ where
     let local = store.create_calendar(&calendar("Perso"), false).await?;
     let url = feed_url("https://example.org/feries.ics?token=s3cr3t");
     assert!(!store.is_subscribed_to(&url).await?);
-    let holidays = store.create_subscription(&calendar("Fériés"), &url).await?;
+    let (holidays, holidays_link) = store.create_subscription(&calendar("Fériés"), &url).await?;
     assert!(!holidays.primary);
     assert_eq!(holidays.calendar, calendar("Fériés"));
     assert_eq!(
         store.subscriptions().await?,
-        vec![Subscription::new(holidays.id, url.origin().clone())],
+        vec![Subscription::new(
+            holidays.id,
+            holidays_link,
+            url.origin().clone()
+        )],
         "abonnement jamais rafraîchi"
     );
 
@@ -236,7 +240,7 @@ where
         .await?;
     assert_eq!(store.object(holidays.id, "a@feed").await?, Some(a.clone()));
     assert_eq!(store.object(holidays.id, "b@feed").await?, Some(b.clone()));
-    let mut expected = Subscription::new(holidays.id, url.origin().clone());
+    let mut expected = Subscription::new(holidays.id, holidays_link, url.origin().clone());
     expected.validators = v1.clone();
     expected.last_attempt = Some(at(10));
     expected.last_success = Some(at(10));
@@ -334,36 +338,46 @@ where
 
     // Se désabonner : l'agenda, ses événements et l'abonnement partent ;
     // son lien reste à effacer du trousseau jusqu'à ce que ce soit fait.
-    let second = store
+    let (second, second_link) = store
         .create_subscription(
             &calendar("Matchs"),
             &feed_url("webcal://example.org/matchs.ics"),
         )
         .await?;
+    assert_ne!(second_link, holidays_link);
     assert_eq!(store.delete_calendar(holidays.id).await?, 2);
     assert_eq!(
         store.subscriptions().await?,
         vec![Subscription::new(
             second.id,
+            second_link,
             feed_url("https://example.org/matchs.ics").origin().clone()
         )]
     );
     assert_eq!(store.object(holidays.id, "a@feed").await?, None);
     assert!(!store.is_subscribed_to(&url).await?, "adresse libérée");
-    assert_eq!(store.forgotten_feed_links().await?, vec![holidays.id]);
+    assert_eq!(store.forgotten_feed_links().await?, vec![holidays_link]);
     // Un agenda ordinaire supprimé n'a pas de lien.
     store.delete_calendar(local.id).await?;
-    assert_eq!(store.forgotten_feed_links().await?, vec![holidays.id]);
-    store.feed_link_forgotten(holidays.id).await?;
+    assert_eq!(store.forgotten_feed_links().await?, vec![holidays_link]);
+    store.feed_link_forgotten(holidays_link).await?;
     assert_eq!(store.forgotten_feed_links().await?, vec![]);
-    store.feed_link_forgotten(holidays.id).await?;
+    store.feed_link_forgotten(holidays_link).await?;
 
-    // Un nouvel abonnement n'est jamais dans la liste des liens à effacer
-    // (même si son agenda reprend l'identifiant d'un agenda supprimé).
+    // Un nouvel abonnement a un lien que n'a jamais porté aucun autre, même
+    // si son agenda reprend l'identifiant d'un agenda supprimé ; il ne
+    // retire pas de la liste le lien d'un abonnement supprimé.
     assert_eq!(store.delete_calendar(second.id).await?, 0);
-    let again = store.create_subscription(&calendar("Fériés"), &url).await?;
-    let pending = store.forgotten_feed_links().await?;
-    assert!(!pending.contains(&again.id), "{pending:?}");
+    let (again, again_link) = store.create_subscription(&calendar("Fériés"), &url).await?;
+    assert!(
+        again_link != holidays_link && again_link != second_link,
+        "lien repris"
+    );
+    assert_eq!(store.forgotten_feed_links().await?, vec![second_link]);
+    assert_eq!(
+        subscription_of(&store.subscriptions().await?, again.id).link,
+        again_link
+    );
     Ok(())
 }
 

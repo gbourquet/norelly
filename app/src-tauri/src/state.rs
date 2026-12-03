@@ -37,22 +37,126 @@ use crate::contact_import::PendingImport;
 use crate::mail::MailServices;
 use crate::remote_images::RemoteImageProxy;
 
+/// Ouverture du trousseau du système, rejouée tant qu'il manque.
+type KeyringOpener<S> = Arc<dyn Fn() -> Result<S, SecretStoreError> + Send + Sync>;
+
+/// Délai minimal entre deux essais d'ouverture du trousseau du système
+/// quand il manquait : un service de trousseau démarré après
+/// l'application est trouvé sans redémarrage, sans être sollicité à
+/// chaque secret lu.
+pub const KEYRING_REOPEN_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Trousseau du système tel qu'ouvert, et l'instant du dernier essai.
+struct SystemSlot<S> {
+    current: Result<Arc<S>, SecretStoreError>,
+    tried_at: std::time::Instant,
+}
+
 /// Secrets des comptes : trousseau du système d'abord ; s'il ne répond
 /// pas, fichier non chiffré lisible par l'utilisateur seul, **seulement**
 /// après consentement explicite (choix du mainteneur, en attendant mieux :
 /// voir DECISIONS.md, ADR-002). Lecture et suppression consultent les
 /// deux (un trousseau installé après coup ne fait pas perdre les secrets
 /// du fichier).
-#[derive(Debug)]
+///
+/// Un trousseau du système introuvable à l'ouverture est recherché de
+/// nouveau à l'usage suivant, au plus une fois par `reopen_delay`
+/// ([`KEYRING_REOPEN_DELAY`]) : une fois trouvé, tout se passe comme après
+/// un redémarrage de l'application.
 pub struct AppSecretStore<S> {
-    system: Result<S, SecretStoreError>,
+    system: Mutex<SystemSlot<S>>,
+    reopen: Option<KeyringOpener<S>>,
+    reopen_delay: std::time::Duration,
     file: FileSecretStore,
 }
 
-impl<S: SecretStore> AppSecretStore<S> {
+impl<S> std::fmt::Debug for AppSecretStore<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let open = self
+            .system
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .current
+            .is_ok();
+        f.debug_struct("AppSecretStore")
+            .field("system_open", &open)
+            .field("file", &self.file)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: SecretStore + 'static> AppSecretStore<S> {
+    /// Trousseau du système `system` (jamais recherché de nouveau s'il
+    /// manque), fichier de repli `file`.
     #[must_use]
     pub fn new(system: Result<S, SecretStoreError>, file: FileSecretStore) -> Self {
-        Self { system, file }
+        Self {
+            system: Mutex::new(SystemSlot {
+                current: system.map(Arc::new),
+                tried_at: std::time::Instant::now(),
+            }),
+            reopen: None,
+            reopen_delay: KEYRING_REOPEN_DELAY,
+            file,
+        }
+    }
+
+    /// Trousseau du système ouvert par `open`, recherché de nouveau tant
+    /// qu'il manque, au plus une fois par `reopen_delay`.
+    #[must_use]
+    pub fn with_reopen(
+        open: impl Fn() -> Result<S, SecretStoreError> + Send + Sync + 'static,
+        reopen_delay: std::time::Duration,
+        file: FileSecretStore,
+    ) -> Self {
+        let first = open();
+        let mut store = Self::new(first, file);
+        store.reopen = Some(Arc::new(open));
+        store.reopen_delay = reopen_delay;
+        store
+    }
+
+    /// Trousseau du système tel qu'il est ouvert, sans nouvel essai.
+    fn opened(&self) -> Option<Arc<S>> {
+        self.system
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .current
+            .as_ref()
+            .ok()
+            .cloned()
+    }
+
+    /// Trousseau du système, ou la raison de son absence. Absent, il est
+    /// recherché de nouveau si le dernier essai date d'au moins
+    /// `reopen_delay` (un seul essai à la fois : l'instant est noté avant
+    /// l'ouverture, faite hors du runtime async car bloquante).
+    async fn system(&self) -> Result<Arc<S>, SecretStoreError> {
+        let reopen = {
+            let mut slot = self.system.lock().unwrap_or_else(PoisonError::into_inner);
+            let due = slot.current.is_err() && slot.tried_at.elapsed() >= self.reopen_delay;
+            match &self.reopen {
+                Some(open) if due => {
+                    slot.tried_at = std::time::Instant::now();
+                    Arc::clone(open)
+                }
+                _ => return slot.current.clone(),
+            }
+        };
+        let opened = tokio::task::spawn_blocking(move || reopen())
+            .await
+            .unwrap_or_else(|_| {
+                Err(SecretStoreError::Unavailable(
+                    "ouverture du trousseau interrompue".into(),
+                ))
+            })
+            .map(Arc::new);
+        let mut slot = self.system.lock().unwrap_or_else(PoisonError::into_inner);
+        // Un autre appel a pu l'ouvrir entre-temps : il est gardé.
+        if slot.current.is_err() {
+            slot.current = opened;
+        }
+        slot.current.clone()
     }
 
     /// Vrai si un secret peut être enregistré sans demander de
@@ -70,7 +174,7 @@ impl<S: SecretStore> AppSecretStore<S> {
     /// jamais un repli silencieux.
     #[must_use]
     pub fn announced_destination(&self) -> SecretDestination {
-        SecretDestination::announced(self.system.is_ok(), self.file.consented())
+        SecretDestination::announced(self.opened().is_some(), self.file.consented())
     }
 
     /// Sonde le trousseau du système (par une lecture) : ouvert, et
@@ -82,7 +186,7 @@ impl<S: SecretStore> AppSecretStore<S> {
     /// fichier, car le repli n'a lieu que sur indisponibilité, avec
     /// consentement.
     async fn system_reachable(&self) -> bool {
-        let Ok(system) = &self.system else {
+        let Ok(system) = self.system().await else {
             return false;
         };
         let Ok(probe) = SecretKey::parse("norelly:sonde") else {
@@ -104,13 +208,25 @@ impl<S: SecretStore> AppSecretStore<S> {
     pub fn file_path(&self) -> &Path {
         self.file.path()
     }
+
+    /// Efface `key` du fichier de repli et du trousseau du système ; rend
+    /// l'erreur du trousseau, indisponibilité comprise (au contraire de
+    /// [`SecretStore::delete`]) : le secret a pu y rester.
+    pub async fn delete_everywhere(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
+        let system = match self.system().await {
+            Ok(s) => s.delete(key).await,
+            Err(e) => Err(e),
+        };
+        self.file.delete(key).await?;
+        system
+    }
 }
 
-impl<S: SecretStore> SecretStore for AppSecretStore<S> {
+impl<S: SecretStore + 'static> SecretStore for AppSecretStore<S> {
     async fn get(&self, key: &SecretKey) -> Result<Option<Secret>, SecretStoreError> {
-        let system = match &self.system {
+        let system = match self.system().await {
             Ok(s) => s.get(key).await,
-            Err(e) => Err(e.clone()),
+            Err(e) => Err(e),
         };
         match system {
             Ok(Some(secret)) => Ok(Some(secret)),
@@ -122,9 +238,9 @@ impl<S: SecretStore> SecretStore for AppSecretStore<S> {
     }
 
     async fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretStoreError> {
-        let system = match &self.system {
+        let system = match self.system().await {
             Ok(s) => s.set(key, secret).await,
-            Err(e) => Err(e.clone()),
+            Err(e) => Err(e),
         };
         match system {
             Err(SecretStoreError::Unavailable(_)) if self.file.consented() => {
@@ -143,16 +259,87 @@ impl<S: SecretStore> SecretStore for AppSecretStore<S> {
         }
     }
 
+    /// Un trousseau du système indisponible ne fait pas échouer la
+    /// suppression d'un secret de compte (le compte se supprime quand
+    /// même) ; [`AppSecretStore::delete_everywhere`] le signale.
     async fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
-        let system = match &self.system {
-            Ok(s) => s.delete(key).await,
-            Err(e) => Err(e.clone()),
-        };
-        self.file.delete(key).await?;
-        match system {
+        match self.delete_everywhere(key).await {
             Err(SecretStoreError::Unavailable(_)) => Ok(()),
             other => other,
         }
+    }
+}
+
+/// Trousseau de l'application : celui du système, ou (tests) un trousseau
+/// en mémoire propre à chaque état, qui ne touche jamais le trousseau du
+/// développeur.
+#[derive(Debug)]
+pub enum AppKeyring {
+    System(SystemSecretStore),
+    #[cfg(test)]
+    Memory(norelly_keyring::InMemorySecretStore),
+}
+
+impl AppKeyring {
+    /// Trousseau du système, pour le service de l'application.
+    pub fn open_system() -> Result<Self, SecretStoreError> {
+        SystemSecretStore::open().map(Self::System)
+    }
+
+    /// Trousseau en mémoire, vide (tests).
+    #[cfg(test)]
+    #[allow(clippy::unnecessary_wraps)]
+    pub fn open_memory() -> Result<Self, SecretStoreError> {
+        Ok(Self::Memory(norelly_keyring::InMemorySecretStore::default()))
+    }
+}
+
+impl SecretStore for AppKeyring {
+    async fn get(&self, key: &SecretKey) -> Result<Option<Secret>, SecretStoreError> {
+        match self {
+            Self::System(s) => s.get(key).await,
+            #[cfg(test)]
+            Self::Memory(s) => s.get(key).await,
+        }
+    }
+
+    async fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretStoreError> {
+        match self {
+            Self::System(s) => s.set(key, secret).await,
+            #[cfg(test)]
+            Self::Memory(s) => s.set(key, secret).await,
+        }
+    }
+
+    async fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
+        match self {
+            Self::System(s) => s.delete(key).await,
+            #[cfg(test)]
+            Self::Memory(s) => s.delete(key).await,
+        }
+    }
+}
+
+/// Trousseau des liens des abonnements aux agendas : les secrets de
+/// l'application ([`AppSecrets`]), à une différence près : un lien n'est
+/// tenu pour effacé que si le trousseau du système l'a effacé
+/// ([`AppSecretStore::delete_everywhere`]). Indisponible, l'effacement
+/// échoue et le lien reste à effacer, au lieu d'être oublié dans un
+/// trousseau qui reviendra.
+#[derive(Debug, Clone)]
+pub struct FeedLinks(pub AppSecrets);
+
+impl SecretStore for FeedLinks {
+    async fn get(&self, key: &SecretKey) -> Result<Option<Secret>, SecretStoreError> {
+        self.0.get(key).await
+    }
+
+    async fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretStoreError> {
+        self.0.set(key, secret).await
+    }
+
+    async fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
+        self.0.delete_everywhere(key).await
     }
 }
 
@@ -239,7 +426,7 @@ impl OAuthClient for AppOAuth {
     }
 }
 
-pub type AppSecrets = Arc<AppSecretStore<SystemSecretStore>>;
+pub type AppSecrets = Arc<AppSecretStore<AppKeyring>>;
 pub type AppTokens = TokenBroker<AppOAuth, AppSecrets>;
 /// Connecteurs de la synchronisation et de l'envoi : jeton OAuth renouvelé
 /// avant chaque connexion.
@@ -388,8 +575,19 @@ pub async fn sweep_contact_photos(state: &AppState) {
 
 impl AppState {
     /// Assemble l'application à partir du répertoire de données
-    /// (`cache_dir` : pièces jointes ouvertes, effaçable).
+    /// (`cache_dir` : pièces jointes ouvertes, effaçable), sur le trousseau
+    /// du système.
     pub fn open(data_dir: &Path, cache_dir: &Path) -> Result<Self, String> {
+        Self::open_with_keyring(data_dir, cache_dir, AppKeyring::open_system)
+    }
+
+    /// Assemble l'application sur le trousseau ouvert par `keyring`
+    /// (rejoué tant qu'il manque, [`KEYRING_REOPEN_DELAY`]).
+    pub fn open_with_keyring(
+        data_dir: &Path,
+        cache_dir: &Path,
+        keyring: impl Fn() -> Result<AppKeyring, SecretStoreError> + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         create_private_dir(data_dir).map_err(|e| format!("{}: {e}", data_dir.display()))?;
         let open_dir = cache_dir.join("pieces-jointes");
         create_private_dir(&open_dir).map_err(|e| format!("{}: {e}", open_dir.display()))?;
@@ -405,14 +603,9 @@ impl AppState {
             Ok(r) => AppSrvResolver::System(Box::new(r)),
             Err(e) => AppSrvResolver::Unavailable(e),
         };
-        // Les tests rangent leurs secrets sous un autre service : ils ne
-        // lisent ni n'effacent jamais ceux de l'application installée.
-        #[cfg(not(test))]
-        let system = SystemSecretStore::open();
-        #[cfg(test)]
-        let system = SystemSecretStore::with_service("io.github.gbourquet.Norelly.tests");
-        let secrets = Arc::new(AppSecretStore::new(
-            system,
+        let secrets = Arc::new(AppSecretStore::with_reopen(
+            keyring,
+            KEYRING_REOPEN_DELAY,
             FileSecretStore::new(data_dir.join("mots-de-passe.json")),
         ));
         let oauth = match HttpOAuthClient::new(&tls, SystemBrowser) {
@@ -462,7 +655,7 @@ impl AppState {
             subscriptions: SubscriptionServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 norelly_webdav::CalendarFeedClient::new(&tls).map_err(|e| e.to_string()),
-                Arc::clone(&secrets),
+                FeedLinks(Arc::clone(&secrets)),
             ),
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),
@@ -591,7 +784,8 @@ mod tests {
             std::process::id(),
             std::thread::current().id()
         ));
-        AppState::open(&dir, &dir.join("cache")).unwrap_or_else(|e| panic!("{e}"))
+        AppState::open_with_keyring(&dir, &dir.join("cache"), AppKeyring::open_memory)
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn host(raw: &str) -> Host {
@@ -672,7 +866,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("norelly-secrets-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
-        let store: AppSecretStore<SystemSecretStore> = AppSecretStore::new(
+        let store: AppSecretStore<AppKeyring> = AppSecretStore::new(
             Err(SecretStoreError::Unavailable("pas de trousseau".into())),
             FileSecretStore::new(dir.join("mots-de-passe.json")),
         );
@@ -735,7 +929,7 @@ mod tests {
 
         // Trousseau introuvable, fichier pas encore accepté : rien n'est
         // annoncé, le consentement viendra à l'enregistrement.
-        let without: AppSecretStore<SystemSecretStore> = AppSecretStore::new(
+        let without: AppSecretStore<AppKeyring> = AppSecretStore::new(
             Err(SecretStoreError::Unavailable("pas de trousseau".into())),
             file(),
         );
@@ -756,10 +950,8 @@ mod tests {
         // Fichier accepté, aucun trousseau : le fichier est annoncé.
         assert_eq!(without.announced_destination(), SecretDestination::File);
         assert_eq!(
-            with.system
-                .as_ref()
-                .map(|s| s.reads.load(std::sync::atomic::Ordering::SeqCst))
-                .ok(),
+            with.opened()
+                .map(|s| s.reads.load(std::sync::atomic::Ordering::SeqCst)),
             Some(0),
             "le trousseau a été lu pour l'annonce"
         );
@@ -779,7 +971,7 @@ mod tests {
         let path = dir.join("mots-de-passe.json");
         let key = SecretKey::parse("account:1:imap").unwrap_or_else(|_| panic!("clé"));
         // Compte ajouté sans trousseau : mot de passe dans le fichier.
-        let without: AppSecretStore<SystemSecretStore> = AppSecretStore::new(
+        let without: AppSecretStore<AppKeyring> = AppSecretStore::new(
             Err(SecretStoreError::Unavailable("pas de trousseau".into())),
             FileSecretStore::new(path.clone()),
         );
@@ -810,6 +1002,126 @@ mod tests {
                 .map(|s| s.expose().to_owned()),
             Some("nouveau".into())
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn secrets_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "norelly-secrets-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn unavailable() -> SecretStoreError {
+        SecretStoreError::Unavailable("pas de trousseau".into())
+    }
+
+    /// Un lien d'abonnement n'est tenu pour effacé que si le trousseau du
+    /// système l'a effacé : indisponible, l'effacement échoue (le lien
+    /// reste en attente). Le mot de passe d'un compte, lui, se supprime
+    /// sans trousseau, comme avant.
+    #[tokio::test]
+    async fn a_feed_link_is_not_forgotten_while_the_keyring_is_unavailable() {
+        use norelly_domain::calendar::subscription::FeedLinkId;
+        let dir = secrets_dir("feed-links");
+        for consented in [false, true] {
+            let store: AppSecrets = Arc::new(AppSecretStore::new(
+                Err(unavailable()),
+                FileSecretStore::new(dir.join("mots-de-passe.json")),
+            ));
+            if consented {
+                assert!(store.consent_to_file().is_ok());
+            }
+            let links = FeedLinks(Arc::clone(&store));
+            let link = FeedLinkId::new(3).unwrap_or_else(|| panic!("lien"));
+            assert!(
+                matches!(
+                    links.delete(&SecretKey::for_calendar_feed(link)).await,
+                    Err(SecretStoreError::Unavailable(_))
+                ),
+                "lien tenu pour effacé (fichier consenti : {consented})"
+            );
+            let account = SecretKey::parse("account:1:imap").unwrap_or_else(|_| panic!("clé"));
+            assert!(store.delete(&account).await.is_ok());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un trousseau démarré après l'application est trouvé sans
+    /// redémarrage ; une fois trouvé, il n'est plus rouvert.
+    #[tokio::test]
+    async fn a_keyring_started_after_the_application_is_found_later() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = secrets_dir("reopen");
+        let opens = Arc::new(AtomicUsize::new(0));
+        let store = AppSecretStore::with_reopen(
+            {
+                let opens = Arc::clone(&opens);
+                move || {
+                    if opens.fetch_add(1, Ordering::SeqCst) == 0 {
+                        Err(unavailable())
+                    } else {
+                        Ok(InMemorySecretStore::default())
+                    }
+                }
+            },
+            std::time::Duration::ZERO,
+            FileSecretStore::new(dir.join("mots-de-passe.json")),
+        );
+        assert_eq!(store.announced_destination(), SecretDestination::Undecided);
+        let key = SecretKey::parse("account:1:imap").unwrap_or_else(|_| panic!("clé"));
+        assert!(
+            store.set(&key, &Secret::new("mdp".into())).await.is_ok(),
+            "trousseau apparu après le démarrage non trouvé"
+        );
+        assert_eq!(
+            store.announced_destination(),
+            SecretDestination::SystemKeyring
+        );
+        assert_eq!(
+            store
+                .get(&key)
+                .await
+                .ok()
+                .flatten()
+                .map(|s| s.expose().to_owned()),
+            Some("mdp".into())
+        );
+        assert_eq!(opens.load(Ordering::SeqCst), 2, "trousseau rouvert");
+        assert!(
+            !dir.join("mots-de-passe.json").exists(),
+            "repli sans accord"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Le trousseau manquant n'est pas recherché à chaque secret : au plus
+    /// une fois par délai.
+    #[tokio::test]
+    async fn a_missing_keyring_is_not_searched_for_at_every_secret() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = secrets_dir("reopen-delay");
+        let opens = Arc::new(AtomicUsize::new(0));
+        let store = AppSecretStore::<InMemorySecretStore>::with_reopen(
+            {
+                let opens = Arc::clone(&opens);
+                move || {
+                    opens.fetch_add(1, Ordering::SeqCst);
+                    Err(unavailable())
+                }
+            },
+            KEYRING_REOPEN_DELAY,
+            FileSecretStore::new(dir.join("mots-de-passe.json")),
+        );
+        let key = SecretKey::parse("account:1:imap").unwrap_or_else(|_| panic!("clé"));
+        for _ in 0..3 {
+            assert!(store.get(&key).await.is_err());
+        }
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -110,9 +110,6 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0034_propositions_horaire.sql")),
         M::up(include_str!("../migrations/0035_reponses_invitations.sql")),
         M::up(include_str!("../migrations/0036_abonnements.sql")),
-        M::up(include_str!(
-            "../migrations/0037_abonnements_liens_au_trousseau.sql"
-        )),
     ])
 }
 
@@ -827,70 +824,15 @@ mod tests {
         // message.
         "INSERT INTO invitation_responses (message_id, response, comment) \
          VALUES (1, 'declined', 'En congés');",
-        // v36 : un agenda abonné par lien, rafraîchi une fois.
+        // v36 : un agenda abonné par lien, rafraîchi une fois ; son lien
+        // au trousseau : la base n'en garde que l'origine et l'empreinte.
         "INSERT INTO calendars (id, account_id, name, color, is_primary) \
          VALUES (36, NULL, 'V36', '#138d90', 0); \
-         INSERT INTO calendar_subscriptions (calendar_id, url, etag, last_attempt, \
-         last_success) VALUES (36, 'https://example.org/v36.ics', '\"v36\"', 36, 36);",
-        // v37 : un agenda abonné, son lien au trousseau : la base n'en garde
-        // que l'origine et l'empreinte.
-        "INSERT INTO calendars (id, account_id, name, color, is_primary) \
-         VALUES (37, NULL, 'V37', '#138d90', 0); \
          INSERT INTO calendar_subscriptions (calendar_id, origin, fingerprint, etag, \
-         last_attempt, last_success) VALUES (37, 'https://example.org', \
+         last_attempt, last_success) VALUES (36, 'https://example.org', \
          'a2f0c1d4e5b6978877665544332211000ffeeddccbbaa99887766554433221100', \
-         '\"v37\"', 37, 37);",
+         '\"v36\"', 36, 36);",
     ];
-
-    /// Montée vers la version 37 : aucun lien d'abonnement ne reste en
-    /// clair dans la base. Les abonnements de la version 36 (jamais
-    /// livrée) partent avec leur agenda et ses événements ; les autres
-    /// agendas restent.
-    #[test]
-    fn upgrading_to_v37_removes_feed_links_from_the_database() -> Result<(), StoreError> {
-        let mut conn = Connection::open_in_memory().map_err(store_error)?;
-        conn.pragma_update(None, "foreign_keys", "ON")
-            .map_err(store_error)?;
-        let m = migrations(&nfc());
-        for (version, fixture) in FIXTURES.iter().enumerate().take(36) {
-            m.to_version(&mut conn, version + 1)
-                .map_err(|e| StoreError(e.to_string()))?;
-            conn.execute_batch(fixture).map_err(store_error)?;
-        }
-        conn.execute_batch(
-            "INSERT INTO calendar_objects (id, calendar_id, uid, span_start, span_end, long_span) \
-             VALUES (36, 36, 'v36@flux', 0, 3600, 0);",
-        )
-        .map_err(store_error)?;
-        m.to_version(&mut conn, 37)
-            .map_err(|e| StoreError(e.to_string()))?;
-        let count = |sql: &str| -> Result<i64, StoreError> {
-            conn.query_row(sql, [], |r| r.get(0)).map_err(store_error)
-        };
-        assert_eq!(count("SELECT count(*) FROM calendar_subscriptions")?, 0);
-        assert_eq!(count("SELECT count(*) FROM calendars WHERE id = 36")?, 0);
-        assert_eq!(
-            count("SELECT count(*) FROM calendar_objects WHERE calendar_id = 36")?,
-            0
-        );
-        assert_eq!(count("SELECT count(*) FROM calendars WHERE id = 1")?, 1);
-        assert_eq!(
-            count(
-                "SELECT count(*) FROM pragma_table_info('calendar_subscriptions') WHERE name = 'url'"
-            )?,
-            0,
-            "colonne de l'adresse complète"
-        );
-        let dump: String = conn
-            .query_row(
-                "SELECT group_concat(sql, ' ') FROM sqlite_schema",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(store_error)?;
-        assert!(dump.contains("calendar_feed_links_to_forget"), "{dump}");
-        Ok(())
-    }
 
     /// Montée vers la version 31 : les événements déjà présents sont
     /// indexés pour la recherche ; un JSON illisible l'est vide.

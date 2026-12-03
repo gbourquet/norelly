@@ -37,7 +37,7 @@ use crate::ipc::{
     CalendarDto, CalendarFeedFailureDto, CalendarSubscriptionDto, CalendarSubscriptionEventDto,
     ErrorCodeDto, FieldDto, IpcError, id32,
 };
-use crate::state::{AppSecrets, AppState};
+use crate::state::{AppState, FeedLinks};
 
 /// Client des flux : HTTPS, ou la raison de son absence (TLS
 /// indisponible), rendue comme un serveur injoignable.
@@ -63,7 +63,7 @@ impl CalendarFeedFetcher for AppFeedFetcher {
 /// Abonnements de l'application : stockage SQLite, client HTTPS des
 /// flux, décodage iCalendar réel, trousseau des liens.
 pub type AppSubscriptions =
-    Subscriptions<SqliteCalendarStore, AppFeedFetcher, ICalendarCodec, AppSecrets>;
+    Subscriptions<SqliteCalendarStore, AppFeedFetcher, ICalendarCodec, FeedLinks>;
 
 /// Abonnements et pilotage de leur planificateur.
 #[derive(Debug)]
@@ -78,7 +78,7 @@ impl SubscriptionServices {
     pub fn new(
         store: SqliteCalendarStore,
         client: Result<CalendarFeedClient, String>,
-        secrets: AppSecrets,
+        secrets: FeedLinks,
     ) -> Self {
         let fetcher = match client {
             Ok(client) => AppFeedFetcher::Https(client),
@@ -95,13 +95,19 @@ impl SubscriptionServices {
         &self.subscriptions
     }
 
-    /// Efface du trousseau les liens des agendas abonnés supprimés (après
-    /// la suppression ordinaire d'un agenda) ; un échec est journalisé,
-    /// l'effacement est réessayé au prochain démarrage.
-    pub async fn forget_links(&self) {
-        if let Err(e) = self.subscriptions.forget_links().await {
-            tracing::warn!(error = %e, "abonnements : lien supprimé non effacé du trousseau");
-        }
+    /// Lance, sans l'attendre, l'effacement du trousseau des liens des
+    /// abonnements supprimés (après un désabonnement ou la suppression
+    /// d'un agenda) : une invite de déverrouillage du trousseau ne retient
+    /// pas la réponse à l'interface. Un échec est journalisé ; le lien
+    /// reste à effacer, au plus tard au prochain démarrage. Arrêtée en
+    /// route, la tâche reprend au démarrage suivant.
+    pub fn forget_links_later(&self) -> tauri::async_runtime::JoinHandle<()> {
+        let subscriptions = Arc::clone(&self.subscriptions);
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = subscriptions.forget_links().await {
+                tracing::warn!(error = %e, "abonnements : lien supprimé non effacé du trousseau");
+            }
+        })
     }
 
     /// Lance le planificateur du rafraîchissement (une fois) ; les
@@ -265,7 +271,8 @@ pub async fn refresh_calendar_subscription(
 }
 
 /// Se désabonne de l'agenda abonné `id` : il disparaît avec ses
-/// événements ; renvoie leur nombre.
+/// événements ; renvoie leur nombre. Son lien est effacé du trousseau
+/// ensuite, sans attendre.
 #[tauri::command]
 #[specta::specta]
 pub async fn unsubscribe_calendar(state: State<'_, AppState>, id: u32) -> Result<u32, IpcError> {
@@ -276,6 +283,7 @@ pub async fn unsubscribe_calendar(state: State<'_, AppState>, id: u32) -> Result
         .unsubscribe(id)
         .await
         .map_err(subscription_error)?;
+    state.subscriptions.forget_links_later();
     state.reminders.changed();
     count(n)
 }

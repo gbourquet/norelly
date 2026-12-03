@@ -503,6 +503,7 @@ async fn subscribed(store: &InMemoryCalendarStore) -> CalendarId {
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"))
+        .0
         .id;
     let event = norelly_test_support::calendar_store_contracts::single_event(
         "feed@",

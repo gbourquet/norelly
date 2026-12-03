@@ -21,6 +21,9 @@ struct Keyring {
     refuse_get: Mutex<bool>,
     refuse_set: Mutex<bool>,
     refuse_delete: Mutex<bool>,
+    /// Écriture retenue (invite de déverrouillage sans réponse) : signale
+    /// `entered`, puis attend `release`.
+    held_set: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
 fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -28,9 +31,9 @@ fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Keyring {
-    fn link(&self, calendar: CalendarId) -> Option<String> {
+    fn link(&self, link: FeedLinkId) -> Option<String> {
         locked(&self.secrets)
-            .get(SecretKey::for_calendar_feed(calendar).as_str())
+            .get(SecretKey::for_calendar_feed(link).as_str())
             .cloned()
     }
 
@@ -55,6 +58,11 @@ impl SecretStore for Keyring {
             .map(Secret::new))
     }
     async fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretStoreError> {
+        let held = locked(&self.held_set).clone();
+        if let Some((entered, release)) = held {
+            entered.notify_one();
+            release.notified().await;
+        }
         Self::refuse(&self.refuse_set)?;
         locked(&self.secrets).insert(key.as_str().to_owned(), secret.expose().to_owned());
         Ok(())
@@ -180,6 +188,11 @@ async fn subscription(s: &Subject, calendar: CalendarId) -> Subscription {
         .unwrap_or_else(|| panic!("abonnement absent"))
 }
 
+/// Identifiant du lien de l'agenda abonné `calendar`.
+async fn link_of(s: &Subject, calendar: CalendarId) -> FeedLinkId {
+    subscription(s, calendar).await.link
+}
+
 async fn calendars(s: &Subject) -> Vec<StoredCalendar> {
     s.store
         .calendars()
@@ -213,10 +226,10 @@ async fn subscribing_reads_the_feed_into_a_new_local_calendar() {
     assert_eq!(sub.last_success, Some(at(0)));
     assert_eq!(sub.failure, None);
     // Le lien complet, jeton compris, est rangé au trousseau.
-    assert_eq!(s.links.link(stored.id).as_deref(), Some(FEED));
+    assert_eq!(s.links.link(sub.link).as_deref(), Some(FEED));
     assert_eq!(
         s.links.keys(),
-        vec![format!("calendar-feed:{}", stored.id.get())]
+        vec![format!("calendar-feed-link:{}", sub.link.get())]
     );
 }
 
@@ -233,10 +246,22 @@ async fn without_the_keyring_nothing_is_subscribed() {
     ));
     assert_eq!(calendars(&s).await, vec![]);
     assert_eq!(s.store.subscriptions().await, Ok(vec![]));
-    // Aucun lien à effacer : il n'a jamais été rangé.
-    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![]));
+    // Le lien a pu être rangé malgré l'erreur : il reste à effacer.
+    let attempted = s
+        .store
+        .forgotten_feed_links()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(attempted.len(), 1);
     *locked(&s.links.refuse_set) = false;
-    assert!(subscribe(&s, "Fériés").await.is_ok(), "réessai possible");
+    let id = subscribe(&s, "Fériés")
+        .await
+        .unwrap_or_else(|e| panic!("réessai impossible : {e}"))
+        .id;
+    let link = link_of(&s, id).await;
+    assert!(!attempted.contains(&link), "lien repris");
+    assert_eq!(s.forget_links().await, Ok(1));
+    assert_eq!(s.links.link(link).as_deref(), Some(FEED));
 }
 
 #[tokio::test]
@@ -274,8 +299,9 @@ async fn a_refresh_reads_the_link_from_the_keyring() {
     assert_eq!(uids(&s, id).await, ["a"], "dernière version gardée");
 
     // Lien illisible : même chose.
+    let key = SecretKey::for_calendar_feed(link_of(&s, id).await);
     locked(&s.links.secrets).insert(
-        SecretKey::for_calendar_feed(id).as_str().to_owned(),
+        key.as_str().to_owned(),
         "http://example.org/clair.ics".into(),
     );
     assert_eq!(
@@ -360,7 +386,7 @@ impl CalendarSubscriptionStore for Racing {
         &self,
         calendar: &Calendar,
         url: &FeedUrl,
-    ) -> impl Future<Output = Result<StoredCalendar, CalendarStoreError>> + Send {
+    ) -> impl Future<Output = Result<(StoredCalendar, FeedLinkId), CalendarStoreError>> + Send {
         self.0.create_subscription(calendar, url)
     }
     async fn is_subscribed_to(&self, _: &FeedUrl) -> Result<bool, StoreError> {
@@ -371,14 +397,14 @@ impl CalendarSubscriptionStore for Racing {
     }
     fn forgotten_feed_links(
         &self,
-    ) -> impl Future<Output = Result<Vec<CalendarId>, StoreError>> + Send {
+    ) -> impl Future<Output = Result<Vec<FeedLinkId>, StoreError>> + Send {
         self.0.forgotten_feed_links()
     }
     fn feed_link_forgotten(
         &self,
-        calendar: CalendarId,
+        link: FeedLinkId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
-        self.0.feed_link_forgotten(calendar)
+        self.0.feed_link_forgotten(link)
     }
     fn replace_feed(
         &self,
@@ -637,10 +663,13 @@ async fn unsubscribing_removes_the_calendar_and_its_events() {
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
+    let link = link_of(&s, id).await;
     assert_eq!(s.unsubscribe(id).await, Ok(2));
     assert_eq!(calendars(&s).await, vec![]);
     assert_eq!(s.store.subscriptions().await, Ok(vec![]));
-    // Son lien quitte le trousseau.
+    // Son lien reste à effacer, par l'effacement lancé ensuite.
+    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![link]));
+    assert_eq!(s.forget_links().await, Ok(1));
     assert_eq!(s.links.keys(), Vec::<String>::new());
     assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![]));
 }
@@ -664,15 +693,16 @@ async fn deleting_a_subscribed_calendar_erases_its_link_now_or_later() {
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
+    let (holidays_link, games_link) = (link_of(&s, holidays).await, link_of(&s, games).await);
     // Suppression ordinaire de l'agenda, hors du désabonnement.
     s.store
         .delete_calendar(holidays)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(s.forget_links().await, Ok(1));
-    assert_eq!(s.links.link(holidays), None);
+    assert_eq!(s.links.link(holidays_link), None);
     assert_eq!(
-        s.links.link(games).as_deref(),
+        s.links.link(games_link).as_deref(),
         Some("https://example.org/matchs.ics"),
         "lien d'un autre abonnement gardé"
     );
@@ -680,12 +710,13 @@ async fn deleting_a_subscribed_calendar_erases_its_link_now_or_later() {
     // Trousseau indisponible : le lien reste à effacer, au plus tard au
     // prochain démarrage.
     *locked(&s.links.refuse_delete) = true;
+    assert_eq!(s.unsubscribe(games).await, Ok(1));
     assert!(matches!(
-        s.unsubscribe(games).await,
+        s.forget_links().await,
         Err(SubscriptionFailure::Keyring(_))
     ));
     assert_eq!(calendars(&s).await, vec![], "désabonné malgré tout");
-    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![games]));
+    assert_eq!(s.store.forgotten_feed_links().await, Ok(vec![games_link]));
     *locked(&s.links.refuse_delete) = false;
     assert_eq!(s.forget_links().await, Ok(1));
     assert_eq!(s.links.keys(), Vec::<String>::new());
@@ -767,11 +798,12 @@ async fn the_scheduler_refreshes_due_subscriptions_and_reports_updates() {
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
+    let (gone_link, kept_link) = (link_of(&s, gone).await, link_of(&s, id).await);
     s.store
         .delete_calendar(gone)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(s.links.link(gone).is_some());
+    assert!(s.links.link(gone_link).is_some());
     let subscriptions = Arc::new(s);
     let control = Arc::new(SubscriptionControl::default());
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -787,6 +819,145 @@ async fn the_scheduler_refreshes_due_subscriptions_and_reports_updates() {
     task.abort();
     assert_eq!(updated, Some(vec![id]));
     assert_eq!(uids(&subscriptions, id).await, ["a", "b"]);
-    assert_eq!(subscriptions.links.link(gone), None, "ménage au démarrage");
-    assert!(subscriptions.links.link(id).is_some());
+    assert_eq!(
+        subscriptions.links.link(gone_link),
+        None,
+        "ménage au démarrage"
+    );
+    assert!(subscriptions.links.link(kept_link).is_some());
+}
+
+/// Abonnements sur un stockage qui reprend les identifiants d'agenda
+/// (comme SQLite).
+fn reusing_subject() -> Subject {
+    Subscriptions::new(
+        InMemoryCalendarStore::reusing_ids(),
+        FakeFeedFetcher::default(),
+        codec(),
+        Keyring::default(),
+    )
+}
+
+#[tokio::test]
+async fn a_failed_subscription_on_a_reused_id_leaves_no_old_link_behind() {
+    let s = reusing_subject();
+    publish(&s, "/feries.ics?token=s3cr3t", &["a"], None);
+    publish(&s, "/matchs.ics", &["b"], None);
+    let old = subscribe(&s, "Fériés")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    // Agenda supprimé sans que son lien soit encore effacé.
+    s.store
+        .delete_calendar(old)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Nouvel abonnement sur le même identifiant, trousseau qui refuse le
+    // nouveau lien.
+    *locked(&s.links.refuse_set) = true;
+    assert!(
+        s.subscribe(
+            feed_url("https://example.org/matchs.ics"),
+            "Matchs",
+            color(),
+            at(0),
+        )
+        .await
+        .is_err()
+    );
+    *locked(&s.links.refuse_set) = false;
+    let _ = s.forget_links().await;
+    assert_eq!(
+        s.links.keys(),
+        Vec::<String>::new(),
+        "ancien lien resté au trousseau"
+    );
+}
+
+#[tokio::test]
+async fn a_subscription_interrupted_before_its_link_never_reads_an_old_link() {
+    let s = reusing_subject();
+    publish(&s, "/feries.ics?token=s3cr3t", &["a"], None);
+    publish(&s, "/matchs.ics", &["b"], None);
+    let old = subscribe(&s, "Fériés")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    s.store
+        .delete_calendar(old)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Arrêt de l'application entre l'enregistrement de l'abonnement et le
+    // rangement de son lien : seule la ligne existe.
+    let created = s
+        .store
+        .create_subscription(
+            &Calendar {
+                name: CalendarName::new("Matchs").unwrap_or_else(|e| panic!("{e}")),
+                color: color(),
+                visible: true,
+                owner: CalendarOwner::ThisComputer,
+            },
+            &feed_url("https://example.org/matchs.ics"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0;
+    let asked = s.fetcher.fetched().len();
+    assert_eq!(
+        s.refresh(created.id, at(10)).await,
+        Err(SubscriptionFailure::LinkUnavailable),
+        "l'ancien lien a été relu"
+    );
+    assert_eq!(s.fetcher.fetched().len(), asked, "ancien flux demandé");
+}
+
+#[tokio::test]
+async fn erasing_old_links_never_waits_for_a_subscription_held_by_the_keyring() {
+    let s = Arc::new(subject());
+    publish(&s, "/feries.ics?token=s3cr3t", &["a"], None);
+    publish(&s, "/matchs.ics", &["b"], None);
+    let old = subscribe(&s, "Fériés")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    let old_link = link_of(&s, old).await;
+    s.store
+        .delete_calendar(old)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Un abonnement attend que le trousseau soit déverrouillé.
+    let (entered, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    *locked(&s.links.held_set) = Some((Arc::clone(&entered), Arc::clone(&release)));
+    let pending = tokio::spawn({
+        let s = Arc::clone(&s);
+        async move {
+            s.subscribe(
+                feed_url("https://example.org/matchs.ics"),
+                "Matchs",
+                color(),
+                at(0),
+            )
+            .await
+        }
+    });
+    entered.notified().await;
+    // L'effacement lancé après une suppression n'attend pas cette invite.
+    let forgotten = tokio::time::timeout(std::time::Duration::from_secs(5), s.forget_links()).await;
+    assert_eq!(forgotten, Ok(Ok(1)), "effacement bloqué par l'abonnement");
+    assert_eq!(s.links.link(old_link), None);
+    *locked(&s.links.held_set) = None;
+    release.notify_one();
+    let created = pending
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        s.links.link(link_of(&s, created.id).await).as_deref(),
+        Some("https://example.org/matchs.ics"),
+        "lien du nouvel abonnement effacé"
+    );
 }

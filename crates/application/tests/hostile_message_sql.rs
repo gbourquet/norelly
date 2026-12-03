@@ -2663,8 +2663,10 @@ async fn trapped_subscriptions_cannot_alter_the_database() -> Result<(), Box<dyn
         .record_feed_failure(stored.id, FeedFailure::Server, at(40))
         .await?;
 
-    // Désabonnement : l'agenda part, le témoin reste, le lien est effacé.
+    // Désabonnement : l'agenda part, le témoin reste, le lien est effacé
+    // (par l'effacement lancé ensuite).
     assert_eq!(subscriptions.unsubscribe(stored.id).await?, PAYLOADS.len());
+    assert_eq!(subscriptions.forget_links().await?, 1);
     assert!(
         subscriptions
             .links

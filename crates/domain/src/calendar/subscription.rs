@@ -183,6 +183,32 @@ fn canonical_query(query: &str) -> Result<Option<String>, FeedUrlError> {
     Ok((!out.is_empty()).then_some(out))
 }
 
+/// L'hôte se termine par un nombre (dernier label décimal, ou `0x` suivi
+/// de chiffres hexadécimaux) sans être une adresse IPv4 pointée complète
+/// et canonique. Un client HTTP qui suit les règles des navigateurs
+/// (WHATWG) lit un tel hôte comme une adresse IPv4 : `2130706433`,
+/// `127.1` ou `0x7f000001` mènent à 127.0.0.1, sans que la vérification
+/// des adresses locales ([`FeedUrl::redirect`]) puisse les reconnaître.
+fn ends_in_a_number(host: &Host) -> bool {
+    let name = host.as_str();
+    if name.contains(':') {
+        return false;
+    }
+    let last = name.rsplit('.').next().unwrap_or(name);
+    let decimal = !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit());
+    let hexadecimal = last
+        .strip_prefix("0x")
+        .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
+    (decimal || hexadecimal) && name.parse::<std::net::Ipv4Addr>().is_err()
+}
+
+/// `localhost` ou l'un de ses sous-domaines : la machine elle-même, quel
+/// que soit le résolveur.
+fn is_loopback_name(host: &Host) -> bool {
+    let name = host.as_str();
+    name == "localhost" || name.ends_with(".localhost")
+}
+
 /// Schéma d'une adresse absolue (`schéma://reste`) et le reste ; `None`
 /// si l'adresse n'en a pas (un `://` plus loin, dans un chemin ou une
 /// requête, n'est pas un schéma).
@@ -230,6 +256,9 @@ impl FeedUrl {
             return Err(FeedUrlError::InvalidHost);
         }
         let (host, port) = split_authority(authority)?;
+        if ends_in_a_number(&host) {
+            return Err(FeedUrlError::InvalidHost);
+        }
         let mut target = canonical_path(path, true)?;
         if let Some(query) = query {
             target.push('?');
@@ -286,17 +315,41 @@ impl FeedUrl {
     /// adresse HTTPS complète, chemin absolu ou relatif), après `followed`
     /// redirections : en HTTPS seulement, dans la limite de
     /// [`MAX_FEED_REDIRECTS`] ; sinon `None`. Le flux est public (aucun
-    /// identifiant n'est envoyé) : une autre origine est permise, sauf une
-    /// adresse IP littérale du réseau local quand cette adresse-ci n'en
-    /// est pas une (un serveur public ne fait pas sonder le réseau de
-    /// l'utilisateur).
+    /// identifiant n'est envoyé) : une autre origine est permise, sauf,
+    /// quand cette adresse-ci n'est pas elle-même locale (un serveur
+    /// public ne fait pas sonder le réseau de l'utilisateur) :
+    /// - une adresse IP littérale du réseau local (toute écriture qu'un
+    ///   client HTTP lirait comme une adresse IPv4 est déjà refusée par
+    ///   [`FeedUrl::parse`]) ;
+    /// - `localhost` et ses sous-domaines, sauf depuis une adresse IP
+    ///   locale ou `localhost` même.
+    ///
+    /// Un nom ordinaire peut encore désigner une adresse locale : le
+    /// client des flux le vérifie à la résolution.
     #[must_use]
     pub fn redirect(&self, location: &str, followed: usize) -> Option<Self> {
         let target = self.redirect_target(location, followed)?;
-        if target.is_local_address() && !self.is_local_address() {
+        let from_local_ip = self.is_local_address();
+        if target.is_local_address() && !from_local_ip {
+            return None;
+        }
+        if is_loopback_name(target.host()) && !from_local_ip && !is_loopback_name(self.host()) {
             return None;
         }
         Some(target)
+    }
+
+    /// Les redirections de ce flux, servi par le pair `peer` (adresse de
+    /// la première réponse, `None` si inconnue), ne doivent mener qu'à des
+    /// adresses publiques, vérifiées à la résolution des noms : vrai sauf
+    /// pour un flux local (adresse IP locale, `localhost`) ou servi depuis
+    /// le réseau local (nom d'intranet, mandataire local), qui garde ses
+    /// redirections libres.
+    #[must_use]
+    pub fn redirects_stay_public(&self, peer: Option<IpAddr>) -> bool {
+        !self.is_local_address()
+            && !is_loopback_name(self.host())
+            && peer.is_none_or(is_public_address)
     }
 
     fn redirect_target(&self, location: &str, followed: usize) -> Option<Self> {
@@ -462,15 +515,38 @@ impl From<CalendarCodecError> for FeedFailure {
     }
 }
 
-/// Abonnement enregistré : l'agenda qu'il remplit, l'origine du flux, les
-/// validateurs du dernier flux reçu, le dernier essai, le dernier succès
-/// et la cause du dernier échec (effacée par un succès). L'adresse
-/// complète du flux n'en fait pas partie : elle est rangée dans le
-/// trousseau, sous la clé de l'agenda
+/// Identifiant du lien d'un abonnement au trousseau
+/// ([`crate::ports::SecretKey::for_calendar_feed`]) : propre à chaque
+/// abonnement et **jamais repris**, même après sa suppression (au
+/// contraire de l'identifiant d'un agenda). Un abonnement ne peut donc
+/// jamais lire le lien d'un abonnement supprimé, ni voir le sien effacé à
+/// la place de celui-ci.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FeedLinkId(i64);
+
+impl FeedLinkId {
+    /// Identifiant strictement positif ; `None` sinon.
+    #[must_use]
+    pub fn new(raw: i64) -> Option<Self> {
+        (raw > 0).then_some(Self(raw))
+    }
+
+    #[must_use]
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// Abonnement enregistré : l'agenda qu'il remplit, son lien au trousseau,
+/// l'origine du flux, les validateurs du dernier flux reçu, le dernier
+/// essai, le dernier succès et la cause du dernier échec (effacée par un
+/// succès). L'adresse complète du flux n'en fait pas partie : elle est
+/// rangée dans le trousseau, sous la clé de son lien
 /// ([`crate::ports::SecretKey::for_calendar_feed`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subscription {
     pub calendar: CalendarId,
+    pub link: FeedLinkId,
     pub origin: FeedOrigin,
     pub validators: FeedValidators,
     pub last_attempt: Option<Instant>,
@@ -481,9 +557,10 @@ pub struct Subscription {
 impl Subscription {
     /// Abonnement jamais rafraîchi.
     #[must_use]
-    pub fn new(calendar: CalendarId, origin: FeedOrigin) -> Self {
+    pub fn new(calendar: CalendarId, link: FeedLinkId, origin: FeedOrigin) -> Self {
         Self {
             calendar,
+            link,
             origin,
             validators: FeedValidators::default(),
             last_attempt: None,

@@ -21,6 +21,10 @@ fn calendar() -> CalendarId {
     CalendarId::new(4).unwrap()
 }
 
+fn link() -> FeedLinkId {
+    FeedLinkId::new(9).unwrap()
+}
+
 #[test]
 fn webcal_devient_https() {
     assert_eq!(
@@ -154,11 +158,13 @@ fn l_origine_se_stocke_sans_le_jeton_et_se_relit() {
 }
 
 #[test]
-fn le_lien_d_un_abonnement_est_range_au_trousseau_sous_son_agenda() {
+fn le_lien_d_un_abonnement_est_range_au_trousseau_sous_son_identifiant() {
     assert_eq!(
-        crate::ports::SecretKey::for_calendar_feed(calendar()).as_str(),
-        "calendar-feed:4"
+        crate::ports::SecretKey::for_calendar_feed(link()).as_str(),
+        "calendar-feed-link:9"
     );
+    assert_eq!(FeedLinkId::new(0), None);
+    assert_eq!(FeedLinkId::new(-1), None);
     assert_eq!(FeedFailure::LinkUnavailable.code(), "link_unavailable");
 }
 
@@ -218,6 +224,7 @@ fn codes_des_echecs_stables() {
 fn echeance_du_rafraichissement() {
     let mut s = Subscription::new(
         calendar(),
+        link(),
         url("https://example.org/f.ics").origin().clone(),
     );
     // Jamais essayé : tout de suite.
@@ -243,6 +250,7 @@ fn prochain_reveil_du_rafraichissement() {
     assert_eq!(next_refresh_at(&[], at(0)), None);
     let mut done = Subscription::new(
         calendar(),
+        link(),
         url("https://example.org/a.ics").origin().clone(),
     );
     done.last_attempt = Some(at(0));
@@ -259,6 +267,7 @@ fn prochain_reveil_du_rafraichissement() {
     // Un abonnement dû : maintenant.
     let fresh = Subscription::new(
         calendar(),
+        link(),
         url("https://example.org/b.ics").origin().clone(),
     );
     assert_eq!(next_refresh_at(&[done, fresh], at(10)), Some(at(10)));
@@ -345,6 +354,7 @@ fn un_agenda_abonne_est_en_lecture_seule() {
     let other = CalendarId::new(9).unwrap();
     let subscriptions = [Subscription::new(
         calendar(),
+        link(),
         url("https://example.org/f.ics").origin().clone(),
     )];
     assert!(is_read_only(calendar(), &subscriptions));
@@ -431,6 +441,97 @@ fn une_redirection_publique_ne_mene_pas_au_reseau_local() {
     let lan = url("https://192.168.1.10/f.ics");
     assert!(lan.redirect("https://192.168.1.11/g.ics", 0).is_some());
     assert!(lan.redirect("/g.ics", 0).is_some());
+}
+
+/// Un navigateur (WHATWG) lit comme une adresse IPv4 tout hôte dont le
+/// dernier label est un nombre : `2130706433`, `127.1` ou `0x7f000001`
+/// mènent à 127.0.0.1. Seule l'écriture pointée complète, qui se
+/// vérifie, est permise.
+#[test]
+fn un_hote_qui_se_termine_par_un_nombre_doit_etre_une_ipv4_complete() {
+    for raw in [
+        "https://2130706433/f.ics",
+        "https://127.1/f.ics",
+        "https://127.0.1/f.ics",
+        "https://0x7f000001/f.ics",
+        "https://0x7f.0.0.1/f.ics",
+        "https://0X7F.1/f.ics",
+        "https://017700000001/f.ics",
+        "https://0177.0.0.1/f.ics",
+        "https://127.0.0.01/f.ics",
+        "https://example.0x1/f.ics",
+        "https://example.42/f.ics",
+        "https://256.0.0.1/f.ics",
+        "https://1.2.3.4.5/f.ics",
+        "https://0x/f.ics",
+    ] {
+        assert_eq!(FeedUrl::parse(raw), Err(FeedUrlError::InvalidHost), "{raw}");
+    }
+    for raw in [
+        "https://93.184.216.34/f.ics",
+        "https://127.0.0.1/f.ics",
+        "https://example.org/f.ics",
+        "https://x0.example/f.ics",
+        "https://0x.example/f.ics",
+        "https://42.example/f.ics",
+        "https://cal.example.org./f.ics",
+    ] {
+        assert!(FeedUrl::parse(raw).is_ok(), "{raw}");
+    }
+    // Ni en redirection.
+    let public = url("https://example.org/f.ics");
+    for local in [
+        "https://2130706433/f.ics",
+        "https://127.1/f.ics",
+        "https://0x7f000001/f.ics",
+    ] {
+        assert_eq!(public.redirect(local, 0), None, "{local}");
+    }
+}
+
+/// Après la première réponse, les redirections d'un flux public ne
+/// mènent qu'à des adresses publiques (vérifiées à la résolution des
+/// noms) ; un flux local, ou servi depuis le réseau local (nom
+/// d'intranet, mandataire local), garde ses redirections libres.
+#[test]
+fn les_redirections_d_un_flux_public_restent_publiques() {
+    let ip = |raw: &str| raw.parse::<IpAddr>().unwrap();
+    let public = url("https://example.org/f.ics");
+    assert!(public.redirects_stay_public(Some(ip("93.184.216.34"))));
+    assert!(public.redirects_stay_public(None), "pair inconnu");
+    assert!(!public.redirects_stay_public(Some(ip("10.0.0.2"))));
+    assert!(!public.redirects_stay_public(Some(ip("::1"))));
+    for local in [
+        "https://192.168.1.10/f.ics",
+        "https://localhost:8443/f.ics",
+        "https://cal.localhost/f.ics",
+    ] {
+        assert!(
+            !url(local).redirects_stay_public(Some(ip("93.184.216.34"))),
+            "{local}"
+        );
+    }
+}
+
+/// `localhost` et ses sous-domaines désignent la machine elle-même : un
+/// flux public n'y redirige pas.
+#[test]
+fn une_redirection_publique_ne_mene_pas_a_localhost() {
+    let public = url("https://example.org/f.ics");
+    for local in [
+        "https://localhost/f.ics",
+        "https://LOCALHOST:8443/f.ics",
+        "https://localhost./f.ics",
+        "https://cal.localhost/f.ics",
+    ] {
+        assert_eq!(public.redirect(local, 0), None, "{local}");
+    }
+    // Un flux sur la machine (choisi par l'utilisateur) peut y rester.
+    let here = url("https://localhost:8443/f.ics");
+    assert!(here.redirect("https://localhost:9443/g.ics", 0).is_some());
+    assert!(here.redirect("/g.ics", 0).is_some());
+    let lan = url("https://192.168.1.10/f.ics");
+    assert!(lan.redirect("https://localhost/g.ics", 0).is_some());
 }
 
 #[test]

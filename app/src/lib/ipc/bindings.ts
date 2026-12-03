@@ -417,7 +417,7 @@ export const commands = {
 	/**
 	 *  Supprime l'agenda et ses événements ; renvoie leur nombre. Un agenda
 	 *  principal ne se supprime pas. Un agenda abonné voit son lien effacé du
-	 *  trousseau.
+	 *  trousseau ensuite, sans attendre.
 	 */
 	deleteCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar", { id })),
 	/**
@@ -618,7 +618,8 @@ export const commands = {
 	refreshCalendarSubscription: (id: number) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("refresh_calendar_subscription", { id })),
 	/**
 	 *  Se désabonne de l'agenda abonné `id` : il disparaît avec ses
-	 *  événements ; renvoie leur nombre.
+	 *  événements ; renvoie leur nombre. Son lien est effacé du trousseau
+	 *  ensuite, sans attendre.
 	 */
 	unsubscribeCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("unsubscribe_calendar", { id })),
 	/**  État de la recherche de mises à jour. */

@@ -13,7 +13,7 @@ use norelly_test_support::mail_contracts::sample_message;
 use tauri::Manager;
 use tauri::test::{MockRuntime, mock_app};
 
-use crate::state::AppState;
+use crate::state::{AppKeyring, AppState};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -54,7 +54,11 @@ pub async fn test_app() -> TestApp {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let _ = std::fs::remove_dir_all(&dir);
-    let state = AppState::open(&dir, &dir.join("cache")).unwrap_or_else(|e| panic!("{e}"));
+    // Trousseau en mémoire, propre à cette application : les tests ne
+    // touchent jamais le trousseau du développeur, et ne partagent rien
+    // entre processus.
+    let state = AppState::open_with_keyring(&dir, &dir.join("cache"), AppKeyring::open_memory)
+        .unwrap_or_else(|e| panic!("{e}"));
     let account = state
         .accounts
         .insert(&sample_account("alice@example.com", false))

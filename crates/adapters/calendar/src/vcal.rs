@@ -45,29 +45,39 @@ pub(crate) struct Translated {
     pub skipped: usize,
 }
 
-/// `text` est-il un fichier vCalendar 1.0 : `BEGIN:VCALENDAR` en tête et
-/// `VERSION:1.0` avant le premier composant ?
-pub(crate) fn is_vcalendar_1(text: &str) -> bool {
-    let mut lines = text
-        .split('\n')
-        .map(str::trim)
+/// Les octets `bytes` (UTF-8, BOM compris, ou Windows-1252 : les noms
+/// cherchés sont en ASCII, codés de même dans les deux) sont-ils un
+/// fichier vCalendar 1.0 : `BEGIN:VCALENDAR` en tête et `VERSION:1.0`
+/// avant le premier composant ? Lus sans copie : un fichier iCalendar 2.0
+/// n'est pas recopié en texte pour être reconnu. Un fichier UTF-16 est
+/// d'abord converti en texte par l'appelant.
+pub(crate) fn is_vcalendar_1(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let mut lines = bytes
+        .split(|&b| b == b'\n')
+        .map(<[u8]>::trim_ascii)
         .filter(|line| !line.is_empty());
     if !lines
         .next()
-        .is_some_and(|line| line.eq_ignore_ascii_case("BEGIN:VCALENDAR"))
+        .is_some_and(|line| line.eq_ignore_ascii_case(b"BEGIN:VCALENDAR"))
     {
         return false;
     }
     for line in lines {
-        let Some((head, value)) = line.split_once(':') else {
+        let Some(colon) = line.iter().position(|&b| b == b':') else {
             continue;
         };
-        let name = head.split(';').next().unwrap_or_default().trim();
-        if name.eq_ignore_ascii_case("BEGIN") || name.eq_ignore_ascii_case("END") {
+        let (head, value) = (&line[..colon], &line[colon + 1..]);
+        let name = head
+            .split(|&b| b == b';')
+            .next()
+            .unwrap_or_default()
+            .trim_ascii();
+        if name.eq_ignore_ascii_case(b"BEGIN") || name.eq_ignore_ascii_case(b"END") {
             return false;
         }
-        if name.eq_ignore_ascii_case("VERSION") {
-            return value.trim() == "1.0";
+        if name.eq_ignore_ascii_case(b"VERSION") {
+            return value.trim_ascii() == b"1.0";
         }
     }
     false
@@ -975,17 +985,21 @@ mod tests {
 
     #[test]
     fn only_version_1_0_is_vcalendar_1() {
-        assert!(is_vcalendar_1("BEGIN:VCALENDAR\r\nVERSION:1.0\r\n"));
+        assert!(is_vcalendar_1(b"BEGIN:VCALENDAR\r\nVERSION:1.0\r\n"));
         assert!(is_vcalendar_1(
-            "\n  begin:vcalendar\nPRODID:x\nversion: 1.0 \nBEGIN:VEVENT\n"
+            b"\n  begin:vcalendar\nPRODID:x\nversion: 1.0 \nBEGIN:VEVENT\n"
         ));
-        assert!(!is_vcalendar_1("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"));
-        assert!(!is_vcalendar_1("BEGIN:VCARD\r\nVERSION:1.0\r\n"));
+        // BOM UTF-8, valeur Windows-1252 avant la version.
+        assert!(is_vcalendar_1(
+            b"\xEF\xBB\xBFBEGIN:VCALENDAR\nPRODID;X=\xE9:\x80\nVERSION:1.0\n"
+        ));
+        assert!(!is_vcalendar_1(b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"));
+        assert!(!is_vcalendar_1(b"BEGIN:VCARD\r\nVERSION:1.0\r\n"));
         // Version après le premier composant : pas celle du VCALENDAR.
         assert!(!is_vcalendar_1(
-            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nVERSION:1.0\n"
+            b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nVERSION:1.0\n"
         ));
-        assert!(!is_vcalendar_1(""));
+        assert!(!is_vcalendar_1(b""));
     }
 
     #[test]

@@ -136,19 +136,43 @@ fn nestable(kind: &ICalendarComponentType) -> bool {
 // ---------------------------------------------------------------------
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError> {
-    if bytes.len() > MAX_ICALENDAR_BYTES {
+    decode_bounded(bytes, MAX_ICALENDAR_BYTES)
+}
+
+/// [`decode`] avec la borne `limit` en octets.
+fn decode_bounded(bytes: &[u8], limit: usize) -> Result<DecodedCalendar, CalendarCodecError> {
+    if bytes.len() > limit {
         return Err(CalendarCodecError::TooLarge);
     }
     // vCalendar 1.0 : traduit en iCalendar, puis lu comme lui.
-    if let Some(text) = crate::text::file_text(bytes)
-        && crate::vcal::is_vcalendar_1(&text)
-    {
+    if let Some(text) = vcalendar_1_text(bytes) {
         let translated = crate::vcal::translate(&text)?;
+        // La traduction peut grossir le fichier (échappements doublés,
+        // Windows-1252 relu en UTF-8) : le texte remis à `calcard` est
+        // borné comme un fichier iCalendar.
+        if translated.text.len() > limit {
+            return Err(CalendarCodecError::TooLarge);
+        }
         let mut decoded = decode_text(&translated.text)?;
         decoded.skipped += translated.skipped;
         return Ok(decoded);
     }
     decode_text(&String::from_utf8_lossy(bytes))
+}
+
+/// Texte de `bytes` s'il s'agit d'un fichier vCalendar 1.0, `None`
+/// sinon. Seul un fichier UTF-16 est converti avant d'être reconnu ; un
+/// fichier iCalendar 2.0 en UTF-8 n'est pas recopié.
+fn vcalendar_1_text(bytes: &[u8]) -> Option<String> {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        let text = crate::text::file_text(bytes)?;
+        return crate::vcal::is_vcalendar_1(text.as_bytes()).then_some(text);
+    }
+    if crate::vcal::is_vcalendar_1(bytes) {
+        crate::text::file_text(bytes)
+    } else {
+        None
+    }
 }
 
 /// Lecture d'un texte iCalendar, de taille déjà bornée.
@@ -797,4 +821,38 @@ fn write(mode: &Mode<'_>, objects: &[CalendarObject]) -> Result<Vec<u8>, Calenda
         .write_to(&mut out)
         .map_err(|_| CalendarCodecError::NotICalendar)?;
     Ok(out.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// vCalendar 1.0 quelconque sous la borne en octets : sa
+        /// traduction n'est lue que si elle tient elle aussi sous la
+        /// borne, refusée (`TooLarge`) sinon.
+        #[test]
+        fn translation_is_bounded_like_a_file(
+            value in "[a-z;,\\\\é€\u{80}-\u{9F}]{0,200}",
+            limit in 120_usize..700,
+        ) {
+            let text = format!(
+                "BEGIN:VCALENDAR\r\nVERSION:1.0\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+                 DTSTART:20240105\r\nX-PAD:{value}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            );
+            prop_assume!(text.len() <= limit);
+            let translated = crate::vcal::translate(&text).map(|t| t.text.len());
+            let decoded = decode_bounded(text.as_bytes(), limit);
+            match translated {
+                Ok(len) if len > limit => {
+                    prop_assert_eq!(decoded, Err(CalendarCodecError::TooLarge));
+                }
+                _ => prop_assert_ne!(decoded, Err(CalendarCodecError::TooLarge)),
+            }
+        }
+    }
 }

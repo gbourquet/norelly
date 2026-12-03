@@ -8,7 +8,9 @@
 #![allow(clippy::unwrap_used)]
 
 use norelly_calendar::ICalendarCodec;
-use norelly_domain::calendar::codec::{CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_EVENTS};
+use norelly_domain::calendar::codec::{
+    CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
+};
 use norelly_domain::calendar::event::{Event, EventEnd, EventTime, Transparency};
 use norelly_domain::calendar::import::{
     CalendarImportCounts, check_importable, plan_calendar_import,
@@ -219,6 +221,24 @@ fn fichier_en_windows_1252() {
 }
 
 #[test]
+fn fichier_en_utf_16() {
+    // BOM UTF-16, petit ou grand boutiste : reconnu comme vCalendar 1.0.
+    let text = "BEGIN:VCALENDAR\r\nVERSION:1.0\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+        DTSTART:20240105T090000\r\nSUMMARY:Réunion €\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let little: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    let big: Vec<u8> = [0xFE, 0xFF]
+        .into_iter()
+        .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
+        .collect();
+    for bytes in [little, big] {
+        assert_eq!(master(&decode(&bytes), 0).input().title, "Réunion €");
+    }
+}
+
+#[test]
 fn regles_de_repetition() {
     let rule_of = |rrule: &str| {
         let decoded = decode(&single(&format!(
@@ -280,4 +300,30 @@ fn trop_d_evenements_refuse() {
         ICalendarCodec.decode(text.as_bytes()),
         Err(CalendarCodecError::TooManyEvents)
     );
+}
+
+#[test]
+fn traduction_plus_grande_que_la_borne_refusee() {
+    // Sous la borne en octets, mais la traduction grossit : `;` échappé
+    // en `\;`, octet Windows-1252 0x80 lu `€` (trois octets UTF-8). Le
+    // texte iCalendar traduit est borné comme un fichier iCalendar.
+    let head: &[u8] = b"BEGIN:VCALENDAR\r\nVERSION:1.0\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+        DTSTART:20240105\r\nX-PAD:";
+    let tail: &[u8] = b"\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let padded = |fill: u8, len: usize| {
+        let mut bytes = head.to_vec();
+        bytes.resize(len - tail.len(), fill);
+        bytes.extend_from_slice(tail);
+        bytes
+    };
+    for bytes in [
+        padded(b';', MAX_ICALENDAR_BYTES),
+        padded(0x80, MAX_ICALENDAR_BYTES / 2),
+    ] {
+        assert!(bytes.len() <= MAX_ICALENDAR_BYTES);
+        assert_eq!(
+            ICalendarCodec.decode(&bytes),
+            Err(CalendarCodecError::TooLarge)
+        );
+    }
 }

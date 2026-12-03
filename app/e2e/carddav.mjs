@@ -80,8 +80,7 @@ function publishedFeed() {
       `DTEND;VALUE=DATE:${dayFromNow(offset + 1)}`,
       `SUMMARY:${summary}`,
       "END:VEVENT",
-    ].join("
-");
+    ].join("\r\n");
   const events = [event("ferie@norelly.test", 1, "Jour férié e2e")];
   if (feedVersion > 1) events.push(event("match@norelly.test", 2, "Match e2e"));
   return [
@@ -91,8 +90,7 @@ function publishedFeed() {
     ...events,
     "END:VCALENDAR",
     "",
-  ].join("
-");
+  ].join("\r\n");
 }
 
 /** Agenda publié : public, conditionnel (ETag). */

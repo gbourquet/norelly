@@ -199,6 +199,7 @@ describe("liste des agendas", () => {
       "Rafraîchir",
       "Renommer…",
       "Changer la couleur…",
+      "Exporter…",
       "Se désabonner…",
     ]);
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Rafraîchir" }));

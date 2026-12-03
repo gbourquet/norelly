@@ -33,6 +33,15 @@ impl CalendarCodec for SharedCodec {
     ) -> Result<Vec<u8>, CalendarCodecError> {
         self.0.encode_itip(method, object, stamp)
     }
+
+    fn encode_calendar(
+        &self,
+        name: &CalendarName,
+        objects: &[CalendarObject],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.0.encode_calendar(name, objects, stamp)
+    }
 }
 
 type Subject = Subscriptions<InMemoryCalendarStore, FakeFeedFetcher, SharedCodec>;

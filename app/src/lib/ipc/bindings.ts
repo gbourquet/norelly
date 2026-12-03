@@ -1098,6 +1098,9 @@ export type CalendarExportOutcomeDto = {
 	file_name: string,
 };
 
+/**  Cause du dernier échec du rafraîchissement d'un agenda abonné. */
+export type CalendarFeedFailureDto = "unreachable" | "timeout" | "certificate" | "not_found" | "unauthorized" | "server" | "too_large" | "redirect" | "not_icalendar" | "too_many_events";
+
 /**
  *  Bilan d'un import d'agenda : objets (événements et séries) ajoutés,
  *  mis à jour, ignorés (déjà présents, plus anciens, ou en double dans le

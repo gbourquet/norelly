@@ -6,7 +6,9 @@
 // - « Envoyer par mail » dans la fiche d'un événement ouvre l'éditeur sur
 //   un nouveau message : titre en sujet, l'événement joint
 //   (`<titre>.ics`) ; envoyé, Mailpit reçoit la pièce `text/calendar`
-//   publiée (`METHOD:PUBLISH`).
+//   publiée (`METHOD:PUBLISH`) ;
+// - nettoyage, même après un échec : l'événement créé est supprimé, le
+//   compte retiré.
 //
 // Indépendance de l'heure : l'événement est créé la semaine suivante, son
 // rappel par défaut ne s'ouvre pas pendant le scénario.
@@ -21,7 +23,7 @@ import {
   mailpitMessages,
   mailpitPart,
   openMenu,
-  removeTestAccount,
+  resetToMail,
   saveFile,
 } from "./helpers.mjs";
 
@@ -50,6 +52,33 @@ async function waitFor(check, message, timeout = 20000) {
   await browser.waitUntil(check, { timeout, interval: 300, timeoutMsg: message });
 }
 
+/** Supprime l'événement du scénario s'il existe (semaine suivante), par
+ * sa fiche ; dialogues ouverts refermés d'abord. */
+async function deleteCreatedEvent() {
+  const openDialogs = () => $$('[role="dialog"][data-state="open"]');
+  for (let i = 0; i < 5 && (await openDialogs()).length > 0; i++) {
+    await browser.keys("Escape");
+    await browser.pause(300);
+  }
+  if (!(await button("Semaine").isExisting())) await $("nav").$("button=Agenda").click();
+  await button("Semaine").click();
+  await button("Aujourd'hui").click();
+  await button("Semaine suivante").click();
+  const event = openEvent(TITLE);
+  const present = await event
+    .waitForExist({ timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!present) return;
+  await clickUncovered(event);
+  const details = dialog(TITLE);
+  await details.waitForDisplayed();
+  await details.$("button*=Supprimer").click();
+  await details.$("button=Oui, supprimer").click();
+  await details.waitForDisplayed({ reverse: true, timeout: 10000 });
+  await event.waitForExist({ reverse: true, timeout: 10000 });
+}
+
 describe("partage de l'agenda", () => {
   before(async () => {
     await addTestAccount();
@@ -68,27 +97,37 @@ describe("partage de l'agenda", () => {
     await openEvent(TITLE).waitForDisplayed({ timeout: 10000 });
   });
 
+  // Nettoyage, même après un échec : l'événement créé (l'agenda « Sur cet
+  // ordinateur » est gardé d'un fichier de scénarios à l'autre), puis le
+  // compte.
   after(async () => {
-    await browser.keys("Escape");
-    await $("nav").$("button=Courrier").click();
-    await removeTestAccount();
+    await deleteCreatedEvent();
+    await resetToMail();
   });
 
   it("« Exporter… » enregistre l'agenda dans un fichier .ics", async () => {
     const file = path.join(out, "mon-agenda.ics");
     await openMenu(button("Actions de l'agenda « Sur cet ordinateur »"));
+    await browser.pause(500);
     await $('[role="menuitem"]*=Exporter').click();
     await saveFile("Exporter l'agenda « Sur cet ordinateur »", file);
-    await expect($('nav [role="status"]*=exporté dans « mon-agenda.ics »')).toBeDisplayed({
-      wait: 20000,
-    });
+    await expect(
+      $("nav").$(
+        '//*[@role="status"][contains(normalize-space(), "exporté dans « mon-agenda.ics »")]',
+      ),
+    ).toBeDisplayed({ wait: 20000 });
 
     const text = readFileSync(file).toString("utf8");
     expect(text.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
     const unfolded = text.replace(/\r\n[ \t]/g, "");
     expect(unfolded).toContain("X-WR-CALNAME:Sur cet ordinateur\r\n");
     expect(unfolded).toContain(`SUMMARY:${TITLE}\r\n`);
-    expect(unfolded).toContain("BEGIN:VTIMEZONE\r\n");
+    // Chaque fuseau cité est décrit. Le fuseau du système dépend de la
+    // machine : en UTC (conteneur des scénarios), les heures sont écrites
+    // en UTC (`…Z`) et aucun fuseau n'est cité.
+    const zones = new Set([...unfolded.matchAll(/;TZID=([^:;\r\n]+)/g)].map((z) => z[1]));
+    for (const zone of zones) expect(unfolded).toContain(`BEGIN:VTIMEZONE\r\nTZID:${zone}\r\n`);
+    expect(unfolded).toMatch(/\r\nDTSTART(;TZID=[^:]+)?:\d{8}T\d{6}Z?\r\n/);
     expect(unfolded).toMatch(/\r\nDTSTAMP:\d{8}T\d{6}Z\r\n/);
     expect(unfolded).not.toContain("METHOD:");
     // CRLF partout, aucune ligne de plus de 75 octets.

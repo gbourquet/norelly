@@ -5,13 +5,20 @@
 // - l'import crée l'agenda « google » et ses événements ;
 // - le même fichier réimporté dans cet agenda : tout y est déjà, rien à
 //   importer ;
-// - nettoyage : l'agenda importé est supprimé ;
+// - nettoyage : l'agenda importé est supprimé (et, même après un échec,
+//   à la fin du scénario) ;
 // - un ancien export vCalendar d'Outlook (.vcs) s'importe de la même
 //   façon dans un nouvel agenda, puis se réimporte sans doublon.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { $, browser, expect } from "@wdio/globals";
-import { pickFile } from "./helpers.mjs";
+import { $, expect } from "@wdio/globals";
+import {
+  chooseOption,
+  openMenu,
+  pickFile,
+  removeCalendarIfPresent,
+  resetToMail,
+} from "./helpers.mjs";
 
 const data = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -38,15 +45,19 @@ describe("import d'un agenda", () => {
     await $("#calendar-list-title").waitForDisplayed({ timeout: 10000 });
   });
 
+  // Nettoyage, même après un échec : les agendas importés (gardés d'un
+  // fichier de scénarios à l'autre), puis retour au courrier.
   after(async () => {
-    await browser.keys("Escape");
+    await removeCalendarIfPresent("google");
+    await removeCalendarIfPresent("outlook");
+    await resetToMail();
   });
 
   it("importe un export de Google Agenda dans un nouvel agenda", async () => {
     const preview = await importFile("google.ics");
     await expect(preview.$("p*=google.ics : 3 événement(s)")).toBeDisplayed();
     await expect(preview.$("span=3 événement(s) ajouté(s)")).toBeDisplayed();
-    await preview.$("select").selectByAttribute("value", "new");
+    await chooseOption(preview, preview.$("select"), "new");
     const name = preview.$('input[type="text"]');
     await expect(name).toHaveValue("google");
     await preview.$("button=Importer").click();
@@ -61,7 +72,7 @@ describe("import d'un agenda", () => {
     const preview = await importFile("google.ics");
     const select = preview.$("select");
     const option = select.$("option=google");
-    await select.selectByAttribute("value", await option.getAttribute("value"));
+    await chooseOption(preview, select, await option.getAttribute("value"));
     await expect(
       preview.$("span=3 événement(s) déjà dans l'agenda, laissé(s) de côté"),
     ).toBeDisplayed();
@@ -78,7 +89,7 @@ describe("import d'un agenda", () => {
   it("importe un ancien fichier vCalendar (.vcs) d'Outlook comme un .ics", async () => {
     const preview = await importFile("outlook.vcs");
     await expect(preview.$("p*=outlook.vcs : 2 événement(s)")).toBeDisplayed();
-    await preview.$("select").selectByAttribute("value", "new");
+    await chooseOption(preview, preview.$("select"), "new");
     await expect(preview.$('input[type="text"]')).toHaveValue("outlook");
     await expect(preview.$("span=2 événement(s) ajouté(s)")).toBeDisplayed();
     await preview.$("button=Importer").click();
@@ -89,7 +100,7 @@ describe("import d'un agenda", () => {
     const again = await importFile("outlook.vcs");
     const select = again.$("select");
     const option = select.$("option=outlook");
-    await select.selectByAttribute("value", await option.getAttribute("value"));
+    await chooseOption(again, select, await option.getAttribute("value"));
     await expect(again.$("p=Tout est déjà dans cet agenda : rien à importer.")).toBeDisplayed();
     await again.$("button=Annuler").click();
     await again.waitForDisplayed({ reverse: true, timeout: 10000 });
@@ -100,7 +111,8 @@ describe("import d'un agenda", () => {
 
 /** Supprime l'agenda `name` par son menu « ⋯ ». */
 async function deleteCalendar(name) {
-  await $(`button[aria-label="Actions de l'agenda « ${name} »"]`).click();
+  const menu = $(`button[aria-label="Actions de l'agenda « ${name} »"]`);
+  await openMenu(menu);
   await $(
     '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer…"]]',
   ).click();
@@ -108,4 +120,5 @@ async function deleteCalendar(name) {
   await confirm.waitForDisplayed();
   await confirm.$("button=Supprimer l'agenda").click();
   await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
+  await menu.waitForExist({ reverse: true, timeout: 10000 });
 }

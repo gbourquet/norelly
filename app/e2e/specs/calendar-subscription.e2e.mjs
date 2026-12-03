@@ -10,7 +10,13 @@
 // - son menu « ⋯ » : « Rafraîchir » fait arriver l'événement ajouté entre
 //   temps au flux, « Se désabonner… » le retire après confirmation.
 import { $, browser, expect } from "@wdio/globals";
-import { addTestAccount, clickUncovered, openMenu, removeTestAccount } from "./helpers.mjs";
+import {
+  addTestAccount,
+  clickUncovered,
+  openMenu,
+  removeCalendarIfPresent,
+  resetToMail,
+} from "./helpers.mjs";
 
 const control = process.env.NORELLY_E2E_CARDDAV ?? "";
 const LINK = "webcal://carddav.norelly.test/agendas/feries.ics?jeton=e2e";
@@ -43,9 +49,13 @@ describe("abonnement à un agenda par lien", () => {
     });
   });
 
+  // Nettoyage, même après un échec : l'agenda abonné (gardé d'un fichier
+  // de scénarios à l'autre), la vue semaine (la vue choisie est retenue
+  // d'un lancement à l'autre), puis le compte, depuis le courrier.
   after(async () => {
-    await browser.keys("Escape");
-    await removeTestAccount();
+    await removeCalendarIfPresent(NAME);
+    await button("Semaine").click();
+    await resetToMail();
   });
 
   it("s'abonne à un lien webcal : agenda en lecture seule, sans son lien", async () => {

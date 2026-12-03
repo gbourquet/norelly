@@ -15,9 +15,19 @@
 // - une réunion organisée par l'utilisateur, ajoutée à l'agenda
 //   « réunions », puis un mail piégé (même UID, version 99, autre horaire
 //   et autre organisateur) : rien à importer, la réunion reste intacte ;
-// - nettoyage : les agendas créés sont supprimés, le compte retiré.
+// - nettoyage, même après un échec : les agendas créés sont supprimés,
+//   les messages déposés retirés du serveur, le compte retiré.
 import { $, expect } from "@wdio/globals";
-import { address, addTestAccount, appendMessages, resetToMail } from "./helpers.mjs";
+import {
+  address,
+  chooseOption,
+  addTestAccount,
+  appendMessages,
+  expungeMessages,
+  openMenu,
+  removeCalendarIfPresent,
+  resetToMail,
+} from "./helpers.mjs";
 
 const TICKET = "Votre billet Paris-Lyon";
 const TICKET_CHANGED = "Votre billet Paris-Lyon modifié";
@@ -78,7 +88,7 @@ function mailWith(id, subject, type, name, ics) {
 To: ${address}
 Subject: ${subject}
 Date: Mon, 2 Nov 2026 08:00:00 +0000
-Message-ID: <${id}@norelly.test>
+Message-ID: <agenda-joint-${id}@norelly.test>
 MIME-Version: 1.0
 Content-Type: multipart/mixed; boundary="mix"
 
@@ -98,6 +108,15 @@ ${ics}
 const dialog = (title) =>
   $(`//*[@role="dialog"][@data-state="open"][.//*[normalize-space()="${title}"]]`);
 
+/**
+ * Aperçu d'une pièce jointe de `list` contenant `text`. Cherché dans le
+ * texte de la page : le pilote de WebKit rend vide le texte d'un élément
+ * qui peut être tronqué par des points de suspension, comme l'aperçu et
+ * le nom d'une pièce jointe.
+ */
+const offer = (list, text) =>
+  list.$(`.//*[contains(@class, "offer")][contains(normalize-space(), "${text}")]`);
+
 /** Ouvre le mail de sujet `subject` ; renvoie la liste de ses pièces jointes. */
 async function openMail(subject) {
   await $("nav").$("button*=Boîte de réception unifiée").click();
@@ -108,8 +127,6 @@ async function openMail(subject) {
   await list.waitForDisplayed({ timeout: 30000 });
   return list;
 }
-
-after(resetToMail);
 
 describe("fichier d'agenda joint à un mail", () => {
   before(async () => {
@@ -165,20 +182,26 @@ describe("fichier d'agenda joint à un mail", () => {
     await addTestAccount();
   });
 
-  after(resetToMail);
+  // Nettoyage, même après un échec : les agendas créés (gardés d'un
+  // fichier de scénarios à l'autre), les messages déposés (ils pèseraient
+  // sur la liste des scénarios suivants), puis le compte.
+  after(async () => {
+    await removeCalendarIfPresent("billet");
+    await removeCalendarIfPresent("réunions");
+    await resetToMail();
+    await expungeMessages("agenda-joint-");
+  });
 
   it("montre le billet et l'ajoute à un nouvel agenda", async () => {
     const list = await openMail(TICKET);
-    await expect(list).toHaveText(expect.stringContaining("Train Paris-Lyon, "), {
-      wait: 30000,
-    });
+    await offer(list, "Train Paris-Lyon, ").waitForDisplayed({ timeout: 30000 });
     // Pas une invitation : aucune carte en tête du message.
     await expect($('section[aria-label^="Invitation"]')).not.toBeExisting();
     await list.$("button*=Ajouter à l'agenda").click();
     const preview = dialog("Importer un agenda");
     await preview.waitForDisplayed({ timeout: 20000 });
     await expect(preview.$("p*=billet.ics : 1 événement(s)")).toBeDisplayed();
-    await preview.$("select").selectByAttribute("value", "new");
+    await chooseOption(preview, preview.$("select"), "new");
     await expect(preview.$('input[type="text"]')).toHaveValue("billet");
     await preview.$("button=Importer").click();
     await preview.waitForDisplayed({ reverse: true, timeout: 20000 });
@@ -192,7 +215,7 @@ describe("fichier d'agenda joint à un mail", () => {
     await preview.waitForDisplayed({ timeout: 20000 });
     const select = preview.$("select");
     const option = select.$("option=billet");
-    await select.selectByAttribute("value", await option.getAttribute("value"));
+    await chooseOption(preview, select, await option.getAttribute("value"));
     await expect(preview.$("p=Tout est déjà dans cet agenda : rien à importer.")).toBeDisplayed();
     await preview.$("button=Annuler").click();
     await preview.waitForDisplayed({ reverse: true, timeout: 10000 });
@@ -200,7 +223,7 @@ describe("fichier d'agenda joint à un mail", () => {
 
   it("compte les événements d'un programme", async () => {
     const list = await openMail(PROGRAMME);
-    await expect(list).toHaveText(expect.stringContaining("3 événements"), { wait: 30000 });
+    await offer(list, "3 événements").waitForDisplayed({ timeout: 30000 });
     await expect(list.$("button*=Ajouter à l'agenda")).toBeDisplayed();
   });
 
@@ -213,7 +236,7 @@ describe("fichier d'agenda joint à un mail", () => {
     await expect(preview.$("select")).toHaveValue("new");
     const select = preview.$("select");
     const option = select.$("option=billet");
-    await select.selectByAttribute("value", await option.getAttribute("value"));
+    await chooseOption(preview, select, await option.getAttribute("value"));
     await expect(preview.$("p=Événements de cet agenda qui seront modifiés :")).toBeDisplayed();
     await expect(preview.$("li=Train Paris-Lyon")).toBeDisplayed();
     await preview.$("button=Annuler").click();
@@ -225,7 +248,7 @@ describe("fichier d'agenda joint à un mail", () => {
     await list.$("button*=Ajouter à l'agenda").click();
     const preview = dialog("Importer un agenda");
     await preview.waitForDisplayed({ timeout: 20000 });
-    await preview.$("select").selectByAttribute("value", "new");
+    await chooseOption(preview, preview.$("select"), "new");
     await preview.$('input[type="text"]').setValue("réunions");
     await preview.$("button=Importer").click();
     await preview.waitForDisplayed({ reverse: true, timeout: 20000 });
@@ -238,7 +261,7 @@ describe("fichier d'agenda joint à un mail", () => {
     await preview.waitForDisplayed({ timeout: 20000 });
     const select = preview.$("select");
     const option = select.$("option=réunions");
-    await select.selectByAttribute("value", await option.getAttribute("value"));
+    await chooseOption(preview, select, await option.getAttribute("value"));
     await expect(preview.$("p=Tout est déjà dans cet agenda : rien à importer.")).toBeDisplayed();
     await expect(preview.$("button=Importer")).toBeDisabled();
     await preview.$("button=Annuler").click();
@@ -253,7 +276,8 @@ describe("fichier d'agenda joint à un mail", () => {
     it(`supprime l'agenda « ${name} »`, async () => {
       await $("nav").$("button=Agenda").click();
       await $("#calendar-list-title").waitForDisplayed({ timeout: 10000 });
-      await $(`button[aria-label="Actions de l'agenda « ${name} »"]`).click();
+      const menu = $(`button[aria-label="Actions de l'agenda « ${name} »"]`);
+      await openMenu(menu);
       await $(
         '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer…"]]',
       ).click();
@@ -261,6 +285,7 @@ describe("fichier d'agenda joint à un mail", () => {
       await confirm.waitForDisplayed();
       await confirm.$("button=Supprimer l'agenda").click();
       await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
+      await menu.waitForExist({ reverse: true, timeout: 10000 });
     });
   }
 });

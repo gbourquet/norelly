@@ -44,7 +44,7 @@ pub type AppReminders = Reminders<
     SqliteCalendarStore,
     CalcardExpander,
     SqliteReminderStore,
-    SqliteTaskStore,
+    SqliteTaskStore<JiffTimeZones>,
     JiffTimeZones,
 >;
 
@@ -61,7 +61,7 @@ impl ReminderServices {
     pub fn new(
         calendar: SqliteCalendarStore,
         store: SqliteReminderStore,
-        tasks: SqliteTaskStore,
+        tasks: SqliteTaskStore<JiffTimeZones>,
     ) -> Self {
         Self {
             reminders: Arc::new(Reminders {

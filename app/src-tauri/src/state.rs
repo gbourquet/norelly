@@ -681,7 +681,7 @@ impl AppState {
             reminders: ReminderServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 norelly_sqlite::reminders::SqliteReminderStore::new(db.clone()),
-                norelly_sqlite::tasks::SqliteTaskStore::new(db.clone()),
+                norelly_sqlite::tasks::SqliteTaskStore::new(db.clone(), norelly_calendar::JiffTimeZones),
             ),
             subscriptions: SubscriptionServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),

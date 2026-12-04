@@ -173,11 +173,11 @@ export class CalendarSharing {
   }
 
   /** Nom de l'agenda d'une invitation, ou un nom de repli s'il n'en a
-   * pas. */
+   * pas, qui désigne l'invitant comme [`inviter`] (nom suivi de l'adresse
+   * quand elle est connue : un nom seul pourrait en imiter un autre). */
   invitationName(invitation: ShareInvitationDto): string {
     if (invitation.calendar_name !== "") return invitation.calendar_name;
-    const owner = invitation.owner_name || invitation.owner_address || m.calendar_share_someone();
-    return m.calendar_share_fallback_name({ owner });
+    return m.calendar_share_fallback_name({ owner: this.inviter(invitation) });
   }
 
   /** Personne qui invite : son nom suivi de son adresse quand elle est

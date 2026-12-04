@@ -181,8 +181,19 @@ describe("CalendarSharing", () => {
       7,
       "u2",
       true,
-      m.calendar_share_fallback_name({ owner: "Bob" }),
+      m.calendar_share_fallback_name({ owner: "Bob (bob@example.com)" }),
     );
+  });
+
+  it("le nom de repli suit la règle de l'invitant : nom et adresse quand elle est connue", () => {
+    const sharing = new CalendarSharing(fakeApi(), fakeView());
+    const name = (owner_name: string, owner_address: string | null) =>
+      sharing.invitationName({ ...invitation("u1", ""), owner_name, owner_address });
+    const fallback = (owner: string) => m.calendar_share_fallback_name({ owner });
+    expect(name("Bob", "bob@example.com")).toBe(fallback("Bob (bob@example.com)"));
+    expect(name("", "bob@example.com")).toBe(fallback("bob@example.com"));
+    expect(name("Bob", null)).toBe(fallback("Bob"));
+    expect(name("", null)).toBe(fallback(m.calendar_share_someone()));
   });
 
   it("l'invitant s'affiche avec son adresse quand elle est connue", () => {

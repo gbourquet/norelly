@@ -1645,7 +1645,10 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     (`srv_lookup_wanted`) : le serveur proposé par le formulaire n'est
     jamais détourné par un DNS non authentifié. Un hôte qui a reçu le
     secret et l'a refusé (`401`) arrête la découverte : le secret ne part
-    pas vers un second hôte. Remplace l'ordre « SRV, adresse bien connue,
+    pas vers un second hôte. Seul ce refus l'arrête : une adresse absente
+    (`404`), une erreur du serveur (`5xx`) ou une réponse sans agenda
+    laissent essayer l'adresse suivante, qui reste soumise à
+    `requires_host_confirmation`. Remplace l'ordre « SRV, adresse bien connue,
     fournisseurs » de la décision ci-dessus.
   - **Hôte à confirmer** (un seul mécanisme, règle pure du domaine
     `requires_host_confirmation`) : le secret ne part sans question que
@@ -1691,7 +1694,11 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     (`DISCOVERY_TTL_SECONDS`, horloge reçue en paramètre), purgée pour
     tous les comptes à chaque découverte et à chaque réveil du
     planificateur de synchronisation (une fenêtre restée ouverte ne garde
-    pas le secret), et oubliée dès la fermeture de la fenêtre (commande
+    pas le secret au-delà : sans fermeture de la fenêtre ni nouvelle
+    découverte, le secret d'une découverte échue reste en mémoire jusqu'au
+    réveil suivant du planificateur, soit environ 10 + 5 minutes,
+    davantage si une synchronisation longue retarde ce réveil), et oubliée
+    dès la fermeture de la fenêtre (commande
     `forget_online_calendar_search`) ou quand plus aucune adresse ne
     reste à essayer.
   - **Lectures trop longues** : au plus `MAX_READ_TIMEOUTS_PER_SYNC`

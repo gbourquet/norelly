@@ -493,3 +493,12 @@ async fn accounts_are_due_at_start_then_periodically_or_after_a_local_change() {
     );
     assert_eq!(w.online.due_accounts(at(900), None).await, vec![w.account]);
 }
+
+#[tokio::test]
+async fn a_running_sync_is_visible() {
+    let w = world().await;
+    assert!(!w.online.is_syncing(w.account));
+    let guard = w.online.guard(w.account);
+    let _held = guard.lock().await;
+    assert!(w.online.is_syncing(w.account));
+}

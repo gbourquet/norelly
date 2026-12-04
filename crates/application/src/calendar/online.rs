@@ -189,6 +189,12 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
         }
     }
 
+    /// Une synchronisation (ou une déliaison) du compte est en cours.
+    #[must_use]
+    pub fn is_syncing(&self, account: AccountId) -> bool {
+        self.guard(account).try_lock().is_err()
+    }
+
     /// Verrou de synchronisation du compte.
     fn guard(&self, account: AccountId) -> Arc<Mutex<()>> {
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);

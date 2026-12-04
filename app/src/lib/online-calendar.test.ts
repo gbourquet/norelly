@@ -61,6 +61,10 @@ function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
       confirm_host: null,
       calendars: choices,
     })),
+    skipOnlineCalendarHost: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
+      confirm_host: null,
+      calendars: choices,
+    })),
     forgetOnlineCalendarSearch: vi.fn(async () => null),
     linkOnlineCalendars: vi.fn(async () => {
       status = linked;
@@ -135,22 +139,46 @@ describe("agenda en ligne d'un compte", () => {
     expect(state.choices).toBeNull();
     expect(state.canSearch).toBe(false);
     await state.confirmHost();
-    // L'hôte confirmé est celui gardé par Rust : l'interface ne le renvoie pas.
-    expect(api.confirmOnlineCalendarHost).toHaveBeenCalledWith(1);
+    // L'hôte montré accompagne la confirmation, seulement pour que Rust
+    // le compare à celui qu'il a gardé.
+    expect(api.confirmOnlineCalendarHost).toHaveBeenCalledWith(1, "example.com");
     expect(state.hostToConfirm).toBeNull();
     expect(state.choices).toEqual(choices);
     expect(state.chosen).toEqual(choices.map((c) => c.url));
   });
 
-  it("hôte refusé : la recherche est oubliée, rien n'est envoyé", async () => {
+  it("hôte refusé : la recherche continue avec l'adresse suivante, rien n'est envoyé", async () => {
     const api = fakeApi();
-    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "dav.evil.net", calendars: [] });
+    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "example.com", calendars: [] });
+    api.skipOnlineCalendarHost.mockResolvedValueOnce({
+      confirm_host: "dav.evil.net",
+      calendars: [],
+    });
     const state = new OnlineCalendarState(api);
     await state.open(1);
     await state.search();
     await state.declineHost();
-    expect(api.forgetOnlineCalendarSearch).toHaveBeenCalledWith(1);
+    expect(api.skipOnlineCalendarHost).toHaveBeenCalledWith(1, "example.com");
     expect(api.confirmOnlineCalendarHost).not.toHaveBeenCalled();
+    expect(api.forgetOnlineCalendarSearch).not.toHaveBeenCalled();
+    // Hôte suivant à confirmer.
+    expect(state.hostToConfirm).toBe("dav.evil.net");
+    await state.declineHost();
+    expect(api.skipOnlineCalendarHost).toHaveBeenLastCalledWith(1, "dav.evil.net");
+    // Puis un serveur qui reçoit le mot de passe sans question.
+    expect(state.hostToConfirm).toBeNull();
+    expect(state.choices).toEqual(choices);
+  });
+
+  it("hôte refusé sans autre adresse : l'échec est montré, une nouvelle recherche est possible", async () => {
+    const api = fakeApi();
+    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "dav.evil.net", calendars: [] });
+    api.skipOnlineCalendarHost.mockRejectedValueOnce({ code: "online_calendar_not_found" });
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    await state.declineHost();
+    expect(state.error).not.toBeNull();
     expect(state.hostToConfirm).toBeNull();
     expect(state.choices).toBeNull();
     expect(state.canSearch).toBe(true);

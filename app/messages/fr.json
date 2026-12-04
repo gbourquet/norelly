@@ -1484,7 +1484,7 @@
   "online_calendar_same_password": "Utiliser le même mot de passe que pour le courrier",
   "online_calendar_password": "Mot de passe de l'agenda",
   "online_calendar_password_hint": "Norelly le garde dans le trousseau du système.",
-  "online_calendar_confirm_host": "Le serveur {host} demande votre mot de passe. Norelly ne le lui a pas encore envoyé : ce n'est pas un serveur connu de votre fournisseur de messagerie. Envoyez-le seulement si vous reconnaissez ce serveur.",
+  "online_calendar_confirm_host": "Le serveur {host} demande votre mot de passe. Norelly ne le lui a pas encore envoyé : ce n'est pas un serveur connu de votre fournisseur de messagerie. Envoyez-le seulement si vous reconnaissez ce serveur ; sinon, « Ne pas envoyer » fait chercher une autre adresse.",
   "online_calendar_confirm_host_send": "Envoyer le mot de passe à ce serveur",
   "online_calendar_confirm_host_decline": "Ne pas envoyer",
   "online_calendar_search": "Rechercher les agendas",

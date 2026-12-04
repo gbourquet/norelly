@@ -2,7 +2,8 @@
 // serveur et identifiant proposés par Rust, mot de passe du courrier par
 // défaut (Rust le reprend au trousseau, l'interface ne le voit jamais ;
 // jamais proposé pour un compte OAuth), hôte à confirmer avant que Rust
-// lui envoie le mot de passe (l'hôte confirmé est celui que Rust a gardé),
+// lui envoie le mot de passe (l'hôte confirmé est celui que Rust a gardé ;
+// « Ne pas envoyer » l'écarte et la recherche continue),
 // choix des agendas trouvés, tous cochés, puis état de la dernière
 // synchronisation, « Synchroniser maintenant » et « Délier ». Toute
 // décision (adresses suivies, agendas reliés, conflits) est prise en Rust ;
@@ -23,6 +24,7 @@ export type OnlineCalendarApi = Pick<
   | "onlineCalendarStatus"
   | "findOnlineCalendars"
   | "confirmOnlineCalendarHost"
+  | "skipOnlineCalendarHost"
   | "forgetOnlineCalendarSearch"
   | "linkOnlineCalendars"
   | "syncOnlineCalendar"
@@ -131,25 +133,33 @@ export class OnlineCalendarState {
   /** L'utilisateur confirme l'hôte montré : Rust lui envoie le mot de
    * passe et la recherche continue. */
   async confirmHost(): Promise<void> {
+    await this.#answerHost((account, host) => this.#api.confirmOnlineCalendarHost(account, host));
+  }
+
+  /** L'utilisateur refuse l'hôte montré : le mot de passe ne lui part
+   * pas, Rust l'écarte et essaie l'adresse suivante. */
+  async declineHost(): Promise<void> {
+    await this.#answerHost((account, host) => this.#api.skipOnlineCalendarHost(account, host));
+  }
+
+  /** Réponse à l'hôte montré ; l'hôte accompagne la réponse pour que Rust
+   * le compare à celui qu'il a gardé (jamais une adresse). */
+  async #answerHost(
+    answer: (account: number, host: string) => Promise<OnlineCalendarSearchDto>,
+  ): Promise<void> {
     const account = this.account;
-    if (account === null || this.hostToConfirm === null || this.busy) return;
+    const host = this.hostToConfirm;
+    if (account === null || host === null || this.busy) return;
     this.busy = true;
     this.error = null;
     try {
-      this.#found(await this.#api.confirmOnlineCalendarHost(account));
+      this.#found(await answer(account, host));
     } catch (e) {
       this.error = errorText(e);
       this.edited();
     } finally {
       this.busy = false;
     }
-  }
-
-  /** L'utilisateur refuse l'hôte montré : la recherche est oubliée, le
-   * mot de passe ne part pas. */
-  async declineHost(): Promise<void> {
-    this.edited();
-    await this.#forget();
   }
 
   /** Étape de la recherche : hôte à confirmer, ou agendas trouvés, tous

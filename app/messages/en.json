@@ -1484,7 +1484,7 @@
   "online_calendar_same_password": "Use the same password as for mail",
   "online_calendar_password": "Calendar password",
   "online_calendar_password_hint": "Norelly keeps it in the system keyring.",
-  "online_calendar_confirm_host": "The server {host} is asking for your password. Norelly has not sent it yet: this is not a server known for your mail provider. Send it only if you recognise this server.",
+  "online_calendar_confirm_host": "The server {host} is asking for your password. Norelly has not sent it yet: this is not a server known for your mail provider. Send it only if you recognise this server; otherwise, “Don't send” makes Norelly look for another address.",
   "online_calendar_confirm_host_send": "Send the password to this server",
   "online_calendar_confirm_host_decline": "Don't send",
   "online_calendar_search": "Find calendars",

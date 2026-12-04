@@ -29,6 +29,7 @@ use norelly_sqlite::tasks::SqliteTaskStore;
 use tauri::State;
 
 use crate::calendar::events::{new_uid, user_zone};
+use crate::calendar::from_mail::{link_dto, link_of};
 use crate::ipc::{
     CivilDateDto, CivilDateTimeDto, ErrorCodeDto, FieldDto, IpcError, TaskDraftDto, TaskDto,
     TaskDueDto, TaskListDto, TaskPageDto, id32,
@@ -122,6 +123,7 @@ fn task_dto(
         notes: input.notes.clone(),
         due: input.due.as_ref().map(|due| due_dto(due, zone, zones)),
         done: stored.task.is_done(),
+        mail: input.mail_link.as_ref().map(link_dto).transpose()?,
     })
 }
 
@@ -170,16 +172,16 @@ fn failure(e: TaskFailure) -> IpcError {
     }
 }
 
-/// Brouillon du domaine d'après la saisie (échéance revalidée ici, le
-/// reste par le domaine). Aucun mail d'origine : la saisie de la vue
-/// Tâches n'en a pas ; la répétition et les rappels de la tâche modifiée
+/// Brouillon du domaine d'après la saisie (échéance et lien vers le mail
+/// d'origine revalidés ici, le reste par le domaine). Le lien n'est lu
+/// qu'à la création ; la répétition et les rappels de la tâche modifiée
 /// sont gardés (la fenêtre ne les propose pas).
 fn draft_of(dto: TaskDraftDto, zone: &TimeZoneId) -> Result<TaskDraft, IpcError> {
     Ok(TaskDraft {
         title: dto.title,
         notes: dto.notes,
         due: dto.due.map(|due| due_of(due, zone)).transpose()?,
-        mail: None,
+        mail: dto.mail.as_ref().map(link_of).transpose()?,
         repeat: Repeat::Keep,
         reminders: None,
     })

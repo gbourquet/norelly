@@ -3962,6 +3962,8 @@ pub struct TaskDto {
     pub notes: String,
     pub due: Option<TaskDueDto>,
     pub done: bool,
+    /// Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »).
+    pub mail: Option<MailLinkDto>,
 }
 
 /// Saisie d'une tâche, revalidée par le domaine.
@@ -3970,6 +3972,8 @@ pub struct TaskDraftDto {
     pub title: String,
     pub notes: String,
     pub due: Option<TaskDueDto>,
+    /// Mail d'où la tâche est créée ; lu à la création seulement.
+    pub mail: Option<MailLinkDto>,
 }
 
 /// Page de tâches ; `next` : identifiant à repasser comme `after` pour la

@@ -20,6 +20,7 @@ fn draft(title: &str) -> TaskDraftDto {
         title: title.into(),
         notes: String::new(),
         due: None,
+        mail: None,
     }
 }
 
@@ -95,6 +96,7 @@ async fn notes_et_echeance_avec_ou_sans_heure() {
             title: "Rapport annuel".into(),
             notes: "Ligne 1\r\nLigne 2".into(),
             due: Some(at),
+            mail: None,
         },
         ZONE.into(),
     )
@@ -407,5 +409,43 @@ async fn tache_repetee_sans_echeance_refusee_sur_l_echeance() {
     assert_eq!(
         code(update_task(t.state(), id, draft("Poubelles"), ZONE.into()).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::TaskDue))
+    );
+}
+
+#[tokio::test]
+async fn une_tache_creee_depuis_un_mail_garde_son_lien() {
+    use crate::calendar::from_mail::tests::link;
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    let mut from_mail = draft("Relire");
+    from_mail.mail = Some(link(&t, "<m1@example.com>"));
+    let task = ok(create_task(t.state(), list, from_mail, ZONE.into()).await);
+    assert_eq!(task.mail, Some(link(&t, "m1@example.com")));
+    assert_eq!(
+        ok(get_task(t.state(), task.id, ZONE.into()).await).mail,
+        Some(link(&t, "m1@example.com"))
+    );
+    // Modifiée, elle garde son lien.
+    let edited = ok(update_task(t.state(), task.id, draft("Relire vite"), ZONE.into()).await);
+    assert_eq!(edited.mail, Some(link(&t, "m1@example.com")));
+    // Sans mail : pas de lien.
+    let plain = ok(create_task(t.state(), list, draft("Pain"), ZONE.into()).await);
+    assert_eq!(plain.mail, None);
+
+    // Lien revalidé par le domaine.
+    let mut bad = draft("Relire");
+    bad.mail = Some(link(&t, "a b"));
+    assert_eq!(
+        code(create_task(t.state(), list, bad, ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Message))
+    );
+    let mut no_account = draft("Relire");
+    no_account.mail = Some(link(&t, "m1@example.com"));
+    if let Some(mail) = no_account.mail.as_mut() {
+        mail.account = 0;
+    }
+    assert_eq!(
+        code(create_task(t.state(), list, no_account, ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Account))
     );
 }

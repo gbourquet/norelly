@@ -4530,6 +4530,8 @@ export type TaskDraftDto_Deserialize = {
 	title: string,
 	notes: string,
 	due?: TaskDueDto | null,
+	/**  Mail d'où la tâche est créée ; lu à la création seulement. */
+	mail?: MailLinkDto | null,
 };
 
 /**  Saisie d'une tâche, revalidée par le domaine. */
@@ -4537,6 +4539,8 @@ export type TaskDraftDto_Serialize = {
 	title: string,
 	notes: string,
 	due: TaskDueDto | null,
+	/**  Mail d'où la tâche est créée ; lu à la création seulement. */
+	mail: MailLinkDto | null,
 };
 
 /**  Une tâche. Textes bruts, affichés échappés. */
@@ -4550,6 +4554,8 @@ export type TaskDto_Deserialize = {
 	notes: string,
 	due?: TaskDueDto | null,
 	done: boolean,
+	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
+	mail?: MailLinkDto | null,
 };
 
 /**  Une tâche. Textes bruts, affichés échappés. */
@@ -4560,6 +4566,8 @@ export type TaskDto_Serialize = {
 	notes: string,
 	due: TaskDueDto | null,
 	done: boolean,
+	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
+	mail: MailLinkDto | null,
 };
 
 /**

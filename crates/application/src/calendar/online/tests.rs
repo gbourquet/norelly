@@ -1710,6 +1710,78 @@ async fn a_link_not_recorded_forgets_its_password() {
 }
 
 #[tokio::test]
+async fn a_failed_link_whose_settings_cannot_be_reread_forgets_its_password() {
+    let w = world().await;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    w.online.store.fail_next_link(LinkFailure::BeforeCommit);
+    w.online.store.fail_settings_after_failed_link();
+    let linked = w
+        .online
+        .link(w.account, &urls_of(&proposed), &fallback(), at(1))
+        .await;
+    assert!(matches!(
+        linked,
+        Err(OnlineCalendarError::Link(CalendarSyncStoreError::Store(_)))
+    ));
+    // Relecture impossible : la liaison n'est pas prouvée, le mot de passe
+    // rangé est effacé ; la découverte reste, la liaison peut être reprise.
+    assert_eq!(
+        w.online.secrets.get_sync(&SecretKey::for_caldav(w.account)),
+        None
+    );
+    assert!(w.online.lock_discoveries().contains_key(&w.account));
+    assert_eq!(
+        w.online
+            .link(w.account, &urls_of(&proposed), &fallback(), at(2))
+            .await
+            .map(|links| links.len()),
+        Ok(2)
+    );
+}
+
+#[tokio::test]
+async fn a_recorded_link_whose_settings_cannot_be_reread_is_left_without_password() {
+    let w = world().await;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    w.online.store.fail_next_link(LinkFailure::AfterCommit);
+    w.online.store.fail_settings_after_failed_link();
+    let linked = w
+        .online
+        .link(w.account, &urls_of(&proposed), &fallback(), at(1))
+        .await;
+    assert!(matches!(
+        linked,
+        Err(OnlineCalendarError::Link(CalendarSyncStoreError::Store(_)))
+    ));
+    // Cas sûr mais dégradé : la liaison est enregistrée, son mot de passe
+    // est effacé (jamais gardé sans preuve) ; la synchronisation échoue
+    // jusqu'à ce que l'agenda soit délié puis relié.
+    assert_eq!(
+        w.online.secrets.get_sync(&SecretKey::for_caldav(w.account)),
+        None
+    );
+    assert!(
+        w.online
+            .store
+            .settings(w.account)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    );
+    assert!(w.online.sync(w.account, at(2)).await.is_err());
+    assert!(w.online.unlink(w.account).await.is_ok());
+    let proposed = discover_typed(&w, "https://dav.example.com/", 3).await;
+    assert_eq!(
+        w.online
+            .link(w.account, &urls_of(&proposed), &fallback(), at(4))
+            .await
+            .map(|links| links.len()),
+        Ok(2)
+    );
+}
+
+#[tokio::test]
 async fn a_link_replayed_concurrently_links_once_and_keeps_the_password() {
     let w = world().await;
     let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;

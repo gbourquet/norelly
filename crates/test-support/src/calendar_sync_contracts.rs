@@ -599,6 +599,11 @@ pub struct FakeRemoteState {
     pub(crate) scheduling: BTreeMap<AccountId, ServerScheduling>,
     /// Échec à rendre par la prochaine liaison (une seule fois).
     link_failure: Option<LinkFailure>,
+    /// Après l'échec de la prochaine liaison, la relecture suivante des
+    /// réglages échoue (une seule fois).
+    unreadable_after_failed_link: bool,
+    /// La prochaine relecture des réglages échoue (une seule fois).
+    settings_unreadable: bool,
 }
 
 /// Échec simulé d'une liaison du faux stockage
@@ -616,6 +621,23 @@ impl InMemoryCalendarStore {
     /// La prochaine liaison échoue de la façon `failure`, une seule fois.
     pub fn fail_next_link(&self, failure: LinkFailure) {
         self.state().remote.link_failure = Some(failure);
+    }
+
+    /// Après l'échec de la prochaine liaison ([`Self::fail_next_link`]),
+    /// la relecture suivante des réglages échoue, une seule fois.
+    pub fn fail_settings_after_failed_link(&self) {
+        self.state().remote.unreadable_after_failed_link = true;
+    }
+}
+
+impl FakeRemoteState {
+    /// Échec de liaison rendu : arme, s'il est demandé, l'échec de la
+    /// relecture suivante des réglages.
+    fn link_failed(&mut self) -> CalendarSyncStoreError {
+        if std::mem::take(&mut self.unreadable_after_failed_link) {
+            self.settings_unreadable = true;
+        }
+        interrupted()
     }
 }
 
@@ -716,12 +738,11 @@ impl CalendarSyncStore for InMemoryCalendarStore {
         &self,
         account: AccountId,
     ) -> Result<Option<RemoteCalendarSettings>, StoreError> {
-        Ok(self
-            .state()
-            .remote
-            .accounts
-            .get(&account)
-            .map(|(s, _)| s.clone()))
+        let mut state = self.state();
+        if std::mem::take(&mut state.remote.settings_unreadable) {
+            return Err(StoreError("lecture des réglages impossible".into()));
+        }
+        Ok(state.remote.accounts.get(&account).map(|(s, _)| s.clone()))
     }
 
     async fn link(
@@ -737,7 +758,7 @@ impl CalendarSyncStore for InMemoryCalendarStore {
             }
             let failure = state.remote.link_failure.take();
             if failure == Some(LinkFailure::BeforeCommit) {
-                return Err(interrupted());
+                return Err(state.remote.link_failed());
             }
             let primary = state
                 .calendars
@@ -777,7 +798,7 @@ impl CalendarSyncStore for InMemoryCalendarStore {
             .calendars
             .extend(out.iter().map(|l| (account, l.clone())));
         if failure == Some(LinkFailure::AfterCommit) {
-            return Err(interrupted());
+            return Err(state.remote.link_failed());
         }
         Ok(out)
     }

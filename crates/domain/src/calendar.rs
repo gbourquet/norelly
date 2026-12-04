@@ -16,6 +16,8 @@
 //!   l'organisateur, acceptée ou refusée ;
 //! - [`proposal`] : proposer un autre horaire à l'organisateur, refus reçu ;
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
+//! - [`freebusy`] : disponibilités des participants demandées au serveur
+//!   d'agenda (requête `VFREEBUSY`, réponses) ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`import`] : plan d'import d'un agenda (ajoutés, mis à jour, ignorés) ;
 //! - [`export`] : export d'un agenda dans un fichier, événement envoyé par mail ;
@@ -48,6 +50,7 @@ pub mod edit;
 pub mod event;
 pub mod expansion;
 pub mod export;
+pub mod freebusy;
 pub mod imip;
 pub mod import;
 pub mod itip;

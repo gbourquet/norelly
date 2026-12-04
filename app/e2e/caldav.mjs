@@ -6,10 +6,13 @@
 // courrier). Même chemin de découverte qu'un serveur réel :
 // /.well-known/caldav redirige vers /cal/, principal
 // /cal/principals/norelly/ (agenda par défaut : maison/), dossier
-// /cal/calendars/norelly/ avec trois collections :
+// /cal/calendars/norelly/ avec quatre collections :
 // - maison/ : modifiable, un événement « Rendez-vous e2e » demain ;
 // - feries/ : lecture seule (aucun droit d'écriture) ;
-// - taches/ : tâches seulement (VTODO), jamais proposée.
+// - taches/ : liste de tâches (VTODO seulement), modifiable, une tâche
+//   « Pain en ligne e2e » ; proposée comme liste, jamais comme agenda ;
+// - lectures/ : liste de tâches en lecture seule, une tâche « Roman en
+//   ligne e2e ».
 // Pas de `sync-collection` : Norelly compare la liste des objets (ETag) à
 // chaque changement d'étiquette (getctag) de l'agenda.
 //
@@ -72,6 +75,23 @@ function dayFromNow(offset) {
   return day.toISOString().slice(0, 10).replaceAll("-", "");
 }
 
+function todo(uid, summary) {
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Norelly//e2e caldav//FR",
+    "BEGIN:VTODO",
+    `UID:${uid}`,
+    "DTSTAMP:20260101T000000Z",
+    "LAST-MODIFIED:20260101T000000Z",
+    `SUMMARY:${summary}`,
+    "STATUS:NEEDS-ACTION",
+    "END:VTODO",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+}
+
 function event(uid, offset, summary) {
   return [
     "BEGIN:VCALENDAR",
@@ -97,8 +117,8 @@ const sharedWithMe = new Set();
 /** Invitations reçues, en attente. */
 const invites = [];
 
-/** Remet l'état de départ du serveur (port de contrôle) : trois
- * collections, deux événements, une invitation en attente, rien de
+/** Remet l'état de départ du serveur (port de contrôle) : quatre
+ * collections, deux événements, deux tâches, une invitation en attente, rien de
  * partagé, envoi des invitations par le serveur coupé. Les ETag et
  * étiquettes continuent de croître : un client ne prend jamais un objet
  * remis pour l'ancien. */
@@ -120,6 +140,12 @@ export function resetOnlineCalendar() {
     name: "Tâches",
     color: null,
     comps: ["VTODO"],
+    writable: true,
+  });
+  calendars.set(`${home}lectures/`, {
+    name: "Lectures",
+    color: null,
+    comps: ["VTODO"],
     writable: false,
   });
   ctags.clear();
@@ -127,6 +153,8 @@ export function resetOnlineCalendar() {
   objects.clear();
   store(`${home}maison/rendez-vous.ics`, event("rdv@norelly.test", 1, "Rendez-vous e2e"));
   store(`${home}feries/ferie.ics`, event("ferie-en-ligne@norelly.test", 2, "Férié en ligne e2e"));
+  store(`${home}taches/pain.ics`, todo("pain-en-ligne@norelly.test", "Pain en ligne e2e"));
+  store(`${home}lectures/roman.ics`, todo("roman-en-ligne@norelly.test", "Roman en ligne e2e"));
   sharees.clear();
   sharees.set(`${home}maison/`, []);
   sharedWithMe.clear();

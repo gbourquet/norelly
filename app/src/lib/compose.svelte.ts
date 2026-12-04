@@ -117,6 +117,20 @@ export class ComposeState {
     }, AUTOSAVE_MS);
   }
 
+  /** Sujet `subject` et texte `text` écrits d'avance dans le nouveau
+   * message ouvert, avant sa signature ; le texte est échappé, un
+   * paragraphe par ligne. */
+  prefill(subject: string, text: string): void {
+    if (this.draft === null) return;
+    const escape = (line: string) =>
+      line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const html = text
+      .split("\n")
+      .map((line) => `<p>${escape(line)}</p>`)
+      .join("");
+    this.edit({ subject, html: html + this.draft.html });
+  }
+
   /** Modification par l'éditeur ou un champ : enregistrement différé. */
   edit(change: Partial<Pick<Draft, "subject" | "html">>): void {
     if (this.draft === null) return;

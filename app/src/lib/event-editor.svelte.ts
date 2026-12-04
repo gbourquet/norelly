@@ -612,6 +612,21 @@ export class EventEditorState {
     form.endTime = end.time;
   }
 
+  /** Règle la réunion sur le créneau `slot` (heures murales du fuseau de
+   * l'utilisateur, `AAAA-MM-JJTHH:MM:SS`), choisi parmi les créneaux
+   * libres proposés. */
+  setSlot(slot: { start: string; end: string }): void {
+    const form = this.form;
+    const zone = this.#options.zone();
+    form.allDay = false;
+    form.startDate = slot.start.slice(0, 10);
+    form.startTime = slot.start.slice(11, 16);
+    form.endDate = slot.end.slice(0, 10);
+    form.endTime = slot.end.slice(11, 16);
+    form.zone = zone;
+    form.endZone = zone;
+  }
+
   /** Ajoute le premier rappel proposé pas encore pris (au plus dix). */
   addReminder(): void {
     const next = nextReminder(this.form.allDay, this.form.reminders);

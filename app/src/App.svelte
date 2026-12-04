@@ -79,6 +79,7 @@
     calendarSearch,
     calendarSharing,
     eventEditor,
+    meetingAvailability,
     reminders,
     eventDrag,
     carddav,
@@ -1102,6 +1103,7 @@
   accounts={app.accounts}
   zone={systemTimeZone()}
   locale={calendar.locale}
+  availability={meetingAvailability}
 />
 <EventDetailsDialog
   editor={eventEditor}

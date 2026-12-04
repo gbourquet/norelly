@@ -487,14 +487,19 @@ export function calendarToolbar(view: CalendarViewName): {
 
 /** Sous la liste des agendas : créer un agenda (le propriétaire se
  * choisit dans le dialogue), importer, s'abonner, synchroniser maintenant
- * les agendas en ligne des comptes. Les actions d'un agenda (renommer, couleur,
- * supprimer) sont dans son menu « ⋯ », l'affichage dans sa case. */
+ * les agendas en ligne des comptes, envoyer ses disponibilités par mail.
+ * Les actions d'un agenda (renommer, couleur, supprimer) sont dans son menu « ⋯ », l'affichage dans sa case. */
 export function calendarListActions(): VisibleAction[] {
   return [
     { command: "calendar.new", icon: CalendarPlusIcon, label: m.calendar_new },
     { command: "calendar.import", icon: ImportIcon, label: m.calendar_import },
     { command: "calendar.subscribe", icon: RssIcon, label: m.calendar_subscribe },
     { command: "calendar.sync-online", icon: CalendarSyncIcon, label: m.calendar_sync_online },
+    {
+      command: "calendar.send-availability",
+      icon: CalendarClockIcon,
+      label: m.calendar_send_availability,
+    },
   ];
 }
 

@@ -161,6 +161,20 @@ describe("rédaction", () => {
     expect(api.saved).toHaveLength(2);
   });
 
+  it("texte écrit d'avance au début du message, échappé, signature gardée", async () => {
+    const api = fakeApi();
+    api.prepareCompose.mockResolvedValueOnce({ ...empty(1), html: "<p>-- Ana</p>" });
+    const c = new ComposeState(api);
+    await c.open(1, "new", null);
+    c.prefill("Mes disponibilités", "Voici :\n\nlundi : 9:00 – <12:00> & plus");
+    expect(c.draft?.subject).toBe("Mes disponibilités");
+    expect(c.draft?.html).toBe(
+      "<p>Voici :</p><p></p><p>lundi : 9:00 – &lt;12:00&gt; &amp; plus</p><p>-- Ana</p>",
+    );
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    expect(api.saved.at(-1)?.subject).toBe("Mes disponibilités");
+  });
+
   it("gère destinataires et suggestions", async () => {
     const api = fakeApi();
     const c = new ComposeState(api);

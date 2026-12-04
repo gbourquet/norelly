@@ -130,6 +130,7 @@ la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
 | Importer un agenda… | palette |
 | S'abonner à un agenda | palette |
 | Synchroniser les agendas en ligne | palette |
+| Envoyer mes disponibilités | palette |
 | Afficher le mois | `3` |
 | Afficher le planning | `4` |
 | Nouvel événement | `Maj+C` |

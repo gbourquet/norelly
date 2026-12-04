@@ -38,7 +38,13 @@ import { EventEditorState } from "./event-editor.svelte";
 import { defaultSender } from "./meeting";
 import { RemindersState } from "./reminders.svelte";
 import { EventDrag } from "./event-drag.svelte";
-import { systemTimeZone } from "./calendar-format";
+import { systemClock, systemTimeZone } from "./calendar-format";
+import { civilDate, parseIsoDate } from "./calendar-dates";
+import {
+  AVAILABILITY_DAYS,
+  MeetingAvailability,
+  availabilityMail,
+} from "./meeting-availability.svelte";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
 import type {
@@ -65,6 +71,9 @@ import { activeLocale } from "./i18n";
 
 /** Mots-clés de recherche d'un message « a b c ». */
 const words = (s: string): string[] => s.split(" ").filter(Boolean);
+
+/** Durée minimale d'un moment libre écrit dans « Mes disponibilités ». */
+const AVAILABILITY_MAIL_MINUTES = 30;
 
 export type DialogName =
   | "palette"
@@ -554,6 +563,37 @@ class AppState {
     this.dialog = "compose";
   }
 
+  /** Nouveau message « Mes disponibilités » : les moments libres des
+   * prochains jours (heures de travail), lus par Rust dans l'agenda, du
+   * compte affiché (sinon le premier). Sans compte, un message
+   * l'explique. */
+  async sendAvailability(): Promise<void> {
+    const account = this.selectedAccountId ?? this.accounts[0]?.id ?? null;
+    if (account === null) {
+      mail.notice = { text: m.availability_no_account(), undoable: false };
+      return;
+    }
+    const zone = systemTimeZone();
+    try {
+      const result = await api.calendarAvailability({
+        first: parseIsoDate(civilDate(systemClock())),
+        days: AVAILABILITY_DAYS,
+        zone,
+        minutes: AVAILABILITY_MAIL_MINUTES,
+        account,
+        attendees: [],
+        exclude: null,
+      });
+      const text = availabilityMail(result.free, activeLocale(), zone);
+      this.composeKind = "new";
+      await compose.open(account, "new", null);
+      compose.prefill(text.subject, text.text);
+      this.dialog = "compose";
+    } catch (e) {
+      mail.notice = { text: errorText(e), undoable: false };
+    }
+  }
+
   /** Reprend un brouillon du dossier « Brouillons » écrit ailleurs. */
   async resumeRemoteDraft(account: number, message: number): Promise<void> {
     try {
@@ -674,6 +714,10 @@ export const eventEditor = new EventEditorState(api, {
     send: (id, uid) => app.mailEvent(id, uid),
   },
 });
+
+/** Disponibilités des participants et créneaux proposés, dans le
+ * dialogue d'une réunion. */
+export const meetingAvailability = new MeetingAvailability(api, systemTimeZone);
 
 /** Déplacer et redimensionner un événement à la souris dans les vues jour
  * et semaine ; même question de portée que le dialogue, grille relue
@@ -1290,6 +1334,13 @@ export function registerAppCommands(): () => void {
           mail.notice = { text: errorText(e), undoable: false };
         }
       },
+    }),
+    registry.register({
+      id: "calendar.send-availability",
+      title: m.cmd_calendar_send_availability(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_send_availability_keywords()),
+      run: () => app.sendAvailability(),
     }),
     registry.register({
       id: "calendar.today",

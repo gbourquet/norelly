@@ -129,6 +129,7 @@ section (or to the list whose menu is open with a right-click).
 | Import a calendar… | palette |
 | Subscribe to a calendar | palette |
 | Sync online calendars | palette |
+| Send my availability | palette |
 | Show the month | `3` |
 | Show the schedule | `4` |
 | New event | `Shift+C` |

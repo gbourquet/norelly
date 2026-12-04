@@ -240,3 +240,22 @@ describe("envoi des invitations", () => {
     expect(editor.invitationsByServer).toBe(false);
   });
 });
+
+describe("créneau proposé", () => {
+  it("règle le début et la fin de la réunion, au fuseau de l'utilisateur", () => {
+    const { editor } = setup();
+    editor.newEvent("2026-12-07", 9 * 60);
+    editor.form.zone = "America/New_York";
+    editor.form.endZone = "America/New_York";
+    editor.setSlot({ start: "2026-12-08T14:30:00", end: "2026-12-08T15:30:00" });
+    expect(editor.form).toMatchObject({
+      allDay: false,
+      startDate: "2026-12-08",
+      startTime: "14:30",
+      endDate: "2026-12-08",
+      endTime: "15:30",
+      zone: "Europe/Paris",
+      endZone: "Europe/Paris",
+    });
+  });
+});

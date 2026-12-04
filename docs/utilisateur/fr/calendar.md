@@ -61,6 +61,16 @@ liste, jour par jour, à partir d'aujourd'hui. Faites défiler la liste
 pour voir la suite, ou cliquez sur **Afficher la suite** en bas. Cliquez
 sur un rendez-vous pour ouvrir sa fiche.
 
+## Vos tâches dans l'agenda
+
+Vos [tâches](tasks.md) qui ont une échéance s'affichent dans l'agenda, à
+leur jour et à leur heure, avec une bordure en pointillés et une case à
+cocher. Cochez la case quand c'est fait ; cliquez sur le titre pour
+ouvrir la tâche. Le bouton **Tâches**, en haut de l'agenda, les masque
+ou les réaffiche.
+
+![L'agenda de la semaine avec des tâches](captures/calendar-tasks.png)
+
 ![Le planning de l'agenda](captures/calendar-agenda.png)
 ## Ajouter un rendez-vous
 
@@ -346,7 +356,8 @@ chaque rappel :
 - **Reporter** : choisissez dans la liste quand être prévenu à nouveau
   (dans 5, 10 ou 15 minutes, dans une heure ou demain) ;
 - **Ignorer** : le rappel disparaît ;
-- un clic sur le titre ouvre le rendez-vous.
+- un clic sur le titre ouvre le rendez-vous (ou la tâche, pour le rappel
+  d'une tâche).
 
 **Tout ignorer** les fait tous disparaître. Le bouton **Rappels**, en haut
 de l'agenda, rouvre cette fenêtre à tout moment.

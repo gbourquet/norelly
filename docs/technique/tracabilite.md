@@ -1218,6 +1218,8 @@ rattrapage au lancement), ADR-015 (notifications natives).
 | Port de requête : tâches par jour d'échéance (index `tasks.due_day`, `MAX_AGENDA_TASKS`) ; état des rappels dus des tâches (`task_reminders`), mêmes règles que ceux des événements, supprimé avec la tâche | `crates/domain/src/ports.rs` (`TaskQuery::tasks_due`), `crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`, migration 42 |
 | Lecture des tâches d'une période ; passage du planificateur, présentation, report et acquittement des rappels de tâche par le même mécanisme (tâche supprimée, faite ou annulée : rappel acquitté) | `crates/application/src/tasks/agenda.rs` (`ReadAgendaTasks`), `crates/application/src/calendar/reminders.rs` |
 | Commandes : `read_calendar_tasks` (jours et fuseau revalidés) ; rappel désigné par la tâche (`task`) au lieu de l'agenda, revalidé ; une tâche écrite ici (`AppState::task_list_changed`) recalcule les rappels | `app/src-tauri/src/calendar/agenda_tasks.rs`, `reminders.rs`, `state.rs` |
+| Rappels saisis dans la fiche d'une tâche (`TaskDraftDto.reminders` : absent garde ceux de la tâche, liste vide les retire, au plus `MAX_REMINDERS_PER_EVENT`, chacun revalidé, refus `task_reminders`) et rendus (`TaskDto.reminders`) | `app/src-tauri/src/tasks.rs` (`draft_of`, `task_dto`), `ipc.rs` |
+| Interface : choix des rappels rapportés à l'échéance (`ReminderAnchor` `due`, composant des événements réutilisé) ; tâches de la période lues avec les événements, une année pour le planning, cochables, ouvertes par leur identifiant ; réglage « Tâches » retenu (`CALENDAR_TASKS_KEY`) ; alerte d'une tâche : échéance, clé propre, ouvre la tâche | `app/src/lib/event-reminders.ts`, `tasks.svelte.ts` (`TaskReminders`), `calendar.svelte.ts`, `calendar-planning.ts` (`withTasks`), `reminders.svelte.ts` (`isTaskAlert`, `alertKey`), `app.svelte.ts` (`openTaskById`, `calendar.toggle-tasks`), `visible-actions.ts`, `components/CalendarTask.svelte`, `CalendarView.svelte`, `CalendarMonth.svelte`, `CalendarPlanning.svelte`, `TaskDialog.svelte`, `RemindersDialog.svelte` |
 
 ### Vérifications et compléments
 
@@ -1235,6 +1237,12 @@ rattrapage au lancement), ADR-015 (notifications natives).
   `calendar/reminders/tests.rs` (`rappels_d_une_tache_comme_ceux_d_un_evenement`).
 - Commandes contre SQLite réel : `app/src-tauri/src/calendar/agenda_tasks/tests.rs`,
   `reminders/tests.rs` (`rappel_d_une_tache_presente_reporte_et_ignore`).
+  `app/src-tauri/src/tasks/tests.rs` (`rappels_saisis_gardes_ou_retires`).
+- Interface : `app/src/lib/event-reminders.test.ts`, `tasks.test.ts`
+  (rappels saisis dans la fiche), `calendar.test.ts` (tâches dans
+  l'agenda), `calendar-planning.test.ts`, `reminders.test.ts`,
+  `app-tasks.test.ts` ; de bout en bout : `app/e2e/specs/tasks.e2e.mjs`
+  (tâche dans l'agenda), capture `calendar-tasks`.
 
 ## Agenda : déplacer et redimensionner un événement à la souris
 

@@ -54,6 +54,10 @@ fenêtre s'ouvre :
   adresse…) ;
 - **Échéance** : le jour où la tâche doit être faite ; ajoutez une
   **Heure** si besoin. **Retirer l'échéance** l'efface.
+- **Rappels** : une fois l'échéance choisie, cliquez sur **Ajouter un
+  rappel** et choisissez quand être prévenu (« À l'échéance »,
+  « 15 minutes avant », « La veille à 9:00 »…). La croix retire un
+  rappel.
 
 Cliquez sur **Enregistrer**. L'échéance s'affiche sous le titre de la
 tâche.
@@ -81,6 +85,18 @@ Au-dessus de la liste, deux menus :
   d'abord) ou **Priorité** (la plus haute d'abord).
 
 Ces choix restent quand vous passez d'une liste à l'autre.
+
+## Voir vos tâches dans l'agenda
+
+Une tâche qui a une échéance s'affiche aussi dans l'**Agenda**, à son
+jour (et à son heure si vous en avez mis une), avec une bordure en
+pointillés et une case : cochez-la quand c'est fait, ou cliquez sur son
+titre pour l'ouvrir. Le bouton **Tâches**, en haut de l'agenda, les
+masque ou les réaffiche ; Norelly s'en souvient.
+
+À l'heure d'un rappel, si Norelly est ouvert, une notification vous
+prévient et la fenêtre **Rappels** s'ouvre, comme pour un rendez-vous :
+**Reporter**, **Ignorer**, ou un clic sur le titre pour ouvrir la tâche.
 
 ## Supprimer une tâche
 

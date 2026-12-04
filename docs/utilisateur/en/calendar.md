@@ -58,6 +58,15 @@ Click **Schedule**: your upcoming appointments are listed day by day,
 starting today. Scroll down the list to see more, or click **Show more**
 at the bottom. Click an appointment to open its details.
 
+## Your tasks in the calendar
+
+Your [tasks](tasks.md) with a due date appear in the calendar, on their
+day and at their time, with a dotted border and a box to tick. Tick the
+box when it is done; click the title to open the task. The **Tasks**
+button, at the top of the calendar, hides or shows them again.
+
+![The week in the calendar with tasks](captures/calendar-tasks.png)
+
 ![The schedule of the calendar](captures/calendar-agenda.png)
 ## Adding an appointment
 
@@ -328,7 +337,8 @@ For each reminder:
 - **Snooze**: choose from the list when to be reminded again (in 5, 10 or
   15 minutes, in an hour or tomorrow);
 - **Dismiss**: the reminder goes away;
-- clicking the title opens the appointment.
+- clicking the title opens the appointment (or the task, for a task's
+  reminder).
 
 **Dismiss all** clears them all. The **Reminders** button, at the top of
 the calendar, opens this window again at any time.

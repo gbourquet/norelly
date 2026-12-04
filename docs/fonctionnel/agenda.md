@@ -327,6 +327,23 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
 - Un clic sur le numéro d'un jour ouvre ce jour dans l'affichage **Jour** ;
   un clic sur un événement ouvre sa **fiche**.
 
+### Tâches dans l'agenda
+
+- Les tâches à échéance paraissent dans tous les affichages, à côté des
+  événements mais distinctes : bordure en pointillés, icône de liste et
+  case à cocher.
+  - **Jour** et **Semaine** : une tâche sans heure dans le bandeau des
+    journées entières, sous les événements ; une tâche avec heure à son
+    heure, dans la colonne de son jour.
+  - **Mois** : dans son jour, avec son heure s'il y en a une.
+  - **Planning** : à son jour, à sa place dans l'ordre de la journée,
+    précédée de « Échéance » et de son heure.
+- La case coche ou décoche la tâche ; un clic sur son titre ouvre la
+  fenêtre de la tâche.
+- Le bouton **Tâches** de la barre masque ou affiche les tâches ; il est
+  enfoncé quand elles sont affichées. Le choix est retenu, y compris au
+  lancement suivant.
+
 ### Planning
 
 - **Planning** liste les prochains événements **jour par jour**, à partir
@@ -494,6 +511,8 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   moment ; il indique combien de rappels attendent.
 - Les événements d'un agenda masqué ne sonnent pas. Un événement
   supprimé n'a plus de rappel.
+- Les rappels des tâches passent par le même panneau, avec l'échéance de
+  la tâche ; un clic sur le titre ouvre la tâche.
 - Un rappel venu d'un autre agenda (fichier, invitation) est gardé : les
   rappels qui affichent un message sont modifiables, les autres (courriel,
   son) restent tels quels.

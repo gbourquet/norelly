@@ -51,6 +51,9 @@ opens:
 - **Notes**: anything that helps (a phone number, an address…);
 - **Due date**: the day the task should be done; add a **Time** if
   needed. **Remove due date** clears it.
+- **Reminders**: once a due date is set, click **Add a reminder** and
+  choose when to be reminded (“At the due time”, “15 minutes before”,
+  “The day before at 9:00 AM”…). The cross removes a reminder.
 
 Click **Save**. The due date appears under the task's title.
 
@@ -77,6 +80,18 @@ Above the list, two menus:
   **Priority** (highest first).
 
 These choices stay when you switch from one list to another.
+
+## Seeing your tasks in the calendar
+
+A task with a due date also appears in the **Calendar**, on its day (and
+at its time if you set one), with a dotted border and a box: tick it
+when it is done, or click its title to open it. The **Tasks** button, at
+the top of the calendar, hides or shows them again; Norelly remembers
+your choice.
+
+When a reminder is due and Norelly is open, a notification lets you
+know and the **Reminders** window opens, as for an appointment:
+**Snooze**, **Dismiss**, or click the title to open the task.
 
 ## Deleting a task
 

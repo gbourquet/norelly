@@ -7,7 +7,8 @@
 Noter les choses à faire au même endroit que son courrier et son agenda :
 une liste de tâches simple, qu'on remplit en tapant un titre, qu'on coche
 quand c'est fait, et qu'on range dans plusieurs listes (courses, travail,
-association). Une tâche peut porter des notes et une échéance.
+association). Une tâche peut porter des notes, une échéance et des
+rappels ; une tâche à échéance paraît aussi dans l'agenda.
 
 Les tâches restent sur cet ordinateur.
 
@@ -65,6 +66,12 @@ Les tâches restent sur cet ordinateur.
   - **Échéance (facultatif)** : un jour ; **Heure (facultatif)** : une
     heure ce jour-là. Sans heure, l'échéance est la journée.
     **Retirer l'échéance** l'efface.
+  - **Rappels**, une fois l'échéance choisie : comme pour un événement,
+    **Ajouter un rappel** en ajoute un (jusqu'à dix), une liste le règle
+    (« À l'échéance », « 15 minutes avant », « 1 jour avant » ; pour une
+    échéance sans heure, « Le jour même à 9:00 », « La veille à 9:00 »…),
+    une croix le retire. Sans échéance, la fenêtre invite à en choisir
+    une.
   - **Enregistrer** garde les changements ; **Annuler** les abandonne.
 - Sous le titre d'une tâche, son échéance (« Échéance : 3 juin 2025 à
   18:00 ») et le début de ses notes.
@@ -98,6 +105,31 @@ Les tâches restent sur cet ordinateur.
   avec **Terminées** ou **Toutes**, elles sont dans la liste, barrées.
 - Le filtre et le tri valent pour la liste affichée ; changer de liste
   les garde.
+
+### Dans l'agenda
+
+- Une tâche à échéance paraît dans l'agenda, dans les affichages **Jour**,
+  **Semaine**, **Mois** et **Planning**, à son jour, et à son heure si
+  l'échéance en a une. Elle se distingue d'un événement : bordure en
+  pointillés, icône de liste, case à cocher. Elle n'est jamais recopiée
+  en événement.
+- Sa case la coche ou la décoche depuis l'agenda ; une tâche faite y
+  reste, barrée. Un clic sur son titre ouvre la fenêtre **Tâche**.
+- Le bouton **Tâches** de la barre de l'agenda masque ou affiche les
+  tâches ; il est enfoncé quand elles sont affichées. Le choix est retenu
+  d'un lancement à l'autre.
+
+### Rappels
+
+- À l'heure d'un rappel, si Norelly est ouvert, une notification affiche
+  le titre de la tâche et son échéance (« Échéance : mercredi 2 décembre
+  à 10:00 »), et le panneau des **rappels** s'ouvre, comme pour un
+  événement : **Reporter**, **Ignorer**, **Tout ignorer**. Un clic sur le
+  titre ouvre la tâche.
+- Les rappels manqués pendant que Norelly était fermé sont présentés au
+  lancement, avec ceux des événements.
+- Une tâche faite ou annulée ne sonne plus ; une tâche supprimée n'a plus
+  de rappel. Une tâche dont l'échéance change sonne à la nouvelle.
 
 ### Ranger dans des listes
 
@@ -198,7 +230,12 @@ Les tâches restent sur cet ordinateur.
   étapes plus profondes reçues d'un autre logiciel.
 - Les tâches s'échangent avec les autres agendas au format standard
   (iCalendar) : une tâche reçue garde ce que Norelly ne sait pas encore
-  afficher (rappel…), qui est réécrit tel quel.
+  afficher, qui est réécrit tel quel. Ses rappels qui affichent un
+  message, rapportés à l'échéance ou à un instant fixé, se règlent dans
+  Norelly ; les autres (rapportés au début de la tâche, courriel, son)
+  restent tels quels.
+- Les rappels d'une tâche se rapportent à son échéance : une tâche sans
+  échéance n'en a pas.
 
 ## Cas limites
 
@@ -251,5 +288,6 @@ Les tâches restent sur cet ordinateur.
 | Ouvrir les tâches | `Ctrl+3` |
 | Nouvelle liste de tâches | palette de commandes |
 | Créer une tâche (depuis le mail ouvert ou visé) | palette de commandes |
+| Afficher ou masquer les tâches dans l'agenda | palette de commandes (bouton **Tâches** de l'agenda) |
 | Ajouter la tâche tapée | `Entrée` dans le champ **Ajouter une tâche** |
 | Ajouter la sous-tâche tapée | `Entrée` dans le champ de la sous-tâche |

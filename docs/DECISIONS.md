@@ -346,8 +346,8 @@ est majoritairement écrit par Claude et relu par le mainteneur.
 - **Complément (2026-12-04, décision du mainteneur)** : une seule
   instance de Norelly par utilisateur.
   - **Origine** : la revue de sécurité de l'agenda en ligne (ADR-019) a
-    relevé que deux instances sur la même base et le même trousseau
-    peuvent relier en même temps le même compte (le verrou de la liaison
+    relevé que deux instances sur la même base (même répertoire de
+    données) peuvent relier en même temps le même compte (le verrou de la liaison
     ne vaut que dans un processus), et laisser le compte relié sans mot de
     passe. Plus généralement, deux processus sur la même base sont une
     source de courses.
@@ -381,6 +381,30 @@ est majoritairement écrit par Claude et relu par le mainteneur.
   - **Réexamen** : passer au plugin officiel quand il dépendra de zbus 6
     (ou d'aucun zbus non maintenu) et sera accepté par `cargo deny` sans
     exception.
+  - **Précisions factuelles** (mise en œuvre, sans changer la décision) :
+    - le verrou ne vaut que pour un même répertoire de données : deux
+      répertoires différents (autre `XDG_DATA_HOME`) ont chacun leur
+      instance et partagent le trousseau du système, dont le service est
+      une constante (comportement antérieur, hors de ce complément) ;
+    - verrou impossible pour une autre raison qu'une instance lancée
+      (montage réseau ou FUSE sans verrous, droits) : Norelly ne démarre
+      pas et l'écrit dans son journal (code `instance_lock_failed`), sans
+      fenêtre ni base ouverte ; un second lancement resté sans réponse
+      journalise `instance_no_answer` avant de se terminer ;
+    - Linux : le second lancement essaie la socket de son
+      `XDG_RUNTIME_DIR` puis celle du répertoire de données ; une socket
+      impossible à créer dans `XDG_RUNTIME_DIR` (chemin trop long) est
+      créée dans le répertoire de données ;
+    - Windows : un autre utilisateur peut aussi occuper le canal en
+      l'ouvrant en lecture, même effet que le squattage du nom : la
+      fenêtre n'est pas ramenée ; le passage au premier plan n'est pas
+      garanti (`AllowSetForegroundWindow` exigerait `unsafe`) ; une
+      instance suivante du canal impossible à créer n'arrête pas
+      l'écoute (nouvel essai après 100 ms) ;
+    - une instance qui répond encore gagne : un lancement qui reçoit son
+      accusé se termine aussitôt, même si elle était sur le point de se
+      fermer (le harnais e2e attend donc la fin de l'application de la
+      session précédente avant d'en lancer une autre).
 
 ## ADR-007 : stratégie de tests
 

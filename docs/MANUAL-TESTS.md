@@ -73,6 +73,7 @@ une conversation de trois messages.
 - [ ] Navigation entièrement au clavier : chaque action est atteignable sans souris (raccourcis, palette `Ctrl+K`), le focus est toujours visible.
 - [ ] Entièrement à la souris, sans aucun raccourci : écrire, répondre, répondre à tous, transférer, archiver, supprimer, déplacer, marquer lu / non lu, suivre, cocher plusieurs messages puis agir dessus, rechercher, ouvrir les brouillons, la boîte d'envoi, les paramètres et l'aide, synchroniser, ajouter puis supprimer un compte, fermer chaque fenêtre.
 - [ ] Chaque bouton affiche une infobulle « Libellé — Touche » ; le clic droit sur un message ouvre le menu des actions, raccourcis à droite.
+- [ ] Norelly ouvert puis réduit, relancé depuis le menu des applications : aucune seconde fenêtre, la fenêtre ouverte est restaurée. Sous Windows, elle peut seulement clignoter dans la barre des tâches au lieu de passer au premier plan (non garanti, voir `docs/technique/securite.md`) : noter le comportement observé.
 
 ## Résultats
 

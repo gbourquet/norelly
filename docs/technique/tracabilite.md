@@ -1556,6 +1556,38 @@ compte), `app/src-tauri/src/calendar/online/tests.rs`,
 `online-calendar.test.ts`, `visible-actions.test.ts`, `errors.test.ts`,
 scénario `app/e2e/specs/online-calendar.e2e.mjs`.
 
+## Agenda : partager un agenda en ligne
+
+Fiche : [partage-agenda.md](../fonctionnel/partage-agenda.md). Décision :
+ADR-019 (agenda en ligne du compte, même politique de transport).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Partage proposé seulement pour un agenda en ligne de l'utilisateur, ni partagé avec lui ni en lecture seule, sur un serveur qui le permet ; sinon la raison (`SharingUnavailable`) | `crates/domain/src/calendar/remote/sharing.rs` (`sharing_available`, `server_sharing`) |
+| Personne invitée : adresse revalidée, jamais l'adresse du compte, au plus `MAX_SHAREES` personnes ; personne à retirer cherchée dans la liste relue sur le serveur | `sharing.rs` (`invite`, `removal`, `ShareeId`, `bounded_sharees`) |
+| Invitations reçues : agenda cité admis par l'origine du secret (`SecretOrigin::cite`), en attente seulement, sans doublon, au plus `MAX_SHARE_INVITATIONS` ; agenda accepté désigné par le serveur, sinon l'unique agenda nouveau | `sharing.rs` (`read_invitation`, `pending_invitations`, `accepted_calendar`) |
+| Ports `CalendarSharing` (personnes, changement, boîte des invitations, réponse) et `CalendarShareStore` (agenda accepté relié au compte) | `crates/domain/src/ports.rs` |
+| Requêtes et lecture XML (CalendarServer et ownCloud) : DTD refusée, profondeur et nombre d'éléments bornés, notifications sous la boîte et sur la même origine, `MAX_NOTIFICATION_BYTES` chacune ; principal et dossier des agendas vérifiés avant tout envoi du mot de passe | `crates/adapters/webdav/src/sharing.rs`, `sharing_xml.rs` |
+| Agenda accepté inséré avec son lien dans une transaction (`AlreadyLinked`, `NotLinked`) | `crates/adapters/sqlite/src/calendar/sharing.rs` |
+| Cas d'usage : état du partage de chaque agenda, personnes, inviter, retirer, invitations, réponse (identifiants repris du trousseau, nouvelle découverte après acceptation) | `crates/application/src/calendar/sharing.rs` |
+| Commandes `calendar_sharing_support`, `calendar_shares`, `share_calendar`, `unshare_calendar`, `calendar_share_invitations`, `reply_calendar_share` (entrées revalidées, erreurs en codes `calendar_share_*`) ; synchronisation demandée après une acceptation | `app/src-tauri/src/calendar/sharing.rs`, `lib.rs`, `state.rs`, `ipc.rs` |
+| « Partager… » dans le menu « ⋯ » de l'agenda, ou la raison à sa place ; fenêtre de partage ; invitations reçues sous la liste des agendas (Accepter, Refuser) | `app/src/lib/calendar-sharing.svelte.ts`, `CalendarList.svelte`, `CalendarShareDialog.svelte`, `App.svelte`, `app.svelte.ts` |
+
+Clés des messages : `calendar_share*`, `err_calendar_share_*`.
+
+Vérifications : `crates/domain/src/calendar/remote/sharing/tests.rs`,
+`calendar_sharing_contract` (faux et client HTTPS contre le faux serveur
+CalDAV, `crates/adapters/webdav/tests/caldav_sharing.rs`),
+`calendar_share_store_contract` (faux et SQLite,
+`sqlite_calendar_share_store_passes_contract`),
+`crates/adapters/webdav/src/sharing_xml.rs` (tests),
+`crates/application/src/calendar/sharing/tests.rs`,
+`app/src-tauri/src/calendar/sharing/tests.rs`,
+`calendar-sharing.test.ts`, `CalendarList.test.ts`, `errors.test.ts`,
+scénario `app/e2e/specs/calendar-sharing.e2e.mjs`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

@@ -33,6 +33,7 @@ import { SearchState } from "./search.svelte";
 import { CalendarState } from "./calendar.svelte";
 import { CalendarSearchState } from "./calendar-search.svelte";
 import { CalendarManager, writableCalendars } from "./calendar-manage.svelte";
+import { CalendarSharing } from "./calendar-sharing.svelte";
 import { EventEditorState } from "./event-editor.svelte";
 import { defaultSender } from "./meeting";
 import { RemindersState } from "./reminders.svelte";
@@ -366,6 +367,10 @@ class AppState {
     this.view = "calendar";
     this.contactTarget = null;
     search.close();
+    // Partage et invitations reçues : relus sans retarder l'affichage
+    // (le serveur de l'agenda en ligne peut être lent).
+    void calendarSharing.loadSupport();
+    void calendarSharing.loadInvitations();
     await calendar.open();
   }
 
@@ -635,6 +640,8 @@ export const calendarSearch = new CalendarSearchState(api);
 
 /** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
 export const calendarManager = new CalendarManager(api, calendar);
+/** Partage des agendas en ligne et invitations reçues. */
+export const calendarSharing = new CalendarSharing(api, calendar);
 /** Import d'un agenda : aperçu d'un fichier, agenda de destination,
  * confirmation. */
 export const calendarImport = new CalendarImportState(api);

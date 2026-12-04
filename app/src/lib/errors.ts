@@ -422,6 +422,28 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_calendar_feed_invalid();
     case "counter_not_pending":
       return m.err_counter_not_pending();
+    case "calendar_share_not_online":
+      return m.err_calendar_share_not_online();
+    case "calendar_share_not_owner":
+      return m.err_calendar_share_not_owner();
+    case "calendar_share_not_supported":
+      return m.err_calendar_share_not_supported();
+    case "calendar_share_own_address":
+      return m.err_calendar_share_own_address();
+    case "calendar_share_too_many":
+      return m.err_calendar_share_too_many();
+    case "calendar_share_unknown":
+      return m.err_calendar_share_unknown();
+    case "calendar_share_no_password":
+      return m.err_calendar_share_no_password();
+    case "calendar_share_refused":
+      return m.err_calendar_share_refused();
+    case "calendar_share_unreachable":
+      return m.err_calendar_share_unreachable();
+    case "calendar_share_certificate":
+      return m.err_calendar_share_certificate();
+    case "calendar_share_server_error":
+      return m.err_calendar_share_server_error();
     case "internal":
       return m.err_internal();
   }

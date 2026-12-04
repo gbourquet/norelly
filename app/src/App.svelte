@@ -58,6 +58,7 @@
   import CalendarDialog from "./components/CalendarDialog.svelte";
   import CalendarImportDialog from "./components/CalendarImportDialog.svelte";
   import DeleteCalendarDialog from "./components/DeleteCalendarDialog.svelte";
+  import CalendarShareDialog from "./components/CalendarShareDialog.svelte";
   import EventQuickDialog from "./components/EventQuickDialog.svelte";
   import EventDialog from "./components/EventDialog.svelte";
   import EventDetailsDialog from "./components/EventDetailsDialog.svelte";
@@ -76,6 +77,7 @@
     calendarImport,
     calendarManager,
     calendarSearch,
+    calendarSharing,
     eventEditor,
     reminders,
     eventDrag,
@@ -552,6 +554,7 @@
           calendars={calendar.calendars}
           accounts={app.accounts}
           manager={calendarManager}
+          sharing={calendarSharing}
           {registry}
           context={app.context()}
           onEdit={(target) => app.openCalendarForm(target)}
@@ -1073,6 +1076,7 @@
     void calendar.loadCalendars().then(() => calendar.load());
   }}
 />
+<CalendarShareDialog sharing={calendarSharing} />
 <DeleteCalendarDialog
   open={app.dialog === "calendar-delete"}
   manager={calendarManager}

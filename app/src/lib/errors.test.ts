@@ -264,6 +264,17 @@ describe("traduction des erreurs IPC", () => {
       online_calendar_already_linked: true,
       online_calendar_search_expired: true,
       online_calendar_mail_password_unavailable: true,
+      calendar_share_not_online: true,
+      calendar_share_not_owner: true,
+      calendar_share_not_supported: true,
+      calendar_share_own_address: true,
+      calendar_share_too_many: true,
+      calendar_share_unknown: true,
+      calendar_share_no_password: true,
+      calendar_share_refused: true,
+      calendar_share_unreachable: true,
+      calendar_share_certificate: true,
+      calendar_share_server_error: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {

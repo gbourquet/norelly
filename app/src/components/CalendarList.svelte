@@ -6,7 +6,9 @@
   // et « S'abonner à un agenda… ». Un agenda abonné porte une icône
   // (lecture seule, mis à jour depuis son lien ; cause du dernier échec)
   // et son menu propose Rafraîchir et Se désabonner… à la place de
-  // Supprimer….
+  // Supprimer…. Un agenda en ligne qui se partage propose « Partager… » ;
+  // sinon une phrase non cliquable dit pourquoi. Les invitations reçues à
+  // un agenda partagé suivent la liste (Accepter, Refuser).
   import { DropdownMenu } from "bits-ui";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import PencilIcon from "@lucide/svelte/icons/pencil";
@@ -16,6 +18,8 @@
   import RssIcon from "@lucide/svelte/icons/rss";
   import RefreshIcon from "@lucide/svelte/icons/refresh-cw";
   import AlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import ShareIcon from "@lucide/svelte/icons/user-plus";
+  import InfoIcon from "@lucide/svelte/icons/info";
   import { m } from "../lib/paraglide/messages.js";
   import type { AccountDto, CalendarDto } from "../lib/ipc/api";
   import type { CommandRegistry } from "../lib/commands/registry";
@@ -27,11 +31,14 @@
     groupCalendars,
     type CalendarManager,
   } from "../lib/calendar-manage.svelte";
+  import type { CalendarSharing } from "../lib/calendar-sharing.svelte";
 
   interface Props {
     calendars: CalendarDto[];
     accounts: AccountDto[];
     manager: CalendarManager;
+    /** Partage des agendas en ligne et invitations reçues. */
+    sharing: CalendarSharing;
     registry: CommandRegistry<C>;
     context: C;
     /** Renommer ou changer la couleur : dialogue de l'agenda. */
@@ -40,7 +47,8 @@
     onDelete: (calendar: CalendarDto) => void;
   }
 
-  let { calendars, accounts, manager, registry, context, onEdit, onDelete }: Props = $props();
+  let { calendars, accounts, manager, sharing, registry, context, onEdit, onDelete }: Props =
+    $props();
 
   const groups = $derived(groupCalendars(calendars, accounts));
   const actions = calendarListActions();
@@ -128,6 +136,18 @@
                   <DownloadIcon size={16} aria-hidden="true" />
                   <span class="menu-label">{m.calendar_export()}</span>
                 </DropdownMenu.Item>
+                {@const unavailable = sharing.unavailableText(sharing.stateOf(calendar.id))}
+                {#if unavailable === null}
+                  <DropdownMenu.Item class="menu-item" onSelect={() => void sharing.open(calendar)}>
+                    <ShareIcon size={16} aria-hidden="true" />
+                    <span class="menu-label">{m.calendar_share()}</span>
+                  </DropdownMenu.Item>
+                {:else}
+                  <p class="menu-note">
+                    <InfoIcon size={14} aria-hidden="true" />
+                    <span>{unavailable}</span>
+                  </p>
+                {/if}
                 {#if !calendar.primary}
                   <DropdownMenu.Separator class="menu-separator" />
                   <DropdownMenu.Item class="menu-item" onSelect={() => onDelete(calendar)}>
@@ -158,6 +178,52 @@
   {/if}
   {#if manager.notice}
     <p class="notice" role="status">{manager.notice}</p>
+  {/if}
+  {#if sharing.invitations.length > 0}
+    <section class="invitations" aria-labelledby="calendar-invitations-title">
+      <h3 id="calendar-invitations-title" class="owner">{m.calendar_share_invitations()}</h3>
+      <ul>
+        {#each sharing.invitations as invitation (`${invitation.account_id}:${invitation.uid}`)}
+          {@const name = sharing.invitationName(invitation)}
+          <li class="invitation">
+            <span class="invitation-text"
+              >{m.calendar_share_invitation({ owner: sharing.inviter(invitation), name })}</span
+            >
+            <span class="invitation-access"
+              >{invitation.access === "read_write"
+                ? m.calendar_share_read_write()
+                : m.calendar_share_read()}</span
+            >
+            <span class="invitation-actions">
+              <button
+                class="btn btn-primary"
+                type="button"
+                disabled={sharing.replying !== null}
+                title={m.calendar_share_accept_label({ name })}
+                aria-label={m.calendar_share_accept_label({ name })}
+                onclick={() => void sharing.reply(invitation, true)}
+                >{m.calendar_share_accept()}</button
+              >
+              <button
+                class="btn"
+                type="button"
+                disabled={sharing.replying !== null}
+                title={m.calendar_share_decline_label({ name })}
+                aria-label={m.calendar_share_decline_label({ name })}
+                onclick={() => void sharing.reply(invitation, false)}
+                >{m.calendar_share_decline()}</button
+              >
+            </span>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+  {#if sharing.error}
+    <p class="error" role="alert">{sharing.error}</p>
+  {/if}
+  {#if sharing.notice}
+    <p class="notice" role="status">{sharing.notice}</p>
   {/if}
   {#each actions as action (action.command)}
     {@const d = describe(action.command, action.label?.())}
@@ -301,6 +367,50 @@
 
   .badge.warning {
     color: var(--color-warning);
+  }
+
+  /* Raison pour laquelle « Partager… » n'est pas proposé : texte du
+     menu, discret, non cliquable (le menu est rendu hors du composant). */
+  :global(.menu-note) {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    max-width: 260px;
+    margin: 0;
+    padding: var(--space-1) var(--space-2);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
+  :global(.menu-note svg) {
+    flex: none;
+    margin-top: 2px;
+  }
+
+  li.invitation {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+    padding: var(--space-1);
+  }
+
+  li.invitation:hover {
+    background: none;
+  }
+
+  .invitation-text {
+    overflow-wrap: anywhere;
+  }
+
+  .invitation-access {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
+  .invitation-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
   }
 
   .status {

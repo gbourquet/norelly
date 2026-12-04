@@ -9,6 +9,8 @@ import CalendarDialog from "./CalendarDialog.svelte";
 import DeleteCalendarDialog from "./DeleteCalendarDialog.svelte";
 import { CommandRegistry } from "../lib/commands/registry";
 import { CalendarManager, type CalendarManageApi } from "../lib/calendar-manage.svelte";
+import { CalendarSharing, type CalendarSharingApi } from "../lib/calendar-sharing.svelte";
+import CalendarShareDialog from "./CalendarShareDialog.svelte";
 import { IpcFailure } from "../lib/errors";
 import type { AccountDto, CalendarDto, CalendarOwnerDto } from "../lib/ipc/api";
 
@@ -42,6 +44,47 @@ function fakeApi() {
   } satisfies CalendarManageApi;
 }
 
+function fakeSharingApi() {
+  return {
+    calendarSharingSupport: vi.fn(async () => [
+      { calendar_id: 2, state: "available" as const },
+      { calendar_id: 3, state: "not_owner" as const },
+    ]),
+    calendarShares: vi.fn(async () => ({
+      sharees: [
+        {
+          id: "mailto:carol@example.com",
+          address: "carol@example.com",
+          name: "Carol",
+          access: "read" as const,
+          status: "accepted" as const,
+        },
+      ],
+      omitted: 0,
+    })),
+    shareCalendar: vi.fn(async () => ({ sharees: [], omitted: 0 })),
+    unshareCalendar: vi.fn(async () => ({ sharees: [], omitted: 0 })),
+    calendarShareInvitations: vi.fn(async () => [
+      {
+        account_id: 7,
+        uid: "u1",
+        calendar_name: "Famille",
+        owner_name: "Bob",
+        owner_address: "bob@example.com",
+        access: "read_write" as const,
+      },
+    ]),
+    replyCalendarShare: vi.fn(async () => ({ outcome: "declined" as const, calendar_id: null })),
+  } satisfies CalendarSharingApi;
+}
+
+function sharing(api = fakeSharingApi()) {
+  return new CalendarSharing(api, {
+    loadCalendars: async () => undefined,
+    load: async () => undefined,
+  });
+}
+
 function manager(api = fakeApi()) {
   return new CalendarManager(api, {
     loadCalendars: async () => undefined,
@@ -64,7 +107,7 @@ describe("liste des agendas", () => {
     }),
   ];
 
-  function show(api = fakeApi()) {
+  function show(api = fakeApi(), share = sharing()) {
     const registry = new CommandRegistry<unknown>();
     const created = vi.fn();
     registry.register({
@@ -88,13 +131,14 @@ describe("liste des agendas", () => {
         calendars,
         accounts,
         manager: manager(api),
+        sharing: share,
         registry,
         context: null,
         onEdit,
         onDelete,
       },
     });
-    return { api, created, subscribe, onEdit, onDelete };
+    return { api, created, subscribe, onEdit, onDelete, share };
   }
 
   it("range les agendas sous leur propriétaire, avec une case par agenda", () => {
@@ -224,6 +268,47 @@ describe("liste des agendas", () => {
     const agenda = screen.getByRole("checkbox", { name: "Afficher « Agenda »" }).closest("li");
     expect(sport).toHaveClass("hidden");
     expect(agenda).not.toHaveClass("hidden");
+  });
+
+  it("« Partager… » est proposé pour un agenda en ligne qui se partage", async () => {
+    const api = fakeSharingApi();
+    const share = sharing(api);
+    await share.loadSupport();
+    show(fakeApi(), share);
+    render(CalendarShareDialog, { sharing: share });
+    const menu = await openMenu("Agenda");
+    expect(entries(menu)).toContain("Partager…");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Partager…" }));
+    await waitFor(() => expect(api.calendarShares).toHaveBeenCalledWith(2));
+    const dialog = await screen.findByRole("dialog", { name: "Partager « Agenda »" });
+    expect(await within(dialog).findByText("Carol")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Retirer l'accès de Carol" })).toBeTruthy();
+  });
+
+  it("sans partage possible, le menu dit pourquoi au lieu de le proposer", async () => {
+    const share = sharing();
+    await share.loadSupport();
+    show(fakeApi(), share);
+    const menu = await openMenu("Sport");
+    expect(entries(menu)).not.toContain("Partager…");
+    expect(menu.textContent).toContain("seul son propriétaire peut le partager");
+  });
+
+  it("une invitation reçue s'accepte ou se refuse par des boutons visibles", async () => {
+    const api = fakeSharingApi();
+    const share = sharing(api);
+    await share.loadInvitations();
+    show(fakeApi(), share);
+    expect(screen.getByText("Bob vous invite à « Famille »")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Accepter l'invitation à « Famille »" }),
+    ).toBeTruthy();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Refuser l'invitation à « Famille »" }),
+    );
+    await waitFor(() =>
+      expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", false, "Famille"),
+    );
   });
 
   it("chaque agenda a son menu « ⋯ »", () => {

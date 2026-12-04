@@ -1156,7 +1156,11 @@ async fn filters_and_orders_contract<S: TaskQuery>(
     );
     assert_eq!(
         uids(all_pages(store, list, view(TaskFilter::Overdue, TaskOrder::Due), 50).await?),
-        ["rapport@norelly.test", "flottante@norelly.test"],
+        [
+            "rapport@norelly.test",
+            "poubelles@norelly.test",
+            "flottante@norelly.test"
+        ],
         "en retard, par échéance"
     );
     assert_eq!(
@@ -1166,7 +1170,9 @@ async fn filters_and_orders_contract<S: TaskQuery>(
             "flottante@norelly.test",
             "nue@norelly.test",
             "facture@norelly.test",
+            "poubelles@norelly.test",
             "utc@norelly.test",
+            "loyer@norelly.test",
             "datee@norelly.test",
             "etape@norelly.test",
         ],

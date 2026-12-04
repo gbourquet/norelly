@@ -57,7 +57,7 @@ fn series_occurrence(start: i64, source: OccurrenceSource) -> Occurrence {
 
 fn key(start: i64) -> ReminderKey {
     ReminderKey {
-        calendar: calendar(),
+        source: ReminderSource::Calendar(calendar()),
         uid: "r@norelly".to_owned(),
         occurrence_start: at(start),
     }

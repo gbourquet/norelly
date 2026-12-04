@@ -1,5 +1,7 @@
 //! Rappels d'un événement (`VALARM` `ACTION:DISPLAY`, RFC 5545 § 3.6.6)
-//! et leurs échéances (ADR-018).
+//! et leurs échéances (ADR-018). Les rappels d'une tâche suivent les mêmes
+//! règles ([`crate::tasks::agenda`]) : un passage les cherche avec ceux des
+//! événements, ils sont présentés, reportés et ignorés de même.
 //!
 //! Un rappel se déclenche à un décalage du début ou de la fin de chaque
 //! occurrence, ou à un instant fixé. Le domaine calcule, pour des
@@ -17,6 +19,7 @@ use super::agenda::CalendarId;
 use super::expansion::{ExpansionRange, ExpansionRangeError, Occurrence, OccurrenceSource};
 use super::object::CalendarObject;
 use super::time::{Instant, SECONDS_PER_DAY};
+use crate::tasks::page::TaskId;
 
 /// Rappels au plus par événement.
 pub const MAX_REMINDERS_PER_EVENT: usize = 10;
@@ -128,11 +131,22 @@ impl Reminder {
     }
 }
 
-/// Une occurrence d'un événement, désignée pour ses rappels : son agenda,
-/// son `UID` et son début.
+/// Ce qui porte un rappel : un événement d'un agenda, ou une tâche
+/// ([`crate::tasks::agenda`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ReminderSource {
+    /// Événement de cet agenda.
+    Calendar(CalendarId),
+    /// Cette tâche.
+    Task(TaskId),
+}
+
+/// Une occurrence d'un événement, ou l'échéance d'une tâche, désignée pour
+/// ses rappels : ce qui la porte, son `UID` et son début (l'échéance d'une
+/// tâche).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ReminderKey {
-    pub calendar: CalendarId,
+    pub source: ReminderSource,
     pub uid: String,
     pub occurrence_start: Instant,
 }
@@ -180,7 +194,7 @@ pub fn due_reminders(
                 .max()?;
             Some(DueReminder {
                 key: ReminderKey {
-                    calendar,
+                    source: ReminderSource::Calendar(calendar),
                     uid: object.uid().to_owned(),
                     occurrence_start: occurrence.start,
                 },

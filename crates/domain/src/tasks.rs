@@ -7,7 +7,8 @@
 //! d'agenda se réécrit fidèlement.
 //!
 //! - [`task`] : tâche validée (titre, notes, échéance, état, fin,
-//!   répétition) ;
+//!   répétition, rappels) ;
+//! - [`agenda`] : tâches à échéance dans l'agenda, et leurs rappels ;
 //! - [`edit`] : saisie d'une tâche (création, modification), cochée ou
 //!   décochée ;
 //! - [`from_mail`] : tâche créée depuis un mail, préremplie, avec un lien
@@ -27,6 +28,7 @@
 //! `VALARM` rapportés au début…) restent opaques et sont réécrites telles
 //! quelles.
 
+pub mod agenda;
 pub mod edit;
 pub mod export;
 pub mod from_mail;

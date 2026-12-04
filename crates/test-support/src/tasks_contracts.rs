@@ -16,6 +16,7 @@ use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, 
 use norelly_domain::ports::{
     CalendarCodec, StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError,
 };
+use norelly_domain::tasks::agenda::{DueDays, MAX_AGENDA_TASKS, due_day};
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
     MAX_TASK_PAGE, StoredTask, TaskCursor, TaskDueKey, TaskFilter, TaskId, TaskNow, TaskOrder,
@@ -566,6 +567,24 @@ impl TaskQuery for InMemoryTaskStore {
             .cloned()
             .collect())
     }
+
+    async fn tasks_due(&self, days: DueDays) -> Result<Vec<StoredTask>, StoreError> {
+        Ok(self
+            .state()
+            .tasks
+            .iter()
+            .filter(|stored| {
+                stored
+                    .task
+                    .input()
+                    .due
+                    .as_ref()
+                    .is_some_and(|due| days.contains(due_day(due)))
+            })
+            .take(MAX_AGENDA_TASKS)
+            .cloned()
+            .collect())
+    }
 }
 
 /// Tâches de la liste `list` parmi `tasks`, avec la clé de leur échéance
@@ -812,6 +831,50 @@ where
         .create_task(work.id, &titled("rapport@norelly.test", "Autre liste"))
         .await?;
 
+    // Tâches par jour d'échéance tel qu'écrit, toutes listes, faites ou
+    // non, par ordre d'ajout.
+    let due_ids = |found: Vec<StoredTask>| -> Vec<String> {
+        found
+            .iter()
+            .map(|stored| stored.task.uid().to_owned())
+            .collect()
+    };
+    let days =
+        |first: Date, last: Date| DueDays::new(first, last).unwrap_or_else(|| panic!("jours"));
+    assert_eq!(
+        due_ids(
+            store
+                .tasks_due(days(date(2025, 6, 3), date(2025, 6, 4)))
+                .await?
+        ),
+        vec![
+            "rapport@norelly.test",
+            "flottante@norelly.test",
+            "poubelles@norelly.test"
+        ]
+    );
+    assert_eq!(
+        due_ids(
+            store
+                .tasks_due(days(date(2025, 5, 30), date(2025, 6, 5)))
+                .await?
+        ),
+        vec![
+            "rapport@norelly.test",
+            "facture@norelly.test",
+            "flottante@norelly.test",
+            "utc@norelly.test",
+            "poubelles@norelly.test",
+            "loyer@norelly.test"
+        ]
+    );
+    assert_eq!(
+        store
+            .tasks_due(days(date(2025, 6, 6), date(2026, 1, 1)))
+            .await?,
+        vec![]
+    );
+
     // Pages : à faire et faites, à part, par ordre d'ajout.
     let open: Vec<StoredTask> = created
         .iter()
@@ -901,6 +964,36 @@ where
         summary(&store.task_lists().await?, shopping.id),
         (open.len() - 1, done.len() + 1)
     );
+    // Une tâche faite reste dans l'agenda ; une échéance déplacée suit.
+    assert!(
+        store
+            .tasks_due(days(date(2025, 6, 3), date(2025, 6, 3)))
+            .await?
+            .iter()
+            .any(|stored| stored.id == target.id)
+    );
+    let mut moved = checked.input().clone();
+    moved.due = Some(EventTime::Date(date(2025, 7, 1)));
+    store.replace_task(target.id, &task(moved)).await?;
+    assert_eq!(
+        store
+            .tasks_due(days(date(2025, 7, 1), date(2025, 7, 1)))
+            .await?
+            .into_iter()
+            .map(|stored| stored.id)
+            .collect::<Vec<_>>(),
+        vec![target.id]
+    );
+    assert!(
+        !store
+            .tasks_due(days(date(2025, 6, 3), date(2025, 6, 3)))
+            .await?
+            .iter()
+            .any(|stored| stored.id == target.id),
+        "plus au jour de son ancienne échéance"
+    );
+    store.replace_task(target.id, &checked).await?;
+
     // Décocher : elle revient parmi les tâches à faire.
     store.replace_task(target.id, &checked.reopened()).await?;
     assert_eq!(
@@ -953,6 +1046,13 @@ where
         "tâches créées et tâche faite ajoutée, moins la supprimée"
     );
     assert_eq!(store.task(target.id).await?, None);
+    assert_eq!(
+        store
+            .tasks_due(days(date(2025, 5, 30), date(2025, 6, 5)))
+            .await?,
+        vec![],
+        "tâches supprimées avec leur liste"
+    );
     assert_eq!(
         store
             .tasks(

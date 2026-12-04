@@ -487,11 +487,18 @@ fn search_dto(step: &DiscoveryStep) -> OnlineCalendarSearchDto {
 
 /// Identifiant d'étape rendu par l'interface (`confirm_step`). Illisible,
 /// il ne peut correspondre à aucune étape : refus sans effet, comme une
-/// réponse hors séquence.
+/// réponse hors séquence. Seuls des chiffres ASCII, au plus
+/// [`MAX_STEP_DIGITS`], sont lus (ni signe ni autre écriture).
 fn step_of(raw: &str) -> Result<u64, IpcError> {
-    raw.parse()
-        .map_err(|_| online_error(OnlineCalendarError::HostChanged))
+    let expired = || online_error(OnlineCalendarError::HostChanged);
+    if raw.is_empty() || raw.len() > MAX_STEP_DIGITS || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(expired());
+    }
+    raw.parse().map_err(|_| expired())
 }
+
+/// Longueur maximale d'un identifiant d'étape (un `u64` a 20 chiffres).
+const MAX_STEP_DIGITS: usize = 20;
 
 /// Agendas du serveur `server` pour l'identifiant `username`, avec le mot
 /// de passe du courrier (`same_as_mail`, refusé pour un compte connecté

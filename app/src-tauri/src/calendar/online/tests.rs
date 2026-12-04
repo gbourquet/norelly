@@ -72,7 +72,17 @@ fn the_host_to_confirm_carries_its_step() {
     assert_eq!(found.confirm_step, None);
     // Identifiant rendu tel quel ; illisible : refusé sans effet.
     assert_eq!(step_of("7").ok(), Some(7));
-    for unreadable in ["", "-1", "7a", " 7", "18446744073709551616"] {
+    assert_eq!(step_of("00000000000000000007").ok(), Some(7));
+    for unreadable in [
+        "",
+        "-1",
+        "7a",
+        " 7",
+        "+7",
+        "٧",
+        "18446744073709551616",
+        "000000000000000000007",
+    ] {
         assert_eq!(
             step_of(unreadable).map_err(|e| e.code),
             Err(ErrorCodeDto::OnlineCalendarSearchExpired),

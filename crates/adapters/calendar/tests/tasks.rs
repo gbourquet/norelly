@@ -422,3 +422,19 @@ fn rappels_de_l_echeance_lus_et_reecrits() {
         task.input().reminders
     );
 }
+
+/// Fichier de tâches seules des scénarios de bout en bout (export de
+/// Thunderbird) : deux tâches, dont une faite, aucun événement.
+#[test]
+fn fichier_de_taches_des_scenarios_lu() {
+    let decoded = ICalendarCodec
+        .decode(include_bytes!("fixtures/import/taches.ics"))
+        .unwrap();
+    assert!(decoded.objects.is_empty());
+    let [plumber, milk] = decoded.tasks.tasks.as_slice() else {
+        panic!("deux tâches : {decoded:?}");
+    };
+    assert_eq!(plumber.input().title, "Appeler le plombier (import e2e)");
+    assert!(milk.is_done());
+    assert_eq!(decoded.tasks.skipped, 0);
+}

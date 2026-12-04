@@ -1548,7 +1548,6 @@
   "calendar_share_decline_label": "Decline the invitation to “{name}”",
   "calendar_share_accepted": "“{name}” was added to your calendars. Its events arrive at the next sync.",
   "calendar_share_accepted_not_linked": "Invitation accepted. To see this calendar, link the account's online calendar again.",
-  "calendar_share_fallback_name": "{owner}'s calendar",
   "err_calendar_share_not_online": "Can't share: this calendar isn't online.",
   "err_calendar_share_not_owner": "Only this calendar's owner can share it.",
   "err_calendar_share_not_supported": "This calendar's server doesn't allow sharing it.",

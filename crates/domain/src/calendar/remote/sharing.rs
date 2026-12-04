@@ -11,6 +11,8 @@
 //!   bornée) et retrait (seulement d'une personne que le serveur liste) ;
 //! - [`read_invitation`], [`pending_invitations`] : invitations reçues,
 //!   adresse de l'agenda revalidée ([`SecretOrigin::cite`]) ;
+//!   [`shared_calendar_name`] : nom de l'agenda d'une invitation sans
+//!   nom ;
 //! - [`accepted_calendar`] : agenda à relier au compte une fois
 //!   l'invitation acceptée.
 //!
@@ -25,6 +27,7 @@ use super::{
     SecretOrigin, clean_calendar_name,
 };
 use crate::address::EmailAddress;
+use crate::calendar::agenda::{CalendarName, MAX_CALENDAR_NAME_CHARS};
 use crate::carddav::MAX_DAV_URL_CHARS;
 use crate::sender::{imitates_address, names_a_domain};
 
@@ -448,6 +451,62 @@ fn inviter_name(raw: &str, address_known: bool) -> String {
     } else {
         name
     }
+}
+
+/// Nom donné à l'agenda d'une invitation acceptée que ni le serveur ni
+/// l'invitation ne nomment : l'invitant, comme l'interface le montre (nom
+/// suivi de l'adresse entre parenthèses, ou l'un des deux), sinon l'hôte
+/// de l'agenda ; au plus [`MAX_CALENDAR_NAME_CHARS`] caractères. Trop
+/// long, le nom de l'invitant est raccourci (« … ») et l'adresse gardée
+/// entière ; une adresse seule trop longue est raccourcie par le début
+/// (« … » en tête) : la fin, qui porte le domaine, reste, et le texte ne
+/// peut pas se lire comme une autre adresse complète. `None` seulement si
+/// aucun nom valable ne peut être formé (inatteignable : l'hôte n'est
+/// jamais vide).
+#[must_use]
+pub fn shared_calendar_name(invitation: &ShareInvitation) -> Option<CalendarName> {
+    let name = invitation.owner_name.as_str();
+    let address = invitation.owner.as_ref().map(ToString::to_string);
+    let shown = match (name.is_empty(), address) {
+        (false, Some(address)) => {
+            // « nom (adresse) » : le nom cède la place, au moins un
+            // caractère suivi de « … ».
+            let suffix = format!(" ({address})");
+            let room = MAX_CALENDAR_NAME_CHARS.saturating_sub(suffix.chars().count());
+            if room >= 2 {
+                format!("{}{suffix}", keep_start(name, room))
+            } else {
+                keep_end(&address, MAX_CALENDAR_NAME_CHARS)
+            }
+        }
+        (false, None) => keep_start(name, MAX_CALENDAR_NAME_CHARS),
+        (true, Some(address)) => keep_end(&address, MAX_CALENDAR_NAME_CHARS),
+        (true, None) => keep_end(
+            &super::confirmation_host(&invitation.calendar),
+            MAX_CALENDAR_NAME_CHARS,
+        ),
+    };
+    CalendarName::new(&clean_calendar_name(&shown)).ok()
+}
+
+/// `text` en au plus `max` caractères : coupé à la fin, marqué « … ».
+fn keep_start(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// `text` en au plus `max` caractères : coupé au début, marqué « … » ;
+/// la fin (le domaine d'une adresse, d'un hôte) reste entière.
+fn keep_end(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().skip(count - max.saturating_sub(1)).collect();
+    format!("…{kept}")
 }
 
 /// Invitations à présenter : en attente de réponse, sans doublon

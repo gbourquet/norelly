@@ -2866,6 +2866,10 @@ pub struct ShareInvitationDto {
     /// Nom du propriétaire ; vide s'il n'en a pas.
     pub owner_name: String,
     pub owner_address: Option<String>,
+    /// Nom que Rust donnera à l'agenda accepté si ni le serveur ni
+    /// l'invitation ne le nomment (l'invitant, nom suivi de l'adresse,
+    /// raccourci au besoin) ; à montrer à la place de `calendar_name` vide.
+    pub fallback_name: String,
     pub access: ShareAccessDto,
 }
 

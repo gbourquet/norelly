@@ -52,7 +52,9 @@ donne accès, sur tous ses appareils.
   qu'à côté de l'adresse qui le dément.
 - **Accepter** ajoute l'agenda aux agendas du compte, sous son nom et sa
   couleur ; ses événements arrivent au passage de synchronisation suivant
-  (lancé aussitôt). Partagé en lecture seule, il se consulte sans se
+  (lancé aussitôt). Un agenda sans nom prend celui de l'invitant, suivi de
+  son adresse ; trop long, le nom est raccourci et l'adresse gardée
+  entière. L'invitation montre déjà ce nom. Partagé en lecture seule, il se consulte sans se
   modifier, comme un agenda abonné.
 - **Refuser** fait disparaître l'invitation ; rien n'est ajouté.
 - Les invitations sont relues à l'ouverture de l'agenda.

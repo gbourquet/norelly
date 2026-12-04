@@ -172,12 +172,13 @@ export class CalendarSharing {
     this.dialog = null;
   }
 
-  /** Nom de l'agenda d'une invitation, ou un nom de repli s'il n'en a
-   * pas, qui désigne l'invitant comme [`inviter`] (nom suivi de l'adresse
-   * quand elle est connue : un nom seul pourrait en imiter un autre). */
+  /** Nom de l'agenda d'une invitation ; s'il n'en a pas, le nom que Rust
+   * lui donnera à l'acceptation (`fallback_name` : l'invitant, nom suivi
+   * de l'adresse quand elle est connue, raccourci au besoin). */
   invitationName(invitation: ShareInvitationDto): string {
     if (invitation.calendar_name !== "") return invitation.calendar_name;
-    return m.calendar_share_fallback_name({ owner: this.inviter(invitation) });
+    if (invitation.fallback_name !== "") return invitation.fallback_name;
+    return this.inviter(invitation);
   }
 
   /** Personne qui invite : son nom suivi de son adresse quand elle est
@@ -202,7 +203,6 @@ export class CalendarSharing {
         invitation.account_id,
         invitation.uid,
         accept,
-        name,
       );
       if (outcome.outcome === "linked") {
         this.notice = m.calendar_share_accepted({ name });

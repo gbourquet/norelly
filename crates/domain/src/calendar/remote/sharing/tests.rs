@@ -449,3 +449,75 @@ fn accepted_calendar_respects_calendar_bound() {
         None
     );
 }
+
+fn unnamed_invitation(owner: Option<&str>, owner_name: &str) -> ShareInvitation {
+    ShareInvitation {
+        uid: InviteUid::parse("uid-1").unwrap_or_else(|| panic!("uid")),
+        dialect: ShareDialect::CalendarServer,
+        calendar: url("https://dav.example.com:8443/dav/calendars/bob/team/"),
+        sharee: id("mailto:alice@example.com"),
+        owner: owner.map(address),
+        owner_name: owner_name.to_owned(),
+        name: String::new(),
+        access: ShareAccess::Read,
+        status: ShareStatus::Pending,
+    }
+}
+
+fn shared_name(invitation: &ShareInvitation) -> String {
+    shared_calendar_name(invitation)
+        .unwrap_or_else(|| panic!("nom attendu"))
+        .as_str()
+        .to_owned()
+}
+
+#[test]
+fn an_unnamed_shared_calendar_is_named_after_its_inviter() {
+    assert_eq!(
+        shared_name(&unnamed_invitation(Some("bob@example.org"), "Bob Martin")),
+        "Bob Martin (bob@example.org)"
+    );
+    assert_eq!(
+        shared_name(&unnamed_invitation(None, "Bob Martin")),
+        "Bob Martin"
+    );
+    assert_eq!(
+        shared_name(&unnamed_invitation(Some("bob@example.org"), "")),
+        "bob@example.org"
+    );
+    // Personne de connu : l'hôte de l'agenda.
+    assert_eq!(
+        shared_name(&unnamed_invitation(None, "")),
+        "dav.example.com:8443"
+    );
+}
+
+#[test]
+fn a_long_inviter_name_is_shortened_but_the_address_kept_whole() {
+    let long_address = format!("{}@{}.example.org", "b".repeat(40), "d".repeat(20));
+    let name = "N".repeat(MAX_CALENDAR_NAME_CHARS);
+    let got = shared_name(&unnamed_invitation(Some(&long_address), &name));
+    assert_eq!(got.chars().count(), MAX_CALENDAR_NAME_CHARS);
+    assert!(got.ends_with(&format!("… ({long_address})")), "{got}");
+    assert!(got.starts_with("NNN"), "{got}");
+    // Un nom seul trop long (lu tel quel) : raccourci.
+    let alone = shared_name(&unnamed_invitation(None, &"N".repeat(150)));
+    assert_eq!(alone.chars().count(), MAX_CALENDAR_NAME_CHARS);
+    assert!(alone.ends_with('…'), "{alone}");
+}
+
+#[test]
+fn a_too_long_address_is_shortened_from_its_start() {
+    let local = "b".repeat(64);
+    let domain = format!("{}.{}.example.org", "d".repeat(60), "e".repeat(60));
+    let long_address = format!("{local}@{domain}");
+    for owner_name in ["", "Bob Martin"] {
+        let got = shared_name(&unnamed_invitation(Some(&long_address), owner_name));
+        assert_eq!(got.chars().count(), MAX_CALENDAR_NAME_CHARS, "{got}");
+        // La fin de l'adresse (son domaine) reste ; le début est marqué
+        // comme coupé.
+        assert!(got.starts_with('…'), "{got}");
+        assert!(long_address.ends_with(got.trim_start_matches('…')), "{got}");
+        assert!(got.ends_with(".example.org"), "{got}");
+    }
+}

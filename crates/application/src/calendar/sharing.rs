@@ -13,10 +13,11 @@
 use super::online::allowed;
 use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
-use norelly_domain::calendar::agenda::{CalendarId, CalendarName};
+use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::remote::sharing::{
     InviteUid, ShareAccess, ShareError, ShareInvitation, Sharee, SharingUnavailable,
-    accepted_calendar, invite, pending_invitations, removal, server_sharing, sharing_available,
+    accepted_calendar, invite, pending_invitations, removal, server_sharing, shared_calendar_name,
+    sharing_available,
 };
 use norelly_domain::calendar::remote::{
     DavCredentials, LinkTarget, ProposedCalendar, RemoteCalendarLink, plan_links,
@@ -356,13 +357,13 @@ where
 
     /// Accepte ou refuse l'invitation `uid` du compte, relue sur le
     /// serveur ; acceptée, relie l'agenda au compte, nommé comme sur le
-    /// serveur (sinon comme l'invitation, sinon `fallback`).
+    /// serveur (sinon comme l'invitation, sinon d'après l'invitant,
+    /// [`shared_calendar_name`]).
     pub async fn reply(
         &self,
         account: AccountId,
         uid: &str,
         accept: bool,
-        fallback: &CalendarName,
     ) -> Result<ReplyOutcome, SharingError> {
         let uid = InviteUid::parse(uid).ok_or(SharingError::UnknownInvitation)?;
         let (pending, target) = self.pending(account).await?;
@@ -370,6 +371,8 @@ where
             .into_iter()
             .find(|i| i.uid == uid)
             .ok_or(SharingError::UnknownInvitation)?;
+        // Nom formé avant toute réponse au serveur.
+        let fallback = shared_calendar_name(&invitation).ok_or(SharingError::UnknownInvitation)?;
         let target = target.ok_or(SharingError::UnknownInvitation)?;
         let shared_as = self
             .sharing
@@ -410,7 +413,7 @@ where
                 default: false,
             }],
             &existing,
-            fallback,
+            &fallback,
         );
         let Some(planned) = planned
             .into_iter()

@@ -2966,7 +2966,7 @@ async fn trapped_online_calendar_cannot_alter_the_database()
         accounts: &accounts,
         secrets: &online.secrets,
     }
-    .reply(l.account, TAG_PAYLOAD, true, &fallback)
+    .reply(l.account, TAG_PAYLOAD, true)
     .await?;
     let ReplyOutcome::Linked(shared) = outcome else {
         return Err(format!("agenda partagé non relié : {outcome:?}").into());

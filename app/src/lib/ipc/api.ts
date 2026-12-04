@@ -848,15 +848,10 @@ export const api = {
     unwrap(commands.calendarShareInvitations()),
 
   /** Accepte ou refuse l'invitation `uid` du compte `account` ; acceptée,
-   * l'agenda est ajouté au compte (nommé `fallbackName` s'il n'a pas de
-   * nom). */
-  replyCalendarShare: (
-    account: number,
-    uid: string,
-    accept: boolean,
-    fallbackName: string,
-  ): Promise<ShareReplyDto> =>
-    unwrap(commands.replyCalendarShare(account, uid, accept, fallbackName)),
+   * l'agenda est ajouté au compte (nommé par Rust d'après l'invitant s'il
+   * n'a pas de nom). */
+  replyCalendarShare: (account: number, uid: string, accept: boolean): Promise<ShareReplyDto> =>
+    unwrap(commands.replyCalendarShare(account, uid, accept)),
 
   /** Une page du planning : au plus `limit` occurrences à partir du jour
    * `from`, ou après le curseur `after` rendu par la page précédente,

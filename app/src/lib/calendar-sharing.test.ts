@@ -38,6 +38,7 @@ const invitation = (uid: string, name = "Famille"): ShareInvitationDto => ({
   calendar_name: name,
   owner_name: "Bob",
   owner_address: "bob@example.com",
+  fallback_name: "Bob (bob@example.com)",
   access: "read_write",
 });
 
@@ -55,12 +56,7 @@ function fakeApi() {
     unshareCalendar: vi.fn(async (id: number, sharee: string) => shares()),
     calendarShareInvitations: vi.fn(async () => [invitation("u1")]),
     replyCalendarShare: vi.fn(
-      async (
-        account: number,
-        uid: string,
-        accept: boolean,
-        fallback: string,
-      ): Promise<ShareReplyDto> =>
+      async (account: number, uid: string, accept: boolean): Promise<ShareReplyDto> =>
         accept
           ? { outcome: "linked", calendar_id: 12 }
           : { outcome: "declined", calendar_id: null },
@@ -167,33 +163,29 @@ describe("CalendarSharing", () => {
     await sharing.loadInvitations();
     api.calendarShareInvitations.mockResolvedValueOnce([]);
     await sharing.reply(invitation("u1", "Famille"), true);
-    expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", true, "Famille");
+    expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", true);
     expect(view.loadCalendars).toHaveBeenCalled();
     expect(sharing.invitations).toEqual([]);
     expect(sharing.notice).toBe(m.calendar_share_accepted({ name: "Famille" }));
   });
 
-  it("une invitation sans nom d'agenda donne un nom de repli", async () => {
+  it("une invitation sans nom d'agenda : Rust nomme l'agenda, aucun nom n'est envoyé", async () => {
     const api = fakeApi();
     const sharing = new CalendarSharing(api, fakeView());
     await sharing.reply(invitation("u2", ""), true);
-    expect(api.replyCalendarShare).toHaveBeenCalledWith(
-      7,
-      "u2",
-      true,
-      m.calendar_share_fallback_name({ owner: "Bob (bob@example.com)" }),
-    );
+    expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u2", true);
+    expect(sharing.notice).toBe(m.calendar_share_accepted({ name: "Bob (bob@example.com)" }));
   });
 
-  it("le nom de repli suit la règle de l'invitant : nom et adresse quand elle est connue", () => {
+  it("sans nom d'agenda, le nom montré est celui que Rust donnera à l'agenda", () => {
     const sharing = new CalendarSharing(fakeApi(), fakeView());
-    const name = (owner_name: string, owner_address: string | null) =>
-      sharing.invitationName({ ...invitation("u1", ""), owner_name, owner_address });
-    const fallback = (owner: string) => m.calendar_share_fallback_name({ owner });
-    expect(name("Bob", "bob@example.com")).toBe(fallback("Bob (bob@example.com)"));
-    expect(name("", "bob@example.com")).toBe(fallback("bob@example.com"));
-    expect(name("Bob", null)).toBe(fallback("Bob"));
-    expect(name("", null)).toBe(fallback(m.calendar_share_someone()));
+    const long = `${"B".repeat(60)}… (bob@example.com)`;
+    expect(sharing.invitationName({ ...invitation("u1", ""), fallback_name: long })).toBe(long);
+    expect(sharing.invitationName(invitation("u1", "Famille"))).toBe("Famille");
+    // Nom de Rust absent (inattendu) : l'invitant, nom et adresse.
+    expect(sharing.invitationName({ ...invitation("u1", ""), fallback_name: "" })).toBe(
+      "Bob (bob@example.com)",
+    );
   });
 
   it("l'invitant s'affiche avec son adresse quand elle est connue", () => {
@@ -223,7 +215,7 @@ describe("CalendarSharing", () => {
     const view = fakeView();
     const sharing = new CalendarSharing(api, view);
     await sharing.reply(invitation("u1"), false);
-    expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", false, "Famille");
+    expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", false);
     expect(view.loadCalendars).not.toHaveBeenCalled();
     expect(sharing.notice).toBeNull();
     api.replyCalendarShare.mockRejectedValueOnce(new IpcFailure("calendar_share_unknown"));

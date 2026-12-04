@@ -1548,7 +1548,6 @@
   "calendar_share_decline_label": "Refuser l'invitation à « {name} »",
   "calendar_share_accepted": "« {name} » a été ajouté à vos agendas. Ses événements arrivent à la prochaine synchronisation.",
   "calendar_share_accepted_not_linked": "Invitation acceptée. Pour voir cet agenda, reliez de nouveau l'agenda en ligne du compte.",
-  "calendar_share_fallback_name": "Agenda de {owner}",
   "err_calendar_share_not_online": "Partage impossible : cet agenda n'est pas en ligne.",
   "err_calendar_share_not_owner": "Seul le propriétaire de cet agenda peut le partager.",
   "err_calendar_share_not_supported": "Le serveur de cet agenda ne permet pas de le partager.",

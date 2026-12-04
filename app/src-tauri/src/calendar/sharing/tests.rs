@@ -89,16 +89,12 @@ async fn inputs_are_revalidated() {
     );
     let account = u32::try_from(t.account.get()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
-        code(reply_calendar_share(t.state(), account, "u".into(), true, "  ".into()).await),
-        (ErrorCodeDto::InvalidInput, Some(FieldDto::CalendarName))
-    );
-    assert_eq!(
-        code(reply_calendar_share(t.state(), 0, "u".into(), true, "Partagé".into()).await),
+        code(reply_calendar_share(t.state(), 0, "u".into(), true).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Account))
     );
     // Compte sans agenda en ligne : rien à accepter.
     assert_eq!(
-        code(reply_calendar_share(t.state(), account, "u".into(), true, "Partagé".into()).await),
+        code(reply_calendar_share(t.state(), account, "u".into(), true).await),
         (ErrorCodeDto::CalendarShareNotOnline, None)
     );
 }
@@ -169,4 +165,29 @@ fn errors_become_codes() {
     for (error, expected) in cases {
         assert_eq!(sharing_error(error.clone()).code, expected, "{error:?}");
     }
+}
+
+#[test]
+fn an_unnamed_invitation_shows_the_name_rust_will_give() {
+    use norelly_domain::address::EmailAddress;
+    use norelly_domain::calendar::remote::DavUrl;
+    use norelly_domain::calendar::remote::sharing::{InviteUid, ShareDialect, ShareeId};
+    let received = ReceivedInvitation {
+        account: AccountId::new(3).unwrap_or_else(|e| panic!("{e}")),
+        invitation: norelly_domain::calendar::remote::sharing::ShareInvitation {
+            uid: InviteUid::parse("u1").unwrap_or_else(|| panic!("uid")),
+            dialect: ShareDialect::CalendarServer,
+            calendar: DavUrl::parse("https://dav.example.com/dav/calendars/bob/x/")
+                .unwrap_or_else(|e| panic!("{e}")),
+            sharee: ShareeId::parse("mailto:alice@example.com").unwrap_or_else(|| panic!("id")),
+            owner: Some(EmailAddress::parse("bob@example.org").unwrap_or_else(|e| panic!("{e}"))),
+            owner_name: "Bob".into(),
+            name: String::new(),
+            access: ShareAccess::Read,
+            status: ShareStatus::Pending,
+        },
+    };
+    let dto = invitation_dto(&received).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(dto.calendar_name, "");
+    assert_eq!(dto.fallback_name, "Bob (bob@example.org)");
 }

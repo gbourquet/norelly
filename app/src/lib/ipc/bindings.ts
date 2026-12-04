@@ -711,10 +711,10 @@ export const commands = {
 	calendarShareInvitations: () => typedError<ShareInvitationDto_Serialize[], IpcError_Serialize>(__TAURI_INVOKE("calendar_share_invitations")),
 	/**
 	 *  Accepte ou refuse l'invitation `uid` du compte `account_id` ;
-	 *  acceptée, l'agenda est ajouté au compte (nommé `fallback_name` si le
-	 *  serveur ne lui donne pas de nom).
+	 *  acceptée, l'agenda est ajouté au compte (nommé par Rust d'après
+	 *  l'invitant si ni le serveur ni l'invitation ne le nomment).
 	 */
-	replyCalendarShare: (accountId: number, uid: string, accept: boolean, fallbackName: string) => typedError<ShareReplyDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("reply_calendar_share", { accountId, uid, accept, fallbackName })),
+	replyCalendarShare: (accountId: number, uid: string, accept: boolean) => typedError<ShareReplyDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("reply_calendar_share", { accountId, uid, accept })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -4260,6 +4260,12 @@ export type ShareInvitationDto_Deserialize = {
 	/**  Nom du propriétaire ; vide s'il n'en a pas. */
 	owner_name: string,
 	owner_address?: string | null,
+	/**
+	 *  Nom que Rust donnera à l'agenda accepté si ni le serveur ni
+	 *  l'invitation ne le nomment (l'invitant, nom suivi de l'adresse,
+	 *  raccourci au besoin) ; à montrer à la place de `calendar_name` vide.
+	 */
+	fallback_name: string,
 	access: ShareAccessDto,
 };
 
@@ -4274,6 +4280,12 @@ export type ShareInvitationDto_Serialize = {
 	/**  Nom du propriétaire ; vide s'il n'en a pas. */
 	owner_name: string,
 	owner_address: string | null,
+	/**
+	 *  Nom que Rust donnera à l'agenda accepté si ni le serveur ni
+	 *  l'invitation ne le nomment (l'invitant, nom suivi de l'adresse,
+	 *  raccourci au besoin) ; à montrer à la place de `calendar_name` vide.
+	 */
+	fallback_name: string,
 	access: ShareAccessDto,
 };
 

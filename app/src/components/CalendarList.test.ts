@@ -72,6 +72,7 @@ function fakeSharingApi() {
         calendar_name: "Famille",
         owner_name: "Bob",
         owner_address: "bob@example.com",
+        fallback_name: "Bob (bob@example.com)",
         access: "read_write" as const,
       },
     ]),
@@ -339,7 +340,7 @@ describe("liste des agendas", () => {
       screen.getByRole("button", { name: "Refuser l'invitation à « Famille »" }),
     );
     await waitFor(() =>
-      expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", false, "Famille"),
+      expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", false),
     );
   });
 

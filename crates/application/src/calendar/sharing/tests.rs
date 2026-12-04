@@ -397,10 +397,9 @@ async fn accepting_links_the_shared_calendar_to_the_account() {
         "Famille",
         ShareAccess::Read,
     );
-    let fallback = CalendarName::new("Agenda partagé").unwrap_or_else(|e| panic!("{e}"));
     let outcome = w
         .use_cases()
-        .reply(w.account, "inv-1", true, &fallback)
+        .reply(w.account, "inv-1", true)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let ReplyOutcome::Linked(calendar) = outcome else {
@@ -448,6 +447,40 @@ async fn accepting_links_the_shared_calendar_to_the_account() {
 }
 
 #[tokio::test]
+async fn an_unnamed_shared_calendar_is_named_after_its_inviter_in_rust() {
+    let w = world(Some(ShareDialect::CalendarServer)).await;
+    // Ni le serveur ni l'invitation ne nomment l'agenda, et l'invitant a
+    // un nom de 100 caractères avec une longue adresse.
+    let owner = format!("{}@{}.example.com", "a".repeat(40), "b".repeat(30));
+    lock(&w.model).sharing.invites.push(ModelInvite {
+        uid: "inv-3".to_owned(),
+        host: "/dav/calendars/anne/sans-nom/".to_owned(),
+        sharee: format!("mailto:{USER}"),
+        owner: format!("mailto:{owner}"),
+        owner_name: "A".repeat(100),
+        name: String::new(),
+        access: ShareAccess::Read,
+        status: ShareStatus::Pending,
+    });
+    let outcome = w
+        .use_cases()
+        .reply(w.account, "inv-3", true)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ReplyOutcome::Linked(calendar) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let listed = w.store.calendars().await.unwrap_or_else(|e| panic!("{e}"));
+    let created = listed
+        .iter()
+        .find(|c| c.stored.id == calendar)
+        .unwrap_or_else(|| panic!("agenda créé"));
+    let name = created.stored.calendar.name.as_str();
+    assert_eq!(name.chars().count(), 100, "{name}");
+    assert!(name.ends_with(&format!("… ({owner})")), "{name}");
+}
+
+#[tokio::test]
 async fn declining_links_nothing_and_unknown_invitations_are_refused() {
     let w = world(Some(ShareDialect::CalendarServer)).await;
     w.invite(
@@ -456,14 +489,13 @@ async fn declining_links_nothing_and_unknown_invitations_are_refused() {
         "Travail",
         ShareAccess::Read,
     );
-    let fallback = CalendarName::new("Agenda partagé").unwrap_or_else(|e| panic!("{e}"));
     let uc = w.use_cases();
     assert_eq!(
-        uc.reply(w.account, "inconnue", true, &fallback).await,
+        uc.reply(w.account, "inconnue", true).await,
         Err(SharingError::UnknownInvitation)
     );
     assert_eq!(
-        uc.reply(w.account, "inv-2", false, &fallback).await,
+        uc.reply(w.account, "inv-2", false).await,
         Ok(ReplyOutcome::Declined)
     );
     assert_eq!(
@@ -476,7 +508,7 @@ async fn declining_links_nothing_and_unknown_invitations_are_refused() {
     );
     // Déjà répondue : plus en attente.
     assert_eq!(
-        uc.reply(w.account, "inv-2", true, &fallback).await,
+        uc.reply(w.account, "inv-2", true).await,
         Err(SharingError::UnknownInvitation)
     );
 }

@@ -14,9 +14,9 @@ use norelly_application::calendar::sharing::{
 };
 use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
-use norelly_domain::calendar::agenda::{CalendarId, CalendarName};
+use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::remote::sharing::{
-    ShareAccess, ShareError, ShareStatus, Sharee, SharingUnavailable,
+    ShareAccess, ShareError, ShareStatus, Sharee, SharingUnavailable, shared_calendar_name,
 };
 use norelly_domain::ports::CalDavError;
 use norelly_sqlite::SqliteAccountRepository;
@@ -190,6 +190,9 @@ fn invitation_dto(received: &ReceivedInvitation) -> Result<ShareInvitationDto, I
         calendar_name: invitation.name.clone(),
         owner_name: invitation.owner_name.clone(),
         owner_address: invitation.owner.as_ref().map(ToString::to_string),
+        fallback_name: shared_calendar_name(invitation)
+            .map(|name| name.as_str().to_owned())
+            .unwrap_or_default(),
         access: access_dto(invitation.access),
     })
 }
@@ -279,8 +282,8 @@ pub async fn calendar_share_invitations(
 }
 
 /// Accepte ou refuse l'invitation `uid` du compte `account_id` ;
-/// acceptée, l'agenda est ajouté au compte (nommé `fallback_name` si le
-/// serveur ne lui donne pas de nom).
+/// acceptée, l'agenda est ajouté au compte (nommé par Rust d'après
+/// l'invitant si ni le serveur ni l'invitation ne le nomment).
 #[tauri::command]
 #[specta::specta]
 pub async fn reply_calendar_share(
@@ -288,13 +291,10 @@ pub async fn reply_calendar_share(
     account_id: u32,
     uid: String,
     accept: bool,
-    fallback_name: String,
 ) -> Result<ShareReplyDto, IpcError> {
-    let fallback =
-        CalendarName::new(&fallback_name).map_err(|_| IpcError::invalid(FieldDto::CalendarName))?;
     let account = account_of(account_id)?;
     let outcome = use_cases(&state)?
-        .reply(account, &uid, accept, &fallback)
+        .reply(account, &uid, accept)
         .await
         .map_err(sharing_error)?;
     Ok(match outcome {

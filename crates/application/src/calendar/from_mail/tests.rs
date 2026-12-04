@@ -22,9 +22,9 @@ fn account() -> AccountId {
     AccountId::new(1).unwrap_or_else(|_| panic!("compte"))
 }
 
-struct World {
-    mail: InMemoryMailStore,
-    blobs: InMemoryBlobStore,
+pub(crate) struct World {
+    pub(crate) mail: InMemoryMailStore,
+    pub(crate) blobs: InMemoryBlobStore,
 }
 
 impl World {
@@ -39,7 +39,7 @@ impl World {
 /// Le message rangé dans la boîte de réception, avec pour corps local le
 /// message complet (`Some(true)`), ses en-têtes seuls (`Some(false)`) ou
 /// rien (`None` : pas encore téléchargé).
-async fn world(full_body: Option<bool>) -> (World, MessageId) {
+pub(crate) async fn world(full_body: Option<bool>) -> (World, MessageId) {
     let w = World {
         mail: InMemoryMailStore::default(),
         blobs: InMemoryBlobStore::default(),

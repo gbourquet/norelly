@@ -5,7 +5,9 @@
 //! (titre, citation, lien vers le mail) est décidé par le domaine
 //! ([`norelly_domain::calendar::mail_link::prefill_from_mail`]).
 
+use norelly_domain::account::AccountId;
 use norelly_domain::calendar::mail_link::{MailEventPrefill, MailOrigin, prefill_from_mail};
+use norelly_domain::compose::ReplySource;
 use norelly_domain::ports::{
     BlobStore, MessageComposer, MessageId, MessageLocator, StoreError, StoredBody,
 };
@@ -41,30 +43,10 @@ where
         message: MessageId,
         attribution: &str,
     ) -> Result<MailEventPrefill, FromMailFailure> {
-        let location = self
-            .locator
-            .locate(message)
-            .await?
-            .ok_or(FromMailFailure::NotFound)?;
-        // Message complet, sinon ses en-têtes (corps partiel : la citation
-        // reste vide).
-        let blob = match &location.body {
-            StoredBody::Full(blob) => blob,
-            StoredBody::Partial { header, .. } => header,
-            StoredBody::Missing => return Err(FromMailFailure::NotFound),
-        };
-        let raw = self
-            .blobs
-            .get(location.account, blob)
-            .await?
-            .ok_or(FromMailFailure::NotFound)?;
-        let source = self
-            .composer
-            .reply_source(&raw)
-            .ok_or(FromMailFailure::NotFound)?;
+        let (account, source) = read_mail(self.locator, self.blobs, self.composer, message).await?;
         Ok(prefill_from_mail(
             &MailOrigin {
-                account: location.account,
+                account,
                 subject: &source.subject,
                 message_id: source.message_id.as_deref(),
                 body: &source.body,
@@ -74,5 +56,38 @@ where
     }
 }
 
+/// Message `message` relu localement, sans téléchargement : son compte et
+/// sa source (en-têtes assainis, texte). Message complet, sinon ses
+/// en-têtes (corps partiel : le texte reste vide).
+pub(crate) async fn read_mail<L, B, M>(
+    locator: &L,
+    blobs: &B,
+    composer: &M,
+    message: MessageId,
+) -> Result<(AccountId, ReplySource), FromMailFailure>
+where
+    L: MessageLocator,
+    B: BlobStore,
+    M: MessageComposer,
+{
+    let location = locator
+        .locate(message)
+        .await?
+        .ok_or(FromMailFailure::NotFound)?;
+    let blob = match &location.body {
+        StoredBody::Full(blob) => blob,
+        StoredBody::Partial { header, .. } => header,
+        StoredBody::Missing => return Err(FromMailFailure::NotFound),
+    };
+    let raw = blobs
+        .get(location.account, blob)
+        .await?
+        .ok_or(FromMailFailure::NotFound)?;
+    let source = composer
+        .reply_source(&raw)
+        .ok_or(FromMailFailure::NotFound)?;
+    Ok((location.account, source))
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -7,6 +7,10 @@
 //! par défaut, pages, plan des sous-tâches) sont dans `norelly_domain::tasks` ; l'`UID` d'une
 //! nouvelle tâche et l'instant courant sont fournis par l'appelant (le
 //! domaine ne tire pas d'aléa et ne lit pas l'horloge).
+//!
+//! [`from_mail`] : préremplir une tâche d'après un mail.
+
+pub mod from_mail;
 
 pub mod export;
 pub mod import;

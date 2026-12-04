@@ -518,6 +518,12 @@ export const commands = {
 	 */
 	findLinkedMail: (link: MailLinkDto) => typedError<ConversationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("find_linked_mail", { link })),
 	/**
+	 *  Préremplit la fiche d'une nouvelle tâche d'après le message `message` :
+	 *  titre (sujet sans préfixes), notes (`attribution`, puis début du texte
+	 *  cité), lien vers le mail.
+	 */
+	prepareTaskFromMessage: (message: number, attribution: string) => typedError<TaskFromMailDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("prepare_task_from_message", { message, attribution })),
+	/**
 	 *  Carte de l'invitation portée par le message `message`, heures dans le
 	 *  fuseau `zone` de l'utilisateur ; `None` s'il n'en porte pas.
 	 */
@@ -4412,6 +4418,29 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
  *  de l'agenda se relit.
  */
 { kind: "calendar_changed"; account: number };
+
+/**  Préremplissage de la fiche d'une tâche créée depuis un mail. */
+export type TaskFromMailDto = TaskFromMailDto_Serialize | TaskFromMailDto_Deserialize;
+
+/**  Préremplissage de la fiche d'une tâche créée depuis un mail. */
+export type TaskFromMailDto_Deserialize = {
+	/**  Sujet sans ses préfixes de réponse ou de transfert. */
+	title: string,
+	/**  Attribution reçue (expéditeur, date), suivie du début du texte cité. */
+	notes: string,
+	/**  Absent si le mail n'a pas de `Message-ID`. */
+	mail?: MailLinkDto | null,
+};
+
+/**  Préremplissage de la fiche d'une tâche créée depuis un mail. */
+export type TaskFromMailDto_Serialize = {
+	/**  Sujet sans ses préfixes de réponse ou de transfert. */
+	title: string,
+	/**  Attribution reçue (expéditeur, date), suivie du début du texte cité. */
+	notes: string,
+	/**  Absent si le mail n'a pas de `Message-ID`. */
+	mail: MailLinkDto | null,
+};
 
 /**  Période, en heures locales (`AAAA-MM-JJTHH:MM:SS`) du fuseau demandé. */
 export type TimeSlotDto = {

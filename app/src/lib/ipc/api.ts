@@ -89,6 +89,7 @@ import {
   type AttendeeDto,
   type AttendeeResponseDto,
   type EventFromMailDto,
+  type TaskFromMailDto,
   type InvitationDto_Serialize,
   type InvitationReplyDto,
   type InvitationResponseDto,
@@ -263,7 +264,7 @@ export type ShareReplyDto = ShareReplyDto_Serialize;
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
-export type { EventFromMailDto, MailLinkDto };
+export type { EventFromMailDto, MailLinkDto, TaskFromMailDto };
 export type { CalendarAttachmentDto };
 /** Carte d'une invitation reçue (textes bruts, affichés échappés). */
 export type Invitation = InvitationDto_Serialize;
@@ -947,6 +948,12 @@ export const api = {
    * l'interface) et lien vers le mail. */
   prepareEventFromMessage: (message: number, attribution: string): Promise<EventFromMailDto> =>
     unwrap(commands.prepareEventFromMessage(message, attribution)),
+
+  /** Préremplissage d'une tâche créée depuis le message `message` : titre,
+   * notes (`attribution`, dans la langue de l'interface, puis citation) et
+   * lien vers le mail, rouvert par `findLinkedMail`. */
+  prepareTaskFromMessage: (message: number, attribution: string): Promise<TaskFromMailDto> =>
+    unwrap(commands.prepareTaskFromMessage(message, attribution)),
 
   /** Conversation du mail d'origine d'un événement ; `null` s'il n'est
    * plus là. */

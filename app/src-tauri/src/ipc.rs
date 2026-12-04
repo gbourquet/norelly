@@ -3575,6 +3575,17 @@ pub struct EventFromMailDto {
     pub mail: Option<MailLinkDto>,
 }
 
+/// Préremplissage de la fiche d'une tâche créée depuis un mail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskFromMailDto {
+    /// Sujet sans ses préfixes de réponse ou de transfert.
+    pub title: String,
+    /// Attribution reçue (expéditeur, date), suivie du début du texte cité.
+    pub notes: String,
+    /// Absent si le mail n'a pas de `Message-ID`.
+    pub mail: Option<MailLinkDto>,
+}
+
 /// Un événement, pour sa fiche et le dialogue. Textes bruts, affichés
 /// échappés ; liens ouverts par `open_external`, qui les revalide.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]

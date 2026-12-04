@@ -115,6 +115,7 @@ permissions = [
   "allow-invitation-route",
   "allow-prepare-event-from-message",
   "allow-find-linked-mail",
+  "allow-prepare-task-from-message",
   "allow-message-invitation",
   "allow-calendar-attachment",
   "allow-preview-calendar-attachment-import",

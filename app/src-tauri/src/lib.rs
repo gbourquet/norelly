@@ -27,6 +27,7 @@ pub mod search;
 pub mod settings;
 pub mod single_instance;
 pub mod state;
+pub mod task_from_mail;
 #[cfg(test)]
 mod test_app;
 pub mod updates;
@@ -151,6 +152,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::scheduling::invitation_route,
             calendar::from_mail::prepare_event_from_message,
             calendar::from_mail::find_linked_mail,
+            task_from_mail::prepare_task_from_message,
             calendar::invitations::message_invitation,
             calendar::attachment::calendar_attachment,
             calendar::attachment::preview_calendar_attachment_import,

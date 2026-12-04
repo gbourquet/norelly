@@ -25,6 +25,8 @@
 //! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur) ;
 //! - [`search`] : recherche d'événements (requête, ordre, pages) ;
 //! - [`reminder`] : rappels d'un événement, échéances, manqués, report ;
+//! - [`remote`] : agenda en ligne d'un compte mail (CalDAV : réglages,
+//!   découverte, choix des agendas, plan de synchronisation) ;
 //! - [`subscription`] : abonnement à un agenda publié par lien (lien du
 //!   flux, validateurs, échéances, lecture seule).
 //!
@@ -53,6 +55,7 @@ pub mod period;
 pub mod planning;
 pub mod proposal;
 pub mod recurrence;
+pub mod remote;
 pub mod reminder;
 pub mod repeat;
 pub mod reply;

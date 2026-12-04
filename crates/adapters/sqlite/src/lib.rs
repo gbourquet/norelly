@@ -110,6 +110,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0034_propositions_horaire.sql")),
         M::up(include_str!("../migrations/0035_reponses_invitations.sql")),
         M::up(include_str!("../migrations/0036_abonnements.sql")),
+        M::up(include_str!("../migrations/0037_agenda_en_ligne.sql")),
     ])
 }
 
@@ -832,7 +833,67 @@ mod tests {
          last_attempt, last_success) VALUES (36, 'https://example.org', \
          'a2f0c1d4e5b6978877665544332211000ffeeddccbbaa99887766554433221100', \
          '\"v36\"', 36, 36);",
+        // v37 : l'agenda en ligne du compte, son agenda principal relié,
+        // l'événement de la v30 relié à une ressource, une ressource
+        // illisible.
+        "INSERT INTO caldav_accounts (account_id, service, server, username, last_sync_at) \
+         VALUES (1, 'caldav', 'https://dav.example.com/p/', 'v37@example.com', 37); \
+         INSERT INTO caldav_calendars (calendar_id, account_id, url, writable, supports_sync, \
+         sync_token) VALUES (1, 1, 'https://dav.example.com/cal/v37/', 1, 1, 'v37-token'); \
+         INSERT INTO caldav_resources (calendar_id, href, etag, uid, object_id, synced_revision) \
+         VALUES (1, '/cal/v37/v30.ics', '\"v37\"', 'v30@norelly', 1, 1); \
+         INSERT INTO caldav_resources (calendar_id, href, etag) \
+         VALUES (1, '/cal/v37/todo.ics', '\"t\"');",
     ];
+
+    /// Montée vers la version 37 : les objets déjà présents valent 0
+    /// (révision et date) ; chaque écriture d'un objet augmente sa
+    /// révision et le date ; supprimer un objet relié date sa ressource.
+    #[test]
+    fn upgrading_to_v37_tracks_object_writes() -> Result<(), StoreError> {
+        let mut conn = Connection::open_in_memory().map_err(store_error)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(store_error)?;
+        let m = migrations(&nfc());
+        for (version, fixture) in FIXTURES.iter().enumerate().take(36) {
+            m.to_version(&mut conn, version + 1)
+                .map_err(|e| StoreError(e.to_string()))?;
+            conn.execute_batch(fixture).map_err(store_error)?;
+        }
+        m.to_version(&mut conn, 37)
+            .map_err(|e| StoreError(e.to_string()))?;
+        let state = |c: &Connection, id: i64| -> Result<(i64, i64), StoreError> {
+            c.query_row(
+                "SELECT revision, modified_at FROM calendar_objects WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(store_error)
+        };
+        assert_eq!(state(&conn, 1)?, (0, 0));
+        conn.execute(
+            "UPDATE calendar_objects SET span_end = 7200 WHERE id = 1",
+            [],
+        )
+        .map_err(store_error)?;
+        let (revision, modified) = state(&conn, 1)?;
+        assert_eq!(revision, 1);
+        assert!(modified > 1_700_000_000, "{modified}");
+        conn.execute_batch(FIXTURES[36]).map_err(store_error)?;
+        conn.execute("DELETE FROM calendar_objects WHERE id = 1", [])
+            .map_err(store_error)?;
+        let (object, deleted): (Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT object_id, deleted_at FROM caldav_resources \
+                 WHERE href = '/cal/v37/v30.ics'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(store_error)?;
+        assert_eq!(object, None);
+        assert!(deleted.is_some_and(|at| at > 1_700_000_000));
+        Ok(())
+    }
 
     /// Montée vers la version 31 : les événements déjà présents sont
     /// indexés pour la recherche ; un JSON illisible l'est vide.

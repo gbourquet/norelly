@@ -235,13 +235,16 @@ pub fn task_codec_contract(codec: &impl CalendarCodec) {
 // ---------------------------------------------------------------------
 
 #[derive(Debug, Default)]
-struct FakeTaskState {
+pub(crate) struct FakeTaskState {
     last_list: i64,
     last_task: i64,
     /// Dans l'ordre de création.
     lists: Vec<StoredTaskList>,
     /// Dans l'ordre d'ajout.
-    tasks: Vec<StoredTask>,
+    pub(crate) tasks: Vec<StoredTask>,
+    /// Suivi des listes reliées à un agenda en ligne
+    /// ([`crate::task_sync_contracts`]).
+    pub(crate) sync: crate::task_sync_contracts::FakeTaskSync,
 }
 
 /// Faux stockage des tâches, en mémoire : `TaskStore` et `TaskQuery`.
@@ -251,7 +254,7 @@ pub struct InMemoryTaskStore {
 }
 
 impl InMemoryTaskStore {
-    fn state(&self) -> std::sync::MutexGuard<'_, FakeTaskState> {
+    pub(crate) fn state(&self) -> std::sync::MutexGuard<'_, FakeTaskState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -320,9 +323,18 @@ impl TaskStore for InMemoryTaskStore {
             return Err(TaskStoreError::DefaultList);
         }
         state.lists.retain(|stored| stored.id != id);
-        let before = state.tasks.len();
+        let removed: Vec<TaskId> = state
+            .tasks
+            .iter()
+            .filter(|stored| stored.list == id)
+            .map(|stored| stored.id)
+            .collect();
         state.tasks.retain(|stored| stored.list != id);
-        Ok(before - state.tasks.len())
+        for task in &removed {
+            state.sync.deleted(*task);
+        }
+        state.sync.list_deleted(id);
+        Ok(removed.len())
     }
 
     async fn create_task(
@@ -344,6 +356,7 @@ impl TaskStore for InMemoryTaskStore {
             task: task.clone(),
         };
         state.tasks.push(stored.clone());
+        state.sync.written(stored.id);
         Ok(stored)
     }
 
@@ -361,6 +374,7 @@ impl TaskStore for InMemoryTaskStore {
         if let Some(stored) = state.tasks.iter_mut().find(|stored| stored.id == id) {
             stored.task = task.clone();
         }
+        state.sync.written(id);
         Ok(())
     }
 
@@ -375,7 +389,11 @@ impl TaskStore for InMemoryTaskStore {
         let mut state = self.state();
         let before = state.tasks.len();
         state.tasks.retain(|stored| stored.id != id);
-        Ok(state.tasks.len() < before)
+        let removed = state.tasks.len() < before;
+        if removed {
+            state.sync.deleted(id);
+        }
+        Ok(removed)
     }
 
     async fn import_tasks(

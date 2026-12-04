@@ -70,4 +70,5 @@ pub mod reminder_contracts;
 pub mod search_contracts;
 pub mod session_contract;
 pub mod synthetic;
+pub mod task_sync_contracts;
 pub mod tasks_contracts;

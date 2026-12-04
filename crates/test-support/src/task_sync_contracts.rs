@@ -1,0 +1,677 @@
+//! Listes de tâches d'un agenda en ligne (ADR-019, complément du
+//! 2026-12-04) : suivi en mémoire ([`TaskSyncStore`] pour
+//! [`InMemoryTaskStore`]) et suite de contrat du suivi, jouée contre le
+//! faux et contre SQLite.
+
+use std::collections::HashMap;
+
+use norelly_domain::account::AccountId;
+use norelly_domain::calendar::remote::tasks::{PlannedTaskListLink, RemoteTaskListLink};
+use norelly_domain::calendar::remote::{
+    CTag, CollectionState, ETag, Href, LocalObject, RemoteCalendar, RemoteResource, ResourceLink,
+    ResourceState, SyncToken,
+};
+use norelly_domain::ports::{
+    CalendarSyncStoreError, StoreError, TaskQuery, TaskStore, TaskStoreError, TaskSyncStore,
+};
+use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
+use norelly_domain::tasks::page::{StoredTask, TaskId};
+use norelly_domain::tasks::task::{Task, TaskInput};
+
+use crate::calendar_sync_contracts::{dav_url, fake_clock};
+use crate::tasks_contracts::InMemoryTaskStore;
+
+// ---------------------------------------------------------------------
+// Suivi en mémoire
+// ---------------------------------------------------------------------
+
+/// Ressource connue d'une liste, et la tâche qu'elle reflète.
+#[derive(Debug, Clone)]
+struct FakeResource {
+    list: TaskListId,
+    link: ResourceLink,
+    task: Option<TaskId>,
+}
+
+/// Suivi des listes de tâches du faux stockage : révision et date de
+/// chaque tâche, listes reliées, ressources connues.
+#[derive(Debug, Default)]
+pub struct FakeTaskSync {
+    marks: HashMap<TaskId, (i64, i64)>,
+    links: Vec<(AccountId, RemoteTaskListLink)>,
+    resources: Vec<FakeResource>,
+}
+
+impl FakeTaskSync {
+    /// La tâche `id` vient d'être écrite ici (révision augmentée, datée).
+    pub(crate) fn written(&mut self, id: TaskId) {
+        let mark = self.marks.entry(id).or_insert((0, 0));
+        mark.0 += 1;
+        mark.1 = fake_clock();
+    }
+
+    /// La tâche `id` vient d'être supprimée : sa ressource est datée.
+    pub(crate) fn deleted(&mut self, id: TaskId) {
+        self.marks.remove(&id);
+        let at = fake_clock();
+        for resource in &mut self.resources {
+            if resource.task == Some(id) {
+                resource.task = None;
+                resource.link.state = ResourceState::Deleted { at };
+            }
+        }
+    }
+
+    /// La liste `list` vient d'être supprimée : son lien est oublié.
+    pub(crate) fn list_deleted(&mut self, list: TaskListId) {
+        self.links.retain(|(_, link)| link.list != list);
+        self.resources.retain(|r| r.list != list);
+    }
+
+    fn revision(&self, id: TaskId) -> i64 {
+        self.marks.get(&id).map_or(0, |m| m.0)
+    }
+
+    fn is_linked(&self, list: TaskListId) -> bool {
+        self.links.iter().any(|(_, link)| link.list == list)
+    }
+
+    fn upsert(&mut self, list: TaskListId, link: ResourceLink, task: Option<TaskId>) {
+        if let Some(task) = task {
+            self.resources
+                .retain(|r| !(r.list == list && r.task == Some(task) && r.link.href != link.href));
+        }
+        match self
+            .resources
+            .iter_mut()
+            .find(|r| r.list == list && r.link.href == link.href)
+        {
+            Some(found) => {
+                found.link = link;
+                found.task = task;
+            }
+            None => self.resources.push(FakeResource { list, link, task }),
+        }
+    }
+}
+
+fn not_linked(sync: &FakeTaskSync, list: TaskListId) -> Result<(), CalendarSyncStoreError> {
+    if sync.is_linked(list) {
+        Ok(())
+    } else {
+        Err(CalendarSyncStoreError::NotLinked)
+    }
+}
+
+impl TaskSyncStore for InMemoryTaskStore {
+    async fn link_task_lists(
+        &self,
+        account: AccountId,
+        links: &[PlannedTaskListLink],
+    ) -> Result<Vec<RemoteTaskListLink>, CalendarSyncStoreError> {
+        let mut out = Vec::with_capacity(links.len());
+        for planned in links {
+            let stored = self
+                .create_task_list(&planned.list, false)
+                .await
+                .map_err(task_store_error)?;
+            let link = RemoteTaskListLink {
+                list: stored.id,
+                url: planned.remote.url.collection(),
+                writable: planned.remote.writable,
+                supports_sync: planned.remote.supports_sync,
+                state: CollectionState::default(),
+            };
+            self.state().sync.links.push((account, link.clone()));
+            out.push(link);
+        }
+        Ok(out)
+    }
+
+    async fn unlink_task_lists(&self, account: AccountId) -> Result<(), StoreError> {
+        let mut state = self.state();
+        let lists: Vec<TaskListId> = state
+            .sync
+            .links
+            .iter()
+            .filter(|(a, _)| *a == account)
+            .map(|(_, l)| l.list)
+            .collect();
+        for list in lists {
+            state.sync.list_deleted(list);
+        }
+        Ok(())
+    }
+
+    async fn remote_task_lists(
+        &self,
+        account: AccountId,
+    ) -> Result<Vec<RemoteTaskListLink>, StoreError> {
+        let mut links: Vec<RemoteTaskListLink> = self
+            .state()
+            .sync
+            .links
+            .iter()
+            .filter(|(a, _)| *a == account)
+            .map(|(_, l)| l.clone())
+            .collect();
+        links.sort_by_key(|l| l.list);
+        Ok(links)
+    }
+
+    async fn save_task_list_state(
+        &self,
+        list: TaskListId,
+        collection: &CollectionState,
+    ) -> Result<(), CalendarSyncStoreError> {
+        let mut state = self.state();
+        let link = state
+            .sync
+            .links
+            .iter_mut()
+            .find(|(_, l)| l.list == list)
+            .ok_or(CalendarSyncStoreError::NotLinked)?;
+        link.1.state = collection.clone();
+        Ok(())
+    }
+
+    async fn task_resources(&self, list: TaskListId) -> Result<Vec<ResourceLink>, StoreError> {
+        let mut links: Vec<ResourceLink> = self
+            .state()
+            .sync
+            .resources
+            .iter()
+            .filter(|r| r.list == list)
+            .map(|r| r.link.clone())
+            .collect();
+        links.sort_by(|a, b| a.href.cmp(&b.href));
+        Ok(links)
+    }
+
+    async fn local_tasks(&self, list: TaskListId) -> Result<Vec<LocalObject<Task>>, StoreError> {
+        let state = self.state();
+        Ok(state
+            .tasks
+            .iter()
+            .filter(|t| t.list == list)
+            .map(|t| {
+                let (revision, modified_at) =
+                    state.sync.marks.get(&t.id).copied().unwrap_or((0, 0));
+                LocalObject {
+                    object: t.task.clone(),
+                    revision,
+                    modified_at,
+                }
+            })
+            .collect())
+    }
+
+    async fn pull_task(
+        &self,
+        list: TaskListId,
+        task: &Task,
+        expected: Option<i64>,
+        resource: &RemoteResource,
+    ) -> Result<bool, CalendarSyncStoreError> {
+        not_linked(&self.state().sync, list)?;
+        let current = self.find(list, task.uid());
+        let revision = current.map(|id| self.state().sync.revision(id));
+        if revision != expected {
+            return Ok(false);
+        }
+        let id = match current {
+            Some(id) => {
+                self.replace_task(id, task)
+                    .await
+                    .map_err(task_store_error)?;
+                id
+            }
+            None => {
+                self.create_task(list, task)
+                    .await
+                    .map_err(task_store_error)?
+                    .id
+            }
+        };
+        let mut state = self.state();
+        let synced = state.sync.revision(id);
+        state.sync.upsert(
+            list,
+            ResourceLink {
+                href: resource.href.clone(),
+                etag: resource.etag.clone(),
+                uid: Some(task.uid().to_owned()),
+                state: ResourceState::Linked,
+                synced_revision: synced,
+            },
+            Some(id),
+        );
+        Ok(true)
+    }
+
+    async fn remove_pulled_task(
+        &self,
+        list: TaskListId,
+        uid: &str,
+        expected: i64,
+        href: &Href,
+    ) -> Result<bool, CalendarSyncStoreError> {
+        not_linked(&self.state().sync, list)?;
+        let Some(id) = self.find(list, uid) else {
+            return Ok(false);
+        };
+        if self.state().sync.revision(id) != expected {
+            return Ok(false);
+        }
+        // La ressource d'abord : la suppression de la tâche ne la date pas.
+        self.state()
+            .sync
+            .resources
+            .retain(|r| !(r.list == list && &r.link.href == href));
+        self.delete_task(id).await.map_err(task_store_error)?;
+        Ok(true)
+    }
+
+    async fn save_task_resource(
+        &self,
+        list: TaskListId,
+        link: &ResourceLink,
+    ) -> Result<(), CalendarSyncStoreError> {
+        not_linked(&self.state().sync, list)?;
+        let mut link = link.clone();
+        let task = match (&link.state, &link.uid) {
+            (ResourceState::Linked, Some(uid)) => self.find(list, uid),
+            _ => None,
+        };
+        if link.state == ResourceState::Linked && task.is_none() {
+            link.state = ResourceState::Ignored;
+        }
+        self.state().sync.upsert(list, link, task);
+        Ok(())
+    }
+
+    async fn forget_task_resource(&self, list: TaskListId, href: &Href) -> Result<(), StoreError> {
+        self.state()
+            .sync
+            .resources
+            .retain(|r| !(r.list == list && &r.link.href == href));
+        Ok(())
+    }
+}
+
+impl InMemoryTaskStore {
+    /// Tâche `uid` de la liste `list`.
+    fn find(&self, list: TaskListId, uid: &str) -> Option<TaskId> {
+        self.state()
+            .tasks
+            .iter()
+            .find(|t| t.list == list && t.task.uid() == uid)
+            .map(|t| t.id)
+    }
+}
+
+fn task_store_error(e: TaskStoreError) -> CalendarSyncStoreError {
+    match e {
+        TaskStoreError::Store(e) => CalendarSyncStoreError::Store(e),
+        other => CalendarSyncStoreError::Store(StoreError(other.to_string())),
+    }
+}
+
+// ---------------------------------------------------------------------
+// Contrat du suivi
+// ---------------------------------------------------------------------
+
+fn remote_list(path: &str, writable: bool) -> RemoteCalendar {
+    RemoteCalendar {
+        url: dav_url(&format!("https://dav.example.com{path}")),
+        name: String::new(),
+        color: None,
+        events: false,
+        tasks: true,
+        writable,
+        supports_sync: true,
+    }
+}
+
+fn named(raw: &str) -> TaskList {
+    TaskList {
+        name: TaskListName::new(raw).unwrap_or_else(|e| panic!("{e}")),
+    }
+}
+
+fn titled(uid: &str, title: &str) -> Task {
+    let mut input = TaskInput::new(uid);
+    input.title = title.to_owned();
+    Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn entry(path: &str, tag: &str) -> RemoteResource {
+    RemoteResource {
+        href: Href::parse(path).unwrap_or_else(|e| panic!("{e}")),
+        etag: ETag::parse(tag).unwrap_or_else(|| panic!("ETag {tag}")),
+    }
+}
+
+fn fail(what: &str) -> CalendarSyncStoreError {
+    CalendarSyncStoreError::Store(StoreError(format!("contrat du suivi des tâches : {what}")))
+}
+
+async fn local_of<S: TaskSyncStore>(
+    store: &S,
+    list: TaskListId,
+    uid: &str,
+) -> Result<Option<LocalObject<Task>>, CalendarSyncStoreError> {
+    Ok(store
+        .local_tasks(list)
+        .await?
+        .into_iter()
+        .find(|l| l.object.uid() == uid))
+}
+
+async fn resource_of<S: TaskSyncStore>(
+    store: &S,
+    list: TaskListId,
+    path: &str,
+) -> Result<Option<ResourceLink>, CalendarSyncStoreError> {
+    Ok(store
+        .task_resources(list)
+        .await?
+        .into_iter()
+        .find(|l| l.href.as_str() == path))
+}
+
+async fn stored_task<S: TaskQuery>(
+    store: &S,
+    list: TaskListId,
+    uid: &str,
+) -> Result<Option<StoredTask>, CalendarSyncStoreError> {
+    use norelly_domain::tasks::page::{TaskFilter, TaskPageSize};
+    for filter in [TaskFilter::Open, TaskFilter::Done] {
+        let page = store
+            .tasks(list, filter, None, TaskPageSize::new(1000))
+            .await?;
+        if let Some(found) = page.tasks.into_iter().find(|t| t.task.uid() == uid) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Contrat du suivi des listes de tâches : `account` est relié à un agenda
+/// en ligne, sans liste de tâches reliée ; `other` est un autre compte
+/// relié.
+pub async fn task_sync_store_contract<S>(
+    store: &S,
+    account: AccountId,
+    other: AccountId,
+) -> Result<(), CalendarSyncStoreError>
+where
+    S: TaskSyncStore + TaskStore + TaskQuery,
+{
+    assert!(store.remote_task_lists(account).await?.is_empty());
+    let before: Vec<StoredTaskList> = store
+        .task_lists()
+        .await?
+        .into_iter()
+        .map(|s| s.stored)
+        .collect();
+
+    // Relier : deux nouvelles listes, nommées par le plan.
+    let planned = vec![
+        PlannedTaskListLink {
+            remote: remote_list("/cal/courses/", true),
+            list: named("Courses"),
+        },
+        PlannedTaskListLink {
+            remote: remote_list("/cal/lecture/", false),
+            list: named("Lecture"),
+        },
+    ];
+    let links = store.link_task_lists(account, &planned).await?;
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].url, planned[0].remote.url);
+    assert!(links[0].writable && !links[1].writable);
+    assert_eq!(links[0].state, CollectionState::default());
+    assert_eq!(store.remote_task_lists(account).await?, links);
+    assert!(store.remote_task_lists(other).await?.is_empty());
+    let lists = store.task_lists().await?;
+    assert_eq!(lists.len(), before.len() + 2);
+    let courses = links[0].list;
+    let lecture = links[1].list;
+    assert!(
+        lists.iter().any(|s| s.stored.id == courses
+            && s.stored.list == named("Courses")
+            && !s.stored.default)
+    );
+
+    // État de la collection.
+    let state = CollectionState {
+        ctag: CTag::parse("c1"),
+        sync_token: SyncToken::parse("t1"),
+    };
+    store.save_task_list_state(courses, &state).await?;
+    let saved = store.remote_task_lists(account).await?;
+    assert_eq!(saved[0].state, state);
+    let unlinked = before.first().map(|s| s.id);
+    if let Some(unlinked) = unlinked {
+        assert_eq!(
+            store.save_task_list_state(unlinked, &state).await,
+            Err(CalendarSyncStoreError::NotLinked)
+        );
+        assert_eq!(
+            store
+                .pull_task(
+                    unlinked,
+                    &titled("x", "X"),
+                    None,
+                    &entry("/cal/x.ics", "\"1\"")
+                )
+                .await,
+            Err(CalendarSyncStoreError::NotLinked)
+        );
+    }
+
+    // Une tâche écrite ici est révisée et datée à chaque écriture.
+    let t0 = fake_clock();
+    let created = store
+        .create_task(courses, &titled("pain", "Pain"))
+        .await
+        .map_err(|e| fail(&e.to_string()))?;
+    let first = local_of(store, courses, "pain")
+        .await?
+        .ok_or_else(|| fail("tâche créée"))?;
+    assert!(first.revision > 0);
+    assert!(first.modified_at >= t0, "{}", first.modified_at);
+    store
+        .replace_task(created.id, &titled("pain", "Pain complet"))
+        .await
+        .map_err(|e| fail(&e.to_string()))?;
+    let second = local_of(store, courses, "pain")
+        .await?
+        .ok_or_else(|| fail("tâche modifiée"))?;
+    assert!(second.revision > first.revision);
+    assert_eq!(second.object, titled("pain", "Pain complet"));
+
+    // Reprise d'une nouvelle tâche du serveur : créée et reliée.
+    let lait = entry("/cal/courses/lait.ics", "\"1\"");
+    assert!(
+        store
+            .pull_task(courses, &titled("lait", "Lait"), None, &lait)
+            .await?
+    );
+    let pulled = local_of(store, courses, "lait")
+        .await?
+        .ok_or_else(|| fail("tâche reprise"))?;
+    let link = resource_of(store, courses, "/cal/courses/lait.ics")
+        .await?
+        .ok_or_else(|| fail("ressource reprise"))?;
+    assert_eq!(link.state, ResourceState::Linked);
+    assert_eq!(link.uid.as_deref(), Some("lait"));
+    assert_eq!(link.synced_revision, pulled.revision);
+    // Déjà là : une création n'écrase rien.
+    assert!(
+        !store
+            .pull_task(courses, &titled("lait", "Autre"), None, &lait)
+            .await?
+    );
+    // Révision attendue dépassée : rien n'est écrit.
+    let lait2 = entry("/cal/courses/lait.ics", "\"2\"");
+    assert!(
+        !store
+            .pull_task(
+                courses,
+                &titled("lait", "Lait demi-écrémé"),
+                Some(pulled.revision + 1),
+                &lait2
+            )
+            .await?
+    );
+    assert!(
+        store
+            .pull_task(
+                courses,
+                &titled("lait", "Lait demi-écrémé"),
+                Some(pulled.revision),
+                &lait2
+            )
+            .await?
+    );
+    let updated = local_of(store, courses, "lait")
+        .await?
+        .ok_or_else(|| fail("tâche remplacée"))?;
+    assert_eq!(updated.object, titled("lait", "Lait demi-écrémé"));
+    assert_eq!(
+        resource_of(store, courses, "/cal/courses/lait.ics")
+            .await?
+            .map(|l| (l.etag, l.synced_revision)),
+        Some((lait2.etag.clone(), updated.revision))
+    );
+
+    // Une ressource reliée à une tâche absente n'est reliée à rien.
+    store
+        .save_task_resource(
+            courses,
+            &ResourceLink {
+                href: Href::parse("/cal/courses/absente.ics").unwrap_or_else(|e| panic!("{e}")),
+                etag: lait.etag.clone(),
+                uid: Some("absente".into()),
+                state: ResourceState::Linked,
+                synced_revision: 1,
+            },
+        )
+        .await?;
+    assert_eq!(
+        resource_of(store, courses, "/cal/courses/absente.ics")
+            .await?
+            .map(|l| l.state),
+        Some(ResourceState::Ignored)
+    );
+    store
+        .forget_task_resource(
+            courses,
+            &Href::parse("/cal/courses/absente.ics").unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await?;
+    assert_eq!(
+        resource_of(store, courses, "/cal/courses/absente.ics").await?,
+        None
+    );
+
+    // Supprimer ici une tâche reliée date sa ressource.
+    store
+        .save_task_resource(
+            courses,
+            &ResourceLink {
+                href: Href::parse("/cal/courses/pain.ics").unwrap_or_else(|e| panic!("{e}")),
+                etag: lait.etag.clone(),
+                uid: Some("pain".into()),
+                state: ResourceState::Linked,
+                synced_revision: second.revision,
+            },
+        )
+        .await?;
+    let t1 = fake_clock();
+    let pain = stored_task(store, courses, "pain")
+        .await?
+        .ok_or_else(|| fail("tâche pain"))?;
+    store
+        .delete_task(pain.id)
+        .await
+        .map_err(|e| fail(&e.to_string()))?;
+    match resource_of(store, courses, "/cal/courses/pain.ics")
+        .await?
+        .map(|l| l.state)
+    {
+        Some(ResourceState::Deleted { at }) => assert!(at >= t1, "{at}"),
+        other => panic!("ressource d'une tâche supprimée : {other:?}"),
+    }
+
+    // Suppression reprise du serveur : seulement à la révision attendue,
+    // ressource oubliée sans être datée.
+    let lait_now = local_of(store, courses, "lait")
+        .await?
+        .ok_or_else(|| fail("lait"))?;
+    let href = lait2.href.clone();
+    assert!(
+        !store
+            .remove_pulled_task(courses, "lait", lait_now.revision + 1, &href)
+            .await?
+    );
+    assert!(
+        store
+            .remove_pulled_task(courses, "lait", lait_now.revision, &href)
+            .await?
+    );
+    assert_eq!(local_of(store, courses, "lait").await?, None);
+    assert_eq!(
+        resource_of(store, courses, "/cal/courses/lait.ics").await?,
+        None
+    );
+    assert!(
+        !store
+            .remove_pulled_task(courses, "lait", lait_now.revision, &href)
+            .await?
+    );
+
+    // Supprimer une liste reliée oublie son lien.
+    store
+        .delete_task_list(lecture)
+        .await
+        .map_err(|e| fail(&e.to_string()))?;
+    assert_eq!(store.remote_task_lists(account).await?.len(), 1);
+
+    // Délier : liens oubliés, listes et tâches gardées.
+    store
+        .create_task(courses, &titled("oeufs", "Œufs"))
+        .await
+        .map_err(|e| fail(&e.to_string()))?;
+    store.unlink_task_lists(account).await?;
+    assert!(store.remote_task_lists(account).await?.is_empty());
+    assert!(
+        store
+            .task_lists()
+            .await?
+            .iter()
+            .any(|s| s.stored.id == courses)
+    );
+    assert!(stored_task(store, courses, "oeufs").await?.is_some());
+    assert!(store.task_resources(courses).await?.is_empty());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn le_faux_suivi_respecte_le_contrat() -> Result<(), CalendarSyncStoreError> {
+        let store = InMemoryTaskStore::default();
+        store
+            .create_task_list(&named("Mes tâches"), true)
+            .await
+            .map_err(|e| fail(&e.to_string()))?;
+        let account = AccountId::new(1).unwrap_or_else(|e| panic!("{e}"));
+        let other = AccountId::new(2).unwrap_or_else(|e| panic!("{e}"));
+        task_sync_store_contract(&store, account, other).await
+    }
+}

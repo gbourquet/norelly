@@ -31,8 +31,10 @@ pub struct TaskDraft {
     /// modifiée (règle personnalisée reçue d'ailleurs).
     pub repeat: Repeat,
     /// Rappels : un décalage se rapporte à l'échéance, quel que soit
-    /// l'ancrage reçu ; ou un instant fixé.
-    pub reminders: Vec<Reminder>,
+    /// l'ancrage reçu ; ou un instant fixé. `None` garde ceux de la tâche
+    /// modifiée (aucun pour une nouvelle tâche) : saisie qui ne les
+    /// propose pas.
+    pub reminders: Option<Vec<Reminder>>,
 }
 
 impl TaskDraft {
@@ -45,7 +47,7 @@ impl TaskDraft {
             due: None,
             mail: None,
             repeat: Repeat::Never,
-            reminders: Vec::new(),
+            reminders: None,
         }
     }
 }
@@ -61,8 +63,8 @@ pub fn new_task(uid: &str, draft: TaskDraft, zones: &impl TimeZones) -> Result<T
     apply(input, draft, zones)
 }
 
-/// `input` avec le titre, les notes, l'échéance et la répétition du
-/// brouillon, validée.
+/// `input` avec le titre, les notes, l'échéance, la répétition et, s'ils
+/// sont saisis, les rappels du brouillon, validée.
 fn apply(
     mut input: TaskInput,
     draft: TaskDraft,
@@ -76,7 +78,9 @@ fn apply(
     input.notes = draft.notes.replace("\r\n", "\n").replace('\r', "\n");
     input.rule = repeat_rule(&input, draft.due.as_ref(), draft.repeat, zones)?;
     input.due = draft.due;
-    input.reminders = draft.reminders.into_iter().map(on_due).collect();
+    if let Some(reminders) = draft.reminders {
+        input.reminders = reminders.into_iter().map(on_due).collect();
+    }
     Task::new(input, zones)
 }
 
@@ -244,7 +248,7 @@ mod tests {
             Instant::from_unix_seconds(9).unwrap(),
         ))
         .unwrap();
-        draft.reminders = vec![Reminder::before_start(15).unwrap(), at];
+        draft.reminders = Some(vec![Reminder::before_start(15).unwrap(), at]);
         let task = new_task("u1", draft, &ZoneTable).unwrap();
         assert_eq!(
             task.input().reminders,
@@ -257,6 +261,24 @@ mod tests {
                 at,
             ]
         );
+    }
+
+    #[test]
+    fn rappels_gardes_quand_la_saisie_ne_les_propose_pas() {
+        let mut draft = TaskDraft::new("Rapport");
+        draft.due = Some(EventTime::Date(day()));
+        draft.reminders = Some(vec![Reminder::before_start(15).unwrap()]);
+        let task = new_task("u1", draft.clone(), &ZoneTable).unwrap();
+
+        draft.title = "Rapport final".to_owned();
+        draft.reminders = None;
+        let kept = edited_task(&task, draft.clone(), &ZoneTable).unwrap();
+        assert_eq!(kept.input().reminders, task.input().reminders);
+        assert_eq!(kept.input().title, "Rapport final");
+
+        draft.reminders = Some(Vec::new());
+        let removed = edited_task(&task, draft, &ZoneTable).unwrap();
+        assert_eq!(removed.input().reminders, vec![]);
     }
 
     #[test]

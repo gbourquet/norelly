@@ -741,19 +741,16 @@ impl AppState {
         }
     }
 
-    /// Des tâches des listes `lists` ont été écrites ici : le compte de
-    /// chacune de ces listes, si elle est reliée à une liste en ligne, est
-    /// synchronisé peu après (les autres comptes ne le sont pas).
+    /// Des tâches des listes `lists` ont été écrites ici (ajoutées,
+    /// modifiées, cochées, supprimées, importées) : les rappels sont
+    /// recalculés, et le compte de chacune de ces listes, si elle est
+    /// reliée à une liste en ligne, est synchronisé peu après (les autres
+    /// comptes ne le sont pas).
     pub fn task_list_changed(&self, lists: &[norelly_domain::tasks::list::TaskListId]) {
+        self.reminders.changed();
         for list in lists {
             self.online.local_task_change(*list);
         }
-    }
-
-    /// Des tâches ont été écrites (ajoutées, modifiées, cochées,
-    /// supprimées, importées) : les rappels sont recalculés.
-    pub fn tasks_changed(&self) {
-        self.reminders.changed();
     }
 
     /// Fichier des mots de passe (repli sans trousseau).

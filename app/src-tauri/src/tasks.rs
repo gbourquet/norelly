@@ -172,8 +172,8 @@ fn failure(e: TaskFailure) -> IpcError {
 
 /// Brouillon du domaine d'après la saisie (échéance revalidée ici, le
 /// reste par le domaine). Aucun mail d'origine : la saisie de la vue
-/// Tâches n'en a pas ; la répétition de la tâche modifiée est gardée (la
-/// fenêtre ne la propose pas).
+/// Tâches n'en a pas ; la répétition et les rappels de la tâche modifiée
+/// sont gardés (la fenêtre ne les propose pas).
 fn draft_of(dto: TaskDraftDto, zone: &TimeZoneId) -> Result<TaskDraft, IpcError> {
     Ok(TaskDraft {
         title: dto.title,
@@ -181,6 +181,7 @@ fn draft_of(dto: TaskDraftDto, zone: &TimeZoneId) -> Result<TaskDraft, IpcError>
         due: dto.due.map(|due| due_of(due, zone)).transpose()?,
         mail: None,
         repeat: Repeat::Keep,
+        reminders: None,
     })
 }
 

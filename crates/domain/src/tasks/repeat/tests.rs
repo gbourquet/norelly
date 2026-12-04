@@ -7,8 +7,8 @@ use crate::calendar::expansion::{Expansion, Occurrence, OccurrenceSource};
 use crate::calendar::recurrence::{Frequency, RecurrenceRuleInput, WeekdayNum};
 use crate::calendar::repeat::{RepeatEnd, RepeatFrequency, SimpleRepeat};
 use crate::calendar::time::{Date, DateTime, Time, Weekday};
-use crate::tasks::task::TaskInput;
 use crate::tasks::import::next_sequence;
+use crate::tasks::task::TaskInput;
 
 /// Développement d'essai : les échéances `slots` (de la forme de
 /// l'échéance de la tâche), chacune durant `span` secondes (un jour pour

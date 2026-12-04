@@ -147,7 +147,10 @@ fn cocher_puis_decocher() {
     assert!(!reopened.is_done());
     assert_eq!(reopened.input().status, Some(TaskStatus::NeedsAction));
     assert_eq!(reopened.input().completed, None);
-    assert_eq!(reopened.input().extra.as_str(), "PRIORITY:1\r\nSEQUENCE:2\r\n");
+    assert_eq!(
+        reopened.input().extra.as_str(),
+        "PRIORITY:1\r\nSEQUENCE:2\r\n"
+    );
 }
 
 #[test]

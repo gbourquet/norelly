@@ -1215,7 +1215,7 @@ rattrapage au lancement), ADR-015 (notifications natives).
 | Rappels dus et prochaine échéance d'une tâche, tant qu'elle n'est ni faite ni annulée ; clé du rappel : la tâche et son échéance (`ReminderSource::Task`) | `agenda.rs` (`rings`, `task_due_reminder`, `task_next_reminder`), `crates/domain/src/calendar/reminder.rs` (`ReminderSource`) |
 | Port de requête : tâches par jour d'échéance (index `tasks.due_day`, `MAX_AGENDA_TASKS`) ; état des rappels dus des tâches (`task_reminders`), mêmes règles que ceux des événements, supprimé avec la tâche | `crates/domain/src/ports.rs` (`TaskQuery::tasks_due`), `crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`, migration 42 |
 | Lecture des tâches d'une période ; passage du planificateur, présentation, report et acquittement des rappels de tâche par le même mécanisme (tâche supprimée, faite ou annulée : rappel acquitté) | `crates/application/src/tasks/agenda.rs` (`ReadAgendaTasks`), `crates/application/src/calendar/reminders.rs` |
-| Commandes : `read_calendar_tasks` (jours et fuseau revalidés) ; rappel désigné par la tâche (`task`) au lieu de l'agenda, revalidé ; `AppState::tasks_changed` recalcule les rappels | `app/src-tauri/src/calendar/agenda_tasks.rs`, `reminders.rs`, `state.rs` |
+| Commandes : `read_calendar_tasks` (jours et fuseau revalidés) ; rappel désigné par la tâche (`task`) au lieu de l'agenda, revalidé ; une tâche écrite ici (`AppState::task_list_changed`) recalcule les rappels | `app/src-tauri/src/calendar/agenda_tasks.rs`, `reminders.rs`, `state.rs` |
 
 ### Vérifications et compléments
 

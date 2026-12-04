@@ -1133,6 +1133,7 @@
   "calendar_subscribed": "Agenda abonné ({host}) : en lecture seule, mis à jour automatiquement",
   "calendar_subscription_failed": "Dernière mise à jour impossible : {reason}",
   "calendar_read_only_event": "Cet événement vient d'un agenda abonné : il se met à jour depuis son lien et ne se modifie pas ici.",
+  "calendar_online_read_only_event": "Cet événement vient d'un agenda en ligne en lecture seule : il se met à jour depuis le serveur et ne se modifie pas ici.",
   "err_calendar_read_only": "Cet agenda est un abonnement : ses événements se mettent à jour depuis son lien et ne se modifient pas ici.",
   "err_calendar_already_subscribed": "Vous êtes déjà abonné à ce lien.",
   "err_calendar_feed_unreachable": "Impossible de joindre l'agenda à ce lien. Vérifiez le lien et votre connexion à internet.",

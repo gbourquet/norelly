@@ -170,6 +170,7 @@ async fn the_list_shows_the_subscription_without_its_link() {
             failure: Some(CalendarFeedFailureDto::Unreachable),
         })
     );
+    assert!(dto.read_only, "agenda abonné en lecture seule");
     let json = serde_json::to_string(&listed).unwrap_or_else(|e| panic!("{e}"));
     assert!(!json.contains("s3cr3t"), "{json}");
 }

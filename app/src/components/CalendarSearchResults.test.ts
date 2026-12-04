@@ -39,6 +39,7 @@ const work: CalendarDto = {
   visible: true,
   primary: true,
   owner: { kind: "this_computer" },
+  read_only: false,
 };
 
 const page = (occurrences: CalendarOccurrence[], next: string | null = null): Page => ({

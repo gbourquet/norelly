@@ -1135,6 +1135,13 @@ export type CalendarDto_Deserialize = {
 	primary: boolean,
 	owner: CalendarOwnerDto,
 	/**
+	 *  Lecture seule, décidée en Rust : agenda abonné par lien, ou agenda
+	 *  en ligne sans droit d'écriture. Ni destination d'un événement créé,
+	 *  déplacé ou importé, ni modifiable ; ses événements s'ouvrent en
+	 *  consultation.
+	 */
+	read_only: boolean,
+	/**
 	 *  Abonnement d'un agenda publié par lien (lecture seule) ; absent
 	 *  pour un autre agenda.
 	 */
@@ -1155,6 +1162,13 @@ export type CalendarDto_Serialize = {
 	/**  Agenda principal de son propriétaire, créé d'office. */
 	primary: boolean,
 	owner: CalendarOwnerDto,
+	/**
+	 *  Lecture seule, décidée en Rust : agenda abonné par lien, ou agenda
+	 *  en ligne sans droit d'écriture. Ni destination d'un événement créé,
+	 *  déplacé ou importé, ni modifiable ; ses événements s'ouvrent en
+	 *  consultation.
+	 */
+	read_only: boolean,
 	/**
 	 *  Abonnement d'un agenda publié par lien (lecture seule) ; absent
 	 *  pour un autre agenda.

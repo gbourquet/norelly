@@ -692,7 +692,8 @@ export const calendarImport = new CalendarImportState(api);
 export const eventEditor = new EventEditorState(api, {
   zone: systemTimeZone,
   defaultCalendar: () => {
-    // Jamais un agenda abonné : il est en lecture seule.
+    // Jamais un agenda en lecture seule (abonné, ou en ligne sans droit
+    // d'écriture).
     const writable = writableCalendars(calendar.calendars);
     return (writable.find((c) => c.visible) ?? writable[0])?.id ?? null;
   },
@@ -1286,7 +1287,7 @@ export function registerAppCommands(): () => void {
       run: async () => {
         await app.showCalendar();
         try {
-          // Jamais vers un agenda abonné : il est en lecture seule.
+          // Jamais vers un agenda en lecture seule.
           const shown = await calendarImport.choose(
             m.calendar_import_pick_title(),
             m.calendar_import_pick_filter(),

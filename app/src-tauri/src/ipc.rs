@@ -2776,6 +2776,11 @@ pub struct CalendarDto {
     /// Agenda principal de son propriétaire, créé d'office.
     pub primary: bool,
     pub owner: CalendarOwnerDto,
+    /// Lecture seule, décidée en Rust : agenda abonné par lien, ou agenda
+    /// en ligne sans droit d'écriture. Ni destination d'un événement créé,
+    /// déplacé ou importé, ni modifiable ; ses événements s'ouvrent en
+    /// consultation.
+    pub read_only: bool,
     /// Abonnement d'un agenda publié par lien (lecture seule) ; absent
     /// pour un autre agenda.
     #[specta(optional)]

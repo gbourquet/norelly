@@ -1060,3 +1060,20 @@ fn next_sync_combines_interval_and_local_changes() {
         1000 + SYNC_INTERVAL_SECONDS
     );
 }
+
+#[test]
+fn linked_calendar_without_write_right_is_read_only() {
+    let id = |n| CalendarId::new(n).unwrap_or_else(|| panic!("id"));
+    let linked = |n: i64, writable| RemoteCalendarLink {
+        calendar: id(n),
+        url: url(&format!("https://dav.example.com/cal/{n}/")),
+        writable,
+        supports_sync: false,
+        state: CollectionState::default(),
+    };
+    let links = [linked(1, true), linked(2, false)];
+    assert!(!is_read_only(id(1), &links));
+    assert!(is_read_only(id(2), &links));
+    // Un agenda qui n'est pas relié reste local, donc modifiable.
+    assert!(!is_read_only(id(3), &links));
+}

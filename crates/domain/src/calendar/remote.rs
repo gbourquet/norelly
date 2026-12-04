@@ -755,6 +755,16 @@ pub struct RemoteCalendarLink {
     pub state: CollectionState,
 }
 
+/// L'agenda `calendar` est relié (parmi `links`) à un agenda du serveur
+/// sans droit d'écriture : en lecture seule ici, comme un abonnement.
+/// Un agenda qui n'est pas relié reste local et modifiable.
+#[must_use]
+pub fn is_read_only(calendar: CalendarId, links: &[RemoteCalendarLink]) -> bool {
+    links
+        .iter()
+        .any(|link| link.calendar == calendar && !link.writable)
+}
+
 /// Ressource (objet d'agenda) d'un agenda du serveur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteResource {

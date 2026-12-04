@@ -1133,6 +1133,7 @@
   "calendar_subscribed": "Subscribed calendar ({host}): read-only, updated automatically",
   "calendar_subscription_failed": "Last update failed: {reason}",
   "calendar_read_only_event": "This event comes from a subscribed calendar: it is updated from its link and cannot be changed here.",
+  "calendar_online_read_only_event": "This event comes from a read-only online calendar: it is updated from the server and cannot be changed here.",
   "err_calendar_read_only": "This calendar is a subscription: its events are updated from its link and cannot be changed here.",
   "err_calendar_already_subscribed": "You are already subscribed to this link.",
   "err_calendar_feed_unreachable": "Cannot reach the calendar at this link. Check the link and your Internet connection.",

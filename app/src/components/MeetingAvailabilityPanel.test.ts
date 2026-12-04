@@ -17,6 +17,7 @@ const calendars: CalendarDto[] = [
     visible: true,
     primary: true,
     owner: { kind: "account", account: 7 },
+    read_only: false,
   },
 ];
 const accounts = [{ id: 7, address: "alice@example.com" }] as AccountDto[];

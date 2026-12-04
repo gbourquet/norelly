@@ -19,16 +19,17 @@ use norelly_domain::calendar::edit::{
 };
 use norelly_domain::calendar::event::{Event, EventTime};
 use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::remote::{RemoteCalendarLink, is_read_only as is_remote_read_only};
 use norelly_domain::calendar::series::{
     EditScope, OccurrenceChoice, SeriesChange, check_target, delete_occurrence, edit_occurrence,
     shown_occurrence,
 };
-use norelly_domain::calendar::subscription::is_read_only;
+use norelly_domain::calendar::subscription::{Subscription, is_read_only as is_subscribed};
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::ports::{
     CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, CalendarSubscriptionStore,
-    ItipComposer, OutboxId, OutboxStore, RecurrenceExpander, ServerSchedulingStore, StoreError,
-    TimeZones,
+    CalendarSyncStore, ItipComposer, OutboxId, OutboxStore, RecurrenceExpander,
+    ServerSchedulingStore, StoreError, TimeZones,
 };
 
 use norelly_domain::calendar::notices::{
@@ -61,16 +62,49 @@ impl From<StoreError> for EventFailure {
     }
 }
 
-/// Aucun des agendas `calendars` n'est abonné (en lecture seule) ;
-/// sinon `ReadOnlyCalendar`, avant toute écriture.
-async fn check_writable<S: CalendarSubscriptionStore>(
+/// Agendas en lecture seule : abonnés par lien, ou reliés à un agenda
+/// du serveur sans droit d'écriture (ADR-019). Leurs événements se lisent
+/// mais ne se créent, ne se modifient et ne se déplacent pas ici.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReadOnlyCalendars {
+    subscriptions: Vec<Subscription>,
+    links: Vec<RemoteCalendarLink>,
+}
+
+impl ReadOnlyCalendars {
+    /// Abonnements et agendas reliés de tous les comptes, lus du stockage.
+    pub async fn load<S: CalendarSubscriptionStore + CalendarSyncStore>(
+        store: &S,
+    ) -> Result<Self, StoreError> {
+        let subscriptions = store.subscriptions().await?;
+        let mut links = Vec::new();
+        for account in store.linked_accounts().await? {
+            links.extend(store.remote_calendars(account).await?);
+        }
+        Ok(Self {
+            subscriptions,
+            links,
+        })
+    }
+
+    /// L'agenda `calendar` est en lecture seule.
+    #[must_use]
+    pub fn contains(&self, calendar: CalendarId) -> bool {
+        is_subscribed(calendar, &self.subscriptions) || is_remote_read_only(calendar, &self.links)
+    }
+}
+
+/// Aucun des agendas `calendars` n'est en lecture seule
+/// ([`ReadOnlyCalendars`]) ; sinon `ReadOnlyCalendar`, avant toute
+/// écriture.
+async fn check_writable<S: CalendarSubscriptionStore + CalendarSyncStore>(
     store: &S,
     calendars: &[CalendarId],
 ) -> Result<(), EventFailure> {
-    let subscriptions = store.subscriptions().await?;
+    let read_only = ReadOnlyCalendars::load(store).await?;
     if calendars
         .iter()
-        .any(|calendar| is_read_only(*calendar, &subscriptions))
+        .any(|calendar| read_only.contains(*calendar))
     {
         return Err(CalendarStoreError::ReadOnlyCalendar.into());
     }
@@ -79,13 +113,13 @@ async fn check_writable<S: CalendarSubscriptionStore>(
 
 /// L'événement `object` de l'agenda `calendar` se modifie : événement ou
 /// série (pas une occurrence modifiée reçue sans sa série), d'un agenda
-/// qui n'est pas abonné.
-async fn editable_in<Q: CalendarSubscriptionStore>(
+/// qui n'est pas en lecture seule.
+async fn editable_in<Q: CalendarSubscriptionStore + CalendarSyncStore>(
     query: &Q,
     calendar: CalendarId,
     object: &CalendarObject,
 ) -> Result<bool, EventFailure> {
-    Ok(editable_event(object).is_ok() && !is_read_only(calendar, &query.subscriptions().await?))
+    Ok(editable_event(object).is_ok() && !ReadOnlyCalendars::load(query).await?.contains(calendar))
 }
 
 /// Un événement lu, et s'il se modifie (événement ou série) ou non
@@ -152,7 +186,7 @@ pub struct ReadEvent<'a, Q> {
     pub query: &'a Q,
 }
 
-impl<Q: CalendarQuery + CalendarSubscriptionStore> ReadEvent<'_, Q> {
+impl<Q: CalendarQuery + CalendarSubscriptionStore + CalendarSyncStore> ReadEvent<'_, Q> {
     pub async fn execute(
         &self,
         calendar: CalendarId,
@@ -176,7 +210,7 @@ pub struct UpdateEvent<'a, S, Z> {
     pub zones: &'a Z,
 }
 
-impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
+impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore + CalendarSyncStore, Z: TimeZones>
     UpdateEvent<'_, S, Z>
 {
     /// Remplace l'événement `uid` de l'agenda `calendar` d'après le
@@ -252,7 +286,7 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
     }
 }
 
-impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
+impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore + CalendarSyncStore, Z: TimeZones>
     UpdateEvent<'_, S, Z>
 {
     /// Comme [`Self::execute`], en prévenant les participants de la
@@ -366,8 +400,11 @@ pub struct ReadOccurrence<'a, Q, Z, X> {
     pub expander: &'a X,
 }
 
-impl<Q: CalendarQuery + CalendarSubscriptionStore, Z: TimeZones, X: RecurrenceExpander>
-    ReadOccurrence<'_, Q, Z, X>
+impl<
+    Q: CalendarQuery + CalendarSubscriptionStore + CalendarSyncStore,
+    Z: TimeZones,
+    X: RecurrenceExpander,
+> ReadOccurrence<'_, Q, Z, X>
 {
     pub async fn execute(
         &self,

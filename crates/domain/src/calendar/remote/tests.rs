@@ -187,27 +187,141 @@ fn srv_server_picks_best_record() {
     assert_eq!(srv_server(&[]), None);
 }
 
+fn candidate(raw: &str, source: CandidateSource) -> DiscoveryCandidate {
+    DiscoveryCandidate {
+        url: url(raw),
+        source,
+    }
+}
+
 #[test]
-fn candidates_follow_the_adr_order() {
+fn candidates_try_the_known_provider_before_srv() {
     let srv = url("https://dav.provider.net/");
     let got = discovery_candidates(&url("https://fastmail.com/"), Some(&srv));
-    let got: Vec<String> = got.iter().map(ToString::to_string).collect();
-    assert_eq!(
-        got,
-        [
-            "https://dav.provider.net/.well-known/caldav",
-            "https://dav.provider.net/",
-            "https://fastmail.com/.well-known/caldav",
-            "https://fastmail.com/",
+    let got: Vec<(String, CandidateSource)> =
+        got.iter().map(|c| (c.url.to_string(), c.source)).collect();
+    let expected = [
+        (
             "https://caldav.fastmail.com/.well-known/caldav",
-            "https://caldav.fastmail.com/",
-        ]
-    );
+            CandidateSource::Provider,
+        ),
+        ("https://caldav.fastmail.com/", CandidateSource::Provider),
+        (
+            "https://dav.provider.net/.well-known/caldav",
+            CandidateSource::Srv,
+        ),
+        ("https://dav.provider.net/", CandidateSource::Srv),
+        (
+            "https://fastmail.com/.well-known/caldav",
+            CandidateSource::Server,
+        ),
+        ("https://fastmail.com/", CandidateSource::Server),
+    ]
+    .map(|(u, s)| (u.to_owned(), s));
+    assert_eq!(got, expected);
     // Une adresse avec un chemin est essayée seule.
     assert_eq!(
         discovery_candidates(&url("https://dav.example.com/remote.php/dav/"), Some(&srv)),
-        vec![url("https://dav.example.com/remote.php/dav/")]
+        vec![candidate(
+            "https://dav.example.com/remote.php/dav/",
+            CandidateSource::Server
+        )]
     );
+}
+
+#[test]
+fn an_srv_target_outside_the_mail_domain_needs_a_confirmation() {
+    let domain = host("example.com");
+    let srv = |raw| candidate(raw, CandidateSource::Srv);
+    // Mot de passe saisi : une cible du domaine est retenue sans question.
+    assert!(!requires_host_confirmation(
+        &srv("https://dav.example.com/"),
+        &domain,
+        false
+    ));
+    assert!(!requires_host_confirmation(
+        &srv("https://example.com/"),
+        &domain,
+        false
+    ));
+    // Hors du domaine : confirmation, même vers un fournisseur connu.
+    for target in [
+        "https://dav.evil.net/",
+        "https://example.com.evil.net/",
+        "https://badexample.com/",
+        "https://caldav.fastmail.com/",
+    ] {
+        assert!(
+            requires_host_confirmation(&srv(target), &domain, false),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn the_mail_password_goes_unasked_only_to_the_provider_hosts() {
+    let me = host("me.com");
+    for known in [
+        candidate("https://caldav.icloud.com/", CandidateSource::Provider),
+        candidate("https://p12-caldav.icloud.com/", CandidateSource::Server),
+    ] {
+        assert!(!requires_host_confirmation(&known, &me, true), "{known:?}");
+    }
+    let example = host("example.com");
+    for elsewhere in [
+        // Hébergeur web du domaine.
+        candidate(
+            "https://example.com/.well-known/caldav",
+            CandidateSource::Server,
+        ),
+        candidate("https://example.com/", CandidateSource::Server),
+        // Cible SRV du domaine.
+        candidate("https://dav.example.com/", CandidateSource::Srv),
+        // Fournisseur connu, mais pas celui du compte.
+        candidate("https://caldav.fastmail.com/", CandidateSource::Server),
+    ] {
+        assert!(
+            requires_host_confirmation(&elsewhere, &example, true),
+            "{elsewhere:?}"
+        );
+        // Un mot de passe d'application saisi y va sans question, sauf
+        // vers une cible SRV hors du domaine.
+        let typed = requires_host_confirmation(&elsewhere, &example, false);
+        assert_eq!(
+            typed,
+            elsewhere.source == CandidateSource::Srv
+                && !host_in_domain(elsewhere.url.host(), &example),
+            "{elsewhere:?}"
+        );
+    }
+    // Un port qui n'est pas celui du fournisseur n'est pas le sien.
+    assert!(requires_host_confirmation(
+        &candidate("https://caldav.icloud.com:8443/", CandidateSource::Server),
+        &me,
+        true
+    ));
+}
+
+#[test]
+fn the_host_to_confirm_shows_its_port_unless_https() {
+    assert_eq!(
+        confirmation_host(&url("https://dav.evil.net/.well-known/caldav")),
+        "dav.evil.net"
+    );
+    assert_eq!(
+        confirmation_host(&url("https://dav.evil.net:8443/")),
+        "dav.evil.net:8443"
+    );
+}
+
+#[test]
+fn a_pending_discovery_expires_after_a_few_minutes() {
+    assert!(!discovery_expired(1_000, 1_000));
+    assert!(!discovery_expired(1_000, 1_000 + DISCOVERY_TTL_SECONDS - 1));
+    assert!(discovery_expired(1_000, 1_000 + DISCOVERY_TTL_SECONDS));
+    // Horloge revenue en arrière : oubliée aussi.
+    assert!(discovery_expired(1_000, 999));
+    assert!((60..=15 * 60).contains(&DISCOVERY_TTL_SECONDS));
 }
 
 #[test]

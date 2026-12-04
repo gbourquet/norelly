@@ -11,7 +11,10 @@
 //!   hôtes autorisés à recevoir le secret ; toute adresse citée par un
 //!   serveur est revalidée ([`SecretOrigin::cite`]) ;
 //! - [`discovery_candidates`] : adresses essayées pour trouver les
-//!   agendas (enregistrement SRV, adresse bien connue, fournisseur) ;
+//!   agendas (fournisseur connu, enregistrement SRV, adresse bien
+//!   connue) ; [`requires_host_confirmation`] : hôte à faire confirmer par
+//!   l'utilisateur avant de lui envoyer le secret ;
+//!   [`discovery_expired`] : échéance d'une découverte en attente ;
 //! - [`proposed_calendars`], [`chosen_calendars`], [`plan_links`] :
 //!   agendas proposés, choix de l'utilisateur, agendas locaux reliés ;
 //! - [`plan_sync`] et [`guard_actions`] : à partir de l'état local, de
@@ -43,7 +46,7 @@ pub use crate::carddav::{
     MAX_DISCOVERY_RESPONSE_BYTES, MAX_LISTING_BYTES, MAX_UNCHECKED_LOCAL_DELETIONS, MAX_XML_DEPTH,
     Side, SyncFailure, newest_side, redirect_target,
 };
-use crate::discovery::SrvRecord;
+use crate::discovery::{SrvRecord, host_in_domain};
 use crate::endpoint::Host;
 use crate::labels::LabelColor;
 
@@ -192,7 +195,7 @@ pub struct Provider {
     hosts: &'static [HostPattern],
 }
 
-/// Table des fournisseurs connus, essayée après l'enregistrement SRV et
+/// Table des fournisseurs connus, essayée avant l'enregistrement SRV et
 /// l'adresse bien connue du domaine.
 const PROVIDERS: [Provider; 7] = [
     Provider {
@@ -251,9 +254,13 @@ impl Provider {
     /// Fournisseur dont `url` est l'un des hôtes autorisés (ou le
     /// serveur).
     fn for_url(url: &DavUrl) -> Option<&'static Self> {
-        PROVIDERS
-            .iter()
-            .find(|p| p.server().is_some_and(|s| s.same_origin(url)) || p.allows(url))
+        PROVIDERS.iter().find(|p| p.knows(url))
+    }
+
+    /// `url` est sur le serveur du fournisseur ou l'un de ses hôtes
+    /// autorisés.
+    fn knows(&self, url: &DavUrl) -> bool {
+        self.server().is_some_and(|s| s.same_origin(url)) || self.allows(url)
     }
 
     /// Adresse du serveur d'agenda.
@@ -351,36 +358,104 @@ fn well_known(server: &DavUrl) -> Option<DavUrl> {
     server.join("/.well-known/caldav")
 }
 
+/// Provenance d'une adresse essayée pour trouver les agendas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateSource {
+    /// Table des fournisseurs connus.
+    Provider,
+    /// Enregistrement SRV `_caldavs._tcp` (DNS non authentifié).
+    Srv,
+    /// Adresse saisie (ou proposée) dans le formulaire.
+    Server,
+}
+
+/// Adresse essayée pour trouver les agendas, et sa provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryCandidate {
+    pub url: DavUrl,
+    pub source: CandidateSource,
+}
+
 /// Adresses à essayer, dans l'ordre, pour trouver les agendas depuis
 /// l'adresse `server` saisie (ou proposée) : une adresse avec un chemin
-/// est essayée seule ; depuis une racine, le serveur de l'enregistrement
-/// SRV `srv` (adresse bien connue, puis racine), l'adresse bien connue du
-/// serveur, sa racine, puis le serveur du fournisseur connu du domaine.
-/// Sans doublon.
+/// est essayée seule ; depuis une racine, le serveur du fournisseur connu
+/// du domaine (adresse bien connue, puis racine), puis le serveur de
+/// l'enregistrement SRV `srv`, puis l'adresse bien connue du serveur et
+/// sa racine. Sans doublon.
 #[must_use]
-pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<DavUrl> {
+pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<DiscoveryCandidate> {
     if server.path() != "/" {
-        return vec![server.clone()];
+        return vec![DiscoveryCandidate {
+            url: server.clone(),
+            source: CandidateSource::Server,
+        }];
     }
-    let mut out: Vec<DavUrl> = Vec::new();
-    let mut push = |url: Option<DavUrl>| {
+    let mut out: Vec<DiscoveryCandidate> = Vec::new();
+    let mut push = |url: Option<DavUrl>, source: CandidateSource| {
         if let Some(url) = url
-            && !out.contains(&url)
+            && !out.iter().any(|c| c.url == url)
         {
-            out.push(url);
+            out.push(DiscoveryCandidate { url, source });
         }
     };
-    if let Some(srv) = srv {
-        push(well_known(srv));
-        push(Some(srv.clone()));
-    }
-    push(well_known(server));
-    push(Some(server.clone()));
     if let Some(provider) = Provider::for_domain(server.host()).and_then(Provider::server) {
-        push(well_known(&provider));
-        push(Some(provider));
+        push(well_known(&provider), CandidateSource::Provider);
+        push(Some(provider), CandidateSource::Provider);
     }
+    if let Some(srv) = srv {
+        push(well_known(srv), CandidateSource::Srv);
+        push(Some(srv.clone()), CandidateSource::Srv);
+    }
+    push(well_known(server), CandidateSource::Server);
+    push(Some(server.clone()), CandidateSource::Server);
     out
+}
+
+/// L'hôte de `candidate` doit être confirmé par l'utilisateur avant de
+/// recevoir le secret, pour un compte dont l'adresse mail est dans le
+/// domaine `mail_domain` :
+///
+/// - une cible SRV hors de ce domaine ([`host_in_domain`]) : toujours,
+///   l'enregistrement SRV venant d'un DNS non authentifié ;
+/// - avec le mot de passe du courrier (`reuses_mail_password`) : partout,
+///   sauf sur le serveur et les hôtes autorisés du fournisseur connu de ce
+///   domaine (le mot de passe du courrier ne part pas sans question vers
+///   l'hébergeur web du domaine).
+#[must_use]
+pub fn requires_host_confirmation(
+    candidate: &DiscoveryCandidate,
+    mail_domain: &Host,
+    reuses_mail_password: bool,
+) -> bool {
+    let url = &candidate.url;
+    if candidate.source == CandidateSource::Srv && !host_in_domain(url.host(), mail_domain) {
+        return true;
+    }
+    reuses_mail_password
+        && !Provider::for_domain(mail_domain).is_some_and(|provider| provider.knows(url))
+}
+
+/// Hôte montré à l'utilisateur pour confirmer l'envoi du secret : le nom
+/// d'hôte, suivi du port s'il n'est pas 443.
+#[must_use]
+pub fn confirmation_host(url: &DavUrl) -> String {
+    match url.port() {
+        443 => url.host().to_string(),
+        port => format!("{}:{port}", url.host()),
+    }
+}
+
+/// Durée de vie d'une découverte en attente (agendas trouvés ou hôte à
+/// confirmer), en secondes : au-delà, elle est oubliée, mot de passe
+/// compris, et la recherche est à refaire.
+pub const DISCOVERY_TTL_SECONDS: i64 = 10 * 60;
+
+/// Une découverte faite à `started` (secondes Unix) n'est plus valable à
+/// `now`.
+#[must_use]
+pub const fn discovery_expired(started: i64, now: i64) -> bool {
+    // Horloge revenue en arrière : l'âge de la découverte n'est plus sûr.
+    now < started || now.saturating_sub(started) >= DISCOVERY_TTL_SECONDS
 }
 
 /// Agenda proposé par le serveur.

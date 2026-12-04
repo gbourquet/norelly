@@ -11,8 +11,8 @@
 //!   hôtes autorisés à recevoir le secret ; toute adresse citée par un
 //!   serveur est revalidée ([`SecretOrigin::cite`]) ;
 //! - [`discovery_candidates`] : adresses essayées pour trouver les
-//!   agendas (fournisseur connu, enregistrement SRV, adresse bien
-//!   connue) ; [`requires_host_confirmation`] : hôte à faire confirmer par
+//!   agendas (fournisseur connu, serveur saisi, enregistrement SRV) ;
+//!   [`requires_host_confirmation`] : hôte à faire confirmer par
 //!   l'utilisateur avant de lui envoyer le secret ;
 //!   [`discovery_expired`] : échéance d'une découverte en attente ;
 //! - [`proposed_calendars`], [`chosen_calendars`], [`plan_links`] :
@@ -45,7 +45,7 @@ pub use crate::carddav::{
     MAX_DISCOVERY_RESPONSE_BYTES, MAX_LISTING_BYTES, MAX_UNCHECKED_LOCAL_DELETIONS, MAX_XML_DEPTH,
     Side, SyncFailure, newest_side, redirect_target,
 };
-use crate::discovery::{SrvRecord, host_in_domain};
+use crate::discovery::SrvRecord;
 use crate::endpoint::Host;
 use crate::labels::LabelColor;
 
@@ -69,6 +69,11 @@ pub const MAX_MULTIGET_BYTES: usize = MAX_MULTIGET_HREFS * MAX_OBJECT_BYTES + 10
 /// Objets téléchargés au plus par passage, en octets : la suite attend le
 /// passage suivant.
 pub const MAX_SYNC_FETCH_BYTES: usize = 64 * 1024 * 1024;
+/// Lectures d'objets du serveur trop longues (contenu hostile) tolérées
+/// par synchronisation d'un compte : au-delà, les objets restants ne sont
+/// plus lus pendant ce passage et sont repris au suivant (une lecture
+/// trop longue ne peut pas être interrompue, seulement abandonnée).
+pub const MAX_READ_TIMEOUTS_PER_SYNC: usize = 3;
 /// Délai de connexion, en secondes.
 pub const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 /// Délai d'une requête, en secondes.
@@ -352,6 +357,15 @@ pub fn srv_server(records: &[SrvRecord]) -> Option<DavUrl> {
     })
 }
 
+/// L'enregistrement SRV `_caldavs._tcp` de l'hôte de `server` est à
+/// chercher : seulement depuis une racine qui n'est pas le serveur (ou un
+/// hôte autorisé) d'un fournisseur connu. Le serveur proposé pour un
+/// fournisseur connu n'est jamais détourné par un DNS non authentifié.
+#[must_use]
+pub fn srv_lookup_wanted(server: &DavUrl) -> bool {
+    server.path() == "/" && Provider::for_url(server).is_none()
+}
+
 /// Adresse bien connue d'un serveur (RFC 6764).
 fn well_known(server: &DavUrl) -> Option<DavUrl> {
     server.join("/.well-known/caldav")
@@ -378,9 +392,9 @@ pub struct DiscoveryCandidate {
 /// Adresses à essayer, dans l'ordre, pour trouver les agendas depuis
 /// l'adresse `server` saisie (ou proposée) : une adresse avec un chemin
 /// est essayée seule ; depuis une racine, le serveur du fournisseur connu
-/// du domaine (adresse bien connue, puis racine), puis le serveur de
-/// l'enregistrement SRV `srv`, puis l'adresse bien connue du serveur et
-/// sa racine. Sans doublon.
+/// du domaine (adresse bien connue, puis racine), puis l'adresse bien
+/// connue du serveur et sa racine, enfin le serveur de l'enregistrement
+/// SRV `srv` (DNS non authentifié : en dernier). Sans doublon.
 #[must_use]
 pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<DiscoveryCandidate> {
     if server.path() != "/" {
@@ -401,21 +415,24 @@ pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<Discov
         push(well_known(&provider), CandidateSource::Provider);
         push(Some(provider), CandidateSource::Provider);
     }
+    push(well_known(server), CandidateSource::Server);
+    push(Some(server.clone()), CandidateSource::Server);
     if let Some(srv) = srv {
         push(well_known(srv), CandidateSource::Srv);
         push(Some(srv.clone()), CandidateSource::Srv);
     }
-    push(well_known(server), CandidateSource::Server);
-    push(Some(server.clone()), CandidateSource::Server);
     out
 }
 
 /// L'hôte de `candidate` doit être confirmé par l'utilisateur avant de
 /// recevoir le secret, pour un compte dont l'adresse mail est dans le
-/// domaine `mail_domain` :
+/// domaine `mail_domain`, la découverte partant de l'hôte saisi (ou
+/// proposé) `server` :
 ///
-/// - une cible SRV hors de ce domaine ([`host_in_domain`]) : toujours,
-///   l'enregistrement SRV venant d'un DNS non authentifié ;
+/// - une cible SRV qui n'est ni l'hôte `server` ni un hôte du fournisseur
+///   connu de ce domaine : toujours, l'enregistrement SRV venant d'un DNS
+///   non authentifié (même dans le domaine, qui peut héberger les
+///   sous-domaines de ses utilisateurs) ;
 /// - avec le mot de passe du courrier (`reuses_mail_password`) : partout,
 ///   sauf sur le serveur et les hôtes autorisés du fournisseur connu de ce
 ///   domaine (le mot de passe du courrier ne part pas sans question vers
@@ -423,15 +440,17 @@ pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<Discov
 #[must_use]
 pub fn requires_host_confirmation(
     candidate: &DiscoveryCandidate,
+    server: &Host,
     mail_domain: &Host,
     reuses_mail_password: bool,
 ) -> bool {
     let url = &candidate.url;
-    if candidate.source == CandidateSource::Srv && !host_in_domain(url.host(), mail_domain) {
+    let provider_knows =
+        Provider::for_domain(mail_domain).is_some_and(|provider| provider.knows(url));
+    if candidate.source == CandidateSource::Srv && url.host() != server && !provider_knows {
         return true;
     }
-    reuses_mail_password
-        && !Provider::for_domain(mail_domain).is_some_and(|provider| provider.knows(url))
+    reuses_mail_password && !provider_knows
 }
 
 /// Hôte montré à l'utilisateur pour confirmer l'envoi du secret : le nom
@@ -986,7 +1005,7 @@ pub const fn push_agent(
     local: &LocalObject,
 ) -> ScheduleAgent {
     match server {
-        ScheduleAgent::Server if local.modified_at > linked_at && local.modified_at > 0 => {
+        ScheduleAgent::Server if linked_at > 0 && local.modified_at > linked_at => {
             ScheduleAgent::Server
         }
         _ => ScheduleAgent::Client,

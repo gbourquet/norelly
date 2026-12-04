@@ -195,7 +195,7 @@ fn candidate(raw: &str, source: CandidateSource) -> DiscoveryCandidate {
 }
 
 #[test]
-fn candidates_try_the_known_provider_before_srv() {
+fn candidates_try_the_known_provider_and_the_server_before_srv() {
     let srv = url("https://dav.provider.net/");
     let got = discovery_candidates(&url("https://fastmail.com/"), Some(&srv));
     let got: Vec<(String, CandidateSource)> =
@@ -207,15 +207,15 @@ fn candidates_try_the_known_provider_before_srv() {
         ),
         ("https://caldav.fastmail.com/", CandidateSource::Provider),
         (
-            "https://dav.provider.net/.well-known/caldav",
-            CandidateSource::Srv,
-        ),
-        ("https://dav.provider.net/", CandidateSource::Srv),
-        (
             "https://fastmail.com/.well-known/caldav",
             CandidateSource::Server,
         ),
         ("https://fastmail.com/", CandidateSource::Server),
+        (
+            "https://dav.provider.net/.well-known/caldav",
+            CandidateSource::Srv,
+        ),
+        ("https://dav.provider.net/", CandidateSource::Srv),
     ]
     .map(|(u, s)| (u.to_owned(), s));
     assert_eq!(got, expected);
@@ -230,32 +230,67 @@ fn candidates_try_the_known_provider_before_srv() {
 }
 
 #[test]
-fn an_srv_target_outside_the_mail_domain_needs_a_confirmation() {
+fn no_srv_lookup_for_a_known_provider_server_or_a_path() {
+    // Serveur d'un fournisseur connu (proposé par le formulaire) : son
+    // enregistrement SRV n'est pas cherché.
+    for known in [
+        "https://caldav.fastmail.com/",
+        "https://caldav.icloud.com/",
+        "https://p12-caldav.icloud.com/",
+    ] {
+        assert!(!srv_lookup_wanted(&url(known)), "{known}");
+    }
+    assert!(!srv_lookup_wanted(&url(
+        "https://dav.example.com/remote.php/dav/"
+    )));
+    assert!(srv_lookup_wanted(&url("https://example.com/")));
+    // Pas sur le port du fournisseur : ce n'est pas lui.
+    assert!(srv_lookup_wanted(&url("https://caldav.fastmail.com:8443/")));
+}
+
+#[test]
+fn an_srv_target_needs_a_confirmation_unless_it_is_the_typed_host_or_the_provider() {
     let domain = host("example.com");
+    let typed = host("example.com");
     let srv = |raw| candidate(raw, CandidateSource::Srv);
-    // Mot de passe saisi : une cible du domaine est retenue sans question.
-    assert!(!requires_host_confirmation(
-        &srv("https://dav.example.com/"),
-        &domain,
-        false
-    ));
+    // Mot de passe saisi : seule la cible égale à l'hôte saisi est retenue
+    // sans question.
     assert!(!requires_host_confirmation(
         &srv("https://example.com/"),
+        &typed,
         &domain,
         false
     ));
-    // Hors du domaine : confirmation, même vers un fournisseur connu.
+    assert!(!requires_host_confirmation(
+        &srv("https://example.com:8443/"),
+        &typed,
+        &domain,
+        false
+    ));
+    // Toute autre cible, même dans le domaine (sous-domaine d'un
+    // utilisateur d'un hébergeur), est à confirmer.
     for target in [
+        "https://dav.example.com/",
+        "https://user.example.com/",
         "https://dav.evil.net/",
         "https://example.com.evil.net/",
         "https://badexample.com/",
         "https://caldav.fastmail.com/",
     ] {
         assert!(
-            requires_host_confirmation(&srv(target), &domain, false),
+            requires_host_confirmation(&srv(target), &typed, &domain, false),
             "{target}"
         );
     }
+    // Cible SRV sur un hôte du fournisseur connu du domaine : sans
+    // question.
+    let me = host("me.com");
+    assert!(!requires_host_confirmation(
+        &srv("https://p12-caldav.icloud.com/"),
+        &me,
+        &me,
+        false
+    ));
 }
 
 #[test]
@@ -265,7 +300,10 @@ fn the_mail_password_goes_unasked_only_to_the_provider_hosts() {
         candidate("https://caldav.icloud.com/", CandidateSource::Provider),
         candidate("https://p12-caldav.icloud.com/", CandidateSource::Server),
     ] {
-        assert!(!requires_host_confirmation(&known, &me, true), "{known:?}");
+        assert!(
+            !requires_host_confirmation(&known, &me, &me, true),
+            "{known:?}"
+        );
     }
     let example = host("example.com");
     for elsewhere in [
@@ -275,28 +313,25 @@ fn the_mail_password_goes_unasked_only_to_the_provider_hosts() {
             CandidateSource::Server,
         ),
         candidate("https://example.com/", CandidateSource::Server),
-        // Cible SRV du domaine.
-        candidate("https://dav.example.com/", CandidateSource::Srv),
+        // Cible SRV égale à l'hôte saisi.
+        candidate("https://example.com/", CandidateSource::Srv),
         // Fournisseur connu, mais pas celui du compte.
         candidate("https://caldav.fastmail.com/", CandidateSource::Server),
     ] {
         assert!(
-            requires_host_confirmation(&elsewhere, &example, true),
+            requires_host_confirmation(&elsewhere, &example, &example, true),
             "{elsewhere:?}"
         );
-        // Un mot de passe d'application saisi y va sans question, sauf
-        // vers une cible SRV hors du domaine.
-        let typed = requires_host_confirmation(&elsewhere, &example, false);
-        assert_eq!(
-            typed,
-            elsewhere.source == CandidateSource::Srv
-                && !host_in_domain(elsewhere.url.host(), &example),
+        // Un mot de passe d'application saisi y va sans question.
+        assert!(
+            !requires_host_confirmation(&elsewhere, &example, &example, false),
             "{elsewhere:?}"
         );
     }
     // Un port qui n'est pas celui du fournisseur n'est pas le sien.
     assert!(requires_host_confirmation(
         &candidate("https://caldav.icloud.com:8443/", CandidateSource::Server),
+        &me,
         &me,
         true
     ));
@@ -1083,6 +1118,7 @@ fn only_meetings_changed_after_the_link_are_sent_by_the_server() {
     let same_second = local("b", "Réunion", 1, LINKED);
     let after = local("c", "Réunion d'après", 2, LINKED + 1);
     let unknown_date = local("d", "Réunion d'avant 0037", 1, 0);
+    let changed = local("e", "Réunion modifiée", 2, NOW);
     // Le serveur envoie les invitations : seulement pour une réunion
     // modifiée ici après la liaison, jamais pour une réunion déjà là.
     for (object, expected) in [
@@ -1096,6 +1132,14 @@ fn only_meetings_changed_after_the_link_are_sent_by_the_server() {
             expected,
             "{}",
             object.object.uid()
+        );
+    }
+    // Date de liaison inconnue (0) : une réunion modifiée depuis n'est pas
+    // confiée au serveur.
+    for linked_at in [0, -5] {
+        assert_eq!(
+            push_agent(ScheduleAgent::Server, linked_at, &changed),
+            ScheduleAgent::Client
         );
     }
     // Il ne les envoie pas : toujours Norelly.

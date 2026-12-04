@@ -147,7 +147,9 @@ impl ShareeId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sharee {
     pub id: ShareeId,
-    /// Nom donné par le serveur, nettoyé ; vide s'il n'en donne pas.
+    /// Nom donné par le serveur, nettoyé ; vide s'il n'en donne pas, ou
+    /// s'il pourrait faire passer la personne pour une autre (même règle
+    /// que pour l'invitant, voir `inviter_name`).
     pub name: String,
     pub access: ShareAccess,
     pub status: ShareStatus,
@@ -158,9 +160,11 @@ impl Sharee {
     /// désignée par une forme admise.
     #[must_use]
     pub fn read(id: &str, name: &str, access: ShareAccess, status: ShareStatus) -> Option<Self> {
+        let id = ShareeId::parse(id)?;
+        let name = inviter_name(name, id.address().is_some());
         Some(Self {
-            id: ShareeId::parse(id)?,
-            name: clean_calendar_name(name),
+            id,
+            name,
             access,
             status,
         })
@@ -440,9 +444,9 @@ pub fn read_invitation(
     })
 }
 
-/// Nom de l'invitant `raw` à afficher, nettoyé ; vide s'il imite une
-/// adresse, ou s'il contient un nom de domaine sans adresse connue pour le
-/// démentir (comme pour l'expéditeur d'un mail, [`crate::sender`]).
+/// Nom `raw` de l'invitant ou d'une personne qui a accès à l'agenda, à
+/// afficher, nettoyé ; vide s'il imite une adresse, ou s'il contient un
+/// nom de domaine sans adresse connue pour le démentir (comme pour l'expéditeur d'un mail, [`crate::sender`]).
 /// L'adresse, quand elle est connue, s'affiche toujours à côté.
 fn inviter_name(raw: &str, address_known: bool) -> String {
     let name = clean_calendar_name(raw);

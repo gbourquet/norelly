@@ -122,6 +122,29 @@ fn sharee_names_are_cleaned() {
 }
 
 #[test]
+fn sharee_names_imitating_an_address_or_naming_a_domain_are_not_shown() {
+    let read = |id: &str, name: &str| {
+        Sharee::read(id, name, ShareAccess::Read, ShareStatus::Accepted)
+            .unwrap_or_else(|| panic!("personne"))
+            .name
+    };
+    // Nom qui ferait passer la personne pour une autre : jamais montré.
+    assert_eq!(
+        read("mailto:pirate@x.example", "Alice <alice@entreprise.fr>"),
+        ""
+    );
+    assert_eq!(read("principal:/u/p", "alice(at)entreprise.fr"), "");
+    // Nom de domaine : gardé quand l'adresse s'affiche à côté, écarté
+    // sinon.
+    assert_eq!(
+        read("mailto:anne@banque.fr", "Anne (banque.fr)"),
+        "Anne (banque.fr)"
+    );
+    assert_eq!(read("principal:/u/p", "Service securite.banque.fr"), "");
+    assert_eq!(read("principal:/u/p", "Anne Martin"), "Anne Martin");
+}
+
+#[test]
 fn sharees_are_deduplicated_and_bounded() {
     let mut read = vec![
         Some(sharee("mailto:a@example.com", ShareAccess::Read)),

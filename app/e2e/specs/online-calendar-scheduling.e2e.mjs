@@ -47,6 +47,12 @@ describe("invitations envoyées par le serveur de l'agenda en ligne", () => {
     await window.waitForDisplayed({ timeout: 10000 });
     await field("Adresse du serveur").setValue("carddav.norelly.test");
     await window.$("button=Rechercher les agendas").click();
+    // Serveur inconnu du fournisseur : hôte confirmé avant l'envoi du mot
+    // de passe.
+    await window.$("button=Envoyer le mot de passe à ce serveur").waitForDisplayed({
+      timeout: 20000,
+    });
+    await window.$("button=Envoyer le mot de passe à ce serveur").click();
     await window.$("fieldset").waitForDisplayed({ timeout: 20000 });
     await window.$("button=Relier").click();
     // La synchronisation relit ce que le serveur annonce.

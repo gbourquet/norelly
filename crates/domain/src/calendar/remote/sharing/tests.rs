@@ -507,17 +507,39 @@ fn a_long_inviter_name_is_shortened_but_the_address_kept_whole() {
 }
 
 #[test]
-fn a_too_long_address_is_shortened_from_its_start() {
+fn a_too_long_address_keeps_only_its_domain() {
+    // Partie locale qui, raccourcie, se lirait comme une autre adresse.
+    let local = format!("{}john.doe", "b".repeat(56));
+    let domain = format!("{}.example.org", "d".repeat(40));
+    let long_address = format!("{local}@{domain}");
+    for owner_name in ["", "Bob Martin"] {
+        let got = shared_name(&unnamed_invitation(Some(&long_address), owner_name));
+        // Aucune partie locale tronquée : seul le domaine, entier.
+        assert_eq!(got, format!("…@{domain}"));
+    }
+}
+
+#[test]
+fn a_too_long_domain_is_cut_between_its_labels() {
     let local = "b".repeat(64);
     let domain = format!("{}.{}.example.org", "d".repeat(60), "e".repeat(60));
     let long_address = format!("{local}@{domain}");
     for owner_name in ["", "Bob Martin"] {
         let got = shared_name(&unnamed_invitation(Some(&long_address), owner_name));
-        assert_eq!(got.chars().count(), MAX_CALENDAR_NAME_CHARS, "{got}");
-        // La fin de l'adresse (son domaine) reste ; le début est marqué
-        // comme coupé.
-        assert!(got.starts_with('…'), "{got}");
-        assert!(long_address.ends_with(got.trim_start_matches('…')), "{got}");
-        assert!(got.ends_with(".example.org"), "{got}");
+        assert!(got.chars().count() <= MAX_CALENDAR_NAME_CHARS, "{got}");
+        // Les derniers labels du domaine, entiers ; ni partie locale ni
+        // label coupé.
+        assert_eq!(got, format!("…{}.example.org", "e".repeat(60)));
     }
+}
+
+#[test]
+fn a_too_long_host_is_cut_between_its_labels() {
+    let mut invitation = unnamed_invitation(None, "");
+    let host = format!("{}.{}.example.org", "d".repeat(60), "e".repeat(60));
+    invitation.calendar = url(&format!("https://{host}/dav/calendars/bob/team/"));
+    assert_eq!(
+        shared_name(&invitation),
+        format!("…{}.example.org", "e".repeat(60))
+    );
 }

@@ -458,9 +458,10 @@ fn inviter_name(raw: &str, address_known: bool) -> String {
 /// suivi de l'adresse entre parenthèses, ou l'un des deux), sinon l'hôte
 /// de l'agenda ; au plus [`MAX_CALENDAR_NAME_CHARS`] caractères. Trop
 /// long, le nom de l'invitant est raccourci (« … ») et l'adresse gardée
-/// entière ; une adresse seule trop longue est raccourcie par le début
-/// (« … » en tête) : la fin, qui porte le domaine, reste, et le texte ne
-/// peut pas se lire comme une autre adresse complète. `None` seulement si
+/// entière tant qu'elle tient à côté ; sinon l'adresse seule est montrée,
+/// raccourcie si besoin par [`shorten_address`] (jamais une partie locale
+/// tronquée, qui se lirait comme une autre adresse : « …@domaine »). Un
+/// hôte trop long perd ses premiers labels entiers. `None` seulement si
 /// aucun nom valable ne peut être formé (inatteignable : l'hôte n'est
 /// jamais vide).
 #[must_use]
@@ -476,12 +477,12 @@ pub fn shared_calendar_name(invitation: &ShareInvitation) -> Option<CalendarName
             if room >= 2 {
                 format!("{}{suffix}", keep_start(name, room))
             } else {
-                keep_end(&address, MAX_CALENDAR_NAME_CHARS)
+                shorten_address(&address, MAX_CALENDAR_NAME_CHARS)
             }
         }
         (false, None) => keep_start(name, MAX_CALENDAR_NAME_CHARS),
-        (true, Some(address)) => keep_end(&address, MAX_CALENDAR_NAME_CHARS),
-        (true, None) => keep_end(
+        (true, Some(address)) => shorten_address(&address, MAX_CALENDAR_NAME_CHARS),
+        (true, None) => keep_labels(
             &super::confirmation_host(&invitation.calendar),
             MAX_CALENDAR_NAME_CHARS,
         ),
@@ -498,8 +499,37 @@ fn keep_start(text: &str, max: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// `text` en au plus `max` caractères : coupé au début, marqué « … » ;
-/// la fin (le domaine d'une adresse, d'un hôte) reste entière.
+/// `address` en au plus `max` caractères. Trop longue, sa partie locale
+/// n'est jamais gardée en partie (elle se lirait comme une autre
+/// adresse) : « …@domaine », et un domaine encore trop long perd ses
+/// premiers labels ([`keep_labels`]).
+fn shorten_address(address: &str, max: usize) -> String {
+    if address.chars().count() <= max {
+        return address.to_owned();
+    }
+    let domain = address.rsplit_once('@').map_or(address, |(_, d)| d);
+    if domain.chars().count() + 2 <= max {
+        format!("…@{domain}")
+    } else {
+        keep_labels(domain, max)
+    }
+}
+
+/// `host` en au plus `max` caractères : trop long, ses premiers labels
+/// sont retirés entiers et remplacés par « … » ; la fin (le domaine)
+/// reste. Un dernier label plus long que `max` (inatteignable : un label
+/// DNS a 63 caractères au plus) est coupé au début.
+fn keep_labels(host: &str, max: usize) -> String {
+    if host.chars().count() <= max {
+        return host.to_owned();
+    }
+    host.match_indices('.')
+        .map(|(i, _)| &host[i + 1..])
+        .find(|rest| rest.chars().count() < max)
+        .map_or_else(|| keep_end(host, max), |rest| format!("…{rest}"))
+}
+
+/// `text` en au plus `max` caractères : coupé au début, marqué « … ».
 fn keep_end(text: &str, max: usize) -> String {
     let count = text.chars().count();
     if count <= max {

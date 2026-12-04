@@ -54,7 +54,11 @@ donne accès, sur tous ses appareils.
   couleur ; ses événements arrivent au passage de synchronisation suivant
   (lancé aussitôt). Un agenda sans nom prend celui de l'invitant, suivi de
   son adresse ; trop long, le nom est raccourci et l'adresse gardée
-  entière. L'invitation montre déjà ce nom. Partagé en lecture seule, il se consulte sans se
+  entière tant qu'elle tient. Une adresse trop longue pour le nom de
+  l'agenda n'en garde que le domaine (« …@domaine »), jamais un morceau
+  de la partie avant « @ », qui se lirait comme une autre adresse ; un
+  domaine encore trop long perd ses premières parties entières.
+  L'invitation montre déjà ce nom. Partagé en lecture seule, il se consulte sans se
   modifier, comme un agenda abonné.
 - **Refuser** fait disparaître l'invitation ; rien n'est ajouté.
 - Les invitations sont relues à l'ouverture de l'agenda.

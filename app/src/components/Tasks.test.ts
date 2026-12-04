@@ -2,8 +2,9 @@
 // sans suppression pour la liste par défaut, « Nouvelle liste »), vue de
 // la liste (case, Modifier, Supprimer, échéance, tâches faites
 // dépliables, sous-tâches avec leur avancement, « Ajouter une
-// sous-tâche », confirmations de la case et de la suppression), fenêtre
-// de la tâche.
+// sous-tâche », confirmations de la case et de la suppression, étiquettes
+// de priorité et « En cours », menus « Afficher » et « Trier par »),
+// fenêtre de la tâche (priorité, « En cours »).
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import TaskLists from "./TaskLists.svelte";
@@ -11,7 +12,7 @@ import TasksView from "./TasksView.svelte";
 import TaskDialog from "./TaskDialog.svelte";
 import { CommandRegistry } from "../lib/commands/registry";
 import { TasksState, type TasksApi } from "../lib/tasks.svelte";
-import type { TaskDto, TaskListDto } from "../lib/ipc/api";
+import type { TaskDto, TaskListDto, TaskPriorityDto } from "../lib/ipc/api";
 
 const lists: TaskListDto[] = [
   { id: 1, name: "Mes tâches", default: true, open: 2, done: 1 },
@@ -26,12 +27,16 @@ const task = (id: number, title: string, extra: Partial<TaskDto> = {}): TaskDto 
   due: null,
   done: false,
   mail: null,
+  priority: null,
+  in_process: false,
   ...extra,
 });
 
 const open = [
   task(1, "Pain"),
   task(2, "Rapport", {
+    priority: "high",
+    in_process: true,
     notes: "Chiffres",
     due: { kind: "at", at: { date: { year: 2025, month: 6, day: 3 }, hour: 18, minute: 0 } },
   }),
@@ -72,6 +77,15 @@ function fakeApi() {
       notes: draft.notes,
     })),
     setTaskDone: vi.fn(async (id: number, done: boolean) => ({ ...task(id, "Pain"), done })),
+    setTaskPriority: vi.fn(async (id: number, priority: TaskPriorityDto | null) => ({
+      ...task(id, "Rapport"),
+      priority,
+    })),
+    setTaskInProcess: vi.fn(async (id: number, on: boolean) => ({
+      ...task(id, "Rapport"),
+      in_process: on,
+    })),
+    viewTasks: vi.fn(async () => ({ tasks: [open[1] as TaskDto], next: null, subtasks: [] })),
     deleteTask: vi.fn(async () => true),
   } satisfies TasksApi;
 }
@@ -241,6 +255,72 @@ describe("sous-tâches", () => {
     );
     await fireEvent.click(screen.getByRole("button", { name: "Supprimer « Chiffres clés »" }));
     expect(await screen.findByText("Sa sous-tâche sera supprimée elle aussi.")).toBeInTheDocument();
+  });
+});
+
+describe("priorité, état, filtre et tri", () => {
+  it("étiquettes dans la liste ; « Afficher » et « Trier par » relisent la liste", async () => {
+    const { api, tasks } = await shown();
+    render(TasksView, { props: { tasks, onOpen: vi.fn() } });
+    expect(screen.getByTitle("Priorité : Haute")).toHaveTextContent("Haute");
+    expect(screen.getByText("En cours")).toBeInTheDocument();
+
+    const show = screen.getByLabelText("Afficher");
+    expect(show).toHaveValue("open");
+    expect(
+      Array.from((show as HTMLSelectElement).options).map((o) => o.textContent?.trim()),
+    ).toEqual(["À faire", "Aujourd'hui", "En retard", "Terminées", "Toutes"]);
+    await fireEvent.change(show, { target: { value: "overdue" } });
+    expect(api.viewTasks).toHaveBeenLastCalledWith(
+      1,
+      "overdue",
+      "added",
+      null,
+      100,
+      "Europe/Paris",
+    );
+    // Hors « À faire » : pas de section des tâches faites.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /tâches faites/ })).not.toBeInTheDocument(),
+    );
+
+    const sort = screen.getByLabelText("Trier par");
+    await fireEvent.change(sort, { target: { value: "priority" } });
+    expect(api.viewTasks).toHaveBeenLastCalledWith(
+      1,
+      "overdue",
+      "priority",
+      null,
+      100,
+      "Europe/Paris",
+    );
+  });
+
+  it("fenêtre : priorité et « En cours » enregistrés seulement s'ils changent", async () => {
+    const { api, tasks } = await shown();
+    const onClose = vi.fn();
+    render(TaskDialog, { props: { open: true, task: open[0] ?? null, tasks, onClose } });
+    const priority = await screen.findByLabelText("Priorité");
+    expect(priority).toHaveValue("");
+    expect(screen.getByLabelText("En cours")).not.toBeChecked();
+    await fireEvent.change(priority, { target: { value: "low" } });
+    await fireEvent.click(screen.getByLabelText("En cours"));
+    await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.setTaskPriority).toHaveBeenCalledWith(1, "low", "Europe/Paris");
+    expect(api.setTaskInProcess).toHaveBeenCalledWith(1, true, "Europe/Paris");
+  });
+
+  it("fenêtre : rien n'est réglé quand priorité et état restent", async () => {
+    const { api, tasks } = await shown();
+    const onClose = vi.fn();
+    render(TaskDialog, { props: { open: true, task: open[1] ?? null, tasks, onClose } });
+    expect(await screen.findByLabelText("Priorité")).toHaveValue("high");
+    expect(screen.getByLabelText("En cours")).toBeChecked();
+    await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.setTaskPriority).not.toHaveBeenCalled();
+    expect(api.setTaskInProcess).not.toHaveBeenCalled();
   });
 });
 

@@ -1,7 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
-import type { SubtaskGroupDto, TaskDraftDto, TaskDto, TaskListDto } from "./ipc/api";
+import type {
+  SubtaskGroupDto,
+  TaskDraftDto,
+  TaskDto,
+  TaskFilterDto,
+  TaskListDto,
+  TaskOrderDto,
+  TaskPriorityDto,
+} from "./ipc/api";
 import { IpcFailure } from "./errors";
-import { TASK_PAGE, TasksState, dueFields, dueOf, dueText, type TasksApi } from "./tasks.svelte";
+import {
+  TASK_PAGE,
+  TasksState,
+  dueFields,
+  dueOf,
+  dueText,
+  priorityText,
+  type TasksApi,
+} from "./tasks.svelte";
 
 /** Élément `i` de `items`, qui doit exister. */
 function nth<T>(items: readonly T[], i: number): T {
@@ -48,6 +64,8 @@ function fakeApi() {
       due: draft.due ?? null,
       done: false,
       mail: draft.mail ?? null,
+      priority: null,
+      in_process: false,
     };
     tasks.push(task);
     return task;
@@ -131,10 +149,52 @@ function fakeApi() {
     }),
     setTaskDone: vi.fn(async (id: number, done: boolean, zone: string) => {
       void zone;
-      const task = { ...find(id), done };
+      const task = { ...find(id), done, in_process: false };
       tasks = tasks.map((t) => (t.id === id ? task : t));
       return task;
     }),
+    setTaskPriority: vi.fn(async (id: number, priority: TaskPriorityDto | null, zone: string) => {
+      void zone;
+      const task = { ...find(id), priority };
+      tasks = tasks.map((t) => (t.id === id ? task : t));
+      return task;
+    }),
+    setTaskInProcess: vi.fn(async (id: number, on: boolean, zone: string) => {
+      void zone;
+      const task = { ...find(id), in_process: on, done: on ? false : find(id).done };
+      tasks = tasks.map((t) => (t.id === id ? task : t));
+      return task;
+    }),
+    // Vue simplifiée : à faire, faites ou toutes ; ordre d'ajout ou de
+    // priorité ; curseur opaque : rang de la tâche suivante.
+    viewTasks: vi.fn(
+      async (
+        list: number,
+        filter: TaskFilterDto,
+        order: TaskOrderDto,
+        after: string | null,
+        limit: number,
+        zone: string,
+      ) => {
+        void zone;
+        const levels = { high: 1, normal: 5, low: 9 };
+        const rank = (t: TaskDto) => (t.priority === null ? 10 : levels[t.priority]);
+        const kept = tasks.filter(
+          (t) =>
+            t.list === list &&
+            !parents.has(t.id) &&
+            (filter === "all" || t.done === (filter === "done")),
+        );
+        if (order === "priority") kept.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+        const from = after === null ? 0 : Number(after);
+        const page = kept.slice(from, from + limit);
+        return {
+          tasks: page,
+          next: kept.length > from + limit ? String(from + limit) : null,
+          subtasks: page.flatMap(group),
+        };
+      },
+    ),
     deleteTask: vi.fn(async (id: number) => {
       const before = tasks.length;
       tasks = tasks.filter((t) => t.id !== id && parents.get(t.id) !== id);
@@ -256,6 +316,78 @@ describe("tâches", () => {
       TASK_PAGE,
       "Europe/Paris",
     );
+  });
+
+  it("règle la priorité et « en cours » d'une tâche, mise à jour en place", async () => {
+    const { api, state } = await opened();
+    await state.add("Rapport");
+    await state.add("Pain");
+    await state.setPriority(nth(state.open, 1), "high");
+    expect(api.setTaskPriority).toHaveBeenCalledWith(nth(state.open, 1).id, "high", "Europe/Paris");
+    expect(state.open.map((t) => [t.title, t.priority])).toEqual([
+      ["Rapport", null],
+      ["Pain", "high"],
+    ]);
+    await state.setInProcess(nth(state.open, 0), true);
+    expect(nth(state.open, 0).in_process).toBe(true);
+    await state.setInProcess(nth(state.open, 0), false);
+    expect(nth(state.open, 0).in_process).toBe(false);
+  });
+
+  it("filtre et tri : la liste est relue selon la vue choisie, page par page", async () => {
+    const { api, state } = await opened();
+    expect(state.filter).toBe("open");
+    expect(state.order).toBe("added");
+    for (let i = 0; i < TASK_PAGE + 1; i++) await state.add(`T${i}`);
+    await state.setPriority(nth(state.open, 3), "high");
+    await state.setDone(nth(state.open, 0), true);
+    await state.setView("all", "priority");
+    const list = chosen(state).id;
+    expect(api.viewTasks).toHaveBeenLastCalledWith(
+      list,
+      "all",
+      "priority",
+      null,
+      TASK_PAGE,
+      "Europe/Paris",
+    );
+    expect(nth(state.open, 0).title).toBe("T3");
+    // Les tâches faites font partie de la vue « Toutes » : pas de
+    // section à part.
+    expect(state.doneSection).toBe(false);
+    expect(state.hasMore).toBe(true);
+    await state.more();
+    expect(state.open).toHaveLength(TASK_PAGE + 1);
+    expect(state.hasMore).toBe(false);
+    expect(api.viewTasks).toHaveBeenLastCalledWith(
+      list,
+      "all",
+      "priority",
+      String(TASK_PAGE),
+      TASK_PAGE,
+      "Europe/Paris",
+    );
+
+    // Hors vue par défaut, une case cochée relit la vue.
+    await state.setView("done", "added");
+    expect(state.open.map((t) => t.title)).toEqual(["T0"]);
+    await state.setDone(nth(state.open, 0), false);
+    expect(state.open).toEqual([]);
+
+    // Retour à « À faire » par ordre d'ajout : lecture d'origine, section
+    // des faites.
+    await state.setView("open", "added");
+    expect(state.doneSection).toBe(true);
+    expect(api.listTasks).toHaveBeenLastCalledWith(list, false, null, TASK_PAGE, "Europe/Paris");
+  });
+
+  it("hors vue par défaut, une priorité changée relit la vue (l'ordre peut changer)", async () => {
+    const { state } = await opened();
+    await state.add("A");
+    await state.add("B");
+    await state.setView("open", "priority");
+    await state.setPriority(nth(state.open, 1), "high");
+    expect(state.open.map((t) => t.title)).toEqual(["B", "A"]);
   });
 
   it("une erreur de lecture s'affiche sans rien casser", async () => {
@@ -401,5 +533,15 @@ describe("échéance saisie", () => {
     expect(
       dueFields({ kind: "at", at: { date: { year: 987, month: 1, day: 9 }, hour: 7, minute: 5 } }),
     ).toEqual({ date: "0987-01-09", time: "07:05" });
+  });
+});
+
+describe("priorité affichée", () => {
+  it("un libellé par niveau", () => {
+    expect(["high", "normal", "low"].map((p) => priorityText(p as "high"))).toEqual([
+      "Haute",
+      "Normale",
+      "Basse",
+    ]);
   });
 });

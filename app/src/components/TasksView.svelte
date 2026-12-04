@@ -2,11 +2,13 @@
   // Tâches de la liste choisie : champ « Ajouter une tâche » (Entrée ou
   // bouton « Ajouter »), tâches à faire avec leur case, leur échéance et
   // les boutons « Modifier » et « Supprimer » ; un clic sur le titre
-  // ouvre aussi la tâche. Sous chaque tâche, ses sous-tâches et
-  // « Ajouter une sous-tâche » (TaskSubtasks) ; cocher ou supprimer une
-  // tâche qui a des sous-tâches passe par une confirmation
-  // (TaskConfirmDialogs). Les tâches faites se consultent en dépliant
-  // leur section, sous la liste. Textes affichés échappés.
+  // ouvre aussi la tâche. Étiquettes de priorité et « En cours » à côté
+  // du titre. Sous chaque tâche, ses sous-tâches et « Ajouter une
+  // sous-tâche » (TaskSubtasks) ; cocher ou supprimer une tâche qui a des
+  // sous-tâches passe par une confirmation (TaskConfirmDialogs). Menus
+  // « Afficher » (filtre) et « Trier par » au-dessus de la liste. Avec
+  // « À faire », les tâches faites se consultent en dépliant leur section,
+  // sous la liste. Textes affichés échappés.
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -16,8 +18,8 @@
   import ClockIcon from "@lucide/svelte/icons/calendar-clock";
   import { m } from "../lib/paraglide/messages.js";
   import { activeLocale } from "../lib/i18n";
-  import type { TaskDto } from "../lib/ipc/api";
-  import { dueText, type TasksState } from "../lib/tasks.svelte";
+  import type { TaskDto, TaskFilterDto, TaskOrderDto } from "../lib/ipc/api";
+  import { dueText, priorityText, type TasksState } from "../lib/tasks.svelte";
   import TaskSubtasks from "./TaskSubtasks.svelte";
   import TaskConfirmDialogs from "./TaskConfirmDialogs.svelte";
 
@@ -31,6 +33,19 @@
   let title = $state("");
   let adding = $state(false);
   const list = $derived(tasks.selected);
+
+  const FILTERS: { value: TaskFilterDto; label: () => string }[] = [
+    { value: "open", label: m.tasks_filter_open },
+    { value: "today", label: m.tasks_filter_today },
+    { value: "overdue", label: m.tasks_filter_overdue },
+    { value: "done", label: m.tasks_filter_done },
+    { value: "all", label: m.tasks_filter_all },
+  ];
+  const ORDERS: { value: TaskOrderDto; label: () => string }[] = [
+    { value: "added", label: m.tasks_order_added },
+    { value: "due", label: m.tasks_order_due },
+    { value: "priority", label: m.tasks_order_priority },
+  ];
 
   async function add(): Promise<void> {
     if (adding) return;
@@ -66,7 +81,19 @@
       title={m.tasks_edit_task({ title: task.title })}
       onclick={() => onOpen(task)}
     >
-      <span class="text">{task.title}</span>
+      <span class="heading">
+        <span class="text">{task.title}</span>
+        {#if task.priority !== null}
+          <span
+            class="badge priority {task.priority}"
+            title={m.tasks_priority_badge({ level: priorityText(task.priority) })}
+            >{priorityText(task.priority)}</span
+          >
+        {/if}
+        {#if task.in_process}
+          <span class="badge in-process">{m.tasks_in_process()}</span>
+        {/if}
+      </span>
       {#if task.due !== null || task.notes !== ""}
         <span class="meta">
           {#if task.due !== null}
@@ -143,8 +170,37 @@
     <p class="error" role="alert">{tasks.error}</p>
   {/if}
 
+  <div class="view-options">
+    <label class="option">
+      <span>{m.tasks_filter_label()}</span>
+      <select
+        class="input"
+        value={tasks.filter}
+        disabled={list === null}
+        onchange={(e) => void tasks.setView(e.currentTarget.value as TaskFilterDto, tasks.order)}
+      >
+        {#each FILTERS as filter (filter.value)}
+          <option value={filter.value}>{filter.label()}</option>
+        {/each}
+      </select>
+    </label>
+    <label class="option">
+      <span>{m.tasks_order_label()}</span>
+      <select
+        class="input"
+        value={tasks.order}
+        disabled={list === null}
+        onchange={(e) => void tasks.setView(tasks.filter, e.currentTarget.value as TaskOrderDto)}
+      >
+        {#each ORDERS as order (order.value)}
+          <option value={order.value}>{order.label()}</option>
+        {/each}
+      </select>
+    </label>
+  </div>
+
   {#if tasks.open.length === 0}
-    <p class="empty">{m.tasks_empty()}</p>
+    <p class="empty">{tasks.filter === "open" ? m.tasks_empty() : m.tasks_view_empty()}</p>
   {:else}
     <ul class="list">
       {#each tasks.open as task (task.id)}
@@ -154,7 +210,7 @@
     </ul>
   {/if}
 
-  {#if list !== null && list.done > 0}
+  {#if list !== null && list.done > 0 && tasks.doneSection}
     <button
       class="btn btn-ghost done-toggle"
       type="button"
@@ -207,6 +263,47 @@
     margin: 0;
     font-size: var(--font-size-xl);
     overflow-wrap: anywhere;
+  }
+
+  .view-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  .option {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
+  .heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .badge {
+    flex: none;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+    line-height: 1.5;
+  }
+
+  .badge.high {
+    border-color: var(--color-danger);
+    color: var(--color-danger);
+  }
+
+  .badge.in-process {
+    border-color: var(--color-accent);
+    color: var(--color-accent);
   }
 
   .add {

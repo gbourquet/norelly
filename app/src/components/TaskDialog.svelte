@@ -1,15 +1,16 @@
 <script lang="ts">
   // Une tâche ouverte : titre, notes, échéance (un jour, avec une heure
-  // facultative dans le fuseau de l'utilisateur). Rust revalide tout ;
-  // un refus s'affiche sous le formulaire. Sans tâche enregistrée mais
-  // avec un préremplissage (créée depuis un mail), la fiche crée la tâche
-  // dans la liste choisie. Une tâche créée depuis un mail propose de
-  // rouvrir ce mail, ou signale qu'il n'est plus là.
+  // facultative dans le fuseau de l'utilisateur), priorité et case « En
+  // cours » d'une tâche enregistrée. Rust revalide tout ; un refus
+  // s'affiche sous le formulaire. Sans tâche enregistrée mais avec un
+  // préremplissage (créée depuis un mail), la fiche crée la tâche dans la
+  // liste choisie. Une tâche créée depuis un mail propose de rouvrir ce
+  // mail, ou signale qu'il n'est plus là.
   import Modal from "./Modal.svelte";
   import MailIcon from "@lucide/svelte/icons/mail";
   import { m } from "../lib/paraglide/messages.js";
-  import type { TaskDraftDto, TaskDto } from "../lib/ipc/api";
-  import { dueFields, dueOf, type TasksState } from "../lib/tasks.svelte";
+  import type { TaskDraftDto, TaskDto, TaskPriorityDto } from "../lib/ipc/api";
+  import { dueFields, dueOf, priorityText, type TasksState } from "../lib/tasks.svelte";
 
   interface Props {
     open: boolean;
@@ -37,6 +38,10 @@
   let notes = $state("");
   let date = $state("");
   let time = $state("");
+  /** Niveau choisi ; `""` : aucune priorité. */
+  let priority = $state<TaskPriorityDto | "">("");
+  let inProcess = $state(false);
+  const LEVELS: TaskPriorityDto[] = ["high", "normal", "low"];
   let error = $state<string | null>(null);
   let busy = $state(false);
 
@@ -48,6 +53,8 @@
     title = source.title;
     notes = source.notes;
     ({ date, time } = dueFields(source.due ?? null));
+    priority = task?.priority ?? "";
+    inProcess = task?.in_process ?? false;
     error = null;
   });
 
@@ -60,6 +67,15 @@
         task !== null
           ? await tasks.save(task.id, { title, notes, due, mail: null })
           : await tasks.create({ title, notes, due, mail: prefill?.mail ?? null });
+      // Priorité et « en cours » réglés seulement s'ils ont changé : une
+      // priorité reçue d'un autre agenda reste telle quelle.
+      const level = priority === "" ? null : priority;
+      if (task !== null && error === null && level !== task.priority) {
+        error = await tasks.setPriority(task, level);
+      }
+      if (task !== null && error === null && inProcess !== task.in_process) {
+        error = await tasks.setInProcess(task, inProcess);
+      }
       if (error === null) onClose();
     } finally {
       busy = false;
@@ -121,6 +137,23 @@
         </button>
       {/if}
     {/if}
+    {#if task !== null}
+      <div class="state">
+        <label class="field">
+          <span>{m.tasks_priority_label()}</span>
+          <select class="input" bind:value={priority} disabled={busy}>
+            <option value="">{m.tasks_priority_none()}</option>
+            {#each LEVELS as level (level)}
+              <option value={level}>{priorityText(level)}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={inProcess} disabled={busy} />
+          <span>{m.tasks_in_process()}</span>
+        </label>
+      </div>
+    {/if}
     {#if error}
       <p class="error" role="alert">{error}</p>
     {/if}
@@ -158,6 +191,33 @@
     flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--space-3);
+  }
+
+  .state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-4);
+  }
+
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 32px;
+    cursor: pointer;
+  }
+
+  .check input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--color-accent);
+  }
+
+  .check input:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
   }
 
   .actions {

@@ -1,11 +1,13 @@
 // Tâches (runes Svelte 5) : listes (« Mes tâches » créée d'office, créer,
 // renommer, supprimer), tâches de la liste choisie lues par pages, à
 // faire puis faites dans une section dépliable ; ajouter, modifier,
-// cocher, décocher, supprimer. Sous-tâches affichées sous leur tâche
-// (un seul niveau, à plat), avec l'avancement ; cocher une tâche aux
-// sous-tâches à faire, ou supprimer une tâche qui en a, passe par une
-// confirmation. Rust revalide tout (titre, notes, échéance, nom de liste
-// libre, liste par défaut, plan des sous-tâches) ; aucune décision ici.
+// cocher, décocher, supprimer ; priorité et « en cours » ; filtre et tri
+// de la liste affichée. Sous-tâches affichées sous leur tâche (un seul
+// niveau, à plat), avec l'avancement ; cocher une tâche aux sous-tâches à
+// faire, ou supprimer une tâche qui en a, passe par une confirmation.
+// Rust revalide tout (titre, notes, échéance, nom de liste libre, liste
+// par défaut, plan des sous-tâches) et décide de ce que retient un filtre
+// (aujourd'hui, en retard) ; aucune décision ici.
 
 import type {
   Api,
@@ -14,9 +16,13 @@ import type {
   TaskDraftDto,
   TaskDto,
   TaskDueDto,
+  TaskFilterDto,
   TaskListDto,
+  TaskOrderDto,
+  TaskPriorityDto,
 } from "./ipc/api";
 import { errorText } from "./errors";
+import { m } from "./paraglide/messages.js";
 import { systemTimeZone } from "./calendar-format";
 
 export type TasksApi = Pick<
@@ -30,6 +36,9 @@ export type TasksApi = Pick<
   | "createTask"
   | "updateTask"
   | "setTaskDone"
+  | "setTaskPriority"
+  | "setTaskInProcess"
+  | "viewTasks"
   | "deleteTask"
   | "createSubtask"
   | "completeTaskWithSubtasks"
@@ -62,6 +71,18 @@ export function dueText(due: TaskDueDto, locale?: string): string {
     ...(due.kind === "at" ? { hour: "2-digit", minute: "2-digit" } : {}),
   };
   return new Intl.DateTimeFormat(locale, options).format(instant);
+}
+
+/** Libellé d'un niveau de priorité. */
+export function priorityText(priority: TaskPriorityDto): string {
+  switch (priority) {
+    case "high":
+      return m.tasks_priority_high();
+    case "normal":
+      return m.tasks_priority_normal();
+    case "low":
+      return m.tasks_priority_low();
+  }
 }
 
 /** Nombre entier d'un morceau de saisie ; illisible : 0 (refusé par
@@ -99,6 +120,10 @@ function inOrder(tasks: TaskDto[]): TaskDto[] {
 
 export class TasksState {
   lists = $state<TaskListDto[]>([]);
+  /** Filtre de la liste affichée (« À faire » par défaut). */
+  filter = $state<TaskFilterDto>("open");
+  /** Tri de la liste affichée (ordre d'ajout par défaut). */
+  order = $state<TaskOrderDto>("added");
   selectedId = $state<number | null>(null);
   /** Tâches à faire de la liste choisie (pages lues). */
   open = $state<TaskDto[]>([]);
@@ -114,6 +139,8 @@ export class TasksState {
   pendingRemove = $state<{ task: TaskDto; count: number } | null>(null);
   #openNext = $state<number | null>(null);
   #doneNext = $state<number | null>(null);
+  /** Curseur de la vue filtrée ou triée (hors vue par défaut). */
+  #viewNext = $state<string | null>(null);
   readonly #api: TasksApi;
   readonly #zone: () => string;
 
@@ -126,9 +153,26 @@ export class TasksState {
     return this.lists.find((l) => l.id === this.selectedId) ?? null;
   }
 
+  /** Vue par défaut : à faire, dans l'ordre d'ajout ; les tâches faites
+   * s'y consultent dans leur section dépliable. */
+  get #isDefault(): boolean {
+    return this.filter === "open" && this.order === "added";
+  }
+
+  /** Section dépliable des tâches faites, sous la liste : seulement avec
+   * le filtre « À faire » (« Terminées » et « Toutes » les montrent dans
+   * la liste). */
+  get doneSection(): boolean {
+    return this.filter === "open";
+  }
+
   /** Une page de tâches à faire (ou faites, section dépliée) reste à lire. */
   get hasMore(): boolean {
-    return this.#openNext !== null || (this.showDone && this.#doneNext !== null);
+    return (
+      this.#openNext !== null ||
+      this.#viewNext !== null ||
+      (this.doneSection && this.showDone && this.#doneNext !== null)
+    );
   }
 
   /** Affichage des tâches : « Mes tâches » (nom traduit `defaultName`)
@@ -165,16 +209,40 @@ export class TasksState {
     return this.#api.listTasks(id, done, after, TASK_PAGE, this.#zone());
   }
 
-  /** Choisit la liste `id` et lit sa première page. */
+  /** Page de la vue filtrée ou triée, après le curseur `after`. */
+  async #viewPage(after: string | null) {
+    const id = this.selectedId;
+    if (id === null) return { tasks: [], next: null };
+    return this.#api.viewTasks(id, this.filter, this.order, after, TASK_PAGE, this.#zone());
+  }
+
+  /** Choisit le filtre et le tri, puis relit la liste affichée. */
+  async setView(filter: TaskFilterDto, order: TaskOrderDto): Promise<void> {
+    this.filter = filter;
+    this.order = order;
+    if (this.selectedId !== null) await this.select(this.selectedId);
+  }
+
+  /** Choisit la liste `id` et lit sa première page (filtre et tri
+   * gardés). */
   async select(id: number): Promise<void> {
     this.selectedId = id;
     try {
-      const open = await this.#page(false, null);
-      this.open = open.tasks;
-      this.#openNext = open.next;
       this.groups = {};
-      this.#keep(open.subtasks);
-      if (this.showDone) await this.#loadDone();
+      if (this.#isDefault) {
+        const open = await this.#page(false, null);
+        this.open = open.tasks;
+        this.#openNext = open.next;
+        this.#viewNext = null;
+        this.#keep(open.subtasks);
+      } else {
+        const page = await this.#viewPage(null);
+        this.open = page.tasks;
+        this.#viewNext = page.next;
+        this.#openNext = null;
+        this.#keep(page.subtasks);
+      }
+      if (this.doneSection && this.showDone) await this.#loadDone();
       else {
         this.done = [];
         this.#doneNext = null;
@@ -195,7 +263,12 @@ export class TasksState {
   /** Page suivante : tâches à faire d'abord, puis faites. */
   async more(): Promise<void> {
     try {
-      if (this.#openNext !== null) {
+      if (this.#viewNext !== null) {
+        const page = await this.#viewPage(this.#viewNext);
+        this.open = [...this.open, ...page.tasks];
+        this.#viewNext = page.next;
+        this.#keep(page.subtasks);
+      } else if (this.#openNext !== null) {
         const page = await this.#page(false, this.#openNext);
         this.open = [...this.open, ...page.tasks];
         this.#openNext = page.next;
@@ -232,8 +305,9 @@ export class TasksState {
         { title: title.trim(), notes: "", due: null, mail: null },
         this.#zone(),
       );
+      if (!this.#isDefault) await this.#reload();
       // Tâche ajoutée en fin de liste : visible seulement si tout est lu.
-      if (this.#openNext === null) this.open = [...this.open, task];
+      else if (this.#openNext === null) this.open = [...this.open, task];
       await this.#refreshCounts();
       return true;
     } catch (e) {
@@ -380,6 +454,11 @@ export class TasksState {
     }
     try {
       const updated = await this.#api.setTaskDone(task.id, done, this.#zone());
+      if (!this.#isDefault) {
+        await this.#reload();
+        await this.#refreshCounts();
+        return;
+      }
       this.open = this.open.filter((t) => t.id !== task.id);
       this.done = this.done.filter((t) => t.id !== task.id);
       if (updated.done) {
@@ -417,24 +496,64 @@ export class TasksState {
    * texte du refus, `null` si c'est fait. */
   async save(id: number, draft: TaskDraftDto): Promise<string | null> {
     try {
-      const updated = await this.#api.updateTask(id, draft, this.#zone());
-      const replace = (tasks: TaskDto[]) => tasks.map((t) => (t.id === id ? updated : t));
-      this.open = replace(this.open);
-      this.done = replace(this.done);
-      const groups: Record<number, SubtaskGroupDto> = {};
-      for (const [key, group] of Object.entries(this.groups)) {
-        groups[Number(key)] = {
-          ...group,
-          items: group.items.map((item) =>
-            item.task.id === id ? { ...item, task: updated } : item,
-          ),
-        };
-      }
-      this.groups = groups;
+      this.#replace(await this.#api.updateTask(id, draft, this.#zone()));
+      // Échéance changée : la tâche peut quitter le filtre ou changer de
+      // place.
+      if (!this.#isDefault) await this.#reload();
       return null;
     } catch (e) {
       return errorText(e);
     }
+  }
+
+  /** Règle le niveau de priorité de `task` (`null` : aucune). */
+  async setPriority(task: TaskDto, priority: TaskPriorityDto | null): Promise<string | null> {
+    try {
+      this.#replace(await this.#api.setTaskPriority(task.id, priority, this.#zone()));
+      if (!this.#isDefault) await this.#reload();
+      return null;
+    } catch (e) {
+      return errorText(e);
+    }
+  }
+
+  /** Marque `task` en cours (`on`) ou la remet à faire. */
+  async setInProcess(task: TaskDto, on: boolean): Promise<string | null> {
+    try {
+      const updated = await this.#api.setTaskInProcess(task.id, on, this.#zone());
+      if (updated.done === task.done) {
+        this.#replace(updated);
+        return null;
+      }
+      // Tâche faite remise en cours : elle change de section ou de vue.
+      await this.#reload();
+      await this.#refreshCounts();
+      return null;
+    } catch (e) {
+      return errorText(e);
+    }
+  }
+
+  /** Remplace la tâche lue par sa nouvelle version. */
+  #replace(updated: TaskDto): void {
+    const replace = (tasks: TaskDto[]) => tasks.map((t) => (t.id === updated.id ? updated : t));
+    this.open = replace(this.open);
+    this.done = replace(this.done);
+    const groups: Record<number, SubtaskGroupDto> = {};
+    for (const [key, group] of Object.entries(this.groups)) {
+      groups[Number(key)] = {
+        ...group,
+        items: group.items.map((item) =>
+          item.task.id === updated.id ? { ...item, task: updated } : item,
+        ),
+      };
+    }
+    this.groups = groups;
+  }
+
+  /** Relit la liste affichée depuis le début. */
+  async #reload(): Promise<void> {
+    if (this.selectedId !== null) await this.select(this.selectedId);
   }
 
   /** Crée la liste `name` et la choisit ; renvoie le texte du refus. */

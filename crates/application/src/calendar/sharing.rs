@@ -10,6 +10,7 @@
 //! adresse fournie par l'interface et relie au compte l'agenda d'une
 //! invitation acceptée : le passage de synchronisation suivant le remplit.
 
+use super::online::allowed;
 use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{CalendarId, CalendarName};
@@ -20,7 +21,6 @@ use norelly_domain::calendar::remote::sharing::{
 use norelly_domain::calendar::remote::{
     DavCredentials, LinkTarget, ProposedCalendar, RemoteCalendarLink, plan_links,
 };
-use super::online::allowed;
 use norelly_domain::ports::{
     AccountRepository, AccountStoreError, CalDavClient, CalDavError, CalendarQuery,
     CalendarShareStore, CalendarSharing, CalendarSyncStore, CalendarSyncStoreError, SecretKey,

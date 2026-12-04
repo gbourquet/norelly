@@ -3,12 +3,16 @@
 //! propre colonne, la parente (`parent_uid`) et les propriétés inconnues
 //! aussi. Les dates sont stockées
 //! comme celles des événements ([`TimeRecord`]) ; l'instant de fin en
-//! secondes Unix.
+//! secondes Unix ; le lien vers le mail d'origine comme celui d'un
+//! événement (compte, `Message-ID`).
 
 use std::fmt;
 
+use norelly_domain::account::AccountId;
 use norelly_domain::calendar::event::OpaqueProperties;
+use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::time::{Instant, MAX_TIME_ZONE_ID_LEN};
+use norelly_domain::compose::draft::MAX_MESSAGE_ID_LEN;
 use norelly_domain::ports::StoreError;
 use norelly_domain::tasks::task::{
     MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS, Task, TaskError, TaskInput, TaskStatus,
@@ -24,12 +28,14 @@ const fn json_text(chars: usize) -> usize {
 }
 
 /// Octets au plus du JSON d'une tâche que le domaine accepte : titre,
-/// notes, échéance, plus 256 octets de clés et de nombres.
+/// notes, échéance, lien vers un mail, plus 256 octets de clés et de
+/// nombres.
 const WORST_TASK_BYTES: usize = 256
     + json_text(MAX_TASK_TITLE_CHARS)
     + json_text(MAX_TASK_NOTES_CHARS)
     + 64
-    + json_text(MAX_TIME_ZONE_ID_LEN);
+    + json_text(MAX_TIME_ZONE_ID_LEN)
+    + json_text(MAX_MESSAGE_ID_LEN);
 
 /// Taille maximale relue de la colonne `data` : le double de
 /// [`WORST_TASK_BYTES`], marge pour les champs à venir. Au-delà, la ligne
@@ -42,6 +48,7 @@ pub(super) enum TaskDefect {
     TooLarge,
     Json,
     Time,
+    MailLink,
     Task(TaskError),
 }
 
@@ -51,6 +58,7 @@ impl fmt::Display for TaskDefect {
             Self::TooLarge => f.write_str("JSON trop gros"),
             Self::Json => f.write_str("JSON illisible"),
             Self::Time => f.write_str("date, fuseau ou instant hors bornes"),
+            Self::MailLink => f.write_str("lien vers un mail invalide"),
             // Refus du domaine : une nature, jamais une valeur.
             Self::Task(e) => write!(f, "tâche refusée : {e}"),
         }
@@ -103,6 +111,9 @@ struct TaskRecord {
     /// Instant de fin, secondes Unix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     completed: Option<i64>,
+    /// Lien vers le mail d'origine : compte, `Message-ID`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mail: Option<(i64, String)>,
 }
 
 /// JSON de la tâche `task` (sans son `UID` ni ses propriétés inconnues).
@@ -114,6 +125,10 @@ pub(super) fn encode(task: &Task) -> Result<String, StoreError> {
         due: input.due.as_ref().map(TimeRecord::of),
         status: input.status.map(StatusRecord::of),
         completed: input.completed.map(Instant::unix_seconds),
+        mail: input
+            .mail_link
+            .as_ref()
+            .map(|link| (link.account().get(), link.message_id().to_owned())),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("tâche en JSON : {e}")))
 }
@@ -145,6 +160,13 @@ pub(super) fn decode(
         .transpose()
         .map_err(|_| TaskDefect::Time)?;
     input.parent = parent;
+    input.mail_link = record
+        .mail
+        .map(|(account, message_id)| {
+            let account = AccountId::new(account).map_err(|_| TaskDefect::MailLink)?;
+            MailLink::new(account, &message_id).map_err(|_| TaskDefect::MailLink)
+        })
+        .transpose()?;
     input.extra = OpaqueProperties::new(extra).map_err(|_| TaskDefect::TooLarge)?;
     Task::from_stored(input).map_err(TaskDefect::Task)
 }
@@ -162,6 +184,27 @@ mod tests {
             let extra = task.input().extra.as_str().to_owned();
             let parent = task.parent().map(str::to_owned);
             assert_eq!(decode(task.uid(), parent, &data, extra).unwrap(), task);
+        }
+    }
+
+    #[test]
+    fn lien_vers_le_mail_garde() {
+        use norelly_domain::account::AccountId;
+        use norelly_domain::calendar::mail_link::MailLink;
+        let mut input = sample_tasks().remove(0).into_input();
+        input.mail_link =
+            Some(MailLink::new(AccountId::new(3).unwrap(), "abc@example.org").unwrap());
+        let task = Task::from_stored(input).unwrap();
+        let data = encode(&task).unwrap();
+        let extra = task.input().extra.as_str().to_owned();
+        assert_eq!(decode(task.uid(), None, &data, extra).unwrap(), task);
+        // Lien invalide en base : la tâche est écartée.
+        for data in [r#"{"mail":[0,"abc@x"]}"#, r#"{"mail":[3,"a b"]}"#] {
+            assert_eq!(
+                decode("u", None, data, String::new()),
+                Err(TaskDefect::MailLink),
+                "{data}"
+            );
         }
     }
 

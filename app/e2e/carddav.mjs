@@ -12,9 +12,13 @@
 // identifiants) : GET /agendas/feries.ics?jeton=e2e, iCalendar avec ETag,
 // « 304 » si rien n'a changé. Un jour férié demain ; après un POST sur
 // /agendas/suivant du port de contrôle, un match le surlendemain en plus.
+//
+// Il sert enfin l'agenda en ligne d'un compte (CalDAV, e2e/caldav.mjs) ;
+// GET /agenda-en-ligne sur le port de contrôle rend ses objets.
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import { handleCalDav, onlineCalendarObjects } from "./caldav.mjs";
 
 const user = "norelly";
 const password = process.env.NORELLY_E2E_PASSWORD ?? "";
@@ -107,6 +111,7 @@ function serveFeed(req, res, url) {
 function handle(req, res, body) {
   const url = new URL(req.url, "https://carddav.norelly.test");
   if (url.pathname === "/agendas/feries.ics") return serveFeed(req, res, url);
+  if (handleCalDav(req, res, body, reply)) return;
   if (req.headers.authorization !== expected) {
     return reply(res, 401, "", { "WWW-Authenticate": 'Basic realm="norelly-e2e"' });
   }
@@ -197,6 +202,10 @@ http
     if (req.method === "POST" && req.url === "/agendas/suivant") {
       feedVersion += 1;
       return reply(res, 204);
+    }
+    if (req.url === "/agenda-en-ligne") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify(onlineCalendarObjects()));
     }
     const body = JSON.stringify([...cards.values()].map((c) => c.data));
     res.writeHead(200, { "Content-Type": "application/json" });

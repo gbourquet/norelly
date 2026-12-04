@@ -45,6 +45,9 @@ struct FakeResource {
 pub struct FakeTaskSync {
     marks: HashMap<TaskId, (i64, i64)>,
     links: Vec<(AccountId, RemoteTaskListLink)>,
+    /// Écriture de la synchronisation en cours : seule à écrire une liste
+    /// en lecture seule.
+    pub(crate) syncing: bool,
     resources: Vec<FakeResource>,
 }
 
@@ -56,7 +59,6 @@ impl FakeTaskSync {
         mark.1 = fake_clock();
     }
 
-    /// La tâche `id` vient d'être supprimée : sa ressource est datée.
     /// La liste `list` est reliée à une liste du serveur en lecture seule.
     pub(crate) fn read_only(&self, list: TaskListId) -> bool {
         let links: Vec<RemoteTaskListLink> =
@@ -64,6 +66,13 @@ impl FakeTaskSync {
         is_task_list_read_only(list, &links)
     }
 
+    /// Une écriture d'ici dans la liste `list` est refusée : liste en
+    /// lecture seule, hors de la synchronisation.
+    pub(crate) fn refuses_writes(&self, list: TaskListId) -> bool {
+        !self.syncing && self.read_only(list)
+    }
+
+    /// La tâche `id` vient d'être supprimée : sa ressource est datée.
     pub(crate) fn deleted(&mut self, id: TaskId) {
         self.marks.remove(&id);
         let at = fake_clock();
@@ -232,20 +241,14 @@ impl TaskSyncStore for InMemoryTaskStore {
         if revision != expected {
             return Ok(false);
         }
-        let id = match current {
-            Some(id) => {
-                self.replace_task(id, task)
-                    .await
-                    .map_err(task_store_error)?;
-                id
-            }
-            None => {
-                self.create_task(list, task)
-                    .await
-                    .map_err(task_store_error)?
-                    .id
-            }
+        // La synchronisation écrit aussi une liste en lecture seule.
+        self.state().sync.syncing = true;
+        let written = match current {
+            Some(id) => self.replace_task(id, task).await.map(|()| id),
+            None => self.create_task(list, task).await.map(|stored| stored.id),
         };
+        self.state().sync.syncing = false;
+        let id = written.map_err(task_store_error)?;
         let mut state = self.state();
         let synced = state.sync.revision(id);
         state.sync.upsert(
@@ -281,7 +284,10 @@ impl TaskSyncStore for InMemoryTaskStore {
             .sync
             .resources
             .retain(|r| !(r.list == list && &r.link.href == href));
-        self.delete_task(id).await.map_err(task_store_error)?;
+        self.state().sync.syncing = true;
+        let deleted = self.delete_task(id).await;
+        self.state().sync.syncing = false;
+        deleted.map_err(task_store_error)?;
         Ok(true)
     }
 

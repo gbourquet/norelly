@@ -287,7 +287,7 @@ impl FakeTaskState {
 
     /// Refus d'écrire dans la liste `list` si elle est en lecture seule.
     fn check_writable(&self, list: TaskListId) -> Result<(), TaskStoreError> {
-        if self.sync.read_only(list) {
+        if self.sync.refuses_writes(list) {
             return Err(TaskStoreError::ReadOnlyList);
         }
         Ok(())

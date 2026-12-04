@@ -228,7 +228,9 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   (nom du serveur seul, ou l'adresse complète donnée par le
   fournisseur) et les liste, tous cochés : couleur et nom du serveur,
   l'agenda principal et ceux en lecture seule signalés. Les listes de
-  tâches ne sont pas proposées. Un refus (mot de passe, serveur
+  tâches du compte sont proposées à part, sous les agendas, toutes
+  cochées aussi (fiche Tâches, « Listes de tâches en ligne ») ; on peut
+  ne relier que des listes. Un refus (mot de passe, serveur
   injoignable, certificat non valable, aucun agenda) est expliqué ;
   rien n'est relié.
 - Les serveurs connus des grands fournisseurs sont essayés d'abord, puis
@@ -257,7 +259,8 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   les événements du serveur arrivent, ceux de l'agenda du compte partent
   sur le serveur. Quand le serveur envoie lui-même les invitations, il
   ne le fait jamais pour les réunions déjà présentes avant de relier :
-  leurs participants ne reçoivent pas une seconde invitation.
+  leurs participants ne reçoivent pas une seconde invitation. Chaque
+  liste de tâches cochée devient une nouvelle liste de tâches ici.
 - Un agenda que le serveur ne laisse pas modifier est en lecture seule
   ici aussi, comme un agenda abonné : un cadenas le signale dans la liste,
   ses événements s'ouvrent en consultation (la fiche explique pourquoi),
@@ -277,10 +280,12 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
   Sans connexion, les modifications faites ici attendent la prochaine
   synchronisation.
-- La fenêtre montre ensuite le serveur, le nombre d'agendas reliés, la
+- La fenêtre montre ensuite le serveur, le nombre d'agendas et de
+  listes de tâches reliés (ceux en lecture seule signalés), la
   dernière synchronisation (événements reçus et envoyés) ou la cause de
   son échec.
-- **Délier** garde les agendas et les événements ici, ne supprime rien
+- **Délier** garde les agendas, les événements, les listes de tâches
+  et leurs tâches ici, ne supprime rien
   sur le serveur et oublie le mot de passe. Supprimer le compte délie
   aussi son agenda en ligne.
 

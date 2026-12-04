@@ -534,7 +534,8 @@ calendar, both ways.
    If your account signs in through your provider (Google, Microsoft…),
    this box is not shown: type an app password.
 3. Click **Find calendars**: your online calendars are listed, all
-   checked. Uncheck the ones you do not want.
+   checked, with your online task lists below them, checked too.
+   Uncheck the ones you do not want.
 4. Click **Link**.
 
 Before sending your password to a server that is not one known for your
@@ -551,7 +552,8 @@ The server's main calendar becomes the account's calendar; the others
 appear under the account. Those marked **read-only** can only be changed
 on the server: a padlock marks them in the list, their appointments open
 for viewing only, and they are not offered for a new appointment or an
-import.
+import. Each checked task list becomes a new list in **Tasks** (see
+[Keeping track of your tasks](tasks.md)).
 
 Norelly then syncs on its own: at startup, every fifteen minutes and a
 few seconds after each change. To sync right away, click **More…**
@@ -560,8 +562,8 @@ sides, the most recent change wins. Without a connection, your changes
 wait for the next sync.
 
 To stop, open **Online calendar…** again and click **Unlink**: your
-appointments stay in Norelly, nothing is deleted on the server and the
-password is forgotten.
+appointments and tasks stay in Norelly, nothing is deleted on the
+server and the password is forgotten.
 
 ### Sharing a calendar
 

@@ -116,6 +116,18 @@ you.
   window lets you choose the list that will receive the tasks. Importing
   the same file twice does not create duplicates.
 
+## Getting your online task lists
+
+If your provider offers an online calendar, its task lists (the ones on
+your phone) can come into Norelly: open **Online calendar…** from your
+account's **⋯** menu, find the calendars, keep the task lists you want
+checked, then click **Link** (see [the calendar](calendar.md)). Each
+list becomes a list here; what you add, change or tick off goes to the
+server a few seconds later, and what you do on your phone arrives here.
+
+A list marked with a padlock can only be changed on the server: its
+tasks are shown, but you can't add, tick off or change them here.
+
 ## With the keyboard
 
 `Ctrl+3` opens your tasks. See the [keyboard shortcuts cheat

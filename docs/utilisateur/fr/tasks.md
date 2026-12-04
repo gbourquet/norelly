@@ -124,6 +124,21 @@ signale.
   fenêtre vous laisse choisir la liste qui recevra les tâches. Importer
   deux fois le même fichier ne crée pas de doublons.
 
+## Retrouver vos listes de tâches en ligne
+
+Si votre fournisseur offre un agenda en ligne, ses listes de tâches
+(celles de votre téléphone) peuvent venir dans Norelly : ouvrez
+**Agenda en ligne…** dans le menu **⋯** de votre compte, cherchez les
+agendas, laissez cochées les listes de tâches voulues, puis cliquez sur
+**Relier** (voir [l'agenda](calendar.md)). Chaque liste devient une
+liste ici ; vos ajouts, vos modifications et les tâches cochées partent
+sur le serveur quelques secondes après, et ce que vous faites sur votre
+téléphone arrive ici.
+
+Une liste marquée d'un cadenas ne se modifie que sur le serveur : ses
+tâches s'affichent, mais on ne peut ni en ajouter, ni les cocher, ni
+les modifier ici.
+
 ## Au clavier
 
 `Ctrl+3` ouvre les tâches. Voir l'[aide-mémoire des

@@ -154,6 +154,30 @@ Les tâches restent sur cet ordinateur.
   quel ; le lien vers un mail d'origine, propre à cet ordinateur, n'est
   jamais écrit. Une liste vide ne s'exporte pas.
 
+### Listes de tâches en ligne
+
+- Quand l'agenda en ligne d'un compte est relié (fiche Agenda, « Agenda
+  en ligne d'un compte »), ses listes de tâches sont proposées dans la
+  même fenêtre, à côté des agendas, toutes cochées. Chaque liste cochée
+  devient une nouvelle liste ici, avec le nom du serveur (suivi d'un
+  numéro si ce nom est déjà pris) ; **Mes tâches** reste une liste de
+  l'ordinateur.
+- Les tâches se tiennent à jour dans les deux sens, comme les
+  événements : une tâche ajoutée, modifiée, cochée ou supprimée ici part
+  sur le serveur quelques secondes après ; celles du serveur arrivent à
+  chaque synchronisation. Une tâche modifiée des deux côtés garde la
+  modification la plus récente.
+- Une liste que le serveur ne laisse pas modifier est en lecture seule
+  ici : un cadenas la signale dans le panneau, ses tâches se consultent
+  sans champ d'ajout, sans case à cocher active, sans **Modifier** ni
+  **Supprimer**, et une note l'explique. La liste elle-même se renomme
+  et se supprime ici.
+- Le lien vers le mail d'où une tâche a été créée reste sur cet
+  ordinateur : il n'est jamais envoyé au serveur.
+- Délier l'agenda en ligne, supprimer le compte ou supprimer une liste
+  reliée garde les listes et leurs tâches ici (sauf la liste supprimée)
+  et ne supprime rien sur le serveur.
+
 ## Règles
 
 - Une seule liste par défaut, **Mes tâches**, toujours présente.
@@ -195,6 +219,8 @@ Les tâches restent sur cet ordinateur.
   il est ignoré, la tâche est gardée.
 - Aucune tâche ne correspond au filtre : « Aucune tâche ici. » ; les
   autres tâches de la liste ne sont pas perdues.
+- Tâche d'une liste en lecture seule écrite malgré tout (raccourci,
+  autre fenêtre) : l'action est refusée avec un message.
 
 ## Messages affichés
 
@@ -202,6 +228,10 @@ Les tâches restent sur cet ordinateur.
 - « Aucune tâche ici. » (filtre autre que **À faire**)
 - « Une liste de tâches porte déjà ce nom. »
 - « La liste de tâches par défaut ne peut pas être supprimée. »
+- « Liste en lecture seule sur le serveur : ses tâches se consultent
+  ici, elles se modifient sur le serveur. »
+- « Cette liste de tâches est en lecture seule sur le serveur : ses
+  tâches ne peuvent pas être modifiées ici. »
 - « Supprimer la liste « Courses » ? » — « Ses tâches (3) seront
   supprimées aussi. »
 - « Valeur refusée : échéance de la tâche. »

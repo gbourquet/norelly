@@ -563,7 +563,8 @@ l'agenda de votre compte, dans les deux sens.
    connecte par votre fournisseur (Google, Microsoft…), cette case
    n'apparaît pas : saisissez un mot de passe d'application.
 3. Cliquez sur **Rechercher les agendas** : vos agendas en ligne
-   s'affichent, tous cochés. Décochez ceux que vous ne voulez pas.
+   s'affichent, tous cochés, et dessous vos listes de tâches en ligne,
+   cochées aussi. Décochez ceux que vous ne voulez pas.
 4. Cliquez sur **Relier**.
 
 Avant d'envoyer votre mot de passe à un serveur qui n'est pas un serveur
@@ -581,7 +582,9 @@ L'agenda principal du serveur devient l'agenda du compte ; les autres
 apparaissent sous le compte. Ceux marqués **lecture seule** ne se
 modifient que sur le serveur : un cadenas les signale dans la liste, leurs
 rendez-vous s'ouvrent en consultation, et ils ne sont pas proposés pour
-un nouveau rendez-vous ni pour un import.
+un nouveau rendez-vous ni pour un import. Chaque liste de tâches cochée
+devient une nouvelle liste dans **Tâches** (voir [Noter vos
+tâches](tasks.md)).
 
 Norelly synchronise ensuite tout seul : au lancement, toutes les quinze
 minutes et quelques secondes après chaque modification. Pour le faire
@@ -591,8 +594,8 @@ la plus récente l'emporte. Sans connexion, vos modifications attendent la
 prochaine synchronisation.
 
 Pour arrêter, rouvrez **Agenda en ligne…** et cliquez sur **Délier** :
-vos rendez-vous restent dans Norelly, rien n'est supprimé sur le serveur
-et le mot de passe est oublié.
+vos rendez-vous et vos tâches restent dans Norelly, rien n'est supprimé
+sur le serveur et le mot de passe est oublié.
 
 ### Partager un agenda
 

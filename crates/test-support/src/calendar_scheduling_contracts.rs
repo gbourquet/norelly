@@ -20,8 +20,8 @@ use norelly_domain::calendar::remote::{
 };
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
-    CalDavClient, CalDavError, CalendarStore, CalendarSyncStore, CalendarSyncStoreError,
-    ServerSchedulingStore, StoreError,
+    CalDavClient, CalDavError, CalendarQuery, CalendarStore, CalendarSyncStore,
+    CalendarSyncStoreError, ServerSchedulingStore, StoreError,
 };
 
 use crate::caldav_server::CalDavModel;
@@ -99,6 +99,57 @@ pub fn sample_scheduling(own: &str) -> ServerScheduling {
         Some(dav_url("https://dav.example.com/dav/calendars/u/outbox/")),
         vec![address(own), address("autre@example.com")],
     )
+}
+
+/// Agenda principal du compte `account` (créé s'il manque), relié à un
+/// agenda en ligne dont le serveur envoie les invitations de l'adresse
+/// `own`.
+pub async fn server_scheduled_calendar(
+    store: &InMemoryCalendarStore,
+    account: AccountId,
+    own: &str,
+) -> CalendarId {
+    let existing = store
+        .calendars()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .find(|s| s.stored.primary && s.stored.calendar.owner == CalendarOwner::Account(account))
+        .map(|s| s.stored.id);
+    let primary = match existing {
+        Some(id) => id,
+        None => {
+            store
+                .create_calendar(
+                    &Calendar {
+                        name: CalendarName::new("En ligne").unwrap_or_else(|e| panic!("{e}")),
+                        color: LabelColor::new(1, 2, 3),
+                        visible: true,
+                        owner: CalendarOwner::Account(account),
+                    },
+                    true,
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .id
+        }
+    };
+    store
+        .link(
+            account,
+            &sample_settings(own),
+            &[PlannedLink {
+                remote: remote_calendar("/dav/calendars/u/home/", true),
+                target: LinkTarget::Primary,
+            }],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    store
+        .save_scheduling(account, &sample_scheduling(own))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    primary
 }
 
 /// Contrat : `account` est un compte sans agenda principal ni agenda en

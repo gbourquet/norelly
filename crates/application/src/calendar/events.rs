@@ -7,6 +7,11 @@
 //! `norelly_domain::calendar::series` ; l'`UID` d'un nouvel événement ou
 //! d'une nouvelle série est tiré par l'appelant (le domaine ne tire pas
 //! d'aléa).
+//!
+//! Les invitations d'une réunion partent par mail, sauf pour un agenda
+//! dont le serveur les envoie lui-même : la voie est décidée par le
+//! domaine (`norelly_domain::calendar::remote::scheduling`) d'après ce que
+//! le serveur de l'agenda annonce ([`ServerSchedulingStore`]).
 
 use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::edit::{
@@ -22,7 +27,8 @@ use norelly_domain::calendar::subscription::is_read_only;
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::ports::{
     CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, CalendarSubscriptionStore,
-    ItipComposer, OutboxId, OutboxStore, RecurrenceExpander, StoreError, TimeZones,
+    ItipComposer, OutboxId, OutboxStore, RecurrenceExpander, ServerSchedulingStore, StoreError,
+    TimeZones,
 };
 
 use norelly_domain::calendar::notices::{
@@ -123,12 +129,14 @@ impl<S: CalendarStore, Z: TimeZones> CreateEvent<'_, S, Z> {
         invitations: &MeetingInvitations<'_, C, M, O>,
     ) -> Result<(CalendarObject, Option<OutboxId>), EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
     {
         let object = new_event(uid, draft, self.zones)?;
-        let prepared = invitations.prepare(None, &object)?;
+        let scheduling = self.store.calendar_scheduling(calendar).await?;
+        let prepared = invitations.prepare_for(None, &object, scheduling.as_ref())?;
         self.store.create_object(calendar, &object).await?;
         let queued = match &prepared {
             Some(prepared) => Some(invitations.queue(prepared).await?),
@@ -222,6 +230,7 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
         invitations: &MeetingInvitations<'_, C, M, O>,
     ) -> Result<(CalendarObject, Option<OutboxId>), EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -232,7 +241,8 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
             .await?
             .ok_or(EventFailure::NotFound)?;
         let edited = edited_event(&current, draft, self.zones)?;
-        let prepared = invitations.prepare(Some(&current), &edited)?;
+        let scheduling = self.store.calendar_scheduling(target).await?;
+        let prepared = invitations.prepare_for(Some(&current), &edited, scheduling.as_ref())?;
         self.store_edited(calendar, uid, target, &edited).await?;
         let queued = match &prepared {
             Some(prepared) => Some(invitations.queue(prepared).await?),
@@ -257,6 +267,7 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
         notices: &AttendeeNotices<'_, C, M, O>,
     ) -> Result<(CalendarObject, Vec<OutboxId>), EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -271,7 +282,11 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
             &edited_event(&current, draft, self.zones)?,
             self.zones,
         );
-        let prepared = notices.prepare(update_notices(&current, &edited, None))?;
+        let scheduling = self.store.calendar_scheduling(target).await?;
+        let prepared = notices.prepare_for(
+            update_notices(&current, &edited, None),
+            scheduling.as_ref(),
+        )?;
         self.store_edited(calendar, uid, target, &edited).await?;
         let queued = notices.queue(&prepared).await?;
         Ok((edited, queued))
@@ -314,6 +329,7 @@ impl<S: CalendarStore + CalendarQuery> DeleteEvent<'_, S> {
         notices: &AttendeeNotices<'_, C, M, O>,
     ) -> Result<Vec<OutboxId>, EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -324,7 +340,11 @@ impl<S: CalendarStore + CalendarQuery> DeleteEvent<'_, S> {
             .await?
             .ok_or(EventFailure::NotFound)?;
         editable_event(&current)?;
-        let prepared = notices.prepare(deletion_notices(&current, Deletion::Whole))?;
+        let scheduling = self.store.calendar_scheduling(calendar).await?;
+        let prepared = notices.prepare_for(
+            deletion_notices(&current, Deletion::Whole),
+            scheduling.as_ref(),
+        )?;
         self.delete(calendar, uid).await?;
         Ok(notices.queue(&prepared).await?)
     }
@@ -428,6 +448,7 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         notices: &AttendeeNotices<'_, C, M, O>,
     ) -> Result<(SeriesChange, Vec<OutboxId>), EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -436,11 +457,11 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         let key = request.key;
         let (current, change) = self.change(calendar, uid, request).await?;
         let change = rescheduled_change(&current, key, change, self.zones);
-        let prepared = notices.prepare(update_notices(
-            &current,
-            &change.object,
-            change.split.as_ref(),
-        ))?;
+        let scheduling = self.store.calendar_scheduling(target).await?;
+        let prepared = notices.prepare_for(
+            update_notices(&current, &change.object, change.split.as_ref()),
+            scheduling.as_ref(),
+        )?;
         self.store_change(calendar, uid, target, &change).await?;
         let queued = notices.queue(&prepared).await?;
         Ok((change, queued))
@@ -563,6 +584,7 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         notices: &AttendeeNotices<'_, C, M, O>,
     ) -> Result<Vec<OutboxId>, EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -592,7 +614,8 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
             }
             (Some(rest), _) => deletion_notices(&current, Deletion::Following { rest }),
         };
-        let prepared = notices.prepare(planned)?;
+        let scheduling = self.store.calendar_scheduling(calendar).await?;
+        let prepared = notices.prepare_for(planned, scheduling.as_ref())?;
         self.store_rest(calendar, uid, rest.as_ref()).await?;
         Ok(notices.queue(&prepared).await?)
     }

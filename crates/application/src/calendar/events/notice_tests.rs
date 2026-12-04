@@ -14,6 +14,7 @@ use norelly_domain::labels::LabelColor;
 use norelly_test_support::calendar_contracts::{
     FakeCalendarCodec, FakeRecurrenceExpander, FakeTimeZones,
 };
+use norelly_test_support::calendar_scheduling_contracts::server_scheduled_calendar;
 use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris, series};
 use norelly_test_support::compose_contracts::InMemoryComposeStore;
 use norelly_test_support::imip_contracts::FakeItipComposer;
@@ -425,4 +426,63 @@ async fn decoupage_la_nouvelle_serie_est_envoyee_aussi() {
         w.queued().await,
         [sent(UPDATE, &BOB_CAROL), sent(UPDATE, &BOB_CAROL)]
     );
+}
+
+#[tokio::test]
+async fn agenda_dont_le_serveur_envoie_les_invitations_aucun_mail() {
+    let w = world().await;
+    let online = server_scheduled_calendar(&w.store, account(), "alice@example.com").await;
+    w.store
+        .create_object(online, &meeting())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (_, queued) = w
+        .update()
+        .execute_notifying(
+            (online, UID),
+            online,
+            monday_draft("Revue budget", 0),
+            &w.notices(alice()),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(queued.is_empty());
+    let (_, queued) = w
+        .occurrences()
+        .execute_notifying(
+            online,
+            UID,
+            OccurrenceUpdate {
+                key: &monday(1),
+                scope: EditScope::This,
+                target: online,
+                draft: monday_draft_at("Revue", 1, 14),
+                split_uid: "hebdo-suite",
+                user_zone: &paris_zone(),
+            },
+            &w.notices(alice()),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(queued.is_empty());
+    let queued = w
+        .delete_occurrences()
+        .execute_notifying((online, UID), &monday(2), EditScope::This, &w.notices(alice()))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(queued.is_empty());
+    let queued = DeleteEvent { store: &w.store }
+        .execute_notifying(online, UID, &w.notices(alice()))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(queued.is_empty());
+    assert_eq!(
+        w.store
+            .object(online, UID)
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        None
+    );
+    // Le serveur prévient les participants à l'enregistrement : aucun mail.
+    assert!(w.queued().await.is_empty());
 }

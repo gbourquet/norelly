@@ -161,7 +161,7 @@ async fn answer_counter(
     let answered = if accept {
         answer.accept(message, subject, text, now).await
     } else {
-        answer.decline(message, subject, text, now).await
+        answer.decline(message, subject, text, now).await.map(Some)
     };
     answered.map_err(counter_failure)?;
     if let Some(item) = state

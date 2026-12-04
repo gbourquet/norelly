@@ -455,3 +455,36 @@ async fn refusee_absente_des_vues_de_la_recherche_et_des_rappels_puis_de_retour(
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(visible(&world).await, (1, 1, 1));
 }
+
+#[tokio::test]
+async fn agenda_dont_le_serveur_envoie_les_reponses_aucun_mail() {
+    let world = World::new().await;
+    let online = norelly_test_support::calendar_scheduling_contracts::server_scheduled_calendar(
+        &world.calendars,
+        world.account,
+        "bob@example.org",
+    )
+    .await;
+    let message = world.invite(Method::Request).await;
+    world.apply().await;
+
+    let responded = world
+        .respond(message, Response::Accept, Some(&texts("Avec plaisir")))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    // La réponse est enregistrée dans l'agenda : le serveur la transmet à
+    // l'organisateur, aucun mail ne part.
+    let (calendar, object) = world
+        .in_calendar()
+        .await
+        .unwrap_or_else(|| panic!("absent"));
+    assert_eq!(calendar, online);
+    assert_eq!(own_partstat(&object), Some(PartStat::Accepted));
+    assert_eq!(responded.queued, None);
+    assert!(world.sent().await.is_empty());
+    assert_eq!(
+        world.recorded(message).await.map(|r| r.response),
+        Some(Response::Accept)
+    );
+}

@@ -1,7 +1,8 @@
 //! Proposition d'un autre horaire reçue par l'organisateur d'une réunion
 //! (iTIP `COUNTER`, RFC 5546 § 3.2.7) : l'accepter déplace la réunion et
 //! envoie la mise à jour (`REQUEST`, `SEQUENCE` incrémentée) à tous les
-//! participants ; la refuser envoie le refus (`DECLINECOUNTER`) au
+//! participants, par mail, ou par le serveur de son agenda s'il l'envoie
+//! lui-même ; la refuser envoie le refus (`DECLINECOUNTER`) au
 //! participant qui l'a faite. La suite donnée est gardée avec le message
 //! ([`CounterDecisionStore`]) : une proposition se traite une fois.
 //!
@@ -22,11 +23,12 @@ use norelly_domain::calendar::counter::{
 use norelly_domain::calendar::imip::ItipMail;
 use norelly_domain::calendar::itip::{Method, main_event};
 use norelly_domain::calendar::notices::update_request;
+use norelly_domain::calendar::remote::scheduling::{InvitationRoute, invitation_route};
 use norelly_domain::compose::draft::Recipient;
 use norelly_domain::ports::{
     AccountRepository, CalendarCodec, CalendarEntry, CalendarQuery, CalendarStore,
     CalendarStoreError, CounterDecisionStore, InvitationStore, ItipComposer, MessageId,
-    MessageInvitation, OutboxId, OutboxStore, StoreError, TimeZones,
+    MessageInvitation, OutboxId, OutboxStore, ServerSchedulingStore, StoreError, TimeZones,
 };
 
 use super::imip::{ItipSendFailure, SendItip};
@@ -150,7 +152,7 @@ impl<I, A, S, Z, C, M, O> AnswerCounter<'_, I, A, S, Z, C, M, O>
 where
     I: InvitationStore + CounterDecisionStore,
     A: AccountRepository,
-    S: CalendarStore + CalendarQuery,
+    S: CalendarStore + CalendarQuery + ServerSchedulingStore,
     Z: TimeZones,
     C: CalendarCodec,
     M: ItipComposer,
@@ -159,15 +161,16 @@ where
     /// Accepte la proposition du message `message` : la réunion prend
     /// l'horaire proposé, tous les participants reçoivent la mise à jour
     /// (sujet `subject`, texte `text`), mise en file à `now` (secondes
-    /// Unix). Le message est construit avant l'enregistrement : refusé,
-    /// rien ne change.
+    /// Unix) ; `None` : le serveur de l'agenda de la réunion la leur
+    /// envoie lui-même. Le message est construit avant l'enregistrement :
+    /// refusé, rien ne change.
     pub async fn accept(
         &self,
         message: MessageId,
         subject: &str,
         text: &str,
         now: i64,
-    ) -> Result<OutboxId, CounterFailure> {
+    ) -> Result<Option<OutboxId>, CounterFailure> {
         let loaded = self.load(message).await?;
         let moved = accepted_counter(&loaded.meeting.object, &loaded.counter, self.zones)?;
         let from = organizer_of(&loaded.meeting)?;
@@ -175,14 +178,26 @@ where
         let to = update_request(&moved).map(|n| n.to).unwrap_or_default();
         let mail = ItipMail::new(Method::Request, &moved, from, to, subject, text)
             .map_err(ItipSendFailure::from)?;
-        let built = self.sender.build(&mail, now)?;
+        let scheduling = self
+            .calendars
+            .calendar_scheduling(loaded.meeting.calendar)
+            .await?;
+        let route = invitation_route(Method::Request, mail.from().address(), scheduling.as_ref());
+        let built = match route {
+            InvitationRoute::Mail => Some(self.sender.build(&mail, now)?),
+            InvitationRoute::Server => None,
+        };
         self.calendars
             .replace_object(loaded.meeting.calendar, &moved)
             .await?;
-        let queued = self
-            .sender
-            .queue(loaded.item.account, &mail, &built, now)
-            .await?;
+        let queued = match built {
+            Some(built) => Some(
+                self.sender
+                    .queue(loaded.item.account, &mail, &built, now)
+                    .await?,
+            ),
+            None => None,
+        };
         self.invitations
             .record_counter_decision(message, CounterDecision::Accepted)
             .await?;

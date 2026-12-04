@@ -442,3 +442,30 @@ async fn carte_de_la_proposition_avec_l_horaire_actuel() {
         None
     );
 }
+
+#[tokio::test]
+async fn acceptee_dans_un_agenda_dont_le_serveur_previent_aucun_mail() {
+    let world = World::new().await;
+    norelly_test_support::calendar_scheduling_contracts::server_scheduled_calendar(
+        &world.calendars,
+        world.account,
+        "alice@example.com",
+    )
+    .await;
+    let message = world.message(1).await;
+    world
+        .answer()
+        .accept(message, "Mis à jour : Revue de projet", "Nouvel horaire", NOW)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // La réunion déplacée est enregistrée : le serveur prévient les
+    // participants, aucun mail ne part.
+    let stored = world.stored().await;
+    let input = stored.master().unwrap_or_else(|| panic!("réunion")).input();
+    assert_eq!(input.start, paris(day(), 14, 0));
+    assert!(world.queued().await.is_empty());
+    assert_eq!(
+        world.decision(message).await,
+        Some(CounterDecision::Accepted)
+    );
+}

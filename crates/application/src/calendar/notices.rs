@@ -2,12 +2,16 @@
 //! organisateur : les messages décidés par le domaine
 //! (`norelly_domain::calendar::notices`) sont validés, construits avant
 //! l'enregistrement (un refus n'enregistre rien) et mis en file d'envoi
-//! après, par [`SendItip`].
+//! après, par [`SendItip`] ; ceux que le serveur de l'agenda envoie
+//! lui-même ne partent pas par mail ([`invitation_route`]).
 
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::imip::ItipMail;
 use norelly_domain::calendar::itip::Method;
 use norelly_domain::calendar::notices::Notice;
+use norelly_domain::calendar::remote::scheduling::{
+    InvitationRoute, ServerScheduling, invitation_route,
+};
 use norelly_domain::compose::draft::Recipient;
 use norelly_domain::ports::{CalendarCodec, ItipComposer, OutboxId, OutboxStore};
 
@@ -41,8 +45,23 @@ impl<C: CalendarCodec, M: ItipComposer, O: OutboxStore> AttendeeNotices<'_, C, M
         &self,
         notices: Vec<Notice>,
     ) -> Result<Vec<PreparedInvitation>, ItipSendFailure> {
+        self.prepare_for(notices, None)
+    }
+
+    /// Comme [`Self::prepare`], pour une réunion rangée dans un agenda
+    /// dont le serveur annonce `scheduling` : les messages qu'il envoie
+    /// lui-même sont écartés ([`invitation_route`]).
+    pub fn prepare_for(
+        &self,
+        notices: Vec<Notice>,
+        scheduling: Option<&ServerScheduling>,
+    ) -> Result<Vec<PreparedInvitation>, ItipSendFailure> {
         notices
             .into_iter()
+            .filter(|notice| {
+                invitation_route(notice.method, self.from.address(), scheduling)
+                    == InvitationRoute::Mail
+            })
             .map(|notice| {
                 let texts = match notice.method {
                     Method::Cancel => self.cancel,

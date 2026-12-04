@@ -11,6 +11,7 @@ use norelly_domain::compose::draft::Recipient;
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::OutboxStore;
 use norelly_test_support::calendar_contracts::{FakeCalendarCodec, FakeTimeZones};
+use norelly_test_support::calendar_scheduling_contracts::server_scheduled_calendar;
 use norelly_test_support::calendar_store_contracts::InMemoryCalendarStore;
 use norelly_test_support::compose_contracts::InMemoryComposeStore;
 use norelly_test_support::imip_contracts::FakeItipComposer;
@@ -234,4 +235,44 @@ async fn modification_invite_les_participants_ajoutes() {
             vec!["dave@example.org".to_owned()]
         ]
     );
+}
+
+#[tokio::test]
+async fn agenda_dont_le_serveur_envoie_les_invitations_aucun_mail() {
+    let w = world().await;
+    let online = server_scheduled_calendar(&w.store, account(), "alice@example.com").await;
+    let (object, queued) = w
+        .create()
+        .execute_inviting(
+            online,
+            "r@norelly",
+            meeting(&["bob@example.org"]),
+            &w.invitations(alice()),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(queued, None);
+    let (edited, queued) = UpdateEvent {
+        store: &w.store,
+        zones: &FakeTimeZones,
+    }
+    .execute_inviting(
+        (online, "r@norelly"),
+        online,
+        meeting(&["bob@example.org", "dave@example.org"]),
+        &w.invitations(alice()),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(queued, None);
+    assert_ne!(edited, object);
+    assert_eq!(
+        w.store
+            .object(online, "r@norelly")
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        Some(edited)
+    );
+    // Le serveur envoie les invitations à l'enregistrement : aucun mail.
+    assert!(w.queued().await.is_empty());
 }

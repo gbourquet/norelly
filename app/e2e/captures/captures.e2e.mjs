@@ -1262,6 +1262,46 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     });
   });
 
+  it("tâches : liste, tâche ouverte (à la souris)", async () => {
+    await $("nav")
+      .$(`button=${msg("sidebar_tasks")}`)
+      .click();
+    const view = $(`section[aria-label^="${msg("tasks_view", { name: "" })}"]`);
+    await view.waitForDisplayed({ timeout: 20000 });
+    const titles =
+      lang === "fr"
+        ? ["Acheter du pain", "Rappeler le plombier", "Envoyer le rapport annuel"]
+        : ["Buy bread", "Call the plumber back", "Send the annual report"];
+    const field = view.$(`input[placeholder="${msg("tasks_add_placeholder")}"]`);
+    for (const title of titles) {
+      await field.setValue(title);
+      await browser.keys("Enter");
+      await $(`input[aria-label="${msg("tasks_check", { title })}"]`).waitForExist({
+        timeout: 10000,
+      });
+    }
+    // Une tâche faite (section repliée), une avec notes et échéance.
+    const first = $(`input[aria-label="${msg("tasks_check", { title: titles[0] })}"]`);
+    await first.click();
+    await first.waitForExist({ reverse: true, timeout: 10000 });
+    await button(msg("tasks_edit_task", { title: titles[2] })).click();
+    const form = dialogTitled(msg("tasks_dialog_title"));
+    await form.waitForDisplayed();
+    await form
+      .$("textarea")
+      .setValue(lang === "fr" ? "Chiffres du trimestre à joindre" : "Attach the quarter's figures");
+    await form.$('input[type="date"]').setValue("2030-06-03");
+    await form.$('input[type="time"]').setValue("18:00");
+    await capture("tasks-dialog");
+    await form.$(`button=${msg("tasks_save")}`).click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await capture("tasks-list");
+    await $("nav")
+      .$(`button=${msg("sidebar_mail")}`)
+      .click();
+    await view.waitForExist({ reverse: true, timeout: 10000 });
+  });
+
   // En dernier : ouvrir ce menu ramène le focus en bas de la barre latérale,
   // ce qui déplacerait la liste des dossiers des scénarios suivants.
   it("menu « Aide » (à la souris)", async () => {

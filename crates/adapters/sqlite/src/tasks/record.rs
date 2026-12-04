@@ -1,8 +1,8 @@
 //! Tâche telle que stockée en JSON (colonne `tasks.data`), relue puis
 //! revalidée par le domaine ([`Task::from_stored`]). Le `UID` est dans sa
 //! propre colonne, la parente (`parent_uid`) et les propriétés inconnues
-//! aussi. Les dates sont stockées
-//! comme celles des événements ([`TimeRecord`]) ; l'instant de fin en
+//! aussi. Les dates et la règle de répétition sont stockées comme celles
+//! des événements ([`TimeRecord`], [`RuleRecord`]) ; l'instant de fin en
 //! secondes Unix ; la priorité et l'avancement tels que reçus ; le lien
 //! vers le mail d'origine comme celui d'un événement (compte, `Message-ID`).
 
@@ -11,6 +11,7 @@ use std::fmt;
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::event::OpaqueProperties;
 use norelly_domain::calendar::mail_link::MailLink;
+use norelly_domain::calendar::recurrence::MAX_RULE_PART_VALUES;
 use norelly_domain::calendar::time::{Instant, MAX_TIME_ZONE_ID_LEN};
 use norelly_domain::compose::draft::MAX_MESSAGE_ID_LEN;
 use norelly_domain::ports::StoreError;
@@ -20,7 +21,7 @@ use norelly_domain::tasks::task::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::calendar::record::TimeRecord;
+use crate::calendar::record::{RuleRecord, TimeRecord};
 
 /// Octets au plus d'une chaîne JSON de `chars` caractères (échappement
 /// `\u00XX` dans le pire cas).
@@ -29,14 +30,16 @@ const fn json_text(chars: usize) -> usize {
 }
 
 /// Octets au plus du JSON d'une tâche que le domaine accepte : titre,
-/// notes, échéance, lien vers un mail, plus 256 octets de clés et de
-/// nombres.
+/// notes, échéance, lien vers un mail, règle (neuf parties d'au plus
+/// [`MAX_RULE_PART_VALUES`] valeurs, au plus 16 octets chacune), plus 256
+/// octets de clés et de nombres.
 const WORST_TASK_BYTES: usize = 256
     + json_text(MAX_TASK_TITLE_CHARS)
     + json_text(MAX_TASK_NOTES_CHARS)
     + 64
     + json_text(MAX_TIME_ZONE_ID_LEN)
-    + json_text(MAX_MESSAGE_ID_LEN);
+    + json_text(MAX_MESSAGE_ID_LEN)
+    + 9 * MAX_RULE_PART_VALUES * 16;
 
 /// Taille maximale relue de la colonne `data` : le double de
 /// [`WORST_TASK_BYTES`], marge pour les champs à venir. Au-delà, la ligne
@@ -52,6 +55,7 @@ pub(super) enum TaskDefect {
     MailLink,
     /// Priorité ou avancement hors bornes.
     Value,
+    Rule,
     Task(TaskError),
 }
 
@@ -63,6 +67,7 @@ impl fmt::Display for TaskDefect {
             Self::Time => f.write_str("date, fuseau ou instant hors bornes"),
             Self::MailLink => f.write_str("lien vers un mail invalide"),
             Self::Value => f.write_str("priorité ou avancement hors bornes"),
+            Self::Rule => f.write_str("règle de répétition refusée"),
             // Refus du domaine : une nature, jamais une valeur.
             Self::Task(e) => write!(f, "tâche refusée : {e}"),
         }
@@ -124,6 +129,8 @@ struct TaskRecord {
     /// Avancement (0 à 100).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rule: Option<RuleRecord>,
 }
 
 /// JSON de la tâche `task` (sans son `UID` ni ses propriétés inconnues).
@@ -141,6 +148,7 @@ pub(super) fn encode(task: &Task) -> Result<String, StoreError> {
             .map(|link| (link.account().get(), link.message_id().to_owned())),
         priority: input.priority.map(TaskPriority::get),
         percent: input.percent.map(TaskPercent::get),
+        rule: input.rule.as_ref().map(RuleRecord::of),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("tâche en JSON : {e}")))
 }
@@ -187,6 +195,11 @@ pub(super) fn decode(
         .percent
         .map(|raw| TaskPercent::new(raw).ok_or(TaskDefect::Value))
         .transpose()?;
+    input.rule = record
+        .rule
+        .map(RuleRecord::into_rule)
+        .transpose()
+        .map_err(|_| TaskDefect::Rule)?;
     input.extra = OpaqueProperties::new(extra).map_err(|_| TaskDefect::TooLarge)?;
     Task::from_stored(input).map_err(TaskDefect::Task)
 }
@@ -265,6 +278,25 @@ mod tests {
                 String::new()
             ),
             Err(TaskDefect::TooLarge)
+        );
+        // Règle refusée par le domaine (intervalle nul), ou sans échéance.
+        assert_eq!(
+            decode(
+                "u",
+                None,
+                r#"{"due":{"d":20000},"rule":{"freq":"DAILY","interval":0,"end":"forever","week_start":0}}"#,
+                String::new()
+            ),
+            Err(TaskDefect::Rule)
+        );
+        assert_eq!(
+            decode(
+                "u",
+                None,
+                r#"{"rule":{"freq":"DAILY","interval":1,"end":"forever","week_start":0}}"#,
+                String::new()
+            ),
+            Err(TaskDefect::Task(TaskError::RuleWithoutDue))
         );
         assert_eq!(
             decode("", None, "{}", String::new()),

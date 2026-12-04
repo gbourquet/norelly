@@ -225,7 +225,7 @@ fn weekday(index: u8) -> Result<Weekday, Defect> {
 
 /// Règle : les parties vides ne sont pas écrites.
 #[derive(Debug, Serialize, Deserialize)]
-struct RuleRecord {
+pub(crate) struct RuleRecord {
     freq: FrequencyRecord,
     interval: u32,
     end: RuleEndRecord,
@@ -252,7 +252,7 @@ struct RuleRecord {
 }
 
 impl RuleRecord {
-    fn of(rule: &RecurrenceRule) -> Self {
+    pub(crate) fn of(rule: &RecurrenceRule) -> Self {
         let parts = rule.parts();
         Self {
             freq: FrequencyRecord::of(parts.frequency),
@@ -279,7 +279,7 @@ impl RuleRecord {
         }
     }
 
-    fn into_rule(self) -> Result<RecurrenceRule, Defect> {
+    pub(crate) fn into_rule(self) -> Result<RecurrenceRule, Defect> {
         let mut input = RecurrenceRuleInput::new(self.freq.frequency());
         input.interval = self.interval;
         input.end = match self.end {

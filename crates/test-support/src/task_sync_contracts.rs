@@ -6,14 +6,17 @@
 use std::collections::HashMap;
 
 use norelly_domain::account::AccountId;
+use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::remote::tasks::{PlannedTaskListLink, RemoteTaskListLink};
 use norelly_domain::calendar::remote::{
     CTag, CollectionState, ETag, Href, LocalObject, RemoteCalendar, RemoteResource, ResourceLink,
     ResourceState, SyncToken,
 };
+use norelly_domain::calendar::time::Date;
 use norelly_domain::ports::{
     CalendarSyncStoreError, StoreError, TaskQuery, TaskStore, TaskStoreError, TaskSyncStore,
 };
+use norelly_domain::tasks::agenda::DueDays;
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{StoredTask, TaskId};
 use norelly_domain::tasks::task::{Task, TaskInput};
@@ -691,6 +694,38 @@ where
         .await
         .map_err(|e| fail(&e.to_string()))?;
     assert_eq!(store.remote_task_lists(account).await?.len(), 1);
+
+    // Tâche reprise du serveur, nouvelle puis modifiée : dans l'agenda au
+    // jour de son échéance.
+    let due_on = |day: u8| {
+        let mut input = titled("beurre", "Beurre").input().clone();
+        input.due = Some(EventTime::Date(
+            Date::new(2025, 6, day).unwrap_or_else(|e| panic!("{e}")),
+        ));
+        Task::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let on = |day: u8| {
+        let day = Date::new(2025, 6, day).unwrap_or_else(|e| panic!("{e}"));
+        DueDays::new(day, day).unwrap_or_else(|| panic!("jours"))
+    };
+    let uids = |found: Vec<StoredTask>| -> Vec<String> {
+        found.iter().map(|s| s.task.uid().to_owned()).collect()
+    };
+    let beurre = entry("/cal/courses/beurre.ics", "\"1\"");
+    assert!(store.pull_task(courses, &due_on(10), None, &beurre).await?);
+    assert_eq!(uids(store.tasks_due(on(10)).await?), ["beurre"]);
+    let revision = local_of(store, courses, "beurre")
+        .await?
+        .ok_or_else(|| fail("tâche reprise"))?
+        .revision;
+    let beurre = entry("/cal/courses/beurre.ics", "\"2\"");
+    assert!(
+        store
+            .pull_task(courses, &due_on(12), Some(revision), &beurre)
+            .await?
+    );
+    assert_eq!(uids(store.tasks_due(on(12)).await?), ["beurre"]);
+    assert!(store.tasks_due(on(10)).await?.is_empty());
 
     // Délier : liens oubliés, listes et tâches gardées.
     store

@@ -711,6 +711,17 @@ where
     next.title = "Avancée".to_owned();
     // Sous-tâches : la parente de l'une et de l'autre est gardée.
     next.parent = Some("projet@norelly.test".to_owned());
+    // Échéance suivante : le vendredi 1er août 2025, de même forme.
+    let august = date(2025, 8, 1);
+    next.due = next.due.map(|due| match due {
+        EventTime::Date(_) => EventTime::Date(august),
+        EventTime::Floating(_) => EventTime::Floating(wall(august, 19, 0)),
+        EventTime::Utc(_) => EventTime::Utc(wall(august, 19, 0)),
+        EventTime::Zoned { zone, .. } => EventTime::Zoned {
+            local: wall(august, 19, 0),
+            zone,
+        },
+    });
     let next = task(next);
     let mut done = repeating.task.input().clone();
     done.uid = "fait@norelly.test".to_owned();
@@ -752,6 +763,18 @@ where
         store.task(repeating.id).await?.map(|stored| stored.task),
         Some(next),
         "tâche répétée avancée à sa place"
+    );
+    // Dans l'agenda : la tâche avancée au jour de sa nouvelle échéance, la
+    // tâche faite à celui de l'ancienne.
+    let on = |day: Date| DueDays::new(day, day).unwrap_or_else(|| panic!("jours"));
+    let ids = |found: Vec<StoredTask>| found.iter().map(|s| s.id).collect::<Vec<_>>();
+    assert_eq!(ids(store.tasks_due(on(august)).await?), vec![repeating.id]);
+    let Some(old) = repeating.task.input().due.as_ref() else {
+        panic!("tâche répétée à échéance");
+    };
+    assert!(
+        ids(store.tasks_due(on(due_day(old))).await?).contains(&added.id),
+        "tâche faite au jour de l'ancienne échéance"
     );
     Ok(())
 }

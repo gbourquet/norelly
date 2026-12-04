@@ -416,6 +416,13 @@ impl TaskQuery for NoTaskSync {
     async fn tasks_by_id(&self, _ids: &[TaskId]) -> Result<Vec<StoredTask>, StoreError> {
         Ok(Vec::new())
     }
+
+    async fn tasks_due(
+        &self,
+        _days: norelly_domain::tasks::agenda::DueDays,
+    ) -> Result<Vec<StoredTask>, StoreError> {
+        Ok(Vec::new())
+    }
 }
 
 impl TaskSyncStore for NoTaskSync {

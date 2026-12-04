@@ -423,27 +423,29 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 }
                 tx.execute(
                     "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
-                     parent_uid = ?6 WHERE id = ?1",
+                     parent_uid = ?6, due_day = ?7 WHERE id = ?1",
                     params![
                         id.get(),
                         next.uid(),
                         next.is_done(),
                         next_data,
                         next.input().extra.as_str(),
-                        next.parent()
+                        next.parent(),
+                        due_day_of(&next)
                     ],
                 )
                 .map_err(store_error)?;
                 tx.execute(
-                    "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, due_day) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         list,
                         done.uid(),
                         done.is_done(),
                         done_data,
                         done.input().extra.as_str(),
-                        done.parent()
+                        done.parent(),
+                        due_day_of(&done)
                     ],
                 )
                 .map_err(store_error)?;

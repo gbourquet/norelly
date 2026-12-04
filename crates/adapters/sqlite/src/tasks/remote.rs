@@ -173,7 +173,7 @@ fn write_task(
         Some(id) => {
             tx.execute(
                 "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, parent_uid = ?6, \
-                 priority_rank = ?7, due_local = ?8, due_at = ?9 WHERE id = ?1",
+                 priority_rank = ?7, due_local = ?8, due_at = ?9, due_day = ?10 WHERE id = ?1",
                 params![
                     id,
                     task.uid(),
@@ -183,7 +183,8 @@ fn write_task(
                     task.parent(),
                     keys.priority_rank,
                     keys.due_local,
-                    keys.due_at
+                    keys.due_at,
+                    super::due_day_of(task)
                 ],
             )
             .map_err(store_error)?;
@@ -192,7 +193,8 @@ fn write_task(
         None => {
             tx.execute(
                 "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, \
-                 priority_rank, due_local, due_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 priority_rank, due_local, due_at, due_day) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     list.get(),
                     task.uid(),
@@ -202,7 +204,8 @@ fn write_task(
                     task.parent(),
                     keys.priority_rank,
                     keys.due_local,
-                    keys.due_at
+                    keys.due_at,
+                    super::due_day_of(task)
                 ],
             )
             .map_err(store_error)?;

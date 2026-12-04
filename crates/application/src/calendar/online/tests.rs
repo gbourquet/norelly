@@ -198,7 +198,11 @@ async fn linked<X: CalendarCodec + 'static>(w: &World<X>) -> Vec<RemoteCalendarL
         step,
         Ok(DiscoveryStep::ConfirmHost("dav.example.com".into()))
     );
-    let proposed = calendars(w.online.confirm_host(w.account, at(1)).await);
+    let proposed = calendars(
+        w.online
+            .confirm_host(w.account, "dav.example.com", at(1))
+            .await,
+    );
     let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();
     w.online
         .link(w.account, &urls, &fallback(), at(2))
@@ -245,7 +249,7 @@ fn put_remote(w: &World, path: &str, uid: &str, d: u8) {
     model(&w.model).put(path, &data);
 }
 
-fn remote_paths(w: &World, calendar: &str) -> Vec<String> {
+fn remote_paths<X>(w: &World<X>, calendar: &str) -> Vec<String> {
     model(&w.model)
         .list(calendar)
         .into_iter()
@@ -291,7 +295,7 @@ async fn the_mail_password_waits_for_the_host_confirmation() {
     // Hébergeur web du domaine : montré, le mot de passe n'est pas parti.
     assert_eq!(step, Ok(DiscoveryStep::ConfirmHost("example.com".into())));
     assert_eq!(w.online.client.take_calls(), ["probe"]);
-    let proposed = calendars(w.online.confirm_host(w.account, at(1)).await);
+    let proposed = calendars(w.online.confirm_host(w.account, "example.com", at(1)).await);
     assert_eq!(proposed.len(), 2);
     assert_eq!(w.online.client.take_calls(), ["discover"]);
     assert!(
@@ -329,6 +333,8 @@ async fn the_mail_password_goes_unasked_to_the_known_provider() {
 async fn an_srv_target_outside_the_mail_domain_waits_for_a_confirmation() {
     let w = world().await;
     srv_target(&w, "example.com", "dav.evil.net");
+    // Le serveur saisi, essayé avant la cible SRV, ne sert pas d'agenda.
+    w.online.client.set_absent("example.com");
     let typed = || PasswordChoice::Typed(Secret::new(PASSWORD.into()));
     let step = w
         .online
@@ -342,14 +348,23 @@ async fn an_srv_target_outside_the_mail_domain_waits_for_a_confirmation() {
         .await;
     assert_eq!(step, Ok(DiscoveryStep::ConfirmHost("dav.evil.net".into())));
     // Aucune requête authentifiée vers cette cible.
-    assert_eq!(w.online.client.take_calls(), ["probe"]);
+    assert_eq!(
+        w.online.client.take_contacted(),
+        [
+            "discover example.com",
+            "discover example.com",
+            "probe dav.evil.net"
+        ]
+    );
     // Sans confirmation, rien n'est gardé.
     w.online.forget_discovery(w.account);
     assert_eq!(
-        w.online.confirm_host(w.account, at(1)).await,
+        w.online
+            .confirm_host(w.account, "dav.evil.net", at(1))
+            .await,
         Err(OnlineCalendarError::NoDiscovery)
     );
-    assert_eq!(w.online.client.take_calls(), Vec::<&str>::new());
+    assert_eq!(w.online.client.take_contacted(), Vec::<String>::new());
     // Confirmée, elle reçoit le mot de passe et devient le serveur du
     // compte.
     w.online
@@ -362,7 +377,11 @@ async fn an_srv_target_outside_the_mail_domain_waits_for_a_confirmation() {
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let proposed = calendars(w.online.confirm_host(w.account, at(3)).await);
+    let proposed = calendars(
+        w.online
+            .confirm_host(w.account, "dav.evil.net", at(3))
+            .await,
+    );
     let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();
     w.online
         .link(w.account, &urls, &fallback(), at(4))
@@ -431,7 +450,9 @@ async fn a_pending_discovery_expires_or_is_forgotten() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
-        w.online.confirm_host(w.account, at(ttl)).await,
+        w.online
+            .confirm_host(w.account, "dav.example.com", at(ttl))
+            .await,
         Err(OnlineCalendarError::NoDiscovery)
     );
     // Fenêtre fermée : oubliée.
@@ -1095,4 +1116,359 @@ async fn a_tampered_outbox_is_never_asked_for_availability() {
         .await
         .unwrap_or_else(|| panic!("accès absent"));
     assert_eq!(access.outbox, None);
+}
+
+// ---------------------------------------------------------------------------
+// Hôte à confirmer : ordre, refus, rejeu, recherches qui se croisent
+// ---------------------------------------------------------------------------
+
+/// Découverte avec le mot de passe du courrier depuis `server`.
+async fn discover_mail(
+    w: &World,
+    server: &str,
+    now: i64,
+) -> Result<DiscoveryStep, OnlineCalendarError> {
+    w.online
+        .discover(
+            &mail_account(w),
+            &dav_url(server),
+            &username(),
+            PasswordChoice::SameAsMail,
+            at(now),
+        )
+        .await
+}
+
+fn urls_of(proposed: &[ProposedCalendar]) -> Vec<String> {
+    proposed.iter().map(|p| p.remote.url.to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_proposed_provider_server_is_never_diverted_by_srv() {
+    let w = world().await;
+    // Formulaire prérempli avec le serveur du fournisseur connu ; un DNS
+    // hostile annonce une cible SRV pour cet hôte, qui ne répond pas.
+    srv_target(&w, "caldav.fastmail.com", "dav.evil.net");
+    w.online.client.set_absent("caldav.fastmail.com");
+    for password in [
+        PasswordChoice::SameAsMail,
+        PasswordChoice::Typed(Secret::new(PASSWORD.into())),
+    ] {
+        let step = w
+            .online
+            .discover(
+                &account_at(&w, "alice@fastmail.com", false),
+                &dav_url("https://caldav.fastmail.com/"),
+                &username(),
+                password,
+                at(0),
+            )
+            .await;
+        assert_eq!(
+            step,
+            Err(OnlineCalendarError::Server(CalDavError::NoCalendar))
+        );
+    }
+    // Ni recherche SRV, ni sonde, ni requête vers sa cible.
+    assert!(w.online.srv.requested().is_empty());
+    assert!(
+        w.online
+            .client
+            .take_contacted()
+            .iter()
+            .all(|c| c.ends_with(" caldav.fastmail.com"))
+    );
+}
+
+#[tokio::test]
+async fn declining_a_host_tries_the_next_candidate_and_never_contacts_it_again() {
+    let w = world().await;
+    srv_target(&w, "example.com", "dav.evil.net");
+    assert_eq!(
+        discover_mail(&w, "https://example.com/", 0).await,
+        Ok(DiscoveryStep::ConfirmHost("example.com".into()))
+    );
+    assert_eq!(w.online.client.take_contacted(), ["probe example.com"]);
+    // « Ne pas envoyer » : l'adresse suivante, sur un autre hôte.
+    assert_eq!(
+        w.online.skip_host(w.account, "example.com", at(1)).await,
+        Ok(DiscoveryStep::ConfirmHost("dav.evil.net".into()))
+    );
+    assert_eq!(w.online.client.take_contacted(), ["probe dav.evil.net"]);
+    // Plus rien à essayer : la recherche échoue et elle est oubliée.
+    assert_eq!(
+        w.online.skip_host(w.account, "dav.evil.net", at(2)).await,
+        Err(OnlineCalendarError::Server(CalDavError::NoCalendar))
+    );
+    assert_eq!(w.online.client.take_contacted(), Vec::<String>::new());
+    assert_eq!(
+        w.online
+            .confirm_host(w.account, "dav.evil.net", at(3))
+            .await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    assert_eq!(w.online.client.take_calls(), ["probe", "probe"]);
+}
+
+#[tokio::test]
+async fn after_a_declined_host_the_next_one_can_be_confirmed() {
+    let w = world().await;
+    srv_target(&w, "example.com", "dav.example.net");
+    discover_mail(&w, "https://example.com/", 0)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .skip_host(w.account, "example.com", at(1))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online.client.take_contacted();
+    let proposed = calendars(
+        w.online
+            .confirm_host(w.account, "dav.example.net", at(2))
+            .await,
+    );
+    // Seul l'hôte confirmé a reçu le mot de passe.
+    assert_eq!(
+        w.online.client.take_contacted(),
+        ["discover dav.example.net"]
+    );
+    assert!(
+        proposed
+            .iter()
+            .all(|p| p.remote.url.host().as_str() == "dav.example.net")
+    );
+}
+
+#[tokio::test]
+async fn a_confirmation_must_name_the_shown_host() {
+    let w = world().await;
+    discover_mail(&w, "https://example.com/", 0)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online.client.take_contacted();
+    for wrong in ["dav.evil.net", "", "EXAMPLE.com.evil.net"] {
+        assert_eq!(
+            w.online.confirm_host(w.account, wrong, at(1)).await,
+            Err(OnlineCalendarError::HostChanged)
+        );
+        assert_eq!(
+            w.online.skip_host(w.account, wrong, at(1)).await,
+            Err(OnlineCalendarError::HostChanged)
+        );
+    }
+    // Rien n'est parti, la recherche attend toujours.
+    assert_eq!(w.online.client.take_contacted(), Vec::<String>::new());
+    let proposed = calendars(w.online.confirm_host(w.account, "example.com", at(2)).await);
+    assert_eq!(proposed.len(), 2);
+}
+
+#[tokio::test]
+async fn a_replayed_confirmation_sends_nothing_more_and_keeps_the_calendars() {
+    let w = world().await;
+    discover_mail(&w, "https://example.com/", 0)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online.client.take_contacted();
+    let gate = w.online.client.gate("example.com");
+    let (first, replay) = tokio::join!(
+        w.online.confirm_host(w.account, "example.com", at(1)),
+        async {
+            let replay = w.online.confirm_host(w.account, "example.com", at(1)).await;
+            gate.add_permits(1);
+            replay
+        }
+    );
+    assert_eq!(replay, Err(OnlineCalendarError::NoDiscovery));
+    let proposed = calendars(first);
+    assert_eq!(w.online.client.take_contacted(), ["discover example.com"]);
+    // Rejouée une fois les agendas trouvés : refusée, sans rien retirer.
+    assert_eq!(
+        w.online.confirm_host(w.account, "example.com", at(2)).await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    assert_eq!(
+        w.online.skip_host(w.account, "example.com", at(2)).await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    assert_eq!(w.online.client.take_contacted(), Vec::<String>::new());
+    let links = w
+        .online
+        .link(w.account, &urls_of(&proposed), &fallback(), at(3))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(links.len(), 2);
+}
+
+#[tokio::test]
+async fn a_search_restarted_during_a_confirmation_wins() {
+    let w = world().await;
+    discover_mail(&w, "https://example.com/", 0)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let gate = w.online.client.gate("example.com");
+    let (slow, fresh) = tokio::join!(
+        w.online.confirm_host(w.account, "example.com", at(1)),
+        async {
+            let fresh = discover_typed(&w, "https://dav.example.com/", 1).await;
+            gate.add_permits(1);
+            fresh
+        }
+    );
+    // La confirmation lente ne remplace pas la nouvelle recherche.
+    assert_eq!(slow, Err(OnlineCalendarError::NoDiscovery));
+    w.online
+        .link(w.account, &urls_of(&fresh), &fallback(), at(2))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let settings = w.online.store.settings(w.account).await.ok().flatten();
+    assert_eq!(
+        settings.map(|s| s.server().host().to_string()),
+        Some("dav.example.com".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_search_forgotten_during_a_confirmation_stays_forgotten() {
+    let w = world().await;
+    discover_mail(&w, "https://example.com/", 0)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let gate = w.online.client.gate("example.com");
+    let (slow, ()) = tokio::join!(
+        w.online.confirm_host(w.account, "example.com", at(1)),
+        async {
+            w.online.forget_discovery(w.account);
+            gate.add_permits(1);
+        }
+    );
+    assert_eq!(slow, Err(OnlineCalendarError::NoDiscovery));
+    let urls = vec![format!("https://example.com{HOME}")];
+    assert_eq!(
+        w.online.link(w.account, &urls, &fallback(), at(2)).await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+}
+
+#[tokio::test]
+async fn expired_searches_are_purged_for_every_account() {
+    let w = world().await;
+    let ttl = norelly_domain::calendar::remote::DISCOVERY_TTL_SECONDS;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    // Purge explicite (planificateur) : même lue avec une heure antérieure,
+    // la recherche échue n'est plus là.
+    w.online.purge_expired_discoveries(at(ttl));
+    assert_eq!(
+        w.online
+            .link(w.account, &urls_of(&proposed), &fallback(), at(1))
+            .await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    // Une recherche d'un autre compte purge aussi les recherches échues.
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    let other = OnlineAccount {
+        id: AccountId::new(2).unwrap_or_else(|e| panic!("{e}")),
+        address: EmailAddress::parse("bob@example.com").unwrap_or_else(|e| panic!("{e}")),
+        oauth: false,
+    };
+    w.online
+        .discover(
+            &other,
+            &dav_url("https://dav.example.com/"),
+            &username(),
+            PasswordChoice::Typed(Secret::new(PASSWORD.into())),
+            at(ttl),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        w.online
+            .link(w.account, &urls_of(&proposed), &fallback(), at(1))
+            .await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_scheduler_purges_expired_searches() {
+    let w = world().await;
+    let ttl = norelly_domain::calendar::remote::DISCOVERY_TTL_SECONDS;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    let online = Arc::new(w.online);
+    let clock = Arc::new(std::sync::atomic::AtomicI64::new(1));
+    let scheduler = tokio::spawn(run_calendar_sync_scheduler(
+        Arc::clone(&online),
+        Arc::new(CalendarSyncControl::default()),
+        {
+            let clock = Arc::clone(&clock);
+            move || at(clock.load(std::sync::atomic::Ordering::SeqCst))
+        },
+        |_, _| {},
+    ));
+    tokio::task::yield_now().await;
+    clock.store(ttl, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(MAX_CALENDAR_SYNC_SLEEP + Duration::from_secs(1)).await;
+    let purged = online
+        .link(w.account, &urls_of(&proposed), &fallback(), at(1))
+        .await;
+    scheduler.abort();
+    assert_eq!(purged, Err(OnlineCalendarError::NoDiscovery));
+}
+
+/// Traducteur toujours trop lent : chaque lecture dépasse le délai.
+fn stuck_world_objects(w: &World<SlowCodec>, count: usize) {
+    for n in 0..count {
+        let bytes = w
+            .online
+            .codec
+            .inner
+            .encode(&[single_event(
+                &format!("lent-{n}@example.com"),
+                paris(day(2), 9, 0),
+            )])
+            .unwrap_or_else(|e| panic!("{e}"));
+        model(&w.model).put(
+            &format!("{HOME}lent-{n}.ics"),
+            &String::from_utf8(bytes).unwrap_or_else(|e| panic!("{e}")),
+        );
+    }
+}
+
+async fn ignored(w: &World<SlowCodec>) -> usize {
+    w.online
+        .store
+        .resources(w.primary.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .iter()
+        .filter(|r| r.state == ResourceState::Ignored)
+        .count()
+}
+
+#[tokio::test]
+async fn a_sync_stops_reading_after_too_many_slow_objects() {
+    let mut w = world_with(SlowCodec {
+        inner: fake_codec(),
+        delay: Duration::from_millis(300),
+    })
+    .await;
+    w.online = w.online.with_read_timeout(Duration::from_millis(20));
+    linked(&w).await;
+    let budget = norelly_domain::calendar::remote::MAX_READ_TIMEOUTS_PER_SYNC;
+    stuck_world_objects(&w, budget + 2);
+    let report = w
+        .online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    // Seules les premières lectures ont été tentées ; les autres objets
+    // sont remis au passage suivant, rien n'est supprimé.
+    assert_eq!(ignored(&w).await, budget);
+    assert_eq!((report.pulled, report.skipped), (0, budget + 2));
+    assert_eq!(remote_paths(&w, HOME).len(), budget + 2);
+    w.online
+        .sync(w.account, at(1))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(ignored(&w).await, budget + 2);
+    assert_eq!(remote_paths(&w, HOME).len(), budget + 2);
 }

@@ -285,24 +285,31 @@ where
         .map_err(|error| StoreError(format!("calcul des occurrences interrompu : {error}")))
 }
 
+/// Lecture trop longue : abandonnée (elle ne peut pas être interrompue et
+/// finit seule hors du runtime).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadTimedOut;
+
 /// Lecture `work` d'un contenu venu de l'extérieur (texte iCalendar),
 /// hors du runtime async (`spawn_blocking`) et en au plus `timeout` :
-/// `None` au-delà, ou si la lecture a paniqué (le contenu est alors
-/// traité comme illisible). `what` nomme la lecture dans le journal.
+/// `Ok(None)` si la lecture a paniqué (le contenu est alors traité comme
+/// illisible), [`ReadTimedOut`] au-delà du délai, pour que l'appelant
+/// borne le nombre de lectures abandonnées qui tournent encore. `what`
+/// nomme la lecture dans le journal.
 pub(crate) async fn read_off_runtime<T: Send + 'static>(
     timeout: std::time::Duration,
     what: &'static str,
     work: impl FnOnce() -> Option<T> + Send + 'static,
-) -> Option<T> {
+) -> Result<Option<T>, ReadTimedOut> {
     match tokio::time::timeout(timeout, tokio::task::spawn_blocking(work)).await {
-        Ok(Ok(found)) => found,
+        Ok(Ok(found)) => Ok(found),
         Ok(Err(e)) => {
             tracing::warn!(error = %e, what, "lecture interrompue");
-            None
+            Ok(None)
         }
         Err(_) => {
             tracing::warn!(what, "lecture trop longue : contenu laissé de côté");
-            None
+            Err(ReadTimedOut)
         }
     }
 }

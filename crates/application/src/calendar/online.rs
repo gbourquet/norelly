@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
@@ -39,13 +40,13 @@ use norelly_domain::calendar::remote::scheduling::{
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncAction, CalendarSyncReport, CollectionState, DavCredentials, DavUrl,
     DavUsername, DiscoveryCandidate, ETag, FetchedResource, Href, LinkChoiceError, LocalObject,
-    MAX_MULTIGET_HREFS, MAX_SYNC_FETCH_BYTES, ProposedCalendar, RemoteCalendarLink,
-    RemoteCalendarSettings, RemoteObjectData, RemoteResource, RemoteService, ResourceLink,
-    ResourceState, ScheduleAgent, SecretOrigin, SyncFailure, chosen_calendars, confirmation_host,
-    discovery_candidates, discovery_expired, guard_actions, hrefs_to_fetch, new_resource_href,
-    next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object, push_agent,
-    read_resource, requires_host_confirmation, server_copy, srv_server, unchanged_view,
-    view_after_changes,
+    MAX_MULTIGET_HREFS, MAX_READ_TIMEOUTS_PER_SYNC, MAX_SYNC_FETCH_BYTES, ProposedCalendar,
+    RemoteCalendarLink, RemoteCalendarSettings, RemoteObjectData, RemoteResource, RemoteService,
+    ResourceLink, ResourceState, ScheduleAgent, SecretOrigin, SyncFailure, chosen_calendars,
+    confirmation_host, discovery_candidates, discovery_expired, guard_actions, hrefs_to_fetch,
+    new_resource_href, next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object,
+    push_agent, read_resource, requires_host_confirmation, server_copy, srv_lookup_wanted,
+    srv_server, unchanged_view, view_after_changes,
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::credentials::Secret;
@@ -59,8 +60,8 @@ use norelly_domain::ports::{
 };
 
 use super::invitations::INVITATION_READ_TIMEOUT;
-use super::read_off_runtime;
 use super::scheduling::{ProcessServerInbox, RefreshServerScheduling};
+use super::{ReadTimedOut, read_off_runtime};
 use tokio::sync::{Mutex, Notify};
 
 use super::availability::RemoteAccess;
@@ -143,6 +144,10 @@ pub enum OnlineCalendarError {
     /// Liaison demandée sans découverte réussie pour ce compte.
     #[error("aucune découverte en cours")]
     NoDiscovery,
+    /// L'hôte confirmé ou écarté par l'interface n'est pas celui que la
+    /// découverte en cours attend : rien n'est envoyé, rien n'est changé.
+    #[error("hôte à confirmer différent")]
+    HostChanged,
     #[error(transparent)]
     Choice(#[from] LinkChoiceError),
     #[error(transparent)]
@@ -186,6 +191,9 @@ pub fn failure_of(error: &CalDavError) -> SyncFailure {
 struct Discovery {
     /// Dernière étape (secondes Unix).
     at: i64,
+    /// Numéro de la recherche : une étape lente d'une recherche remplacée,
+    /// oubliée ou échue n'est jamais remise par-dessus une autre.
+    generation: u64,
     username: DavUsername,
     password: Secret,
     state: DiscoveryState,
@@ -193,6 +201,9 @@ struct Discovery {
 
 #[derive(Debug)]
 enum DiscoveryState {
+    /// Une étape est en cours : ni confirmation, ni refus, ni liaison
+    /// jusqu'à sa fin.
+    Exploring,
     /// Hôte à confirmer : la première des adresses restantes.
     Pending(Exploration),
     /// Agendas trouvés, en attente de liaison.
@@ -202,14 +213,28 @@ enum DiscoveryState {
     },
 }
 
+/// Réponse de l'utilisateur à l'hôte montré.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostDecision {
+    /// « Envoyer le mot de passe à ce serveur ».
+    Send,
+    /// « Ne pas envoyer » : l'hôte est écarté pour toute la découverte.
+    Skip,
+}
+
 /// Adresses qu'il reste à essayer et ce qui décide des hôtes à confirmer.
 #[derive(Debug)]
 struct Exploration {
     remaining: VecDeque<DiscoveryCandidate>,
+    /// Hôte saisi (ou proposé) dans le formulaire.
+    server: Host,
     mail_domain: Host,
     reuses_mail_password: bool,
     /// Origines confirmées par l'utilisateur.
     confirmed: Vec<DavUrl>,
+    /// Origines écartées par l'utilisateur : plus jamais contactées pendant
+    /// cette découverte.
+    declined: Vec<DavUrl>,
     /// Le plus parlant des échecs rencontrés.
     worst: CalDavError,
 }
@@ -227,8 +252,23 @@ impl Exploration {
     /// Le secret ne part vers `candidate` qu'une fois son hôte confirmé.
     fn needs_confirmation(&self, candidate: &DiscoveryCandidate) -> bool {
         !self.confirmed.iter().any(|c| c.same_origin(&candidate.url))
-            && requires_host_confirmation(candidate, &self.mail_domain, self.reuses_mail_password)
+            && requires_host_confirmation(
+                candidate,
+                &self.server,
+                &self.mail_domain,
+                self.reuses_mail_password,
+            )
     }
+
+    /// L'utilisateur a écarté l'origine de `candidate`.
+    fn is_declined(&self, candidate: &DiscoveryCandidate) -> bool {
+        self.declined.iter().any(|d| d.same_origin(&candidate.url))
+    }
+}
+
+/// Oublie les découvertes échues à `now`, pour tous les comptes.
+fn purge_expired(discoveries: &mut HashMap<AccountId, Discovery>, now: Instant) {
+    discoveries.retain(|_, d| !discovery_expired(d.at, now.unix_seconds()));
 }
 
 /// Fin d'une exploration.
@@ -313,6 +353,8 @@ pub struct OnlineCalendars<C, S, K, R, X> {
     pub codec: Arc<X>,
     scheduling: Option<ServerSchedulingSupport>,
     discoveries: StdMutex<HashMap<AccountId, Discovery>>,
+    /// Numéro de la prochaine découverte ([`Discovery::generation`]).
+    next_generation: AtomicU64,
     running: StdMutex<HashMap<AccountId, Arc<Mutex<()>>>>,
     /// Messages de la boîte de réception d'agenda laissés sur le serveur,
     /// par compte : en mémoire seulement, relus une fois au démarrage.
@@ -357,6 +399,7 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
             codec: Arc::new(codec),
             scheduling: None,
             discoveries: StdMutex::new(HashMap::new()),
+            next_generation: AtomicU64::new(0),
             running: StdMutex::new(HashMap::new()),
             inbox_seen: StdMutex::new(HashMap::new()),
             read_timeout: OBJECT_READ_TIMEOUT,
@@ -426,15 +469,19 @@ where
 {
     /// Agendas proposés par le serveur `server` (adresse saisie ou déduite
     /// du compte) pour l'identifiant `username`, à l'heure `now`. Depuis
-    /// une racine, l'enregistrement SRV `_caldavs._tcp` du domaine est
-    /// cherché, puis les adresses à essayer ([`discovery_candidates`]) le
-    /// sont dans l'ordre. Un hôte qui ne peut pas recevoir le secret sans
-    /// question ([`requires_host_confirmation`]) est seulement sondé, sans
-    /// identifiants : s'il répond, la découverte s'arrête sur
-    /// [`DiscoveryStep::ConfirmHost`] et reprend par
-    /// [`Self::confirm_host`]. La découverte est gardée jusqu'à la
+    /// une racine qui n'est pas le serveur d'un fournisseur connu
+    /// ([`srv_lookup_wanted`]), l'enregistrement SRV `_caldavs._tcp` du
+    /// domaine est cherché ; les adresses à essayer
+    /// ([`discovery_candidates`] : fournisseur connu, serveur saisi, cible
+    /// SRV) le sont dans l'ordre. Un hôte qui ne peut pas recevoir le
+    /// secret sans question ([`requires_host_confirmation`]) est seulement
+    /// sondé, sans identifiants : s'il répond, la découverte s'arrête sur
+    /// [`DiscoveryStep::ConfirmHost`] et reprend par [`Self::confirm_host`]
+    /// ou [`Self::skip_host`]. La découverte est gardée jusqu'à la
     /// liaison, [`DISCOVERY_TTL_SECONDS`](norelly_domain::calendar::remote::DISCOVERY_TTL_SECONDS) au plus après sa dernière étape ;
-    /// une nouvelle découverte du compte remplace la précédente.
+    /// une nouvelle découverte du compte remplace la précédente (une étape
+    /// encore en cours de l'ancienne n'aboutit plus). Les découvertes
+    /// échues des autres comptes sont oubliées au passage.
     pub async fn discover(
         &self,
         account: &OnlineAccount,
@@ -444,6 +491,7 @@ where
         now: Instant,
     ) -> Result<DiscoveryStep, OnlineCalendarError> {
         self.forget_discovery(account.id);
+        self.purge_expired_discoveries(now);
         let reuses_mail_password = matches!(password, PasswordChoice::SameAsMail);
         let password = match password {
             PasswordChoice::Typed(secret) => secret,
@@ -458,7 +506,18 @@ where
                 .await?
                 .ok_or(OnlineCalendarError::MailPasswordUnavailable)?,
         };
-        let srv = if server.path() == "/" {
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        self.lock_discoveries().insert(
+            account.id,
+            Discovery {
+                at: now.unix_seconds(),
+                generation,
+                username: username.clone(),
+                password: password.clone(),
+                state: DiscoveryState::Exploring,
+            },
+        );
+        let srv = if srv_lookup_wanted(server) {
             // Un enregistrement SRV illisible n'empêche pas d'essayer le
             // domaine lui-même.
             self.srv
@@ -471,81 +530,145 @@ where
         };
         let exploration = Exploration {
             remaining: discovery_candidates(server, srv.as_ref()).into(),
+            server: server.host().clone(),
             mail_domain: account.address.domain().clone(),
             reuses_mail_password,
             confirmed: Vec::new(),
+            declined: Vec::new(),
             worst: CalDavError::NoCalendar,
         };
-        let discovery = Discovery {
-            at: now.unix_seconds(),
+        let credentials = DavCredentials {
             username: username.clone(),
             password,
-            state: DiscoveryState::Pending(exploration),
         };
-        self.advance(account.id, discovery, now).await
+        self.advance(account.id, generation, &credentials, exploration, now)
+            .await
     }
 
-    /// L'utilisateur confirme l'hôte que la découverte en cours du compte
-    /// lui a montré ([`DiscoveryStep::ConfirmHost`]), tel que Rust l'a
-    /// gardé : il reçoit le mot de passe et la découverte continue.
-    /// `NoDiscovery` sans hôte à confirmer (découverte échue, oubliée ou
-    /// déjà aboutie).
+    /// L'utilisateur confirme l'hôte `shown` que la découverte en cours du
+    /// compte lui a montré ([`DiscoveryStep::ConfirmHost`]) : cet hôte,
+    /// tel que Rust l'a gardé, reçoit le mot de passe et la découverte
+    /// continue. `shown` n'est jamais une adresse : il est seulement
+    /// comparé à l'hôte gardé, et la confirmation refusée
+    /// ([`OnlineCalendarError::HostChanged`]) s'il diffère. `NoDiscovery`
+    /// sans hôte à confirmer (découverte échue, oubliée, déjà aboutie ou
+    /// dont une étape est en cours) : rien n'est envoyé ni retiré.
     pub async fn confirm_host(
         &self,
         account: AccountId,
+        shown: &str,
         now: Instant,
     ) -> Result<DiscoveryStep, OnlineCalendarError> {
-        let mut discovery = self
-            .take_discovery(account, now)
-            .ok_or(OnlineCalendarError::NoDiscovery)?;
-        let DiscoveryState::Pending(exploration) = &mut discovery.state else {
-            return Err(OnlineCalendarError::NoDiscovery);
+        self.resume(account, shown, HostDecision::Send, now).await
+    }
+
+    /// L'utilisateur refuse d'envoyer le mot de passe à l'hôte `shown`
+    /// (« Ne pas envoyer ») : cette origine est écartée pour toute la
+    /// découverte, jamais recontactée, et l'exploration continue avec
+    /// l'adresse suivante. Mêmes contrôles que [`Self::confirm_host`].
+    pub async fn skip_host(
+        &self,
+        account: AccountId,
+        shown: &str,
+        now: Instant,
+    ) -> Result<DiscoveryStep, OnlineCalendarError> {
+        self.resume(account, shown, HostDecision::Skip, now).await
+    }
+
+    /// Reprend la découverte arrêtée devant un hôte à confirmer, selon la
+    /// réponse `decision` de l'utilisateur à l'hôte `shown`.
+    async fn resume(
+        &self,
+        account: AccountId,
+        shown: &str,
+        decision: HostDecision,
+        now: Instant,
+    ) -> Result<DiscoveryStep, OnlineCalendarError> {
+        let (generation, credentials, exploration) = {
+            let mut discoveries = self.lock_discoveries();
+            purge_expired(&mut discoveries, now);
+            let discovery = discoveries
+                .get_mut(&account)
+                .ok_or(OnlineCalendarError::NoDiscovery)?;
+            let mut exploration =
+                match std::mem::replace(&mut discovery.state, DiscoveryState::Exploring) {
+                    DiscoveryState::Pending(exploration) => exploration,
+                    other => {
+                        discovery.state = other;
+                        return Err(OnlineCalendarError::NoDiscovery);
+                    }
+                };
+            let front = exploration.remaining.front().map(|c| c.url.clone());
+            let Some(front) = front.filter(|url| confirmation_host(url) == shown) else {
+                let changed = !exploration.remaining.is_empty();
+                discovery.state = DiscoveryState::Pending(exploration);
+                return Err(if changed {
+                    OnlineCalendarError::HostChanged
+                } else {
+                    OnlineCalendarError::NoDiscovery
+                });
+            };
+            match decision {
+                HostDecision::Send => exploration.confirmed.push(front),
+                HostDecision::Skip => exploration.declined.push(front),
+            }
+            discovery.at = now.unix_seconds();
+            let credentials = DavCredentials {
+                username: discovery.username.clone(),
+                password: discovery.password.clone(),
+            };
+            (discovery.generation, credentials, exploration)
         };
-        let Some(host) = exploration.remaining.front() else {
-            return Err(OnlineCalendarError::NoDiscovery);
-        };
-        exploration.confirmed.push(host.url.clone());
-        self.advance(account, discovery, now).await
+        self.advance(account, generation, &credentials, exploration, now)
+            .await
     }
 
     /// Oublie la découverte en cours du compte, mot de passe compris
-    /// (fenêtre fermée).
+    /// (fenêtre fermée) ; une étape encore en cours n'aboutit plus.
     pub fn forget_discovery(&self, account: AccountId) {
+        self.lock_discoveries().remove(&account);
+    }
+
+    /// Oublie les découvertes échues à `now`, mot de passe compris, pour
+    /// tous les comptes (appelé par le planificateur et à chaque
+    /// découverte : une fenêtre restée ouverte ne garde pas le secret).
+    pub fn purge_expired_discoveries(&self, now: Instant) {
+        purge_expired(&mut self.lock_discoveries(), now);
+    }
+
+    fn lock_discoveries(&self) -> std::sync::MutexGuard<'_, HashMap<AccountId, Discovery>> {
         self.discoveries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&account);
     }
 
-    /// Découverte en cours du compte, retirée de la mémoire ; celles qui
-    /// sont échues à `now` sont oubliées, pour tous les comptes.
-    fn take_discovery(&self, account: AccountId, now: Instant) -> Option<Discovery> {
-        let mut discoveries = self
-            .discoveries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        discoveries.retain(|_, d| !discovery_expired(d.at, now.unix_seconds()));
-        discoveries.remove(&account)
-    }
-
-    /// Poursuit l'exploration de `discovery` ; elle n'est gardée que si
-    /// elle aboutit ou attend une confirmation : un échec l'oublie, mot de
-    /// passe compris.
+    /// Poursuit l'exploration de la découverte `generation` du compte ;
+    /// son issue n'est retenue que si cette découverte est toujours celle
+    /// du compte et attend cette étape (sinon `NoDiscovery` : remplacée,
+    /// oubliée ou échue entre-temps). Elle est gardée si elle aboutit ou
+    /// attend une confirmation ; un échec l'oublie, mot de passe compris.
     async fn advance(
         &self,
         account: AccountId,
-        mut discovery: Discovery,
+        generation: u64,
+        credentials: &DavCredentials,
+        exploration: Exploration,
         now: Instant,
     ) -> Result<DiscoveryStep, OnlineCalendarError> {
-        let DiscoveryState::Pending(exploration) = discovery.state else {
+        let explored = self.explore(exploration, credentials).await;
+        let mut discoveries = self.lock_discoveries();
+        let Some(discovery) = discoveries
+            .get_mut(&account)
+            .filter(|d| d.generation == generation && matches!(d.state, DiscoveryState::Exploring))
+        else {
             return Err(OnlineCalendarError::NoDiscovery);
         };
-        let credentials = DavCredentials {
-            username: discovery.username.clone(),
-            password: discovery.password.clone(),
-        };
-        let (state, step) = match self.explore(exploration, &credentials).await? {
-            Explored::Found(start, service) => {
+        let (state, step) = match explored {
+            Err(e) => {
+                discoveries.remove(&account);
+                return Err(e.into());
+            }
+            Ok(Explored::Found(start, service)) => {
                 let proposed = proposed_calendars(&service);
                 let settings = RemoteCalendarSettings::new(
                     RemoteService::CalDav,
@@ -560,7 +683,7 @@ where
                     DiscoveryStep::Calendars(proposed),
                 )
             }
-            Explored::Confirm(exploration) => {
+            Ok(Explored::Confirm(exploration)) => {
                 let host = exploration
                     .remaining
                     .front()
@@ -574,24 +697,25 @@ where
         };
         discovery.state = state;
         discovery.at = now.unix_seconds();
-        self.discoveries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(account, discovery);
         Ok(step)
     }
 
-    /// Essaie les adresses restantes dans l'ordre. Un hôte à confirmer est
-    /// sondé sans identifiants : s'il répond, l'exploration s'arrête
-    /// devant lui. Identifiants refusés : arrêt (le serveur a demandé le
-    /// mot de passe et l'a refusé) ; autre échec : adresse suivante, le
-    /// plus parlant des échecs est rendu.
+    /// Essaie les adresses restantes dans l'ordre, sauf celles d'une
+    /// origine écartée par l'utilisateur. Un hôte à confirmer est sondé
+    /// sans identifiants : s'il répond, l'exploration s'arrête devant lui.
+    /// Identifiants refusés : arrêt (le serveur a demandé le mot de passe
+    /// et l'a refusé) ; autre échec : adresse suivante, le plus parlant
+    /// des échecs est rendu.
     async fn explore(
         &self,
         mut exploration: Exploration,
         credentials: &DavCredentials,
     ) -> Result<Explored, CalDavError> {
         while let Some(candidate) = exploration.remaining.front().cloned() {
+            if exploration.is_declined(&candidate) {
+                exploration.remaining.pop_front();
+                continue;
+            }
             let origin = SecretOrigin::of(&candidate.url);
             if exploration.needs_confirmation(&candidate) {
                 match self.client.probe(&candidate.url, &origin).await {
@@ -634,11 +758,8 @@ where
         now: Instant,
     ) -> Result<Vec<RemoteCalendarLink>, OnlineCalendarError> {
         let (settings, password, chosen) = {
-            let mut discoveries = self
-                .discoveries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            discoveries.retain(|_, d| !discovery_expired(d.at, now.unix_seconds()));
+            let mut discoveries = self.lock_discoveries();
+            purge_expired(&mut discoveries, now);
             let Some(Discovery {
                 password,
                 state: DiscoveryState::Found { settings, proposed },
@@ -851,6 +972,8 @@ where
             ScheduleAgent::Client
         };
         let mut report = CalendarSyncReport::default();
+        // Lectures trop longues de tout le passage, tous agendas confondus.
+        let mut timeouts = 0usize;
         let origin = settings.origin();
         for link in &links {
             // Relue en base : revalidée avant d'y présenter le secret.
@@ -858,7 +981,10 @@ where
                 report.skipped += 1;
                 continue;
             }
-            report.add(self.sync_calendar(link, &credentials, agent, now).await?);
+            report.add(
+                self.sync_calendar(link, &credentials, agent, now, &mut timeouts)
+                    .await?,
+            );
         }
         if let Some(support) = &self.scheduling
             && !own.is_empty()
@@ -971,21 +1097,25 @@ where
     }
 
     /// Objets du serveur nouveaux ou changés, téléchargés et lus, dans la
-    /// limite de [`MAX_SYNC_FETCH_BYTES`] ; les autres sont remis à plus
-    /// tard (renvoyés à part).
+    /// limite de [`MAX_SYNC_FETCH_BYTES`] et des lectures trop longues
+    /// encore tolérées pendant ce passage (`timeouts`, compté sur toute la
+    /// synchronisation du compte jusqu'à [`MAX_READ_TIMEOUTS_PER_SYNC`]) ;
+    /// les autres sont remis à plus tard (renvoyés à part), jamais
+    /// supprimés.
     async fn fetch(
         &self,
         calendar: &DavUrl,
         credentials: &DavCredentials,
         known: &[ResourceLink],
         remote: &[RemoteResource],
+        timeouts: &mut usize,
     ) -> Result<(Vec<FetchedResource>, Vec<Href>), SyncFailure> {
         let wanted = hrefs_to_fetch(known, remote);
         let mut fetched = Vec::with_capacity(wanted.len());
         let mut postponed = Vec::new();
         let mut total = 0usize;
         for chunk in wanted.chunks(MAX_MULTIGET_HREFS) {
-            if total >= MAX_SYNC_FETCH_BYTES {
+            if total >= MAX_SYNC_FETCH_BYTES || *timeouts >= MAX_READ_TIMEOUTS_PER_SYNC {
                 postponed.extend_from_slice(chunk);
                 continue;
             }
@@ -995,8 +1125,15 @@ where
                 .await
                 .map_err(|e| failure_of(&e))?;
             for data in objects {
+                if *timeouts >= MAX_READ_TIMEOUTS_PER_SYNC {
+                    postponed.push(data.href);
+                    continue;
+                }
                 total = total.saturating_add(data.data.len());
-                let decoded = self.decode(&data).await;
+                let decoded = self.decode(&data).await.unwrap_or_else(|ReadTimedOut| {
+                    *timeouts += 1;
+                    None
+                });
                 fetched.push(read_resource(&data, decoded));
             }
         }
@@ -1004,9 +1141,13 @@ where
     }
 
     /// Objet du serveur lu hors du runtime async, en au plus
-    /// [`OBJECT_READ_TIMEOUT`] ; illisible ou trop long à lire : `None`
-    /// (laissé de côté).
-    async fn decode(&self, data: &RemoteObjectData) -> Option<DecodedCalendar> {
+    /// [`OBJECT_READ_TIMEOUT`] ; illisible : `None` (laissé de côté) ;
+    /// trop long à lire : [`ReadTimedOut`] (laissé de côté aussi, la
+    /// lecture abandonnée finissant seule).
+    async fn decode(
+        &self,
+        data: &RemoteObjectData,
+    ) -> Result<Option<DecodedCalendar>, ReadTimedOut> {
         let codec = Arc::clone(&self.codec);
         let bytes = data.data.clone().into_bytes();
         read_off_runtime(self.read_timeout, "objet de l'agenda en ligne", move || {
@@ -1021,12 +1162,15 @@ where
         credentials: &DavCredentials,
         agent: ScheduleAgent,
         now: Instant,
+        timeouts: &mut usize,
     ) -> Result<CalendarSyncReport, SyncFailure> {
         let calendar = link.calendar;
         let known = self.store.resources(calendar).await.map_err(storage)?;
         let local = self.store.local_objects(calendar).await.map_err(storage)?;
         let (remote, complete, next) = self.remote_view(link, credentials, &known).await?;
-        let (fetched, postponed) = self.fetch(&link.url, credentials, &known, &remote).await?;
+        let (fetched, postponed) = self
+            .fetch(&link.url, credentials, &known, &remote, timeouts)
+            .await?;
         let plan = plan_sync(
             &known,
             &local,
@@ -1294,6 +1438,7 @@ pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
     let mut started: HashSet<AccountId> = HashSet::new();
     loop {
         let start = now();
+        online.purge_expired_discoveries(start);
         let mut due = online.due_accounts(start, &control.local_changes()).await;
         // Synchronisés au démarrage, même si la dernière est récente.
         if let Ok(accounts) = online.store.linked_accounts().await {
@@ -1326,6 +1471,9 @@ pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
             // pas reprise en boucle.
             .max(now().unix_seconds().saturating_add(1));
         loop {
+            // Une recherche laissée ouverte n'y garde pas le mot de passe
+            // au-delà de son échéance (au plus une tranche d'attente).
+            online.purge_expired_discoveries(now());
             let remaining = wake.saturating_sub(now().unix_seconds());
             if remaining <= 0 {
                 break;

@@ -14,11 +14,12 @@
 // /agendas/suivant du port de contrôle, un match le surlendemain en plus.
 //
 // Il sert enfin l'agenda en ligne d'un compte (CalDAV, e2e/caldav.mjs) ;
-// GET /agenda-en-ligne sur le port de contrôle rend ses objets.
+// GET /agenda-en-ligne sur le port de contrôle rend ses objets,
+// GET /agenda-en-ligne/partages les personnes invitées à ses agendas.
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import { handleCalDav, onlineCalendarObjects } from "./caldav.mjs";
+import { handleCalDav, onlineCalendarObjects, onlineCalendarSharees } from "./caldav.mjs";
 
 const user = "norelly";
 const password = process.env.NORELLY_E2E_PASSWORD ?? "";
@@ -202,6 +203,10 @@ http
     if (req.method === "POST" && req.url === "/agendas/suivant") {
       feedVersion += 1;
       return reply(res, 204);
+    }
+    if (req.url === "/agenda-en-ligne/partages") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify(onlineCalendarSharees()));
     }
     if (req.url === "/agenda-en-ligne") {
       res.writeHead(200, { "Content-Type": "application/json" });

@@ -12,6 +12,14 @@
 // - taches/ : tâches seulement (VTODO), jamais proposée.
 // Pas de `sync-collection` : Norelly compare la liste des objets (ETag) à
 // chaque changement d'étiquette (getctag) de l'agenda.
+//
+// Partage (extension CalendarServer) : maison/ se partage (personnes
+// invitées lues et changées par POST sur l'agenda) ; feries/ est en
+// lecture seule, donc pas partageable. Boîte de notifications
+// /cal/notifications/norelly/ : une invitation de Bob à « Famille », qui,
+// acceptée (POST invite-reply sur le dossier des agendas), ajoute
+// famille/ (partagé avec l'utilisateur, un événement « Repas de famille
+// e2e » demain) et répond par son adresse (shared-as).
 
 const password = process.env.NORELLY_E2E_PASSWORD ?? "";
 const accepted = ["norelly@norelly.test", "norelly"].map(
@@ -19,11 +27,15 @@ const accepted = ["norelly@norelly.test", "norelly"].map(
 );
 const principal = "/cal/principals/norelly/";
 const home = "/cal/calendars/norelly/";
+const notifications = "/cal/notifications/norelly/";
 
 /** Collections : nom, couleur, composants acceptés, écriture permise. */
 const calendars = new Map([
   [`${home}maison/`, { name: "Maison", color: "#3A7BD5FF", comps: ["VEVENT"], writable: true }],
-  [`${home}feries/`, { name: "Jours fériés", color: "#D53A3AFF", comps: ["VEVENT"], writable: false }],
+  [
+    `${home}feries/`,
+    { name: "Jours fériés", color: "#D53A3AFF", comps: ["VEVENT"], writable: false },
+  ],
   [`${home}taches/`, { name: "Tâches", color: null, comps: ["VTODO"], writable: false }],
 ]);
 
@@ -66,6 +78,22 @@ function event(uid, offset, summary) {
 }
 
 store(`${home}maison/rendez-vous.ics`, event("rdv@norelly.test", 1, "Rendez-vous e2e"));
+
+/** Personnes invitées à chaque agenda : désignation, droit, réponse. */
+const sharees = new Map([[`${home}maison/`, []]]);
+/** Agendas partagés avec l'utilisateur. */
+const sharedWithMe = new Set();
+/** Invitations reçues, en attente. */
+const invites = [
+  {
+    uid: "invitation-famille-e2e",
+    host: "/cal/calendars/bob/famille/",
+    owner: "mailto:bob@norelly.test",
+    ownerName: "Bob",
+    name: "Famille",
+    access: "read-write",
+  },
+];
 store(`${home}feries/ferie.ics`, event("ferie-en-ligne@norelly.test", 2, "Férié en ligne e2e"));
 
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -87,6 +115,45 @@ function calendarProps(path) {
     `<d:current-user-privilege-set>${privileges}</d:current-user-privilege-set>` +
     `<cs:getctag>${ctags.get(path)}</cs:getctag>`
   );
+}
+
+/** Propriétés de partage d'un agenda (PROPFIND qui demande `invite`). */
+function shareProps(path) {
+  const calendar = calendars.get(path);
+  if (sharedWithMe.has(path))
+    return "<d:resourcetype><d:collection/><c:calendar/><cs:shared/></d:resourcetype>";
+  let props = "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>";
+  if (!calendar.writable || !sharees.has(path)) return props;
+  props += "<cs:allowed-sharing-modes><cs:can-be-shared/></cs:allowed-sharing-modes><cs:invite>";
+  for (const s of sharees.get(path))
+    props +=
+      `<cs:user><d:href>${escape(s.href)}</d:href><cs:invite-noresponse/>` +
+      `<cs:access><cs:${s.access}/></cs:access></cs:user>`;
+  return `${props}</cs:invite>`;
+}
+
+/** Notification d'une invitation reçue. */
+function notification(invite) {
+  return (
+    `<?xml version="1.0" encoding="utf-8"?><cs:notification xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/">` +
+    `<cs:dtstamp>20260101T000000Z</cs:dtstamp><cs:invite-notification>` +
+    `<cs:uid>${escape(invite.uid)}</cs:uid><d:href>mailto:norelly@norelly.test</d:href>` +
+    `<cs:invite-noresponse/><cs:hosturl><d:href>${escape(invite.host)}</d:href></cs:hosturl>` +
+    `<cs:organizer><d:href>${escape(invite.owner)}</d:href><cs:common-name>${escape(invite.ownerName)}</cs:common-name></cs:organizer>` +
+    `<cs:access><cs:${invite.access}/></cs:access><cs:summary>${escape(invite.name)}</cs:summary>` +
+    `</cs:invite-notification></cs:notification>`
+  );
+}
+
+/** Texte du premier élément `name` (nom local) d'un corps XML. */
+function bodyText(body, name) {
+  const match = body.match(new RegExp(`:${name}>([^<]*)<`));
+  return match ? match[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&") : null;
+}
+
+/** Personnes invitées aux agendas, pour le port de contrôle. */
+export function onlineCalendarSharees() {
+  return Object.fromEntries(sharees);
 }
 
 /** Objets d'un agenda (chemin, ETag, iCalendar). */
@@ -132,9 +199,21 @@ export function handleCalDav(req, res, body, reply) {
           ok(
             path,
             `<c:calendar-home-set><d:href>${home}</d:href></c:calendar-home-set>` +
-              `<c:schedule-default-calendar-URL><d:href>${home}maison/</d:href></c:schedule-default-calendar-URL>`,
+              `<c:schedule-default-calendar-URL><d:href>${home}maison/</d:href></c:schedule-default-calendar-URL>` +
+              `<cs:notification-URL><d:href>${notifications}</d:href></cs:notification-URL>`,
           ),
         );
+        return true;
+      }
+      if (path === notifications) {
+        let text = ok(path, "<d:resourcetype><d:collection/><cs:notification/></d:resourcetype>");
+        if (depth === "1")
+          invites.forEach((_, n) => (text += ok(`${path}${n}.xml`, "<d:resourcetype/>")));
+        xml(text);
+        return true;
+      }
+      if (calendars.has(path) && body.includes("invite")) {
+        xml(ok(path, shareProps(path)));
         return true;
       }
       if (path === home) {
@@ -152,6 +231,61 @@ export function handleCalDav(req, res, body, reply) {
         return true;
       }
       reply(res, 404);
+      return true;
+    }
+    case "GET": {
+      const invite = path.startsWith(notifications)
+        ? invites[Number(path.slice(notifications.length).replace(/\.xml$/, ""))]
+        : undefined;
+      if (invite === undefined) reply(res, 404);
+      else
+        reply(res, 200, notification(invite), { "Content-Type": "application/xml; charset=utf-8" });
+      return true;
+    }
+    case "POST": {
+      if (sharees.has(path) && body.includes(":share")) {
+        const href = bodyText(body, "href");
+        if (href === null) {
+          reply(res, 400);
+          return true;
+        }
+        const others = sharees.get(path).filter((s) => s.href !== href);
+        if (!body.includes(":remove>"))
+          others.push({ href, access: body.includes(":read-write/>") ? "read-write" : "read" });
+        sharees.set(path, others);
+        reply(res, 200);
+        return true;
+      }
+      if (path === home && body.includes(":invite-reply")) {
+        const n = invites.findIndex((i) => i.uid === bodyText(body, "in-reply-to"));
+        if (n < 0) {
+          reply(res, 404);
+          return true;
+        }
+        const [invite] = invites.splice(n, 1);
+        if (!body.includes(":invite-accepted/>")) {
+          reply(res, 200);
+          return true;
+        }
+        const shared = `${home}famille/`;
+        calendars.set(shared, {
+          name: invite.name,
+          color: "#2E8540FF",
+          comps: ["VEVENT"],
+          writable: true,
+        });
+        sharedWithMe.add(shared);
+        ctags.set(shared, "ctag-0");
+        store(`${shared}repas.ics`, event("repas@norelly.test", 1, "Repas de famille e2e"));
+        reply(
+          res,
+          200,
+          `<?xml version="1.0" encoding="utf-8"?><cs:shared-as xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/"><d:href>${shared}</d:href></cs:shared-as>`,
+          { "Content-Type": "application/xml; charset=utf-8" },
+        );
+        return true;
+      }
+      reply(res, 405);
       return true;
     }
     case "REPORT": {

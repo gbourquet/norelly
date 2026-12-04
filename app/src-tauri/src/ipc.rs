@@ -478,6 +478,8 @@ pub enum FieldDto {
     TaskNotes,
     /// Échéance d'une tâche.
     TaskDue,
+    /// Rappels d'une tâche.
+    TaskReminders,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -4012,6 +4014,8 @@ pub struct TaskDto {
     pub done: bool,
     /// Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »).
     pub mail: Option<MailLinkDto>,
+    /// Rappels : décalage de l'échéance (`from_end`) ou instant fixé.
+    pub reminders: Vec<ReminderDto>,
     /// Niveau de priorité ; absent : aucune priorité.
     pub priority: Option<TaskPriorityDto>,
     /// « En cours ».
@@ -4060,7 +4064,9 @@ pub struct TaskViewPageDto {
     pub subtasks: Vec<SubtaskGroupDto>,
 }
 
-/// Saisie d'une tâche, revalidée par le domaine.
+/// Saisie d'une tâche, revalidée par le domaine. `reminders` absent : la
+/// saisie ne les propose pas, ceux de la tâche modifiée restent ; un
+/// décalage se rapporte à l'échéance.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
 pub struct TaskDraftDto {
     pub title: String,
@@ -4068,6 +4074,9 @@ pub struct TaskDraftDto {
     pub due: Option<TaskDueDto>,
     /// Mail d'où la tâche est créée ; lu à la création seulement.
     pub mail: Option<MailLinkDto>,
+    /// Rappels saisis ; absent : ceux de la tâche sont gardés, liste vide :
+    /// retirés.
+    pub reminders: Option<Vec<ReminderDto>>,
 }
 
 /// Page de tâches du premier niveau ; `next` : identifiant à repasser

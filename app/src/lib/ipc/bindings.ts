@@ -3302,7 +3302,9 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Notes d'une tâche. */
 "task_notes" | 
 /**  Échéance d'une tâche. */
-"task_due";
+"task_due" | 
+/**  Rappels d'une tâche. */
+"task_reminders";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -4677,25 +4679,47 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
  */
 { kind: "calendar_changed"; account: number };
 
-/**  Saisie d'une tâche, revalidée par le domaine. */
+/**
+ *  Saisie d'une tâche, revalidée par le domaine. `reminders` absent : la
+ *  saisie ne les propose pas, ceux de la tâche modifiée restent ; un
+ *  décalage se rapporte à l'échéance.
+ */
 export type TaskDraftDto = TaskDraftDto_Serialize | TaskDraftDto_Deserialize;
 
-/**  Saisie d'une tâche, revalidée par le domaine. */
+/**
+ *  Saisie d'une tâche, revalidée par le domaine. `reminders` absent : la
+ *  saisie ne les propose pas, ceux de la tâche modifiée restent ; un
+ *  décalage se rapporte à l'échéance.
+ */
 export type TaskDraftDto_Deserialize = {
 	title: string,
 	notes: string,
 	due?: TaskDueDto | null,
 	/**  Mail d'où la tâche est créée ; lu à la création seulement. */
 	mail?: MailLinkDto | null,
+	/**
+	 *  Rappels saisis ; absent : ceux de la tâche sont gardés, liste vide :
+	 *  retirés.
+	 */
+	reminders?: ReminderDto[] | null,
 };
 
-/**  Saisie d'une tâche, revalidée par le domaine. */
+/**
+ *  Saisie d'une tâche, revalidée par le domaine. `reminders` absent : la
+ *  saisie ne les propose pas, ceux de la tâche modifiée restent ; un
+ *  décalage se rapporte à l'échéance.
+ */
 export type TaskDraftDto_Serialize = {
 	title: string,
 	notes: string,
 	due: TaskDueDto | null,
 	/**  Mail d'où la tâche est créée ; lu à la création seulement. */
 	mail: MailLinkDto | null,
+	/**
+	 *  Rappels saisis ; absent : ceux de la tâche sont gardés, liste vide :
+	 *  retirés.
+	 */
+	reminders: ReminderDto[] | null,
 };
 
 /**  Une tâche. Textes bruts, affichés échappés. */
@@ -4711,6 +4735,8 @@ export type TaskDto_Deserialize = {
 	done: boolean,
 	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
 	mail?: MailLinkDto | null,
+	/**  Rappels : décalage de l'échéance (`from_end`) ou instant fixé. */
+	reminders: ReminderDto[],
 	/**  Niveau de priorité ; absent : aucune priorité. */
 	priority?: TaskPriorityDto | null,
 	/**  « En cours ». */
@@ -4727,6 +4753,8 @@ export type TaskDto_Serialize = {
 	done: boolean,
 	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
 	mail: MailLinkDto | null,
+	/**  Rappels : décalage de l'échéance (`from_end`) ou instant fixé. */
+	reminders: ReminderDto[],
 	/**  Niveau de priorité ; absent : aucune priorité. */
 	priority: TaskPriorityDto | null,
 	/**  « En cours ». */

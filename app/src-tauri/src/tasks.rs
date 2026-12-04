@@ -16,6 +16,7 @@ use norelly_application::tasks::{
 };
 use norelly_calendar::JiffTimeZones;
 use norelly_domain::calendar::event::EventTime;
+use norelly_domain::calendar::reminder::MAX_REMINDERS_PER_EVENT;
 use norelly_domain::calendar::repeat::Repeat;
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{TaskListSummary, TaskStoreError, TimeZones};
@@ -32,6 +33,7 @@ use tauri::State;
 
 use crate::calendar::events::{new_uid, user_zone};
 use crate::calendar::from_mail::{link_dto, link_of};
+use crate::calendar::reminders::{reminder_dto, reminder_of};
 use crate::ipc::{
     CivilDateDto, CivilDateTimeDto, ErrorCodeDto, FieldDto, IpcError, SubtaskDto, SubtaskGroupDto,
     TaskDraftDto, TaskDto, TaskDueDto, TaskFilterDto, TaskListDto, TaskOrderDto, TaskPageDto,
@@ -129,6 +131,7 @@ fn task_dto(
         mail: input.mail_link.as_ref().map(link_dto).transpose()?,
         priority: stored.task.priority_level().map(priority_dto),
         in_process: stored.task.is_in_process(),
+        reminders: input.reminders.iter().map(reminder_dto).collect(),
     })
 }
 
@@ -267,6 +270,7 @@ pub(crate) fn failure(e: TaskFailure) -> IpcError {
         TaskFailure::Task(
             TaskError::UnknownTimeZone | TaskError::OutOfRange | TaskError::RuleWithoutDue,
         ) => IpcError::invalid(FieldDto::TaskDue),
+        TaskFailure::Task(TaskError::Reminder) => IpcError::invalid(FieldDto::TaskReminders),
         TaskFailure::Task(_) => IpcError::invalid(FieldDto::Task),
         TaskFailure::List(TaskListError::NameTaken) => IpcError {
             field: Some(FieldDto::TaskListName),
@@ -289,16 +293,27 @@ pub(crate) fn failure(e: TaskFailure) -> IpcError {
 
 /// Brouillon du domaine d'après la saisie (échéance et lien vers le mail
 /// d'origine revalidés ici, le reste par le domaine). Le lien n'est lu
-/// qu'à la création ; la répétition et les rappels de la tâche modifiée
-/// sont gardés (la fenêtre ne les propose pas).
+/// qu'à la création ; la répétition de la tâche modifiée est gardée (la
+/// fenêtre ne la propose pas), ses rappels aussi quand la saisie n'en
+/// porte pas. Au plus [`MAX_REMINDERS_PER_EVENT`] rappels, chacun revalidé.
 fn draft_of(dto: TaskDraftDto, zone: &TimeZoneId) -> Result<TaskDraft, IpcError> {
+    let invalid = || IpcError::invalid(FieldDto::TaskReminders);
+    let reminders = match &dto.reminders {
+        Some(list) if list.len() > MAX_REMINDERS_PER_EVENT => return Err(invalid()),
+        Some(list) => Some(
+            list.iter()
+                .map(|r| reminder_of(r).map_err(|_| invalid()))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        None => None,
+    };
     Ok(TaskDraft {
         title: dto.title,
         notes: dto.notes,
         due: dto.due.map(|due| due_of(due, zone)).transpose()?,
         mail: dto.mail.as_ref().map(link_of).transpose()?,
         repeat: Repeat::Keep,
-        reminders: None,
+        reminders,
     })
 }
 

@@ -21,6 +21,7 @@ fn draft(title: &str) -> TaskDraftDto {
         notes: String::new(),
         due: None,
         mail: None,
+        reminders: None,
     }
 }
 
@@ -97,6 +98,7 @@ async fn notes_et_echeance_avec_ou_sans_heure() {
             notes: "Ligne 1\r\nLigne 2".into(),
             due: Some(at),
             mail: None,
+            reminders: None,
         },
         ZONE.into(),
     )
@@ -157,6 +159,50 @@ async fn saisies_refusees_en_codes() {
     assert_eq!(
         code(list_tasks(t.state(), list, false, Some(0), 10, ZONE.into()).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Cursor))
+    );
+}
+
+#[tokio::test]
+async fn rappels_saisis_gardes_ou_retires() {
+    use crate::ipc::ReminderDto;
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    let mut input = draft("Rapport");
+    input.due = Some(TaskDueDto::Day {
+        date: day(2025, 6, 4),
+    });
+    // Un décalage saisi se rapporte à l'échéance.
+    input.reminders = Some(vec![ReminderDto::Relative {
+        seconds: -900,
+        from_end: false,
+    }]);
+    let task = ok(create_task(t.state(), list, input.clone(), ZONE.into()).await);
+    let on_due = vec![ReminderDto::Relative {
+        seconds: -900,
+        from_end: true,
+    }];
+    assert_eq!(task.reminders, on_due);
+
+    // Saisie sans rappels : ceux de la tâche restent.
+    input.title = "Rapport final".into();
+    input.reminders = None;
+    let kept = ok(update_task(t.state(), task.id, input.clone(), ZONE.into()).await);
+    assert_eq!(kept.reminders, on_due);
+
+    input.reminders = Some(Vec::new());
+    let removed = ok(update_task(t.state(), task.id, input.clone(), ZONE.into()).await);
+    assert_eq!(removed.reminders, vec![]);
+
+    input.reminders = Some(vec![
+        ReminderDto::Relative {
+            seconds: -60,
+            from_end: true,
+        };
+        200
+    ]);
+    assert_eq!(
+        code(update_task(t.state(), task.id, input, ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::TaskReminders))
     );
 }
 

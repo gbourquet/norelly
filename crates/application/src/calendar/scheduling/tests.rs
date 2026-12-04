@@ -1,6 +1,9 @@
 use std::sync::Mutex;
 
+use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::itip::PartStat;
+use norelly_domain::calendar::remote::scheduling::InvitationRoute;
+use norelly_domain::ports::CalendarSyncStore;
 use norelly_test_support::caldav_server::CalDavModel;
 use norelly_test_support::calendar_contracts::{
     FakeCalendarCodec, SAMPLE_INVITATION, sample_invitation,
@@ -83,6 +86,34 @@ impl World {
         .await
         .unwrap_or_else(|e| panic!("{e}"))
     }
+}
+
+#[tokio::test]
+async fn voie_des_invitations_d_une_reunion() {
+    let w = World::new().await;
+    let online = w
+        .calendars
+        .remote_calendars(account())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))[0]
+        .calendar;
+    let route = |calendar, sender: &str| {
+        let sender = EmailAddress::parse(sender).unwrap_or_else(|e| panic!("{e}"));
+        let calendars = &w.calendars;
+        async move {
+            MeetingInvitationRoute { store: calendars }
+                .execute(calendar, &sender)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        }
+    };
+    assert_eq!(route(online, BOB).await, InvitationRoute::Server);
+    assert_eq!(
+        route(online, "carol@example.net").await,
+        InvitationRoute::Mail
+    );
+    let local = CalendarId::new(999).unwrap_or_else(|| panic!("id"));
+    assert_eq!(route(local, BOB).await, InvitationRoute::Mail);
 }
 
 #[tokio::test]

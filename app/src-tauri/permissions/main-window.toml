@@ -111,6 +111,7 @@ permissions = [
   "allow-get-calendar-event",
   "allow-update-calendar-event",
   "allow-delete-calendar-event",
+  "allow-invitation-route",
   "allow-prepare-event-from-message",
   "allow-find-linked-mail",
   "allow-message-invitation",

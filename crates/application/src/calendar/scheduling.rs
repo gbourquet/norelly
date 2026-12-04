@@ -17,15 +17,19 @@ use std::sync::Arc;
 
 use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
+use norelly_domain::calendar::agenda::CalendarId;
+use norelly_domain::calendar::itip::Method;
 use norelly_domain::calendar::itip::{ItipMessage, MAX_INVITATION_BYTES};
-use norelly_domain::calendar::remote::scheduling::{ServerScheduling, in_inbox, inbox_sender};
+use norelly_domain::calendar::remote::scheduling::{
+    InvitationRoute, ServerScheduling, in_inbox, inbox_sender, invitation_route,
+};
 use norelly_domain::calendar::remote::{
     DavCredentials, Href, MAX_MULTIGET_HREFS, RemoteCalendarSettings,
 };
 use norelly_domain::mailbox::MailboxRole;
 use norelly_domain::ports::{
     CalDavClient, CalDavError, CalendarCodec, CalendarQuery, CalendarStore, CalendarSyncStoreError,
-    ServerSchedulingStore,
+    ServerSchedulingStore, StoreError,
 };
 use norelly_domain::sender_auth::SenderAuth;
 
@@ -73,6 +77,36 @@ impl<C: CalDavClient, S: ServerSchedulingStore> RefreshServerScheduling<'_, C, S
             .await?;
         self.store.save_scheduling(account, &found).await?;
         Ok(found)
+    }
+}
+
+/// Cas d'usage : voie d'envoi des invitations d'une réunion, pour que le
+/// dialogue indique qui les envoie.
+pub struct MeetingInvitationRoute<'a, S> {
+    pub store: &'a S,
+}
+
+impl<S> fmt::Debug for MeetingInvitationRoute<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MeetingInvitationRoute")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: ServerSchedulingStore> MeetingInvitationRoute<'_, S> {
+    /// Voie des invitations d'une réunion de l'agenda `calendar` organisée
+    /// sous l'adresse `sender`.
+    pub async fn execute(
+        &self,
+        calendar: CalendarId,
+        sender: &EmailAddress,
+    ) -> Result<InvitationRoute, StoreError> {
+        let scheduling = self.store.calendar_scheduling(calendar).await?;
+        Ok(invitation_route(
+            Method::Request,
+            sender,
+            scheduling.as_ref(),
+        ))
     }
 }
 

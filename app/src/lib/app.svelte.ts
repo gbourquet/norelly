@@ -666,6 +666,7 @@ export const eventEditor = new EventEditorState(api, {
     api,
     defaultSender: (id) => defaultSender(id, calendar.calendars, app.accounts),
     locale: () => activeLocale(),
+    invitationRoute: (id, account) => api.invitationRoute(id, account),
   },
   // « Envoyer par mail » : proposé dès qu'un compte peut envoyer.
   mail: {

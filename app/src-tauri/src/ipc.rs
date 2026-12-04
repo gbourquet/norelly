@@ -3484,6 +3484,16 @@ pub enum EventTimesDto {
     },
 }
 
+/// Voie d'envoi des invitations d'une réunion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitationRouteDto {
+    /// Par mail, depuis le compte qui organise.
+    Mail,
+    /// Par le serveur de l'agenda en ligne, à l'enregistrement.
+    Server,
+}
+
 /// Disponibilité pendant un événement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]

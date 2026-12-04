@@ -30,6 +30,7 @@ pub mod notices;
 pub mod occurrences;
 pub mod online;
 pub mod reminders;
+pub mod scheduling;
 pub mod search;
 pub mod sharing;
 pub mod subscriptions;

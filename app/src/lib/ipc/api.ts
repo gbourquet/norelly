@@ -127,6 +127,7 @@ import {
   type ShareReplyDto_Serialize,
   type ShareStatusDto,
   type ShareeDto_Serialize,
+  type InvitationRouteDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -198,6 +199,7 @@ export type {
   LanguageDto,
   UpdateCheckDto,
   UpdateEventDto,
+  InvitationRouteDto,
 } from "./bindings";
 export type AddAccountInput = AddAccountInput_Deserialize;
 export type AddOAuthAccountInput = AddOAuthAccountInput_Deserialize;
@@ -896,6 +898,12 @@ export const api = {
     notice: AttendeeNoticeDto | null = null,
   ): Promise<void> =>
     unwrap(commands.deleteCalendarEvent(calendar, uid, notice)).then(() => undefined),
+
+  /** Voie d'envoi des invitations d'une réunion de l'agenda `calendar`
+   * organisée par le compte `account`, décidée en Rust : par mail, ou par
+   * le serveur de l'agenda en ligne s'il les envoie lui-même. */
+  invitationRoute: (calendar: number, account: number): Promise<InvitationRouteDto> =>
+    unwrap(commands.invitationRoute(calendar, account)),
 
   /** Préremplissage d'un événement créé depuis le message `message` :
    * titre, citation (précédée de `attribution`, dans la langue de

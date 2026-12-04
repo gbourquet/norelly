@@ -495,6 +495,12 @@ export const commands = {
 	 */
 	deleteCalendarEvent: (calendar: number, uid: string, notice: AttendeeNoticeDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid, notice })),
 	/**
+	 *  Voie d'envoi des invitations d'une réunion de l'agenda `calendar`
+	 *  organisée par le compte `account` : par mail, ou par le serveur de
+	 *  l'agenda en ligne s'il les envoie lui-même.
+	 */
+	invitationRoute: (calendar: number, account: number) => typedError<InvitationRouteDto, IpcError_Serialize>(__TAURI_INVOKE("invitation_route", { calendar, account })),
+	/**
 	 *  Préremplit le dialogue d'un nouvel événement d'après le message
 	 *  `message` : titre (sujet sans préfixes), description (citation du
 	 *  début du texte, précédée de `attribution`), lien vers le mail.
@@ -3285,6 +3291,13 @@ export type InvitationReviewDto_Serialize = {
 	is_update: boolean,
 	changes: InvitationChangeDto_Serialize[],
 };
+
+/**  Voie d'envoi des invitations d'une réunion. */
+export type InvitationRouteDto = 
+/**  Par mail, depuis le compte qui organise. */
+"mail" | 
+/**  Par le serveur de l'agenda en ligne, à l'enregistrement. */
+"server";
 
 /**  L'invitation comparée à l'agenda. */
 export type InvitationStandingDto = 

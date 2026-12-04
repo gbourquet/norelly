@@ -146,6 +146,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::events::get_calendar_event,
             calendar::events::update_calendar_event,
             calendar::events::delete_calendar_event,
+            calendar::scheduling::invitation_route,
             calendar::from_mail::prepare_event_from_message,
             calendar::from_mail::find_linked_mail,
             calendar::invitations::message_invitation,

@@ -43,6 +43,13 @@
     if (editor.mode === "edit") otherEndZone = form.endZone !== "" && form.endZone !== form.zone;
   });
 
+  // Qui envoie les invitations : relu quand l'agenda, le compte ou la
+  // présence d'invités change.
+  $effect(() => {
+    void [editor.mode, form.calendar, editor.sender, form.attendees.length > 0];
+    void editor.refreshInvitationRoute();
+  });
+
   function calendarLabel(calendar: CalendarDto): string {
     const owner = calendar.owner;
     if (owner.kind !== "account") return calendar.name;
@@ -119,7 +126,11 @@
               {/each}
             </select>
           </label>
-          <p class="note">{m.event_invitations_note()}</p>
+          <p class="note">
+            {editor.invitationsByServer
+              ? m.event_invitations_note_server()
+              : m.event_invitations_note()}
+          </p>
         {/if}
       </div>
     {:else if editor.organizerName !== null}

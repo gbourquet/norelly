@@ -1391,6 +1391,7 @@
   "event_field_attendees": "Guests",
   "event_field_sender": "Send invitations from",
   "event_invitations_note": "Each new guest will receive an email invitation when you save.",
+  "event_invitations_note_server": "Your online calendar will send each new guest an invitation when you save.",
   "event_no_sender": "Add an email account to invite guests.",
   "event_organized_by": "Meeting organized by {organizer}: its guests can't be changed here.",
   "err_event_not_organizer": "This meeting is organized by someone else: its guests can't be changed.",

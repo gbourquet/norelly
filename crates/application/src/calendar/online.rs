@@ -226,8 +226,8 @@ enum HostDecision {
 #[derive(Debug)]
 struct Exploration {
     remaining: VecDeque<DiscoveryCandidate>,
-    /// Hôte saisi (ou proposé) dans le formulaire.
-    server: Host,
+    /// Serveur saisi (ou proposé) dans le formulaire.
+    server: DavUrl,
     mail_domain: Host,
     reuses_mail_password: bool,
     /// Origines confirmées par l'utilisateur.
@@ -530,7 +530,7 @@ where
         };
         let exploration = Exploration {
             remaining: discovery_candidates(server, srv.as_ref()).into(),
-            server: server.host().clone(),
+            server: server.clone(),
             mail_domain: account.address.domain().clone(),
             reuses_mail_password,
             confirmed: Vec::new(),

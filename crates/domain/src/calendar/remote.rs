@@ -428,11 +428,11 @@ pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<Discov
 
 /// L'hôte de `candidate` doit être confirmé par l'utilisateur avant de
 /// recevoir le secret, pour un compte dont l'adresse mail est dans le
-/// domaine `mail_domain`, la découverte partant de l'hôte saisi (ou
+/// domaine `mail_domain`, la découverte partant du serveur saisi (ou
 /// proposé) `server` :
 ///
-/// - une cible SRV qui n'est ni l'hôte `server` ni un hôte du fournisseur
-///   connu de ce domaine : toujours, l'enregistrement SRV venant d'un DNS
+/// - une cible SRV qui n'est ni de la même origine (hôte et port) que
+///   `server` ni un hôte du fournisseur connu de ce domaine : toujours, l'enregistrement SRV venant d'un DNS
 ///   non authentifié (même dans le domaine, qui peut héberger les
 ///   sous-domaines de ses utilisateurs) ;
 /// - avec le mot de passe du courrier (`reuses_mail_password`) : partout,
@@ -442,14 +442,14 @@ pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<Discov
 #[must_use]
 pub fn requires_host_confirmation(
     candidate: &DiscoveryCandidate,
-    server: &Host,
+    server: &DavUrl,
     mail_domain: &Host,
     reuses_mail_password: bool,
 ) -> bool {
     let url = &candidate.url;
     let provider_knows =
         Provider::for_domain(mail_domain).is_some_and(|provider| provider.knows(url));
-    if candidate.source == CandidateSource::Srv && url.host() != server && !provider_knows {
+    if candidate.source == CandidateSource::Srv && !url.same_origin(server) && !provider_knows {
         return true;
     }
     reuses_mail_password && !provider_knows

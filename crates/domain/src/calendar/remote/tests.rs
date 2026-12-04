@@ -266,19 +266,32 @@ fn no_srv_lookup_for_a_known_provider_server_or_a_path() {
 #[test]
 fn an_srv_target_needs_a_confirmation_unless_it_is_the_typed_host_or_the_provider() {
     let domain = host("example.com");
-    let typed = host("example.com");
+    let typed = url("https://example.com/");
     let srv = |raw| candidate(raw, CandidateSource::Srv);
-    // Mot de passe saisi : seule la cible égale à l'hôte saisi est retenue
-    // sans question.
+    // Mot de passe saisi : seule la cible de même origine (hôte et port)
+    // que le serveur saisi est retenue sans question.
     assert!(!requires_host_confirmation(
         &srv("https://example.com/"),
         &typed,
         &domain,
         false
     ));
-    assert!(!requires_host_confirmation(
+    assert!(requires_host_confirmation(
         &srv("https://example.com:8443/"),
         &typed,
+        &domain,
+        false
+    ));
+    let typed_8443 = url("https://example.com:8443/");
+    assert!(!requires_host_confirmation(
+        &srv("https://example.com:8443/"),
+        &typed_8443,
+        &domain,
+        false
+    ));
+    assert!(requires_host_confirmation(
+        &srv("https://example.com/"),
+        &typed_8443,
         &domain,
         false
     ));
@@ -302,7 +315,7 @@ fn an_srv_target_needs_a_confirmation_unless_it_is_the_typed_host_or_the_provide
     let me = host("me.com");
     assert!(!requires_host_confirmation(
         &srv("https://p12-caldav.icloud.com/"),
-        &me,
+        &url("https://me.com/"),
         &me,
         false
     ));
@@ -316,11 +329,12 @@ fn the_mail_password_goes_unasked_only_to_the_provider_hosts() {
         candidate("https://p12-caldav.icloud.com/", CandidateSource::Server),
     ] {
         assert!(
-            !requires_host_confirmation(&known, &me, &me, true),
+            !requires_host_confirmation(&known, &url("https://me.com/"), &me, true),
             "{known:?}"
         );
     }
     let example = host("example.com");
+    let example_server = url("https://example.com/");
     for elsewhere in [
         // Hébergeur web du domaine.
         candidate(
@@ -334,19 +348,19 @@ fn the_mail_password_goes_unasked_only_to_the_provider_hosts() {
         candidate("https://caldav.fastmail.com/", CandidateSource::Server),
     ] {
         assert!(
-            requires_host_confirmation(&elsewhere, &example, &example, true),
+            requires_host_confirmation(&elsewhere, &example_server, &example, true),
             "{elsewhere:?}"
         );
         // Un mot de passe d'application saisi y va sans question.
         assert!(
-            !requires_host_confirmation(&elsewhere, &example, &example, false),
+            !requires_host_confirmation(&elsewhere, &example_server, &example, false),
             "{elsewhere:?}"
         );
     }
     // Un port qui n'est pas celui du fournisseur n'est pas le sien.
     assert!(requires_host_confirmation(
         &candidate("https://caldav.icloud.com:8443/", CandidateSource::Server),
-        &me,
+        &url("https://me.com/"),
         &me,
         true
     ));

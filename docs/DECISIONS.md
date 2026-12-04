@@ -1649,8 +1649,9 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     fournisseurs » de la décision ci-dessus.
   - **Hôte à confirmer** (un seul mécanisme, règle pure du domaine
     `requires_host_confirmation`) : le secret ne part sans question que
-    vers un hôte sûr. Une cible SRV qui n'est ni l'hôte saisi ni un hôte
-    du fournisseur connu du domaine n'est retenue qu'après une
+    vers un hôte sûr. Une cible SRV qui n'est ni l'origine saisie (même
+    hôte et même port) ni un hôte du fournisseur connu du domaine n'est
+    retenue qu'après une
     confirmation explicite, même dans le domaine de l'adresse mail (qui
     peut héberger les sous-domaines de ses utilisateurs) et même avec un
     mot de passe d'application saisi, le DNS n'étant pas authentifié ;
@@ -1675,7 +1676,7 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     (numéro de découverte). Sans confirmation, aucune requête
     authentifiée vers cet hôte. Un mot de passe d'application saisi part
     sans question vers le serveur saisi (ou proposé) et vers une cible
-    SRV égale à l'hôte saisi.
+    SRV de même origine (hôte et port) que lui.
   - **Compte OAuth** : « même mot de passe que le courrier » est refusé
     par le cas d'usage (code `online_calendar_mail_password_oauth`) et la
     case n'est pas proposée : la clé du courrier d'un compte OAuth garde

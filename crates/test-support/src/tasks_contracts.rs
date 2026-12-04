@@ -88,7 +88,21 @@ pub fn other_tasks() -> Vec<Task> {
     dated.title = "Faite sans état".to_owned();
     dated.completed = Some(Instant::from_utc(wall(date(2025, 6, 1), 7, 0)));
 
-    vec![task(floating), task(utc), task(bare), task(dated)]
+    // Sous-tâche (RELATED-TO;RELTYPE=PARENT) d'une tâche de
+    // `sample_tasks`, avec un lien d'un autre type gardé opaque.
+    let mut step = TaskInput::new("etape@norelly.test");
+    step.title = "Relire le premier chapitre".to_owned();
+    step.status = Some(TaskStatus::NeedsAction);
+    step.parent = Some("rapport@norelly.test".to_owned());
+    step.extra = opaque("RELATED-TO;RELTYPE=SIBLING:autre@norelly.test\r\n");
+
+    vec![
+        task(floating),
+        task(utc),
+        task(bare),
+        task(dated),
+        task(step),
+    ]
 }
 
 /// Instant d'écriture des ressources du contrat.

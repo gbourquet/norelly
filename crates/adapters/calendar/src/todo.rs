@@ -1,13 +1,16 @@
 //! Tâches (VTODO, RFC 5545 § 3.6.2) : lecture et écriture par
 //! `calcard-next`. Le modèle lit l'`UID`, le titre, les notes, l'échéance,
-//! l'état et l'instant de fin ; le reste (horodatage, priorité, rappels,
-//! répétition…) est gardé en données opaques et réécrit tel quel.
+//! l'état, l'instant de fin et la tâche parente
+//! (`RELATED-TO;RELTYPE=PARENT`) ; le reste (horodatage, priorité,
+//! rappels, répétition, autres liens…) est gardé en données opaques et
+//! réécrit tel quel.
 
 use std::collections::{HashSet, VecDeque};
 
 use calcard_next::icalendar::timezone::TzResolver;
 use calcard_next::icalendar::{
-    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarProperty,
+    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarParameter,
+    ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarRelationshipType,
     ICalendarStatus,
 };
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedTasks, MAX_ICALENDAR_TASKS};
@@ -17,7 +20,7 @@ use norelly_domain::calendar::event::{
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::tasks::list::TaskListName;
 use norelly_domain::tasks::task::{
-    MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS, Task, TaskInput, TaskStatus,
+    MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS, Task, TaskInput, TaskStatus, received_parent,
 };
 
 use crate::JiffTimeZones;
@@ -95,6 +98,18 @@ fn todo_model_owned(name: &ICalendarProperty) -> bool {
     )
 }
 
+/// Lien de parenté (`RELATED-TO`, `RELTYPE=PARENT` ou sans `RELTYPE`,
+/// RFC 5545 § 3.2.15) : celui du modèle d'une sous-tâche.
+fn is_parent_link(entry: &ICalendarEntry) -> bool {
+    entry.name == ICalendarProperty::RelatedTo
+        && match entry.parameter(&ICalendarParameterName::Reltype) {
+            None => true,
+            Some(ICalendarParameterValue::Reltype(ICalendarRelationshipType::Parent)) => true,
+            Some(ICalendarParameterValue::Text(text)) => text.eq_ignore_ascii_case("PARENT"),
+            Some(_) => false,
+        }
+}
+
 fn read_status(entry: &ICalendarEntry) -> Option<TaskStatus> {
     let raw = entry.values.first()?.as_text()?.trim().to_ascii_uppercase();
     match raw.as_str() {
@@ -116,14 +131,21 @@ fn completed_at(entry: &ICalendarEntry, resolver: &TzResolver<&str>) -> Option<I
 }
 
 /// Tâche lue d'un VTODO, non validée ; `None` s'il lui manque son `UID`,
-/// si c'est une occurrence modifiée, ou si son échéance est illisible.
+/// si c'est une occurrence modifiée, ou si son échéance est illisible. Seul
+/// le premier lien de parenté compte ; une parente que le domaine écarte
+/// ([`received_parent`]) laisse la tâche sans parente.
 fn read_task(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Option<TaskInput> {
     let component = calendar.component_by_id(id)?;
     let mut uid = None;
     let mut input = TaskInput::new("");
     let mut extra = String::new();
     let mut seen = HashSet::new();
+    let mut parent: Option<Option<String>> = None;
     for entry in &component.entries {
+        if is_parent_link(entry) {
+            parent.get_or_insert_with(|| Some(text_of(entry)));
+            continue;
+        }
         // Une propriété à valeur unique en double est écartée.
         if let Some(key) = todo_single_valued(&entry.name)
             && !seen.insert(key)
@@ -166,6 +188,9 @@ fn read_task(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opti
         .collect();
     write_subcomponents(calendar, &subcomponents, &mut extra).ok()?;
     input.uid = uid?;
+    input.parent = parent
+        .flatten()
+        .and_then(|raw| received_parent(&input.uid, &raw));
     input.extra = OpaqueProperties::new(extra).ok()?;
     Some(input)
 }
@@ -202,6 +227,15 @@ fn task_entries(input: &TaskInput) -> Vec<ICalendarEntry> {
         entries
             .push(ICalendarEntry::new(ICalendarProperty::Status).with_value(status_value(status)));
     }
+    if let Some(parent) = &input.parent {
+        entries.push(
+            ICalendarEntry::new(ICalendarProperty::RelatedTo)
+                .with_param(ICalendarParameter::reltype(
+                    ICalendarRelationshipType::Parent,
+                ))
+                .with_value(parent.clone()),
+        );
+    }
     if let Some(completed) = input.completed {
         entries.push(time_entry(
             ICalendarProperty::Completed,
@@ -230,7 +264,8 @@ fn push_task(calendar: &mut ICalendar, task: &Task) -> u32 {
 /// opaque `extra`, relu dans un VTODO d'emballage : seul le contenu de ce
 /// premier VTODO est repris (un texte opaque ne peut ni fermer la tâche ni
 /// en ouvrir une autre), sans les propriétés du modèle, ni une propriété à
-/// valeur unique déjà présente, ni un sous-composant qui n'a pas sa place
+/// valeur unique déjà présente, ni un lien de parenté (celui du modèle
+/// seul), ni un sous-composant qui n'a pas sa place
 /// dans une tâche.
 fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
     let wrapped =
@@ -255,6 +290,7 @@ fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
                 .iter()
                 .filter(|entry| {
                     !todo_model_owned(&entry.name)
+                        && !is_parent_link(entry)
                         && todo_single_valued(&entry.name).is_none_or(|key| seen.insert(key))
                 })
                 .cloned(),

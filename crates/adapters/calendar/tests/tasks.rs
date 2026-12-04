@@ -148,3 +148,59 @@ fn taches_d_autres_clients_importables() {
     let extra = nextcloud.input().extra.as_str();
     assert!(extra.contains("CATEGORIES:Travail"), "{extra}");
 }
+
+#[test]
+fn parente_lue_du_premier_lien_parent() {
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            // Sans RELTYPE, le lien est un lien de parenté (RFC 5545).
+            "BEGIN:VTODO\r\nUID:a@t\r\nRELATED-TO:p@t\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:b@t\r\nRELATED-TO;RELTYPE=CHILD:x@t\r\n\
+             RELATED-TO;RELTYPE=parent:p@t\r\nRELATED-TO;RELTYPE=PARENT:q@t\r\n\
+             END:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:c@t\r\nRELATED-TO;RELTYPE=X-AUTRE:p@t\r\nEND:VTODO\r\n",
+        ))
+        .unwrap();
+    let tasks = &decoded.tasks.tasks;
+    assert_eq!(tasks.len(), 3, "{decoded:?}");
+    assert_eq!(tasks[0].parent(), Some("p@t"));
+    assert_eq!(tasks[1].parent(), Some("p@t"), "le premier lien parent");
+    let extra = tasks[1].input().extra.as_str();
+    assert!(extra.contains("RELTYPE=CHILD:x@t"), "{extra}");
+    assert!(!extra.contains("q@t"), "second parent écarté : {extra}");
+    assert!(
+        !extra.to_ascii_uppercase().contains("RELTYPE=PARENT"),
+        "{extra}"
+    );
+    assert_eq!(tasks[2].parent(), None);
+    assert!(tasks[2].input().extra.as_str().contains("X-AUTRE"));
+
+    let written = String::from_utf8(
+        ICalendarCodec
+            .encode_task(&tasks[1], Instant::from_unix_seconds(0).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(written.matches("RELATED-TO").count(), 2, "{written}");
+    assert!(
+        written.contains("RELATED-TO;RELTYPE=PARENT:p@t"),
+        "{written}"
+    );
+}
+
+#[test]
+fn parente_hostile_neutralisee_la_tache_reste() {
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nUID:a@t\r\nRELATED-TO:a@t\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:b@t\r\nRELATED-TO:x\u{202E}y\r\nEND:VTODO\r\n",
+        ))
+        .unwrap();
+    let tasks = &decoded.tasks.tasks;
+    assert_eq!(tasks.len(), 2, "{decoded:?}");
+    assert_eq!(decoded.tasks.skipped, 0);
+    for task in tasks {
+        assert_eq!(task.parent(), None, "{task:?}");
+        assert!(!task.input().extra.as_str().contains("RELATED-TO"));
+    }
+}

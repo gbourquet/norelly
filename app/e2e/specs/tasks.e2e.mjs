@@ -20,6 +20,10 @@
 // - la fenêtre de la tâche règle sa priorité et la marque « En cours » :
 //   étiquettes dans la liste ; les menus « Afficher » et « Trier par »
 //   filtrent (en retard, toutes) et trient (priorité) la liste ;
+// - « Répéter » (grisé sans échéance) répète une tâche chaque jour,
+//   rappelé sous le titre ; la cocher la laisse à faire au lendemain et
+//   range la fois faite dans les tâches faites ; « Ne se répète pas »
+//   arrête la répétition ;
 // - « Nouvelle liste » crée une liste, choisie aussitôt ; un nom déjà
 //   pris est refusé ; son menu « ⋯ » la renomme puis la supprime après
 //   une confirmation qui dit combien de tâches disparaissent ; « Mes
@@ -47,6 +51,7 @@ import {
 
 const PAIN = "Acheter du pain (e2e)";
 const RAPPORT = "Envoyer le rapport (e2e)";
+const POUBELLES = "Sortir les poubelles (e2e)";
 const LISTE = "Courses e2e";
 const DEMENAGER = "Déménager (e2e)";
 const RELECTURE = "Relire le devis (e2e)";
@@ -232,7 +237,10 @@ describe("tâches", () => {
     await button(`Modifier « ${RAPPORT} »`).click();
     const form = dialog("Tâche");
     await form.waitForDisplayed();
-    await form.$("select").selectByVisibleText("Haute");
+    // Le menu « Priorité », désigné par son libellé (la fenêtre en a d'autres).
+    await form
+      .$("//label[span[normalize-space()='Priorité']]//select")
+      .selectByVisibleText("Haute");
     await form.$("label=En cours").click();
     await form.$("button=Enregistrer").click();
     await form.waitForDisplayed({ reverse: true, timeout: 10000 });
@@ -310,6 +318,51 @@ describe("tâches", () => {
 
     await $("nav").$("button=Tâches").click();
     await view().waitForDisplayed({ timeout: 10000 });
+  });
+
+  it("répète une tâche, la coche pour une fois, puis arrête la répétition", async () => {
+    await addField().setValue(POUBELLES);
+    await browser.keys("Enter");
+    await row(POUBELLES).waitForDisplayed({ timeout: 10000 });
+
+    await button(`Modifier « ${POUBELLES} »`).click();
+    const form = dialog("Tâche");
+    await form.waitForDisplayed();
+    const repeat = form.$('//label[.//span[normalize-space()="Répéter"]]//select');
+    // Sans échéance, la répétition attend une date.
+    await expect(repeat).toBeDisabled();
+    await form.$('input[type="date"]').setValue("2030-06-04");
+    await expect(repeat).toBeEnabled();
+    await repeat.selectByAttribute("value", "daily");
+    await form.$("button=Enregistrer").click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await expect(row(POUBELLES)).toHaveText(expect.stringContaining("Se répète : Chaque jour"));
+
+    // Cochée : reste à faire, au lendemain ; la fois faite est rangée.
+    await check(POUBELLES).click();
+    await waitFor(
+      async () => (await row(POUBELLES).getText()).includes("Échéance : 5 juin 2030"),
+      "tâche répétée avancée au lendemain",
+    );
+    await expect(check(POUBELLES)).not.toBeChecked();
+    await view().$("button*=Afficher les tâches faites").click();
+    await uncheck(POUBELLES).waitForDisplayed({ timeout: 10000 });
+    // Même titre que la tâche à faire : la fois faite est désignée par sa ligne.
+    await $(
+      `//li[.//input[@aria-label="Remettre « ${POUBELLES} » à faire"]]//button[@aria-label="Supprimer « ${POUBELLES} »"]`,
+    ).click();
+    await uncheck(POUBELLES).waitForExist({ reverse: true, timeout: 10000 });
+    await expect(check(POUBELLES)).toBeDisplayed();
+    await view().$("button*=Masquer les tâches faites").click();
+
+    // Arrêter la répétition.
+    await button(`Modifier « ${POUBELLES} »`).click();
+    await form.waitForDisplayed();
+    await repeat.selectByAttribute("value", "never");
+    await form.$("button=Enregistrer").click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await expect(row(POUBELLES)).not.toHaveText(expect.stringContaining("Se répète"));
+    await deleteTask(POUBELLES);
   });
 
   it("crée, renomme puis supprime une liste ; « Mes tâches » reste", async () => {

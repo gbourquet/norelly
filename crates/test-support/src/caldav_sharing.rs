@@ -30,6 +30,7 @@ use norelly_domain::ports::{
 };
 
 use crate::caldav_server::{CalDavModel, ModelCalendar};
+use crate::carddav_server::{RawResponse, Request, escape, prop_response, status, xml};
 use crate::calendar_store_contracts::{InMemoryCalendarStore, paris, single_event};
 use crate::calendar_sync_contracts::sample_settings;
 pub use crate::carddav_contracts::{credentials, dav_url};
@@ -187,6 +188,217 @@ impl CalDavModel {
 }
 
 // ---------------------------------------------------------------------------
+// Service en HTTPS (faux serveur CalDAV)
+// ---------------------------------------------------------------------------
+
+/// Espace de noms d'une forme de l'extension.
+const fn namespace(dialect: ShareDialect) -> &'static str {
+    match dialect {
+        ShareDialect::CalendarServer => "http://calendarserver.org/ns/",
+        ShareDialect::OwnCloud => "http://owncloud.org/ns",
+    }
+}
+
+fn sharing_multistatus(responses: &str) -> RawResponse {
+    xml(
+        207,
+        format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<d:multistatus xmlns:d=\"DAV:\" \
+             xmlns:c=\"urn:ietf:params:xml:ns:caldav\" \
+             xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:oc=\"http://owncloud.org/ns\">\
+             {responses}</d:multistatus>"
+        ),
+    )
+}
+
+fn access_xml(prefix: &str, access: ShareAccess) -> String {
+    match access {
+        ShareAccess::Read => format!("<{prefix}:access><{prefix}:read/></{prefix}:access>"),
+        ShareAccess::ReadWrite => {
+            format!("<{prefix}:access><{prefix}:read-write/></{prefix}:access>")
+        }
+    }
+}
+
+const fn status_element(status: ShareStatus) -> &'static str {
+    match status {
+        ShareStatus::Accepted => "invite-accepted",
+        ShareStatus::Pending => "invite-noresponse",
+        ShareStatus::Declined => "invite-declined",
+        ShareStatus::Invalid => "invite-invalid",
+    }
+}
+
+/// Propriétés de partage de l'agenda `path`.
+fn shares_props(model: &CalDavModel, path: &str) -> String {
+    let shared = model.sharing.shared_with_me.contains(path);
+    let mut props = format!(
+        "<d:resourcetype><d:collection/><c:calendar/>{}</d:resourcetype>",
+        if shared { "<cs:shared/>" } else { "" }
+    );
+    let Some(dialect) = model.sharing.dialect.filter(|_| !shared) else {
+        return props;
+    };
+    let prefix = match dialect {
+        ShareDialect::CalendarServer => {
+            props.push_str(
+                "<cs:allowed-sharing-modes><cs:can-be-shared/></cs:allowed-sharing-modes>",
+            );
+            "cs"
+        }
+        ShareDialect::OwnCloud => "oc",
+    };
+    props.push_str(&format!("<{prefix}:invite>"));
+    for s in model.sharing.sharees.get(path).into_iter().flatten() {
+        props.push_str(&format!(
+            "<{prefix}:user><d:href>{}</d:href><{prefix}:common-name>{}</{prefix}:common-name>\
+             <{prefix}:{}/>{}</{prefix}:user>",
+            escape(&s.href),
+            escape(&s.name),
+            status_element(s.status),
+            access_xml(prefix, s.access)
+        ));
+    }
+    props.push_str(&format!("</{prefix}:invite>"));
+    props
+}
+
+/// Notification d'invitation du faux serveur.
+fn notification_xml(dialect: ShareDialect, invite: &ModelInvite) -> String {
+    let ns = namespace(dialect);
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<s:notification xmlns:d=\"DAV:\" xmlns:s=\"{ns}\">\
+         <s:dtstamp>20261204T090000Z</s:dtstamp><s:invite-notification>\
+         <s:uid>{}</s:uid><d:href>{}</d:href><s:{}/><s:hosturl><d:href>{}</d:href></s:hosturl>\
+         <s:organizer><d:href>{}</d:href><s:common-name>{}</s:common-name></s:organizer>\
+         {}<s:summary>{}</s:summary></s:invite-notification></s:notification>",
+        escape(&invite.uid),
+        escape(&invite.sharee),
+        status_element(invite.status),
+        escape(&invite.host),
+        escape(&invite.owner),
+        escape(&invite.owner_name),
+        access_xml("s", invite.access),
+        escape(&invite.name),
+    )
+}
+
+/// Texte du premier élément `name` (nom local) du corps.
+fn body_text(body: &str, name: &str) -> Option<String> {
+    let start = body.find(&format!(":{name}>"))? + name.len() + 2;
+    let end = start + body[start..].find('<')?;
+    Some(
+        body[start..end]
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&"),
+    )
+}
+
+/// Requête de partage servie par le faux serveur CalDAV pour
+/// l'utilisateur `user` ; `None` si elle n'en est pas une.
+pub(crate) fn serve_sharing(
+    request: &Request,
+    user: &str,
+    model: &mut CalDavModel,
+) -> Option<RawResponse> {
+    let path = request.path.as_str();
+    let body = String::from_utf8_lossy(&request.body).into_owned();
+    let principal = format!("/dav/principals/{user}/");
+    let home = format!("/dav/calendars/{user}/");
+    let notifications = format!("/dav/notifications/{user}/");
+    let inbox = model.sharing.dialect.filter(|_| model.sharing.inbox);
+    let response = match request.method.as_str() {
+        "PROPFIND" if model.calendars.contains_key(path) && body.contains("invite") => {
+            sharing_multistatus(&prop_response(path, &shares_props(model, path)))
+        }
+        "PROPFIND" if path == principal && body.contains("notification-URL") => {
+            let mut props =
+                format!("<c:calendar-home-set><d:href>{home}</d:href></c:calendar-home-set>");
+            if inbox.is_some() {
+                props.push_str(&format!(
+                    "<cs:notification-URL><d:href>{notifications}</d:href></cs:notification-URL>"
+                ));
+            }
+            sharing_multistatus(&prop_response(path, &props))
+        }
+        "PROPFIND" if path == notifications && inbox.is_some() => {
+            let mut out = prop_response(
+                path,
+                "<d:resourcetype><d:collection/><cs:notification/></d:resourcetype>",
+            );
+            for n in 0..model.sharing.invites.len() {
+                out.push_str(&prop_response(
+                    &format!("{notifications}{n}.xml"),
+                    "<d:resourcetype/>",
+                ));
+            }
+            sharing_multistatus(&out)
+        }
+        "GET" if path.starts_with(&notifications) => {
+            let invite = path
+                .strip_prefix(&notifications)
+                .and_then(|n| n.strip_suffix(".xml"))
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| model.sharing.invites.get(n));
+            match (inbox, invite) {
+                (Some(dialect), Some(invite)) => xml(200, notification_xml(dialect, invite)),
+                _ => status(404),
+            }
+        }
+        "POST" if model.calendars.contains_key(path) && body.contains(":share") => {
+            let dialect = if body.contains(namespace(ShareDialect::OwnCloud)) {
+                ShareDialect::OwnCloud
+            } else {
+                ShareDialect::CalendarServer
+            };
+            let Some(href) = body_text(&body, "href")
+                .as_deref()
+                .and_then(norelly_domain::calendar::remote::sharing::ShareeId::parse)
+            else {
+                return Some(status(400));
+            };
+            let change = if body.contains(":remove>") {
+                ShareChange::Remove(href)
+            } else {
+                ShareChange::Set {
+                    sharee: href,
+                    access: if body.contains(":read-write/>") {
+                        ShareAccess::ReadWrite
+                    } else {
+                        ShareAccess::Read
+                    },
+                }
+            };
+            match model.change_share(path, dialect, &change) {
+                Ok(()) => status(200),
+                Err(SharingModelError::NotFound) => status(404),
+                Err(SharingModelError::Forbidden) => status(403),
+            }
+        }
+        "POST" if path == home && body.contains(":invite-reply") => {
+            let uid = body_text(&body, "in-reply-to").unwrap_or_default();
+            let accept = body.contains(":invite-accepted/>");
+            match model.reply_invite(user, &uid, accept) {
+                Ok(Some(shared)) => xml(
+                    200,
+                    format!(
+                        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<cs:shared-as xmlns:d=\"DAV:\" \
+                         xmlns:cs=\"http://calendarserver.org/ns/\"><d:href>{}</d:href></cs:shared-as>",
+                        escape(&shared)
+                    ),
+                ),
+                Ok(None) => status(200),
+                Err(_) => status(404),
+            }
+        }
+        _ => return None,
+    };
+    Some(response)
+}
+
+// ---------------------------------------------------------------------------
 // Faux partage
 // ---------------------------------------------------------------------------
 
@@ -334,7 +546,7 @@ fn invite(uid: &str, host: &str, user: &str, name: &str, access: ShareAccess) ->
     ModelInvite {
         uid: uid.to_owned(),
         host: host.to_owned(),
-        sharee: format!("mailto:{user}"),
+        sharee: format!("mailto:{}", user.split_once('@').map_or_else(|| format!("{user}@example.com"), |_| user.to_owned())),
         owner: "mailto:anne@example.com".to_owned(),
         owner_name: "Anne".to_owned(),
         name: name.to_owned(),
@@ -620,7 +832,11 @@ where
         target: LinkTarget::Primary,
     };
     store
-        .link(account, &sample_settings("u@example.com"), std::slice::from_ref(&home))
+        .link(
+            account,
+            &sample_settings("u@example.com"),
+            std::slice::from_ref(&home),
+        )
         .await?;
     let before = store
         .calendars()

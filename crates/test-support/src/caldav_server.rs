@@ -446,6 +446,9 @@ fn handle(request: &Request, shared: &Shared) -> RawResponse {
     let body = String::from_utf8_lossy(&request.body).into_owned();
     let mut model = lock(&shared.model);
     let calendar = model.calendar_of(path);
+    if let Some(response) = crate::caldav_sharing::serve_sharing(request, user, &mut model) {
+        return response;
+    }
     match request.method.as_str() {
         "PROPFIND" if path == "/.well-known/caldav" => RawResponse {
             status: 301,

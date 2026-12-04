@@ -230,10 +230,11 @@ impl OnlineCalendarServices {
         &self.online
     }
 
-    /// Un agenda a été modifié ici : synchronisation quelques secondes
-    /// après.
-    pub fn local_change(&self) {
-        self.control.local_change(system_now().unix_seconds());
+    /// L'agenda `calendar` a été modifié ici : synchronisation de son
+    /// compte quelques secondes après.
+    pub fn local_change(&self, calendar: norelly_domain::calendar::agenda::CalendarId) {
+        self.control
+            .local_change(calendar, system_now().unix_seconds());
     }
 
     /// Lance le planificateur (une fois) ; chaque synchronisation passe

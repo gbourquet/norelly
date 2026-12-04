@@ -81,6 +81,10 @@ fn unknown_etag() -> ETag {
 /// au-delà, il est laissé de côté.
 pub const OBJECT_READ_TIMEOUT: Duration = INVITATION_READ_TIMEOUT;
 
+/// Dernière modification faite ici (secondes Unix) de chaque agenda
+/// modifié depuis le démarrage.
+pub type LocalChanges = HashMap<CalendarId, i64>;
+
 /// Mot de passe de l'agenda en ligne.
 #[derive(Debug, Clone)]
 pub enum PasswordChoice {
@@ -697,10 +701,10 @@ where
     }
 
     /// Comptes à synchroniser à l'heure `now` : jamais synchronisés, ou
-    /// dont l'échéance ([`next_sync_at`]) est passée, compte tenu d'une
-    /// modification locale faite à `local_change`.
-    pub async fn due_accounts(&self, now: Instant, local_change: Option<i64>) -> Vec<AccountId> {
-        self.next_wakes(local_change)
+    /// dont l'échéance ([`next_sync_at`]) est passée, compte tenu des
+    /// modifications locales `changes` de leurs seuls agendas reliés.
+    pub async fn due_accounts(&self, now: Instant, changes: &LocalChanges) -> Vec<AccountId> {
+        self.next_wakes(changes)
             .await
             .into_iter()
             .filter(|(_, at)| *at <= now.unix_seconds())
@@ -708,8 +712,9 @@ where
             .collect()
     }
 
-    /// Échéance de chaque compte relié.
-    async fn next_wakes(&self, local_change: Option<i64>) -> Vec<(AccountId, i64)> {
+    /// Échéance de chaque compte relié : une modification locale ne rend
+    /// dû que le compte de l'agenda modifié.
+    async fn next_wakes(&self, changes: &LocalChanges) -> Vec<(AccountId, i64)> {
         let Ok(accounts) = self.store.linked_accounts().await else {
             return Vec::new();
         };
@@ -722,6 +727,17 @@ where
                 .ok()
                 .flatten()
                 .map(|r| r.at);
+            let local_change = if changes.is_empty() {
+                None
+            } else {
+                self.store
+                    .remote_calendars(account)
+                    .await
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|link| changes.get(&link.calendar).copied())
+                    .max()
+            };
             out.push((account, next_sync_at(last, local_change)));
         }
         out
@@ -1227,18 +1243,18 @@ pub const MAX_CALENDAR_SYNC_SLEEP: Duration = Duration::from_secs(300);
 #[derive(Debug, Default)]
 pub struct CalendarSyncControl {
     changed: Notify,
-    local_change: StdMutex<Option<i64>>,
+    local_changes: StdMutex<LocalChanges>,
 }
 
 impl CalendarSyncControl {
-    /// Un agenda a été modifié ici à `at` (secondes Unix) : une
-    /// synchronisation suit quelques secondes après, les modifications
-    /// rapprochées étant regroupées.
-    pub fn local_change(&self, at: i64) {
-        *self
-            .local_change
+    /// L'agenda `calendar` a été modifié ici à `at` (secondes Unix) : une
+    /// synchronisation de son compte suit quelques secondes après, les
+    /// modifications rapprochées étant regroupées.
+    pub fn local_change(&self, calendar: CalendarId, at: i64) {
+        self.local_changes
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(at);
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(calendar, at);
         self.changed.notify_one();
     }
 
@@ -1247,11 +1263,13 @@ impl CalendarSyncControl {
         self.changed.notify_one();
     }
 
-    fn last_local_change(&self) -> Option<i64> {
-        *self
-            .local_change
+    /// Dernière modification locale de chaque agenda.
+    #[must_use]
+    pub fn local_changes(&self) -> LocalChanges {
+        self.local_changes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -1276,8 +1294,7 @@ pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
     let mut started: HashSet<AccountId> = HashSet::new();
     loop {
         let start = now();
-        let local_change = control.last_local_change();
-        let mut due = online.due_accounts(start, local_change).await;
+        let mut due = online.due_accounts(start, &control.local_changes()).await;
         // Synchronisés au démarrage, même si la dernière est récente.
         if let Ok(accounts) = online.store.linked_accounts().await {
             for account in accounts {
@@ -1299,7 +1316,7 @@ pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
             emit(account, result);
         }
         let wake = online
-            .next_wakes(control.last_local_change())
+            .next_wakes(&control.local_changes())
             .await
             .into_iter()
             .map(|(_, at)| at)

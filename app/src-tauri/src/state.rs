@@ -713,11 +713,15 @@ impl AppState {
         })
     }
 
-    /// Des événements ont été écrits ici : les rappels sont recalculés et
-    /// l'agenda en ligne synchronisé peu après.
-    pub fn calendar_changed(&self) {
+    /// Des événements des agendas `calendars` ont été écrits ici : les
+    /// rappels sont recalculés et le compte de chacun de ces agendas, s'il
+    /// est relié à un agenda en ligne, synchronisé peu après (les autres
+    /// comptes ne le sont pas).
+    pub fn calendar_changed(&self, calendars: &[norelly_domain::calendar::agenda::CalendarId]) {
         self.reminders.changed();
-        self.online.local_change();
+        for calendar in calendars {
+            self.online.local_change(*calendar);
+        }
     }
 
     /// Fichier des mots de passe (repli sans trousseau).

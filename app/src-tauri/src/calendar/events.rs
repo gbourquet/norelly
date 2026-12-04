@@ -332,7 +332,7 @@ pub async fn create_calendar_event(
             }
         }
     }
-    state.calendar_changed();
+    state.calendar_changed(&[id]);
     Ok(CalendarEventRefDto { calendar, uid })
 }
 
@@ -537,7 +537,7 @@ pub async fn update_calendar_event(
             }
         }
     }
-    state.calendar_changed();
+    state.calendar_changed(&[id, target_id]);
     Ok(CalendarEventRefDto {
         calendar: target,
         uid,
@@ -573,7 +573,7 @@ pub async fn delete_calendar_event(
         }
         None => delete.execute(id, uid).await.map_err(failure)?,
     }
-    state.calendar_changed();
+    state.calendar_changed(&[id]);
     Ok(())
 }
 

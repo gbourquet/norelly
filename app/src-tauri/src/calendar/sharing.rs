@@ -308,7 +308,7 @@ pub async fn reply_calendar_share(
         },
         ReplyOutcome::Linked(calendar) => {
             // Agenda ajouté vide : synchronisation quelques secondes après.
-            state.online.local_change();
+            state.online.local_change(calendar);
             ShareReplyDto {
                 outcome: ShareReplyOutcomeDto::Linked,
                 calendar_id: Some(id32(calendar.get())?),

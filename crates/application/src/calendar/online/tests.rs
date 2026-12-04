@@ -698,19 +698,47 @@ async fn unlinking_keeps_events_and_forgets_the_password() {
 async fn accounts_are_due_at_start_then_periodically_or_after_a_local_change() {
     let w = world().await;
     linked(&w).await;
-    assert_eq!(w.online.due_accounts(at(0), None).await, vec![w.account]);
+    let here_only = w
+        .online
+        .store
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Perso").unwrap_or_else(|e| panic!("{e}")),
+                color: LabelColor::new(1, 2, 3),
+                visible: true,
+                owner: CalendarOwner::ThisComputer,
+            },
+            false,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let none = LocalChanges::new();
+    assert_eq!(w.online.due_accounts(at(0), &none).await, vec![w.account]);
     w.online
         .sync(w.account, at(0))
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(w.online.due_accounts(at(60), None).await.is_empty());
+    assert!(w.online.due_accounts(at(60), &none).await.is_empty());
+    // Un agenda qui n'est pas celui du compte : il n'est pas dû.
+    let elsewhere = LocalChanges::from([(here_only.id, at(60).unix_seconds())]);
+    assert!(w.online.due_accounts(at(65), &elsewhere).await.is_empty());
+    let here = LocalChanges::from([(w.primary.id, at(60).unix_seconds())]);
+    assert_eq!(w.online.due_accounts(at(65), &here).await, vec![w.account]);
+    assert_eq!(w.online.due_accounts(at(900), &none).await, vec![w.account]);
+}
+
+#[test]
+fn local_changes_are_kept_per_calendar() {
+    let control = CalendarSyncControl::default();
+    let a = CalendarId::new(1).unwrap_or_else(|| panic!("id"));
+    let b = CalendarId::new(2).unwrap_or_else(|| panic!("id"));
+    control.local_change(a, 10);
+    control.local_change(b, 20);
+    control.local_change(a, 30);
     assert_eq!(
-        w.online
-            .due_accounts(at(65), Some(at(60).unix_seconds()))
-            .await,
-        vec![w.account]
+        control.local_changes(),
+        LocalChanges::from([(a, 30), (b, 20)])
     );
-    assert_eq!(w.online.due_accounts(at(900), None).await, vec![w.account]);
 }
 
 /// Le compte d'adresse [`USER`] ; boîte de réception d'agenda traitée.

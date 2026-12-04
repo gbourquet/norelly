@@ -844,8 +844,9 @@ where
     A: AccountRepository,
     S: CalendarStore + CalendarQuery,
 {
-    /// Retire ce qu'annule l'invitation du message `message`.
-    pub async fn execute(&self, message: MessageId) -> Result<(), InvitationActionFailure> {
+    /// Retire ce qu'annule l'invitation du message `message` ; renvoie
+    /// l'agenda modifié.
+    pub async fn execute(&self, message: MessageId) -> Result<CalendarId, InvitationActionFailure> {
         let found = situation(
             self.invitations,
             self.accounts,
@@ -871,7 +872,7 @@ where
             Removal::Replace(rest) => self.calendars.replace_object(entry.calendar, &rest).await?,
             Removal::Nothing => return Err(InvitationActionFailure::NotProposed),
         }
-        Ok(())
+        Ok(entry.calendar)
     }
 }
 

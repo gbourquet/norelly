@@ -59,7 +59,7 @@ pub async fn add_invitation_to_calendar(
     .execute(id)
     .await
     .map_err(failure)?;
-    state.calendar_changed();
+    state.calendar_changed(&[calendar]);
     id32(calendar.get())
 }
 
@@ -72,7 +72,7 @@ pub async fn remove_cancelled_event(
     message: u32,
 ) -> Result<(), IpcError> {
     let id = message_of(message)?;
-    RemoveCancelledEvent {
+    let calendar = RemoveCancelledEvent {
         invitations: &*state.mail.store,
         accounts: &state.accounts,
         calendars: &state.calendar.store,
@@ -81,7 +81,7 @@ pub async fn remove_cancelled_event(
     .execute(id)
     .await
     .map_err(failure)?;
-    state.calendar_changed();
+    state.calendar_changed(&[calendar]);
     Ok(())
 }
 

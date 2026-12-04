@@ -439,7 +439,7 @@ pub async fn set_calendar_visible(
     .await
     .map_err(change_error)?;
     // Un agenda masqué ne sonne plus.
-    state.calendar_changed();
+    state.calendar_changed(&[id]);
     Ok(())
 }
 
@@ -472,7 +472,7 @@ pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32,
     .await
     .map_err(change_error)?;
     state.subscriptions.forget_links_later();
-    state.calendar_changed();
+    state.calendar_changed(&[id]);
     count(n)
 }
 

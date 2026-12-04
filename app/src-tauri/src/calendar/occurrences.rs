@@ -290,7 +290,7 @@ pub async fn update_calendar_occurrence(
             .await
             .map_err(failure)?,
     };
-    state.calendar_changed();
+    state.calendar_changed(&[id, target_id]);
     Ok(match change.split {
         Some(split) => CalendarEventRefDto {
             calendar: target,
@@ -346,7 +346,7 @@ pub async fn delete_calendar_occurrence(
             .await
             .map_err(failure)?,
     }
-    state.calendar_changed();
+    state.calendar_changed(&[id]);
     Ok(())
 }
 

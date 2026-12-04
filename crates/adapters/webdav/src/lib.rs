@@ -21,6 +21,7 @@
 pub mod caldav;
 pub mod client;
 pub mod feed;
+pub mod sharing;
 pub mod sharing_xml;
 pub mod xml;
 

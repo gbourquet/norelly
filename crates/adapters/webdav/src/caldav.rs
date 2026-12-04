@@ -29,7 +29,7 @@ const MAX_DISCOVERY_RESPONSES: usize = 2 * MAX_REMOTE_CALENDARS + 10;
 const MAX_REDIRECTS: usize = norelly_domain::calendar::remote::MAX_DAV_REDIRECTS;
 
 /// Erreur du transport commun traduite pour CalDAV.
-fn from_transport(error: CardDavError) -> CalDavError {
+pub(crate) fn from_transport(error: CardDavError) -> CalDavError {
     match error {
         CardDavError::Network(e) => CalDavError::Network(e),
         CardDavError::Timeout => CalDavError::Timeout,
@@ -45,7 +45,7 @@ fn from_transport(error: CardDavError) -> CalDavError {
 }
 
 /// Erreur d'une réponse hors succès.
-fn status_error(status: u16) -> CalDavError {
+pub(crate) fn status_error(status: u16) -> CalDavError {
     match status {
         401 | 403 => CalDavError::Unauthorized,
         404 | 410 => CalDavError::NotFound,

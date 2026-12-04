@@ -1482,7 +1482,9 @@ fn push_over(resource: &FetchedResource, local: &LocalObject) -> CalendarSyncAct
 ///   vide) ou qu'elles emporteraient plus de la moitié des objets reliés
 ///   (au-delà de [`MAX_UNCHECKED_LOCAL_DELETIONS`]) ;
 /// - un agenda en lecture seule (`writable` faux) ne reçoit aucune
-///   écriture.
+///   écriture : elle est écartée du plan, sans rien laisser en attente
+///   (les objets d'ici restent ici, l'agenda suit le serveur par son
+///   jeton ou son étiquette).
 ///
 /// Une écriture retenue devient [`CalendarSyncAction::Defer`].
 #[must_use]
@@ -1506,11 +1508,11 @@ pub fn guard_actions(
             || (deletions > MAX_UNCHECKED_LOCAL_DELETIONS && deletions * 2 > linked));
     actions
         .into_iter()
+        .filter(|action| writable || !action.writes_remote())
         .map(|action| {
             let outside = action.href().is_some_and(|h| !calendar.contains(h));
             let held = massive && matches!(action, CalendarSyncAction::DeleteLocal { .. });
-            let read_only = !writable && action.writes_remote();
-            if outside || held || read_only {
+            if outside || held {
                 CalendarSyncAction::Defer {
                     href: action.href().cloned().unwrap_or_else(|| calendar.href()),
                 }

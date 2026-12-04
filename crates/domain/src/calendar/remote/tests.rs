@@ -1,6 +1,6 @@
 use super::*;
-use crate::calendar::event::{Event, EventInput};
 use crate::calendar::event::tests::{day, paris, wall};
+use crate::calendar::event::{Event, EventInput};
 use crate::calendar::mail_link::MailLink;
 
 fn url(raw: &str) -> DavUrl {
@@ -1056,7 +1056,8 @@ fn guard_holds_unsafe_deletions_and_writes() {
         kinds(&guard_actions(vec![outside], &links, &url(CAL), true, true)),
         ["defer"]
     );
-    // Lecture seule : rien n'est écrit sur le serveur.
+    // Lecture seule : rien n'est écrit sur le serveur, et rien n'attend de
+    // l'être (l'agenda reste à jour, l'état du serveur est retenu).
     let push = CalendarSyncAction::PushCreate {
         local: local("z", "Z", 1, 0),
     };
@@ -1071,7 +1072,7 @@ fn guard_holds_unsafe_deletions_and_writes() {
             true,
             false
         )),
-        ["defer", "pull-create"]
+        ["pull-create"]
     );
 }
 

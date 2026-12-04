@@ -866,3 +866,44 @@ async fn the_remote_access_serves_the_free_busy_query() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(w.online.remote_access(w.account).await.is_none());
 }
+
+/// État retenu du serveur pour l'agenda local `calendar`.
+async fn collection_state(w: &World, calendar: CalendarId) -> CollectionState {
+    w.online
+        .store
+        .remote_calendars(w.account)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .find(|l| l.calendar == calendar)
+        .map(|l| l.state)
+        .unwrap_or_else(|| panic!("agenda non relié"))
+}
+
+#[tokio::test]
+async fn a_read_only_calendar_with_local_events_follows_the_server_incrementally() {
+    let w = world().await;
+    // L'agenda par défaut du serveur est en lecture seule : il est relié à
+    // l'agenda principal, qui a déjà des événements d'ici.
+    model(&w.model).default_calendar = Some(HOLIDAYS.into());
+    w.online
+        .store
+        .create_object(
+            w.primary.id,
+            &single_event("ici@example.com", paris(day(3), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    linked(&w).await;
+    put_remote(&w, &format!("{HOLIDAYS}ferie.ics"), "ferie@example.com", 14);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    // L'état du serveur est retenu : la suite sera incrémentale.
+    assert_ne!(
+        collection_state(&w, w.primary.id).await,
+        CollectionState::default()
+    );
+    assert_eq!(remote_paths(&w, HOLIDAYS).len(), 1);
+}

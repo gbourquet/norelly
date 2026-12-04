@@ -3024,7 +3024,7 @@ pub struct OnlineCalendarStatusDto {
     /// Absent : aucun agenda en ligne relié.
     pub link: Option<OnlineCalendarLinkDto>,
     pub last_sync: Option<OnlineCalendarSyncDto>,
-    /// Une synchronisation est en cours.
+    /// Une synchronisation, une liaison ou une déliaison est en cours.
     pub syncing: bool,
 }
 

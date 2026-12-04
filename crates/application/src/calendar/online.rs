@@ -434,7 +434,8 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
         self
     }
 
-    /// Une synchronisation (ou une déliaison) du compte est en cours.
+    /// Une synchronisation, une liaison ou une déliaison du compte est en
+    /// cours (le verrou de synchronisation du compte est pris).
     #[must_use]
     pub fn is_syncing(&self, account: AccountId) -> bool {
         self.guard(account).try_lock().is_err()

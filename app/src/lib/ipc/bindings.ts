@@ -3803,7 +3803,7 @@ export type OnlineCalendarStatusDto_Deserialize = {
 	/**  Absent : aucun agenda en ligne relié. */
 	link?: OnlineCalendarLinkDto | null,
 	last_sync?: OnlineCalendarSyncDto_Deserialize | null,
-	/**  Une synchronisation est en cours. */
+	/**  Une synchronisation, une liaison ou une déliaison est en cours. */
 	syncing: boolean,
 };
 
@@ -3813,7 +3813,7 @@ export type OnlineCalendarStatusDto_Serialize = {
 	/**  Absent : aucun agenda en ligne relié. */
 	link: OnlineCalendarLinkDto | null,
 	last_sync: OnlineCalendarSyncDto_Serialize | null,
-	/**  Une synchronisation est en cours. */
+	/**  Une synchronisation, une liaison ou une déliaison est en cours. */
 	syncing: boolean,
 };
 

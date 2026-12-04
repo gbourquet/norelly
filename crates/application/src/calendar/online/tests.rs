@@ -868,9 +868,21 @@ async fn the_remote_access_serves_the_free_busy_query() {
     // Le serveur n'annonce pas de boîte d'envoi.
     assert_eq!(access.outbox, None);
 
-    // Il en annonce une : celle de l'envoi des invitations, relue puis
+    // Il en annonce une : l'absence constatée vaut jusqu'à la prochaine
+    // synchronisation (pas une requête à chaque demande pendant la
+    // saisie) ; ensuite, celle de l'envoi des invitations, relue puis
     // mémorisée.
     model(&w.model).enable_scheduling("alice", USER);
+    let access = w
+        .online
+        .remote_access(w.account)
+        .await
+        .unwrap_or_else(|| panic!("accès absent"));
+    assert_eq!(access.outbox, None);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
     let access = w
         .online
         .remote_access(w.account)

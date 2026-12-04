@@ -315,6 +315,10 @@ pub struct OnlineCalendars<C, S, K, R, X> {
     inbox_seen: StdMutex<HashMap<AccountId, SeenInboxMessages>>,
     /// Délai de lecture d'un objet du serveur ([`OBJECT_READ_TIMEOUT`]).
     read_timeout: Duration,
+    /// Comptes dont le serveur n'a pas annoncé de boîte d'envoi : pas
+    /// relu à chaque demande de disponibilités, jusqu'à la prochaine
+    /// synchronisation du compte.
+    outbox_missing: StdMutex<HashSet<AccountId>>,
 }
 
 /// Adresses mail d'un compte (celles sous lesquelles il organise et
@@ -352,6 +356,7 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
             running: StdMutex::new(HashMap::new()),
             inbox_seen: StdMutex::new(HashMap::new()),
             read_timeout: OBJECT_READ_TIMEOUT,
+            outbox_missing: StdMutex::new(HashSet::new()),
         }
     }
 
@@ -377,6 +382,27 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
     #[must_use]
     pub fn is_syncing(&self, account: AccountId) -> bool {
         self.guard(account).try_lock().is_err()
+    }
+
+    /// L'absence de boîte d'envoi du compte est constatée (`missing`) ou
+    /// oubliée.
+    fn note_outbox_missing(&self, account: AccountId, missing: bool) {
+        let mut set = self
+            .outbox_missing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if missing {
+            set.insert(account);
+        } else {
+            set.remove(&account);
+        }
+    }
+
+    fn outbox_known_missing(&self, account: AccountId) -> bool {
+        self.outbox_missing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&account)
     }
 
     /// Verrou de synchronisation du compte.
@@ -666,6 +692,7 @@ where
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&account);
+        self.note_outbox_missing(account, false);
         Ok(())
     }
 
@@ -703,8 +730,9 @@ where
     /// Accès au serveur de l'agenda en ligne du compte, pour demander les
     /// disponibilités des participants : identifiants du trousseau et
     /// boîte d'envoi de l'envoi des invitations (mémorisée, sinon relue
-    /// sur le serveur) ; aucun s'il n'est pas relié ou si le mot de passe
-    /// manque.
+    /// sur le serveur ; son absence constatée vaut jusqu'à la prochaine
+    /// synchronisation du compte) ; aucun s'il n'est pas relié ou si le
+    /// mot de passe manque.
     pub async fn remote_access(&self, account: AccountId) -> Option<RemoteAccess> {
         let settings = self.store.settings(account).await.ok()??;
         let password = self
@@ -723,6 +751,7 @@ where
             .and_then(|s| s.outbox().cloned());
         let outbox = match stored {
             Some(outbox) => Some(outbox),
+            None if self.outbox_known_missing(account) => None,
             None => self
                 .refresh_scheduling(account, &settings, &credentials)
                 .await
@@ -731,6 +760,9 @@ where
         // Relue en base : revalidée avant d'y présenter le secret.
         let origin = settings.origin();
         let outbox = outbox.filter(|o| allowed(&origin, o, account, "boîte d'envoi"));
+        if outbox.is_none() {
+            self.note_outbox_missing(account, true);
+        }
         Some(RemoteAccess {
             credentials,
             outbox,
@@ -747,6 +779,8 @@ where
     ) -> Result<CalendarSyncReport, CalendarSyncError> {
         let guard = self.guard(account);
         let _running = guard.lock().await;
+        // L'envoi annoncé par le serveur est relu ici.
+        self.note_outbox_missing(account, false);
         let settings = self
             .store
             .settings(account)

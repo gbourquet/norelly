@@ -30,7 +30,12 @@ const menuOf = (name) =>
   $(
     `//h3[normalize-space()="${address}"]/following-sibling::ul[1]//button[@aria-label="Actions de l'agenda « ${name} »"]`,
   );
-const event = (title) => $(`//*[contains(@class, "event")][.//*[normalize-space()="${title}"]]`);
+/** Pavé d'un événement de la vue jour ou semaine (`li.event`, pas le
+ * bouton `event-button` qu'il contient). */
+const event = (title) =>
+  $(
+    `//li[contains(concat(" ", normalize-space(@class), " "), " event ")][.//*[normalize-space()="${title}"]]`,
+  );
 
 /** Personnes invitées aux agendas du faux serveur (port de contrôle). */
 async function remoteSharees() {

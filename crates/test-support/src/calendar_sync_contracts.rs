@@ -597,6 +597,30 @@ pub struct FakeRemoteState {
     /// (`crate::calendar_scheduling_contracts`) ; ne vaut que tant que le
     /// compte est relié.
     pub(crate) scheduling: BTreeMap<AccountId, ServerScheduling>,
+    /// Échec à rendre par la prochaine liaison (une seule fois).
+    link_failure: Option<LinkFailure>,
+}
+
+/// Échec simulé d'une liaison du faux stockage
+/// ([`InMemoryCalendarStore::fail_next_link`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkFailure {
+    /// Rien n'est enregistré, une erreur est rendue.
+    BeforeCommit,
+    /// La liaison est enregistrée, puis une erreur est rendue (tâche de la
+    /// base interrompue après la validation).
+    AfterCommit,
+}
+
+impl InMemoryCalendarStore {
+    /// La prochaine liaison échoue de la façon `failure`, une seule fois.
+    pub fn fail_next_link(&self, failure: LinkFailure) {
+        self.state().remote.link_failure = Some(failure);
+    }
+}
+
+fn interrupted() -> CalendarSyncStoreError {
+    CalendarSyncStoreError::Store(StoreError("tâche de la base interrompue".into()))
 }
 
 impl FakeRemoteState {
@@ -706,17 +730,22 @@ impl CalendarSyncStore for InMemoryCalendarStore {
         settings: &RemoteCalendarSettings,
         links: &[PlannedLink],
     ) -> Result<Vec<RemoteCalendarLink>, CalendarSyncStoreError> {
-        let primary = {
-            let state = self.state();
+        let (primary, failure) = {
+            let mut state = self.state();
             if state.remote.accounts.contains_key(&account) {
                 return Err(CalendarSyncStoreError::AlreadyLinked);
             }
-            state
+            let failure = state.remote.link_failure.take();
+            if failure == Some(LinkFailure::BeforeCommit) {
+                return Err(interrupted());
+            }
+            let primary = state
                 .calendars
                 .iter()
                 .find(|c| c.primary && c.calendar.owner == CalendarOwner::Account(account))
                 .map(|c| c.id)
-                .ok_or(CalendarSyncStoreError::UnknownAccount)?
+                .ok_or(CalendarSyncStoreError::UnknownAccount)?;
+            (primary, failure)
         };
         let mut out = Vec::with_capacity(links.len());
         for planned in links {
@@ -747,6 +776,9 @@ impl CalendarSyncStore for InMemoryCalendarStore {
             .remote
             .calendars
             .extend(out.iter().map(|l| (account, l.clone())));
+        if failure == Some(LinkFailure::AfterCommit) {
+            return Err(interrupted());
+        }
         Ok(out)
     }
 

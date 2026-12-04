@@ -844,7 +844,10 @@ where
     /// un compte déjà relié est refusé (`AlreadyLinked`) avant tout accès
     /// au trousseau : le secret en service n'est jamais remplacé par celui
     /// d'une autre découverte. Sinon le mot de passe est rangé au trousseau
-    /// d'abord ; la liaison refusée, il en est effacé.
+    /// d'abord ; la liaison refusée, il en est effacé, sauf si le compte se
+    /// trouve relié avec exactement les réglages de cette liaison
+    /// (enregistrée avant l'erreur) : l'erreur est rendue, le mot de passe
+    /// reste et la découverte reliée est oubliée.
     pub async fn link(
         &self,
         account: AccountId,
@@ -888,25 +891,34 @@ where
         self.secrets.set(&key, &password).await?;
         match self.store.link(account, &settings, &planned).await {
             Ok(links) => {
-                // Seule la découverte reliée est oubliée : une recherche
-                // relancée pendant la liaison reste.
-                let mut discoveries = self.lock_discoveries();
-                if discoveries
-                    .get(&account)
-                    .is_some_and(|d| d.generation == generation)
-                {
-                    discoveries.remove(&account);
-                }
+                self.forget_linked_discovery(account, generation);
                 Ok(links)
             }
             Err(e) => {
-                // Le compte n'était pas relié (vérifié sous le verrou) : le
-                // mot de passe rangé n'est celui d'aucune liaison.
-                if let Err(forget) = self.secrets.delete(&key).await {
+                // Le compte n'était pas relié (vérifié sous le verrou, qui
+                // exclut toute autre liaison) : s'il l'est maintenant avec
+                // ces réglages, c'est cette liaison, enregistrée avant
+                // l'erreur ; son mot de passe reste. Sinon, le mot de passe
+                // rangé n'est celui d'aucune liaison.
+                if self.store.settings(account).await == Ok(Some(settings)) {
+                    self.forget_linked_discovery(account, generation);
+                } else if let Err(forget) = self.secrets.delete(&key).await {
                     tracing::warn!(error = %forget, "agenda en ligne : mot de passe non effacé");
                 }
                 Err(e.into())
             }
+        }
+    }
+
+    /// Oublie la découverte `generation` du compte, qui vient d'être
+    /// reliée ; une recherche relancée pendant la liaison reste.
+    fn forget_linked_discovery(&self, account: AccountId, generation: u64) {
+        let mut discoveries = self.lock_discoveries();
+        if discoveries
+            .get(&account)
+            .is_some_and(|d| d.generation == generation)
+        {
+            discoveries.remove(&account);
         }
     }
 

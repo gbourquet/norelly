@@ -20,7 +20,7 @@ use norelly_domain::ports::{
 use norelly_test_support::caldav_server::CalDavModel;
 use norelly_test_support::calendar_contracts::FakeCalendarCodec;
 use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris, single_event};
-use norelly_test_support::calendar_sync_contracts::{FakeCalDavClient, dav_url};
+use norelly_test_support::calendar_sync_contracts::{FakeCalDavClient, LinkFailure, dav_url};
 use norelly_test_support::fakes::FakeSrvResolver;
 
 use super::*;
@@ -1656,6 +1656,57 @@ async fn linking_a_second_search_keeps_the_linked_password() {
         Some("dav.example.com".to_owned())
     );
     assert!(w.online.sync(w.account, at(3)).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_link_recorded_before_an_error_keeps_its_password() {
+    let w = world().await;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    w.online.store.fail_next_link(LinkFailure::AfterCommit);
+    let linked = w
+        .online
+        .link(w.account, &urls_of(&proposed), &fallback(), at(1))
+        .await;
+    assert!(matches!(
+        linked,
+        Err(OnlineCalendarError::Link(CalendarSyncStoreError::Store(_)))
+    ));
+    // La liaison est enregistrée : son mot de passe reste, la
+    // synchronisation l'utilise, la découverte reliée est oubliée.
+    assert_eq!(
+        w.online.secrets.get_sync(&SecretKey::for_caldav(w.account)),
+        Some(PASSWORD.to_owned())
+    );
+    assert!(w.online.sync(w.account, at(2)).await.is_ok());
+    assert!(!w.online.lock_discoveries().contains_key(&w.account));
+}
+
+#[tokio::test]
+async fn a_link_not_recorded_forgets_its_password() {
+    let w = world().await;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    w.online.store.fail_next_link(LinkFailure::BeforeCommit);
+    let linked = w
+        .online
+        .link(w.account, &urls_of(&proposed), &fallback(), at(1))
+        .await;
+    assert!(matches!(
+        linked,
+        Err(OnlineCalendarError::Link(CalendarSyncStoreError::Store(_)))
+    ));
+    assert_eq!(
+        w.online.secrets.get_sync(&SecretKey::for_caldav(w.account)),
+        None
+    );
+    assert_eq!(w.online.store.settings(w.account).await, Ok(None));
+    // La découverte reste : la liaison peut être reprise.
+    assert_eq!(
+        w.online
+            .link(w.account, &urls_of(&proposed), &fallback(), at(2))
+            .await
+            .map(|links| links.len()),
+        Ok(2)
+    );
 }
 
 #[tokio::test]

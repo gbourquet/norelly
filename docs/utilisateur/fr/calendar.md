@@ -553,10 +553,21 @@ l'agenda de votre compte, dans les deux sens.
 2. L'adresse du serveur et l'identifiant sont déjà remplis. Changez
    l'adresse si votre fournisseur en donne une autre. Laissez cochée
    **Utiliser le même mot de passe que pour le courrier**, ou décochez-la
-   pour saisir un mot de passe d'application.
+   pour saisir un mot de passe d'application. Si votre compte se
+   connecte par votre fournisseur (Google, Microsoft…), cette case
+   n'apparaît pas : saisissez un mot de passe d'application.
 3. Cliquez sur **Rechercher les agendas** : vos agendas en ligne
    s'affichent, tous cochés. Décochez ceux que vous ne voulez pas.
 4. Cliquez sur **Relier**.
+
+Avant d'envoyer votre mot de passe à un serveur qui n'est pas un serveur
+connu de votre fournisseur, Norelly vous montre son nom et attend votre
+accord. Cliquez sur **Envoyer le mot de passe à ce serveur** si vous le
+reconnaissez (celui indiqué par votre fournisseur ou votre entreprise),
+sinon sur **Ne pas envoyer** : rien n'est envoyé.
+
+Si vous fermez la fenêtre ou attendez plusieurs minutes avant de cliquer
+sur **Relier**, recherchez de nouveau les agendas.
 
 L'agenda principal du serveur devient l'agenda du compte ; les autres
 apparaissent sous le compte. Ceux marqués **lecture seule** ne se

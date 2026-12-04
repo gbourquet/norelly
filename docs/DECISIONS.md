@@ -1635,3 +1635,39 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     reprise ;
   - invitations toujours par le serveur : tous ne le proposent pas, et
     les invitations par mail sont déjà livrées.
+- **Complément (2026-12-04, décisions du mainteneur après la revue de
+  sécurité)** : l'hôte qui reçoit le secret pendant la découverte.
+  - **Ordre de découverte** : la table des fournisseurs connus passe
+    **avant** l'enregistrement SRV ; viennent ensuite la cible SRV
+    (adresse bien connue, puis racine), puis l'adresse bien connue et la
+    racine du serveur saisi. Remplace l'ordre « SRV, adresse bien
+    connue, fournisseurs » de la décision ci-dessus.
+  - **Hôte à confirmer** (un seul mécanisme, règle pure du domaine
+    `requires_host_confirmation`) : le secret ne part sans question que
+    vers un hôte sûr. Une cible SRV hors du domaine de l'adresse mail
+    (règle `host_in_domain` de la découverte du courrier) n'est retenue
+    qu'après une confirmation explicite, le DNS n'étant pas authentifié ;
+    quand le mot de passe du courrier est réutilisé, il n'est envoyé sans
+    question qu'au serveur et aux hôtes autorisés du fournisseur connu du
+    domaine (pas à l'hébergeur web du domaine, ni à une cible SRV du
+    domaine). Ailleurs, la découverte sonde l'adresse **sans
+    identifiants** (port `CalDavClient::probe`) ; si elle répond comme un
+    serveur d'agenda (défi `401` Basic ou réponse `207`), la découverte
+    s'arrête sur l'état « confirmation requise (hôte) » **avant tout
+    envoi du secret**, et l'interface montre cet hôte avec deux boutons
+    (« Envoyer le mot de passe à ce serveur », « Ne pas envoyer »). La
+    commande de confirmation ne prend pas d'hôte : l'hôte confirmé est
+    celui que Rust a gardé dans la découverte en cours. Sans
+    confirmation, aucune requête authentifiée vers cet hôte. Un mot de
+    passe d'application saisi part sans question vers le serveur saisi
+    (ou proposé) et vers une cible SRV du domaine.
+  - **Compte OAuth** : « même mot de passe que le courrier » est refusé
+    par le cas d'usage (code `online_calendar_mail_password_oauth`) et la
+    case n'est pas proposée : la clé du courrier d'un compte OAuth garde
+    son jeton de rafraîchissement, qui ne part jamais vers un serveur
+    d'agenda.
+  - **Échéance** : la découverte en cours (mot de passe compris) est
+    gardée en mémoire 10 minutes au plus après sa dernière étape
+    (`DISCOVERY_TTL_SECONDS`, horloge reçue en paramètre), et oubliée
+    dès la fermeture de la fenêtre (commande
+    `forget_online_calendar_search`) ou au refus de l'hôte.

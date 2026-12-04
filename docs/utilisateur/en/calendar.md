@@ -525,9 +525,20 @@ calendar, both ways.
 2. The server address and username are already filled in. Change the
    address if your provider gives another one. Leave **Use the same
    password as for mail** checked, or uncheck it to type an app password.
+   If your account signs in through your provider (Google, Microsoft…),
+   this box is not shown: type an app password.
 3. Click **Find calendars**: your online calendars are listed, all
    checked. Uncheck the ones you do not want.
 4. Click **Link**.
+
+Before sending your password to a server that is not one known for your
+provider, Norelly shows you its name and waits for your approval. Click
+**Send the password to this server** if you recognise it (the one given
+by your provider or your company), otherwise **Don't send**: nothing is
+sent.
+
+If you close the window or wait several minutes before clicking
+**Link**, find the calendars again.
 
 The server's main calendar becomes the account's calendar; the others
 appear under the account. Those marked **read-only** can only be changed

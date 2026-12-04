@@ -205,9 +205,10 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   propose l'adresse du serveur, déduite de l'adresse du compte, et
   l'identifiant du compte ; les deux se modifient. La case **Utiliser le
   même mot de passe que pour le courrier** est cochée : le mot de passe
-  n'est pas redemandé ni montré. Décochée (ou pour un compte connecté
-  sans mot de passe), un mot de passe se saisit ; il est gardé dans le
-  trousseau du système, jamais ailleurs.
+  n'est pas redemandé ni montré. Décochée, un mot de passe se saisit ;
+  il est gardé dans le trousseau du système, jamais ailleurs. Un compte
+  connecté par son fournisseur (sans mot de passe de courrier) n'a pas
+  cette case : un mot de passe d'application se saisit toujours.
 - **Rechercher les agendas** trouve les agendas du compte sur le serveur
   (nom du serveur seul, ou l'adresse complète donnée par le
   fournisseur) et les liste, tous cochés : couleur et nom du serveur,
@@ -215,6 +216,17 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   tâches ne sont pas proposées. Un refus (mot de passe, serveur
   injoignable, certificat non valable, aucun agenda) est expliqué ;
   rien n'est relié.
+- Les serveurs connus des grands fournisseurs sont essayés d'abord. Un
+  serveur qui pourrait ne pas être celui du fournisseur ne reçoit pas le
+  mot de passe sans question : un serveur annoncé hors du domaine de
+  l'adresse du compte, ou, quand le mot de passe du courrier est repris,
+  tout serveur qui n'est pas un serveur connu du fournisseur. La fenêtre
+  montre alors le nom du serveur qui demande le mot de passe, avec deux
+  boutons : **Envoyer le mot de passe à ce serveur** poursuit la
+  recherche, **Ne pas envoyer** l'arrête sans rien envoyer.
+- La recherche n'est gardée que quelques minutes, et oubliée, mot de
+  passe compris, dès que la fenêtre se ferme : il faut alors la refaire
+  pour relier les agendas.
 - **Relier** : l'agenda principal du serveur devient l'agenda du compte
   dans Norelly ; chaque autre agenda coché devient un agenda du compte,
   avec son nom et sa couleur. Une première synchronisation suit aussitôt :

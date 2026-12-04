@@ -116,6 +116,15 @@ impl CalendarCodec for SharedCodec {
         self.0.encode_itip(method, object, stamp)
     }
 
+    fn encode_resource(
+        &self,
+        object: &CalendarObject,
+        stamp: Instant,
+        agent: norelly_domain::calendar::remote::ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.0.encode_resource(object, stamp, agent)
+    }
+
     fn encode_calendar(
         &self,
         name: &CalendarName,

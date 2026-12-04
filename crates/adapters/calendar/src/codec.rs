@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use calcard_next::icalendar::timezone::TzResolver;
 use calcard_next::icalendar::{
     ICalendar, ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarEntry,
-    ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarRelated,
+    ICalendarParameter, ICalendarParameterName, ICalendarScheduleAgentValue, ICalendarParameterValue, ICalendarProperty, ICalendarRelated,
     ICalendarTransparency, ICalendarValue,
 };
 use calcard_next::{Entry, Parser};
@@ -26,6 +26,7 @@ use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
 use norelly_domain::calendar::reminder::{
     MAX_REMINDERS_PER_EVENT, Reminder, ReminderAnchor, ReminderTrigger,
 };
+use norelly_domain::calendar::remote::ScheduleAgent;
 use norelly_domain::calendar::time::Instant;
 
 use crate::JiffTimeZones;
@@ -729,6 +730,16 @@ pub(crate) fn encode_itip(
     write(&Mode::Itip(method, stamp), std::slice::from_ref(object))
 }
 
+/// Ressource d'un agenda en ligne portant `object`, horodatée et datée de
+/// modification `stamp`, invitations envoyées selon `agent`.
+pub(crate) fn encode_resource(
+    object: &CalendarObject,
+    stamp: Instant,
+    agent: ScheduleAgent,
+) -> Result<Vec<u8>, CalendarCodecError> {
+    write(&Mode::Resource(stamp, agent), std::slice::from_ref(object))
+}
+
 pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
     write(&Mode::File, objects)
 }
@@ -751,6 +762,9 @@ enum Mode<'a> {
     /// Export d'un agenda de ce nom, un événement sans horodatage horodaté
     /// de l'export.
     Export(&'a CalendarName, Instant),
+    /// Ressource d'un agenda en ligne : chaque événement horodaté et daté
+    /// de modification, invitations envoyées selon l'agent.
+    Resource(Instant, ScheduleAgent),
 }
 
 /// Nom d'agenda que lisent Google, Outlook et Apple à l'import.
@@ -785,6 +799,60 @@ fn restamp(calendar: &mut ICalendar, id: u32, stamp: Instant) {
     }
 }
 
+/// Date de modification du VEVENT `id` : `stamp` (`LAST-MODIFIED`, juste
+/// après l'horodatage), à la place de celle qu'il portait.
+fn set_last_modified(calendar: &mut ICalendar, id: u32, stamp: Instant) {
+    if let Some(event) = calendar.components.get_mut(id as usize) {
+        event
+            .entries
+            .retain(|entry| entry.name != ICalendarProperty::LastModified);
+        let at = event
+            .entries
+            .iter()
+            .position(|entry| entry.name == ICalendarProperty::Dtstamp)
+            .map_or(0, |i| i + 1);
+        event.entries.insert(
+            at,
+            time_entry(
+                ICalendarProperty::LastModified,
+                &EventTime::Utc(stamp.to_utc()),
+            ),
+        );
+    }
+}
+
+/// Paramètres d'envoi par le serveur (RFC 6638) de l'organisateur et des
+/// participants du VEVENT `id` : ceux reçus d'un serveur sont retirés ;
+/// avec `Some(Client)`, `SCHEDULE-AGENT=CLIENT` est écrit (le serveur
+/// n'envoie aucune invitation). Un message iTIP n'en porte aucun.
+fn set_schedule_agent(calendar: &mut ICalendar, id: u32, agent: Option<ScheduleAgent>) {
+    let Some(event) = calendar.components.get_mut(id as usize) else {
+        return;
+    };
+    for entry in &mut event.entries {
+        if !matches!(
+            entry.name,
+            ICalendarProperty::Organizer | ICalendarProperty::Attendee
+        ) {
+            continue;
+        }
+        entry.params.retain(|param| {
+            !matches!(
+                param.name,
+                ICalendarParameterName::ScheduleAgent
+                    | ICalendarParameterName::ScheduleStatus
+                    | ICalendarParameterName::ScheduleForceSend
+            )
+        });
+        match agent {
+            Some(ScheduleAgent::Client) => entry.params.push(ICalendarParameter::schedule_agent(
+                ICalendarScheduleAgentValue::Client,
+            )),
+            None => {}
+        }
+    }
+}
+
 /// Fichier iCalendar portant `objects`, de la forme `mode`.
 fn write(mode: &Mode<'_>, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
     let events: usize = objects
@@ -797,7 +865,7 @@ fn write(mode: &Mode<'_>, objects: &[CalendarObject]) -> Result<Vec<u8>, Calenda
     let mut calendar = new_calendar();
     if let Some(root) = calendar.components.first_mut() {
         match mode {
-            Mode::File => {}
+            Mode::File | Mode::Resource(..) => {}
             Mode::Itip(method, _) => root.entries.push(method_entry(*method)),
             Mode::Export(name, _) => root.entries.push(
                 ICalendarEntry::new(ICalendarProperty::Other(CALENDAR_NAME_PROPERTY.to_owned()))
@@ -810,8 +878,16 @@ fn write(mode: &Mode<'_>, objects: &[CalendarObject]) -> Result<Vec<u8>, Calenda
             let id = push_event(&mut calendar, event.input(), true);
             match mode {
                 Mode::File => {}
-                Mode::Itip(_, stamp) => restamp(&mut calendar, id, *stamp),
+                Mode::Itip(_, stamp) => {
+                    restamp(&mut calendar, id, *stamp);
+                    set_schedule_agent(&mut calendar, id, None);
+                }
                 Mode::Export(_, stamp) => stamp_if_missing(&mut calendar, id, *stamp),
+                Mode::Resource(stamp, agent) => {
+                    restamp(&mut calendar, id, *stamp);
+                    set_last_modified(&mut calendar, id, *stamp);
+                    set_schedule_agent(&mut calendar, id, Some(*agent));
+                }
             }
         }
     }

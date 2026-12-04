@@ -17,6 +17,7 @@
 //! il se remplace et se supprime normalement.
 
 mod record;
+mod remote;
 mod search;
 mod subscriptions;
 
@@ -172,6 +173,13 @@ fn insert_object(tx: &Transaction<'_>, calendar: CalendarId, uid: &str) -> Resul
     )
     .map_err(store_error)?;
     Ok(tx.last_insert_rowid())
+}
+
+/// Les objets de `calendar` ne s'écrivent pas un par un : agenda abonné
+/// (rafraîchi par son flux) ou relié à un agenda du serveur en lecture
+/// seule (écrit par la synchronisation).
+fn is_read_only(c: &Connection, calendar: CalendarId) -> Result<bool, StoreError> {
+    Ok(subscriptions::is_subscribed(c, calendar)? || remote::is_remote_read_only(c, calendar)?)
 }
 
 fn owner_column(owner: CalendarOwner) -> Option<i64> {
@@ -336,7 +344,7 @@ impl CalendarStore for SqliteCalendarStore {
                 if !calendar_exists(&tx, calendar)? {
                     return Ok(Err(CalendarStoreError::UnknownCalendar));
                 }
-                if subscriptions::is_subscribed(&tx, calendar)? {
+                if is_read_only(&tx, calendar)? {
                     return Ok(Err(CalendarStoreError::ReadOnlyCalendar));
                 }
                 if object_id(&tx, calendar, &row.uid)?.is_some() {
@@ -359,7 +367,7 @@ impl CalendarStore for SqliteCalendarStore {
         self.db
             .run(move |c| {
                 let tx = c.transaction().map_err(store_error)?;
-                if subscriptions::is_subscribed(&tx, calendar)? {
+                if is_read_only(&tx, calendar)? {
                     return Ok(Err(CalendarStoreError::ReadOnlyCalendar));
                 }
                 let Some(id) = object_id(&tx, calendar, &row.uid)? else {
@@ -381,7 +389,7 @@ impl CalendarStore for SqliteCalendarStore {
         self.db
             .run(move |c| {
                 let tx = c.transaction().map_err(store_error)?;
-                if subscriptions::is_subscribed(&tx, calendar)? {
+                if is_read_only(&tx, calendar)? {
                     return Ok(Err(CalendarStoreError::ReadOnlyCalendar));
                 }
                 let deleted = tx
@@ -417,7 +425,7 @@ impl CalendarStore for SqliteCalendarStore {
                 if !calendar_exists(&tx, calendar)? {
                     return Ok(Err(CalendarStoreError::UnknownCalendar));
                 }
-                if subscriptions::is_subscribed(&tx, calendar)? {
+                if is_read_only(&tx, calendar)? {
                     return Ok(Err(CalendarStoreError::ReadOnlyCalendar));
                 }
                 for row in &replace {

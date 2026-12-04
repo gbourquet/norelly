@@ -130,6 +130,15 @@ impl CalendarCodec for SlowCodec {
     ) -> Result<Vec<u8>, CalendarCodecError> {
         self.inner.encode_itip(method, object, stamp)
     }
+
+    fn encode_resource(
+        &self,
+        object: &CalendarObject,
+        stamp: Instant,
+        agent: norelly_domain::calendar::remote::ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.inner.encode_resource(object, stamp, agent)
+    }
 }
 
 #[tokio::test]

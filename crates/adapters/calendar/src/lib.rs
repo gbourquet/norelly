@@ -30,6 +30,7 @@ use norelly_domain::calendar::expansion::{
 };
 use norelly_domain::calendar::itip::Method;
 use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::remote::ScheduleAgent;
 use norelly_domain::calendar::time::{DateTime, Instant, TimeZoneId};
 use norelly_domain::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
 use norelly_domain::ports::{CalendarCodec, RecurrenceExpander, TimeZones};
@@ -97,5 +98,14 @@ impl CalendarCodec for ICalendarCodec {
         stamp: Instant,
     ) -> Result<Vec<u8>, CalendarCodecError> {
         codec::encode_itip(method, object, stamp)
+    }
+
+    fn encode_resource(
+        &self,
+        object: &CalendarObject,
+        stamp: Instant,
+        agent: ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        codec::encode_resource(object, stamp, agent)
     }
 }

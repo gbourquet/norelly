@@ -1090,6 +1090,20 @@ impl CalendarCodec for FakeCalendarCodec {
             .push(stamp);
         Ok(self.export(Some(method), std::slice::from_ref(object)))
     }
+
+    fn encode_resource(
+        &self,
+        object: &CalendarObject,
+        stamp: Instant,
+        agent: norelly_domain::calendar::remote::ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        let _ = agent;
+        self.stamps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(stamp);
+        Ok(self.export(None, std::slice::from_ref(object)))
+    }
 }
 
 impl FakeCalendarCodec {

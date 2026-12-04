@@ -30,10 +30,12 @@
 //! lancés par `cargo nextest run --workspace --profile integration`.
 
 pub mod actions_contracts;
+pub mod caldav_server;
 pub mod calendar_contracts;
 pub mod calendar_search_contracts;
 pub mod calendar_store_contracts;
 pub mod calendar_subscription_contracts;
+pub mod calendar_sync_contracts;
 pub mod carddav_contracts;
 pub mod carddav_server;
 pub mod certs;

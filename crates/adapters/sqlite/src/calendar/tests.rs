@@ -556,3 +556,17 @@ async fn the_stored_form_is_stable() -> Result<(), CalendarStoreError> {
     assert_eq!(store.object(local.id, "forme@").await?, Some(expected));
     Ok(())
 }
+
+#[tokio::test]
+async fn sqlite_calendar_sync_store_passes_contract()
+-> Result<(), norelly_domain::ports::CalendarSyncStoreError> {
+    let db = database().await?;
+    let (a, _) = accounts(&db).await?;
+    norelly_test_support::calendar_sync_contracts::calendar_sync_store_contract(
+        &SqliteCalendarStore::new(db.clone()),
+        a,
+    )
+    .await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}

@@ -40,15 +40,15 @@ use crate::calendar_contracts::FakeTimeZones;
 // ---------------------------------------------------------------------
 
 #[derive(Debug, Default)]
-struct FakeState {
+pub(crate) struct FakeState {
     last_id: i64,
     /// Identifiants d'agenda repris comme SQLite (le plus grand plus un) :
     /// un agenda créé après la suppression du dernier reprend son
     /// identifiant.
     reuse_ids: bool,
     /// Dans l'ordre de création.
-    calendars: Vec<StoredCalendar>,
-    objects: BTreeMap<(CalendarId, String), CalendarObject>,
+    pub(crate) calendars: Vec<StoredCalendar>,
+    pub(crate) objects: BTreeMap<(CalendarId, String), CalendarObject>,
     /// Abonnements, par ordre de création.
     subscriptions: Vec<Subscription>,
     /// Adresse de chaque abonnement (le stockage réel n'en garde qu'une
@@ -58,6 +58,11 @@ struct FakeState {
     last_link: i64,
     /// Liens des abonnements supprimés qui restent à effacer.
     forgotten_links: std::collections::BTreeSet<FeedLinkId>,
+    /// Révision et date de modification de chaque objet (agenda en
+    /// ligne), posées à chaque écriture comme les déclencheurs de SQLite.
+    pub(crate) revisions: BTreeMap<(CalendarId, String), (i64, i64)>,
+    /// Agenda en ligne des comptes.
+    pub(crate) remote: crate::calendar_sync_contracts::FakeRemoteState,
 }
 
 /// Faux stockage de l'agenda, en mémoire : `CalendarStore` et
@@ -77,7 +82,7 @@ impl InMemoryCalendarStore {
         store
     }
 
-    fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
+    pub(crate) fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -104,6 +109,37 @@ impl FakeState {
             .find(|stored| stored.id == id)
             .map(|stored| &mut stored.calendar)
             .ok_or(CalendarStoreError::UnknownCalendar)
+    }
+
+    /// Un objet vient d'être écrit : révision augmentée, daté.
+    pub(crate) fn touch(&mut self, calendar: CalendarId, uid: &str) {
+        let entry = self
+            .revisions
+            .entry((calendar, uid.to_owned()))
+            .or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 = crate::calendar_sync_contracts::fake_clock();
+    }
+
+    /// Un objet vient d'être supprimé : sa ressource reliée est datée.
+    pub(crate) fn forget_object(&mut self, calendar: CalendarId, uid: &str) {
+        self.revisions.remove(&(calendar, uid.to_owned()));
+        self.remote.object_deleted(calendar, uid);
+    }
+
+    /// Les objets de `calendar` sont supprimés ; renvoie leur nombre.
+    fn drop_calendar_objects(&mut self, calendar: CalendarId) -> usize {
+        let uids: Vec<String> = self
+            .objects
+            .keys()
+            .filter(|(c, _)| *c == calendar)
+            .map(|(_, uid)| uid.clone())
+            .collect();
+        for uid in &uids {
+            self.objects.remove(&(calendar, uid.clone()));
+            self.forget_object(calendar, uid);
+        }
+        uids.len()
     }
 
     fn is_visible(&self, id: CalendarId) -> bool {
@@ -206,9 +242,9 @@ impl CalendarStore for InMemoryCalendarStore {
             .collect();
         state.forgotten_links.extend(gone);
         state.subscriptions.retain(|s| s.calendar != id);
-        let before = state.objects.len();
-        state.objects.retain(|(calendar, _), _| *calendar != id);
-        Ok(before - state.objects.len())
+        let dropped = state.drop_calendar_objects(id);
+        state.remote.calendar_deleted(id);
+        Ok(dropped)
     }
 
     async fn create_object(
@@ -224,6 +260,7 @@ impl CalendarStore for InMemoryCalendarStore {
             return Err(CalendarStoreError::DuplicateUid);
         }
         state.objects.insert(key, object.clone());
+        state.touch(calendar, object.uid());
         Ok(())
     }
 
@@ -239,6 +276,7 @@ impl CalendarStore for InMemoryCalendarStore {
             .get_mut(&(calendar, object.uid().to_owned()))
             .ok_or(CalendarStoreError::UnknownObject)?;
         *slot = object.clone();
+        state.touch(calendar, object.uid());
         Ok(())
     }
 
@@ -249,7 +287,11 @@ impl CalendarStore for InMemoryCalendarStore {
     ) -> Result<bool, CalendarStoreError> {
         let mut state = self.state();
         state.check_writable(calendar)?;
-        Ok(state.objects.remove(&(calendar, uid.to_owned())).is_some())
+        let removed = state.objects.remove(&(calendar, uid.to_owned())).is_some();
+        if removed {
+            state.forget_object(calendar, uid);
+        }
+        Ok(removed)
     }
 
     async fn import_objects(
@@ -279,6 +321,7 @@ impl CalendarStore for InMemoryCalendarStore {
             state
                 .objects
                 .insert((calendar, object.uid().to_owned()), object.clone());
+            state.touch(calendar, object.uid());
         }
         Ok(())
     }
@@ -296,9 +339,11 @@ impl FakeState {
     }
 
     /// Les objets de `calendar` s'écrivent un par un : refusé pour un
-    /// agenda abonné.
+    /// agenda abonné ou un agenda en ligne en lecture seule.
     fn check_writable(&self, calendar: CalendarId) -> Result<(), CalendarStoreError> {
-        if self.subscriptions.iter().any(|s| s.calendar == calendar) {
+        if self.subscriptions.iter().any(|s| s.calendar == calendar)
+            || self.remote.is_read_only(calendar)
+        {
             return Err(CalendarStoreError::ReadOnlyCalendar);
         }
         Ok(())
@@ -357,11 +402,12 @@ impl CalendarSubscriptionStore for InMemoryCalendarStore {
         subscription.last_attempt = Some(at);
         subscription.last_success = Some(at);
         subscription.failure = None;
-        state.objects.retain(|(c, _), _| *c != calendar);
+        state.drop_calendar_objects(calendar);
         for object in objects {
             state
                 .objects
                 .insert((calendar, object.uid().to_owned()), object.clone());
+            state.touch(calendar, object.uid());
         }
         Ok(())
     }

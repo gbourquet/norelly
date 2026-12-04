@@ -1156,6 +1156,7 @@ fn linked_calendar_without_write_right_is_read_only() {
         writable,
         supports_sync: false,
         state: CollectionState::default(),
+        linked_at: 0,
     };
     let links = [linked(1, true), linked(2, false)];
     assert!(!is_read_only(id(1), &links));

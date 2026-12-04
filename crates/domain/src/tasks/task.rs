@@ -247,8 +247,14 @@ impl Task {
     /// Norelly (export, synchronisation).
     #[must_use]
     pub fn without_mail_link(&self) -> Self {
+        self.with_mail_link(None)
+    }
+
+    /// La même tâche reliée au mail `link` (aucun : sans lien).
+    #[must_use]
+    pub fn with_mail_link(&self, link: Option<MailLink>) -> Self {
         let mut input = self.0.clone();
-        input.mail_link = None;
+        input.mail_link = link;
         Self(input)
     }
 

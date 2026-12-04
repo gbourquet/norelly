@@ -12,6 +12,7 @@ use super::{
     SyncObject, chosen_calendars, last_modified,
 };
 use crate::calendar::codec::DecodedCalendar;
+use crate::calendar::event::OpaqueProperties;
 use crate::tasks::list::{
     MAX_TASK_LIST_NAME_CHARS, StoredTaskList, TaskList, TaskListId, TaskListName,
 };
@@ -196,19 +197,27 @@ pub fn read_task_resource(
     }
 }
 
+/// Tâche du serveur `remote` telle qu'écrite ici, à la place de `local`
+/// s'il y en a une : le lien vers un mail, propre au poste, n'est jamais
+/// repris du serveur ; celui de la tâche d'ici est gardé.
+#[must_use]
+pub fn pulled_task(remote: &Task, local: Option<&Task>) -> Task {
+    remote.with_mail_link(local.and_then(|l| l.input().mail_link.clone()))
+}
+
 /// Deux tâches de même contenu : horodatage (`DTSTAMP`) et date de
-/// modification (`LAST-MODIFIED`), réécrits à chaque envoi, mis à part.
+/// modification (`LAST-MODIFIED`), réécrits à chaque envoi, et lien vers
+/// un mail, propre au poste, mis à part.
 #[must_use]
 pub fn same_task(a: &Task, b: &Task) -> bool {
-    let (x, y) = (a.input(), b.input());
-    x.uid == y.uid
-        && x.title == y.title
-        && x.notes == y.notes
-        && x.due == y.due
-        && x.status == y.status
-        && x.completed == y.completed
-        && x.parent == y.parent
-        && without_stamps(x.extra.as_str()) == without_stamps(y.extra.as_str())
+    let comparable = |t: &Task| {
+        let mut input = t.input().clone();
+        input.mail_link = None;
+        input.extra = OpaqueProperties::default();
+        input
+    };
+    comparable(a) == comparable(b)
+        && without_stamps(a.input().extra.as_str()) == without_stamps(b.input().extra.as_str())
 }
 
 /// Lignes de propriétés inconnues, sans `DTSTAMP` ni `LAST-MODIFIED`.
@@ -216,11 +225,7 @@ fn without_stamps(extra: &str) -> Vec<&str> {
     extra
         .split_inclusive('\n')
         .filter(|line| {
-            let name = line
-                .split([':', ';'])
-                .next()
-                .unwrap_or_default()
-                .trim();
+            let name = line.split([':', ';']).next().unwrap_or_default().trim();
             !name.eq_ignore_ascii_case("DTSTAMP") && !name.eq_ignore_ascii_case("LAST-MODIFIED")
         })
         .collect()

@@ -41,7 +41,7 @@ use norelly_domain::calendar::remote::scheduling::{
     SeenInboxMessages, ServerScheduling, schedule_agent_for,
 };
 use norelly_domain::calendar::remote::tasks::{
-    RemoteTaskListLink, chosen_collections, plan_task_list_links, proposed_task_lists,
+    RemoteTaskListLink, chosen_collections, plan_task_list_links, proposed_task_lists, pulled_task,
     read_task_resource,
 };
 use norelly_domain::calendar::remote::{
@@ -1729,7 +1729,7 @@ where
     fn encode_task(&self, local: &LocalObject<Task>, now: Instant) -> Result<String, SyncFailure> {
         let bytes = self
             .codec
-            .encode_task(&local.object, now)
+            .encode_task(&local.object.without_mail_link(), now)
             .map_err(storage)?;
         String::from_utf8(bytes).map_err(storage)
     }
@@ -1749,9 +1749,10 @@ where
                 let Some(task) = &resource.object else {
                     return Ok(Step::Skipped);
                 };
+                let task = pulled_task(task, None);
                 let written = self
                     .tasks
-                    .pull_task(list, task, None, &resource.entry)
+                    .pull_task(list, &task, None, &resource.entry)
                     .await
                     .map_err(storage)?;
                 Ok(if written { Step::Done } else { Step::Skipped })
@@ -1763,9 +1764,10 @@ where
                 // Écrite seulement si la tâche n'a pas changé depuis sa
                 // lecture : une saisie faite pendant la synchronisation
                 // n'est jamais écrasée.
+                let task = pulled_task(task, Some(&local.object));
                 let written = self
                     .tasks
-                    .pull_task(list, task, Some(local.revision), &resource.entry)
+                    .pull_task(list, &task, Some(local.revision), &resource.entry)
                     .await
                     .map_err(storage)?;
                 Ok(if written { Step::Done } else { Step::Skipped })

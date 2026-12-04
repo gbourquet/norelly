@@ -118,7 +118,7 @@ fn todo(uid: &str, title: &str, modified: &str) -> String {
     format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Norelly//Test//FR\r\n\
          BEGIN:VTODO\r\nUID:{uid}\r\nDTSTAMP:20250101T000000Z\r\n\
-         LAST-MODIFIED:{modified}\r\nSUMMARY:{title}\r\nPRIORITY:2\r\n\
+         LAST-MODIFIED:{modified}\r\nSUMMARY:{title}\r\nX-NORELLY-TEST:2\r\n\
          END:VTODO\r\nEND:VCALENDAR\r\n"
     )
 }
@@ -349,7 +349,7 @@ async fn les_taches_se_synchronisent_dans_les_deux_sens() {
             .input()
             .extra
             .as_str()
-            .contains("PRIORITY:2")
+            .contains("X-NORELLY-TEST:2")
     );
 
     // Tâche créée ici envoyée au serveur.
@@ -414,6 +414,46 @@ async fn les_taches_se_synchronisent_dans_les_deux_sens() {
         .unwrap_or_else(|e| panic!("{e}"));
     sync(&w, 50).await;
     assert!(remote_paths(&w, TASKS).is_empty());
+}
+
+#[tokio::test]
+async fn le_lien_vers_un_mail_reste_ici() {
+    let w = world().await;
+    let list = link_lists(&w, &[TASKS]).await[0];
+    let account = AccountId::new(1).unwrap_or_else(|e| panic!("{e}"));
+    let link = norelly_domain::calendar::mail_link::MailLink::new(account, "secret@example.org")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut input = TaskInput::new("pain");
+    input.title = "Pain".into();
+    input.mail_link = Some(link.clone());
+    let task = Task::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .tasks
+        .create_task(list, &task)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    // Envoyée sans son lien vers le mail.
+    assert_eq!(sync(&w, 10).await.pushed, 1);
+    let pain = format!("{TASKS}pain.ics");
+    let sent = model(&w.model)
+        .object(&pain)
+        .map(|o| o.data.clone())
+        .unwrap_or_default();
+    assert!(sent.contains("SUMMARY:Pain"), "{sent}");
+    assert!(!sent.contains("secret@example.org"), "{sent}");
+
+    // Modifiée sur le serveur : reprise ici, le lien gardé.
+    model(&w.model).put(&pain, &todo("pain", "Pain complet", "20990101T000000Z"));
+    sync(&w, 20).await;
+    let local = w
+        .online
+        .tasks
+        .local_tasks(list)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(local[0].object.input().title, "Pain complet");
+    assert_eq!(local[0].object.input().mail_link, Some(link));
 }
 
 #[tokio::test]

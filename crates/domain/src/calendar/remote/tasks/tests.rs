@@ -265,6 +265,46 @@ fn taches_egales_aux_horodatages_pres() {
     assert!(!same_task(&a, &task_with("a", "Lait", "PRIORITY:1\r\n")));
 }
 
+fn mail_link(id: &str) -> crate::calendar::mail_link::MailLink {
+    let account = crate::account::AccountId::new(3).unwrap_or_else(|e| panic!("{e}"));
+    crate::calendar::mail_link::MailLink::new(account, id).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn toute_difference_saisie_compte_sauf_le_lien_vers_un_mail() {
+    let with = |change: &dyn Fn(&mut TaskInput)| {
+        let mut input = TaskInput::new("a");
+        input.title = "Pain".into();
+        change(&mut input);
+        Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let plain = with(&|_| {});
+    let urgent = with(&|i| i.priority = crate::tasks::priority::TaskPriority::new(1));
+    let half = with(&|i| i.percent = crate::tasks::priority::TaskPercent::new(50));
+    assert!(!same_task(&plain, &urgent));
+    assert!(!same_task(&plain, &half));
+    // Le lien vers un mail est propre au poste : jamais sur le serveur.
+    let linked = with(&|i| i.mail_link = Some(mail_link("abc@example.org")));
+    assert!(same_task(&plain, &linked));
+}
+
+#[test]
+fn une_tache_reprise_garde_le_lien_vers_un_mail_d_ici() {
+    let mut input = TaskInput::new("a");
+    input.title = "Pain complet".into();
+    input.mail_link = Some(mail_link("serveur@example.org"));
+    let remote = Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
+    let mut input = TaskInput::new("a");
+    input.title = "Pain".into();
+    input.mail_link = Some(mail_link("ici@example.org"));
+    let local = Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
+
+    let pulled = pulled_task(&remote, Some(&local));
+    assert_eq!(pulled.input().title, "Pain complet");
+    assert_eq!(pulled.input().mail_link, Some(mail_link("ici@example.org")));
+    assert_eq!(pulled_task(&remote, None).input().mail_link, None);
+}
+
 #[test]
 fn une_sous_tache_rattachee_ailleurs_n_est_pas_la_meme() {
     let child = |parent: Option<&str>| {

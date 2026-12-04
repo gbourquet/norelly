@@ -95,6 +95,12 @@ pub struct FakeCalDavClient {
     names: AtomicU64,
     offline: Mutex<bool>,
     calls: Mutex<Vec<&'static str>>,
+    /// Découvertes et sondes faites, « méthode hôte ».
+    contacted: Mutex<Vec<String>>,
+    /// Hôtes qui ne servent pas d'agenda (`NotFound`).
+    absent: Mutex<Vec<String>>,
+    /// Hôtes dont la découverte et la sonde attendent une autorisation.
+    gates: Mutex<Vec<(String, Arc<tokio::sync::Semaphore>)>>,
 }
 
 impl FakeCalDavClient {
@@ -107,7 +113,50 @@ impl FakeCalDavClient {
             names: AtomicU64::new(0),
             offline: Mutex::new(false),
             calls: Mutex::new(Vec::new()),
+            contacted: Mutex::new(Vec::new()),
+            absent: Mutex::new(Vec::new()),
+            gates: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Découvertes et sondes faites depuis le dernier appel, sous la forme
+    /// « méthode hôte » (`probe dav.example.com`), puis oubliées.
+    pub fn take_contacted(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.contacted))
+    }
+
+    /// L'hôte `host` ne sert pas d'agenda : découverte et sonde y
+    /// échouent (`NotFound`).
+    pub fn set_absent(&self, host: &str) {
+        lock(&self.absent).push(host.to_owned());
+    }
+
+    /// La découverte et la sonde de l'hôte `host` attendent désormais
+    /// chacune une autorisation du sémaphore rendu (`add_permits`).
+    pub fn gate(&self, host: &str) -> Arc<tokio::sync::Semaphore> {
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        lock(&self.gates).push((host.to_owned(), Arc::clone(&gate)));
+        gate
+    }
+
+    /// Contact de `start` par `call` : noté, retenu par une éventuelle
+    /// barrière, refusé si l'hôte ne sert pas d'agenda.
+    async fn contact(&self, call: &'static str, start: &DavUrl) -> Result<(), CalDavError> {
+        let host = start.host().as_str().to_owned();
+        lock(&self.contacted).push(format!("{call} {host}"));
+        let gate = lock(&self.gates)
+            .iter()
+            .find(|(h, _)| *h == host)
+            .map(|(_, g)| Arc::clone(g));
+        if let Some(gate) = gate
+            && let Ok(permit) = gate.acquire().await
+        {
+            permit.forget();
+        }
+        if lock(&self.absent).contains(&host) {
+            return Err(CalDavError::NotFound);
+        }
+        Ok(())
     }
 
     /// Serveur injoignable (`Network`) ou de nouveau joignable.
@@ -122,6 +171,10 @@ impl FakeCalDavClient {
 
     fn check(&self, call: &'static str, credentials: &DavCredentials) -> Result<(), CalDavError> {
         lock(&self.calls).push(call);
+        self.check_credentials(credentials)
+    }
+
+    fn check_credentials(&self, credentials: &DavCredentials) -> Result<(), CalDavError> {
         if *lock(&self.offline) {
             return Err(CalDavError::Network("hors connexion".into()));
         }
@@ -182,7 +235,9 @@ impl CalDavClient for FakeCalDavClient {
         origin: &SecretOrigin,
         credentials: &DavCredentials,
     ) -> Result<CalDavService, CalDavError> {
-        self.check("discover", credentials)?;
+        lock(&self.calls).push("discover");
+        self.contact("discover", start).await?;
+        self.check_credentials(credentials)?;
         if !origin.allows(start) {
             return Err(CalDavError::Protocol("adresse hors de l'origine".into()));
         }
@@ -221,6 +276,7 @@ impl CalDavClient for FakeCalDavClient {
     /// qu'aucun ne soit envoyé.
     async fn probe(&self, start: &DavUrl, origin: &SecretOrigin) -> Result<(), CalDavError> {
         lock(&self.calls).push("probe");
+        self.contact("probe", start).await?;
         if *lock(&self.offline) {
             return Err(CalDavError::Network("hors connexion".into()));
         }

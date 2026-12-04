@@ -1,14 +1,17 @@
 //! Cas d'usage des tâches : listes (« Mes tâches » créée d'office, créer,
 //! renommer, supprimer), tâches (ajouter, modifier, cocher, décocher,
-//! supprimer) et lectures d'écran.
+//! supprimer), sous-tâches (ajouter, cocher une tâche avec ses
+//! sous-tâches, supprimer une tâche avec elles) et lectures d'écran.
 //!
 //! Les règles (tâche validée, saisie, cochée ou décochée, nom libre, liste
-//! par défaut, pages) sont dans `norelly_domain::tasks` ; l'`UID` d'une
+//! par défaut, pages, plan des sous-tâches) sont dans `norelly_domain::tasks` ; l'`UID` d'une
 //! nouvelle tâche et l'instant courant sont fournis par l'appelant (le
 //! domaine ne tire pas d'aléa et ne lit pas l'horloge).
 
 pub mod export;
 pub mod import;
+
+use std::collections::HashMap;
 
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{
@@ -22,6 +25,7 @@ use norelly_domain::tasks::list::{
 use norelly_domain::tasks::page::{
     StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize,
 };
+use norelly_domain::tasks::subtasks::{SubtaskProgress, TaskOutline, new_subtask};
 use norelly_domain::tasks::task::TaskError;
 
 /// Échec d'un cas d'usage des tâches, sans effet.
@@ -59,6 +63,14 @@ async fn existing<Q: TaskQuery>(query: &Q, id: TaskId) -> Result<StoredTask, Tas
         .task(id)
         .await?
         .ok_or(TaskFailure::Store(TaskStoreError::UnknownTask))
+}
+
+/// Plan de la liste de la tâche `stored`.
+async fn outline_of<Q: TaskQuery>(
+    query: &Q,
+    stored: &StoredTask,
+) -> Result<TaskOutline, StoreError> {
+    Ok(TaskOutline::new(query.task_links(stored.list).await?))
 }
 
 /// Cas d'usage : crée la liste par défaut (`name`, « Mes tâches » dans la
@@ -176,10 +188,84 @@ impl<S: TaskStore + TaskQuery, Z: TimeZones> EditTasks<'_, S, Z> {
         Ok(stored)
     }
 
-    /// Supprime la tâche `id` ; `false` si elle n'existait plus.
-    pub async fn delete(&self, id: TaskId) -> Result<bool, TaskFailure> {
-        Ok(self.store.delete_task(id).await?)
+    /// Nouvelle sous-tâche `uid` de la tâche `parent`, à faire, dans sa
+    /// liste. Un seul niveau est affiché : ajoutée à une sous-tâche, elle
+    /// rejoint la tâche du premier niveau dont celle-ci descend.
+    pub async fn create_subtask(
+        &self,
+        parent: TaskId,
+        uid: &str,
+        draft: TaskDraft,
+    ) -> Result<StoredTask, TaskFailure> {
+        let stored = existing(self.store, parent).await?;
+        let outline = outline_of(self.store, &stored).await?;
+        let root = match outline.root(stored.id) {
+            Some(root) if root != stored.id => existing(self.store, root).await?,
+            _ => stored,
+        };
+        let task = new_subtask(uid, draft, &root.task, self.zones)?;
+        Ok(self.store.create_task(root.list, &task).await?)
     }
+
+    /// Coche la tâche `id` et ses sous-tâches encore à faire, à tous les
+    /// niveaux (faites à l'instant `now`) ; rend le nombre de sous-tâches
+    /// cochées.
+    pub async fn complete_with_subtasks(
+        &self,
+        id: TaskId,
+        now: Instant,
+    ) -> Result<usize, TaskFailure> {
+        let stored = existing(self.store, id).await?;
+        let outline = outline_of(self.store, &stored).await?;
+        let below = self.store.tasks_by_id(&outline.descendants(id)).await?;
+        let mut checked = 0;
+        for sub in below.into_iter().filter(|sub| !sub.task.is_done()) {
+            self.store
+                .replace_task(sub.id, &sub.task.completed_at(now))
+                .await?;
+            checked += 1;
+        }
+        self.store
+            .replace_task(id, &stored.task.completed_at(now))
+            .await?;
+        Ok(checked)
+    }
+
+    /// Supprime la tâche `id` et ses sous-tâches, à tous les niveaux ;
+    /// `false` si elle n'existait plus.
+    pub async fn delete(&self, id: TaskId) -> Result<bool, TaskFailure> {
+        let Some(stored) = self.store.task(id).await? else {
+            return Ok(false);
+        };
+        let mut ids = outline_of(self.store, &stored).await?.descendants(id);
+        ids.push(id);
+        Ok(self.store.delete_tasks(&ids).await? > 0)
+    }
+}
+
+/// Sous-tâche affichée sous une tâche du premier niveau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtaskEntry {
+    pub stored: StoredTask,
+    /// Sous-tâches qu'elle emporte si elle est supprimée (niveaux plus
+    /// profonds, affichés à plat).
+    pub below: usize,
+}
+
+/// Tâche du premier niveau, son avancement et ses sous-tâches, à plat, par
+/// ordre d'ajout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskEntry {
+    pub stored: StoredTask,
+    pub progress: SubtaskProgress,
+    pub subtasks: Vec<SubtaskEntry>,
+}
+
+/// Page des tâches du premier niveau d'une liste, et où reprendre.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskOutlinePage {
+    pub entries: Vec<TaskEntry>,
+    pub next: Option<TaskCursor>,
 }
 
 /// Cas d'usage : lectures d'écran des tâches.
@@ -203,6 +289,59 @@ impl<Q: TaskQuery> ReadTasks<'_, Q> {
         size: TaskPageSize,
     ) -> Result<TaskPage, StoreError> {
         self.query.tasks(list, filter, after, size).await
+    }
+
+    /// Page des tâches du premier niveau de la liste `list` retenues par
+    /// `filter` (une tâche à faire ou faite, quel que soit l'état de ses
+    /// sous-tâches), chacune avec son avancement et ses sous-tâches à plat
+    /// ([`TaskOutline`] : boucles rompues, parente absente au premier
+    /// niveau). Une tâche illisible est écartée.
+    pub async fn outline(
+        &self,
+        list: TaskListId,
+        filter: TaskFilter,
+        after: Option<TaskCursor>,
+        size: TaskPageSize,
+    ) -> Result<TaskOutlinePage, StoreError> {
+        let outline = TaskOutline::new(self.query.task_links(list).await?);
+        let top = outline.top_level_page(filter, after, size);
+        let mut wanted = top.ids.clone();
+        for id in &top.ids {
+            wanted.extend(outline.descendants(*id));
+        }
+        let found: HashMap<TaskId, StoredTask> = self
+            .query
+            .tasks_by_id(&wanted)
+            .await?
+            .into_iter()
+            .map(|stored| (stored.id, stored))
+            .collect();
+        let entries = top
+            .ids
+            .iter()
+            .filter_map(|id| {
+                let stored = found.get(id)?.clone();
+                let subtasks = outline
+                    .descendants(*id)
+                    .into_iter()
+                    .filter_map(|sub| {
+                        Some(SubtaskEntry {
+                            stored: found.get(&sub)?.clone(),
+                            below: outline.descendants(sub).len(),
+                        })
+                    })
+                    .collect();
+                Some(TaskEntry {
+                    stored,
+                    progress: outline.progress(*id),
+                    subtasks,
+                })
+            })
+            .collect();
+        Ok(TaskOutlinePage {
+            entries,
+            next: top.next,
+        })
     }
 
     /// Tâche `id`, ou `UnknownTask`.

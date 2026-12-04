@@ -153,3 +153,187 @@ async fn ajouter_modifier_cocher_decocher_supprimer() {
         Err(TaskFailure::Store(TaskStoreError::UnknownTask))
     );
 }
+
+/// Tâche `uid` reçue (fichier, serveur), de parente `parent`.
+fn received(uid: &str, parent: &str) -> norelly_domain::tasks::task::Task {
+    let mut input = norelly_domain::tasks::task::TaskInput::new(uid);
+    input.title = uid.to_owned();
+    input.parent = Some(parent.to_owned());
+    norelly_domain::tasks::task::Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn entry_ids(page: &TaskOutlinePage) -> Vec<(TaskId, Vec<TaskId>)> {
+    page.entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.stored.id,
+                entry.subtasks.iter().map(|sub| sub.stored.id).collect(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn sous_taches_ajoutees_et_avancement() {
+    let store = InMemoryTaskStore::default();
+    let mine = with_default(&store).await;
+    let edit = EditTasks {
+        store: &store,
+        zones: &FakeTimeZones,
+    };
+    let read = ReadTasks { query: &store };
+    let size = TaskPageSize::new(10);
+
+    let parent = edit
+        .create(mine.id, "p", TaskDraft::new("Déménager"))
+        .await
+        .unwrap();
+    let a = edit
+        .create_subtask(parent.id, "a", TaskDraft::new(" Cartons "))
+        .await
+        .unwrap();
+    assert_eq!(a.list, mine.id);
+    assert_eq!(a.task.parent(), Some("p"));
+    assert_eq!(a.task.input().title, "Cartons");
+    let b = edit
+        .create_subtask(parent.id, "b", TaskDraft::new("Adresse"))
+        .await
+        .unwrap();
+    // Une sous-tâche ajoutée à une sous-tâche rejoint la tâche du premier
+    // niveau : un seul niveau affiché.
+    let c = edit
+        .create_subtask(a.id, "c", TaskDraft::new("Scotch"))
+        .await
+        .unwrap();
+    assert_eq!(c.task.parent(), Some("p"));
+    edit.set_done(a.id, true, now()).await.unwrap();
+
+    let page = read
+        .outline(mine.id, TaskFilter::Open, None, size)
+        .await
+        .unwrap();
+    assert_eq!(entry_ids(&page), vec![(parent.id, vec![a.id, b.id, c.id])]);
+    assert_eq!(page.next, None);
+    let Some(entry) = page.entries.first() else {
+        panic!("une tâche");
+    };
+    assert_eq!(entry.progress, SubtaskProgress { done: 1, total: 3 });
+    assert!(entry.subtasks.iter().all(|sub| sub.below == 0));
+    assert_eq!(
+        read.outline(mine.id, TaskFilter::Done, None, size)
+            .await
+            .unwrap(),
+        TaskOutlinePage::default(),
+        "sous-tâche faite affichée sous sa tâche, pas à part"
+    );
+
+    let unknown = TaskId::new(999).unwrap_or_else(|| panic!("id"));
+    assert_eq!(
+        edit.create_subtask(unknown, "x", TaskDraft::new("X")).await,
+        Err(TaskFailure::Store(TaskStoreError::UnknownTask))
+    );
+    assert_eq!(
+        edit.create_subtask(parent.id, "y", TaskDraft::new(" "))
+            .await,
+        Err(TaskFailure::Task(TaskError::NoTitle))
+    );
+}
+
+#[tokio::test]
+async fn cocher_et_supprimer_avec_les_sous_taches() {
+    let store = InMemoryTaskStore::default();
+    let mine = with_default(&store).await;
+    let edit = EditTasks {
+        store: &store,
+        zones: &FakeTimeZones,
+    };
+    let read = ReadTasks { query: &store };
+    let size = TaskPageSize::new(10);
+
+    let parent = edit
+        .create(mine.id, "p", TaskDraft::new("Déménager"))
+        .await
+        .unwrap();
+    let a = edit
+        .create_subtask(parent.id, "a", TaskDraft::new("Cartons"))
+        .await
+        .unwrap();
+    let b = edit
+        .create_subtask(parent.id, "b", TaskDraft::new("Adresse"))
+        .await
+        .unwrap();
+    edit.set_done(b.id, true, now()).await.unwrap();
+    // Petite-fille reçue d'un serveur, affichée à plat.
+    let g = store
+        .create_task(mine.id, &received("g", "a"))
+        .await
+        .unwrap();
+
+    let page = read
+        .outline(mine.id, TaskFilter::Open, None, size)
+        .await
+        .unwrap();
+    assert_eq!(entry_ids(&page), vec![(parent.id, vec![a.id, b.id, g.id])]);
+    let below: Vec<usize> = page
+        .entries
+        .iter()
+        .flat_map(|entry| entry.subtasks.iter().map(|sub| sub.below))
+        .collect();
+    assert_eq!(below, vec![1, 0, 0], "a emporte g s'il est supprimé");
+
+    // Cocher avec les sous-tâches : les deux encore à faire.
+    assert_eq!(edit.complete_with_subtasks(parent.id, now()).await, Ok(2));
+    for id in [parent.id, a.id, b.id, g.id] {
+        assert!(read.task(id).await.unwrap().task.is_done());
+    }
+    let done = read
+        .outline(mine.id, TaskFilter::Done, None, size)
+        .await
+        .unwrap();
+    assert_eq!(
+        done.entries.first().map(|entry| entry.progress),
+        Some(SubtaskProgress { done: 3, total: 3 })
+    );
+
+    // Supprimer une tâche supprime ses sous-tâches, à tous les niveaux.
+    assert_eq!(edit.delete(a.id).await, Ok(true));
+    assert!(read.task(g.id).await.is_err());
+    assert_eq!(edit.delete(parent.id).await, Ok(true));
+    assert!(read.task(b.id).await.is_err());
+    assert_eq!(edit.delete(parent.id).await, Ok(false));
+    assert_eq!(
+        edit.complete_with_subtasks(parent.id, now()).await,
+        Err(TaskFailure::Store(TaskStoreError::UnknownTask))
+    );
+}
+
+#[tokio::test]
+async fn boucle_et_parente_absente_recues_affichees_au_premier_niveau() {
+    let store = InMemoryTaskStore::default();
+    let mine = with_default(&store).await;
+    let read = ReadTasks { query: &store };
+    let x = store
+        .create_task(mine.id, &received("x", "y"))
+        .await
+        .unwrap();
+    let y = store
+        .create_task(mine.id, &received("y", "x"))
+        .await
+        .unwrap();
+    let o = store
+        .create_task(mine.id, &received("o", "absente"))
+        .await
+        .unwrap();
+    let page = read
+        .outline(mine.id, TaskFilter::Open, None, TaskPageSize::new(1))
+        .await
+        .unwrap();
+    assert_eq!(entry_ids(&page), vec![(x.id, vec![y.id])]);
+    let rest = read
+        .outline(mine.id, TaskFilter::Open, page.next, TaskPageSize::new(1))
+        .await
+        .unwrap();
+    assert_eq!(entry_ids(&rest), vec![(o.id, vec![])]);
+    assert_eq!(rest.next, None);
+}

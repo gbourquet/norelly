@@ -397,11 +397,16 @@ est majoritairement écrit par Claude et relu par le mainteneur.
       lancement n'écrit dans le journal qu'en ajout, sans jamais le faire
       tourner ni le vider : seule l'instance principale le fait
       tourner ; un second lancement resté sans réponse
-      journalise `instance_no_answer` avant de se terminer ;
+      journalise `instance_no_answer` avant de se terminer ; en ajout
+      seul, rien n'est écrit (ni `instance_lock_failed` ni
+      `instance_no_answer`) si le journal a déjà atteint sa borne ;
     - Linux : le second lancement essaie la socket de son
-      `XDG_RUNTIME_DIR` puis celle du répertoire de données ; une socket
-      impossible à créer dans `XDG_RUNTIME_DIR` (chemin trop long) est
-      créée dans le répertoire de données ;
+      `XDG_RUNTIME_DIR` puis celle du répertoire de données ; toute
+      erreur à un emplacement fait passer au suivant : une socket
+      impossible à créer dans `XDG_RUNTIME_DIR` (chemin trop long,
+      droits) ou à rendre privée (échec du passage en 0600, la socket
+      créée étant alors retirée) est créée dans le répertoire de
+      données ;
     - Windows : un autre utilisateur peut aussi occuper le canal en
       l'ouvrant en lecture, même effet que le squattage du nom : la
       fenêtre n'est pas ramenée ; le passage au premier plan n'est pas

@@ -113,8 +113,13 @@ fn choix_des_agendas_et_des_listes() {
     let home = cal.url.to_string();
 
     // Des listes seulement.
-    let chosen = chosen_collections(&proposed_calendars, &lists, &[], &[travail.clone()])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let chosen = chosen_collections(
+        &proposed_calendars,
+        &lists,
+        &[],
+        std::slice::from_ref(&travail),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(chosen.calendars.is_empty());
     assert_eq!(chosen.task_lists, vec![lists[1].clone()]);
 
@@ -258,6 +263,19 @@ fn taches_egales_aux_horodatages_pres() {
     assert!(same_task(&a, &b));
     assert!(!same_task(&a, &task_with("a", "Pain", "PRIORITY:2\r\n")));
     assert!(!same_task(&a, &task_with("a", "Lait", "PRIORITY:1\r\n")));
+}
+
+#[test]
+fn une_sous_tache_rattachee_ailleurs_n_est_pas_la_meme() {
+    let child = |parent: Option<&str>| {
+        let mut input = TaskInput::new("enfant");
+        input.title = "Pain".into();
+        input.parent = parent.map(str::to_owned);
+        Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"))
+    };
+    assert!(same_task(&child(Some("courses")), &child(Some("courses"))));
+    assert!(!same_task(&child(Some("courses")), &child(Some("menage"))));
+    assert!(!same_task(&child(Some("courses")), &child(None)));
 }
 
 const NOW: i64 = 1_800_000_000;

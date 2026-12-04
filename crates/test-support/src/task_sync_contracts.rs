@@ -18,6 +18,7 @@ use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskList
 use norelly_domain::tasks::page::{StoredTask, TaskId};
 use norelly_domain::tasks::task::{Task, TaskInput};
 
+use crate::calendar_contracts::FakeTimeZones;
 use crate::calendar_sync_contracts::{dav_url, fake_clock};
 use crate::tasks_contracts::InMemoryTaskStore;
 
@@ -342,7 +343,7 @@ fn named(raw: &str) -> TaskList {
 fn titled(uid: &str, title: &str) -> Task {
     let mut input = TaskInput::new(uid);
     input.title = title.to_owned();
-    Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"))
+    Task::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn entry(path: &str, tag: &str) -> RemoteResource {
@@ -508,6 +509,23 @@ where
     assert_eq!(link.state, ResourceState::Linked);
     assert_eq!(link.uid.as_deref(), Some("lait"));
     assert_eq!(link.synced_revision, pulled.revision);
+    // Une sous-tâche reprise garde sa parente.
+    let mut input = TaskInput::new("lait-bio");
+    input.title = "Lait bio".to_owned();
+    input.parent = Some("lait".to_owned());
+    let child = Task::new(input, &FakeTimeZones).map_err(|_| fail("sous-tâche"))?;
+    store
+        .pull_task(
+            courses,
+            &child,
+            None,
+            &entry("/cal/courses/lait-bio.ics", "\"1\""),
+        )
+        .await?;
+    let pulled_child = local_of(store, courses, "lait-bio")
+        .await?
+        .ok_or_else(|| fail("sous-tâche reprise"))?;
+    assert_eq!(pulled_child.object.parent(), Some("lait"));
     // Déjà là : une création n'écrase rien.
     assert!(
         !store

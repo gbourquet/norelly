@@ -207,6 +207,7 @@ pub fn same_task(a: &Task, b: &Task) -> bool {
         && x.due == y.due
         && x.status == y.status
         && x.completed == y.completed
+        && x.parent == y.parent
         && without_stamps(x.extra.as_str()) == without_stamps(y.extra.as_str())
 }
 

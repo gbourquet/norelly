@@ -18,6 +18,7 @@ use norelly_domain::ports::{
 use norelly_domain::tasks::list::{TaskList, TaskListName};
 use norelly_domain::tasks::task::TaskInput;
 use norelly_test_support::caldav_server::CalDavModel;
+use norelly_test_support::calendar_contracts::FakeTimeZones;
 use norelly_test_support::calendar_store_contracts::InMemoryCalendarStore;
 use norelly_test_support::calendar_sync_contracts::{FakeCalDavClient, dav_url, sample_event};
 use norelly_test_support::fakes::FakeSrvResolver;
@@ -250,7 +251,7 @@ fn remote_paths(w: &World, collection: &str) -> Vec<String> {
 fn titled(uid: &str, title: &str) -> Task {
     let mut input = TaskInput::new(uid);
     input.title = title.into();
-    Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"))
+    Task::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"))
 }
 
 async fn sync(w: &World, now: i64) -> CalendarSyncReport {

@@ -171,21 +171,31 @@ fn write_task(
     match id {
         Some(id) => {
             tx.execute(
-                "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5 WHERE id = ?1",
-                params![id, task.uid(), task.is_done(), data, task.input().extra.as_str()],
+                "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, parent_uid = ?6 \
+                 WHERE id = ?1",
+                params![
+                    id,
+                    task.uid(),
+                    task.is_done(),
+                    data,
+                    task.input().extra.as_str(),
+                    task.parent()
+                ],
             )
             .map_err(store_error)?;
             Ok(id)
         }
         None => {
             tx.execute(
-                "INSERT INTO tasks (list_id, uid, done, data, extra) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     list.get(),
                     task.uid(),
                     task.is_done(),
                     data,
-                    task.input().extra.as_str()
+                    task.input().extra.as_str(),
+                    task.parent()
                 ],
             )
             .map_err(store_error)?;
@@ -342,7 +352,7 @@ impl TaskSyncStore for SqliteTaskStore {
                     .prepare_cached(
                         "SELECT id, list_id, uid, \
                          CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
-                         octet_length(data) > ?2, revision, modified_at \
+                         octet_length(data) > ?2, parent_uid, revision, modified_at \
                          FROM tasks WHERE list_id = ?1 ORDER BY id",
                     )
                     .map_err(store_error)?;
@@ -350,8 +360,8 @@ impl TaskSyncStore for SqliteTaskStore {
                     .query_map(params![list.get(), max_task_data_bytes()], |r| {
                         let (_, stored) = read_task(r)?;
                         let marks = (
-                            tolerant(r.get::<_, i64>(6))?.unwrap_or(0),
                             tolerant(r.get::<_, i64>(7))?.unwrap_or(0),
+                            tolerant(r.get::<_, i64>(8))?.unwrap_or(0),
                         );
                         Ok(stored.map(|s| LocalObject {
                             object: s.task,
@@ -456,7 +466,9 @@ impl TaskSyncStore for SqliteTaskStore {
                     return Ok(Err(CalendarSyncStoreError::NotLinked));
                 }
                 let task = match (&link.state, &link.uid) {
-                    (ResourceState::Linked, Some(uid)) => revision(&tx, list, uid)?.map(|(id, _)| id),
+                    (ResourceState::Linked, Some(uid)) => {
+                        revision(&tx, list, uid)?.map(|(id, _)| id)
+                    }
                     _ => None,
                 };
                 if link.state == ResourceState::Linked && task.is_none() {

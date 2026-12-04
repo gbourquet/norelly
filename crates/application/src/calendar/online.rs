@@ -401,6 +401,21 @@ impl TaskQuery for NoTaskSync {
     async fn task(&self, _id: TaskId) -> Result<Option<StoredTask>, StoreError> {
         Ok(None)
     }
+
+    async fn tasks_with_uids(&self, _uids: &[String]) -> Result<Vec<StoredTask>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn task_links(
+        &self,
+        _list: TaskListId,
+    ) -> Result<Vec<norelly_domain::tasks::subtasks::TaskLink>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn tasks_by_id(&self, _ids: &[TaskId]) -> Result<Vec<StoredTask>, StoreError> {
+        Ok(Vec::new())
+    }
 }
 
 impl TaskSyncStore for NoTaskSync {

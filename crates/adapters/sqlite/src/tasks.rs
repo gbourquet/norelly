@@ -223,6 +223,9 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 if !list_exists(&tx, list)? {
                     return Ok(Err(TaskStoreError::UnknownList));
                 }
+                if is_list_read_only(&tx, list.get())? {
+                    return Ok(Err(TaskStoreError::ReadOnlyList));
+                }
                 if uid_taken(&tx, list.get(), task.uid(), None)? {
                     return Ok(Err(TaskStoreError::DuplicateUid));
                 }
@@ -267,6 +270,9 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 let Some(list) = list else {
                     return Ok(Err(TaskStoreError::UnknownTask));
                 };
+                if is_list_read_only(&tx, list)? {
+                    return Ok(Err(TaskStoreError::ReadOnlyList));
+                }
                 if uid_taken(&tx, list, task.uid(), Some(id))? {
                     return Ok(Err(TaskStoreError::DuplicateUid));
                 }
@@ -297,27 +303,26 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
 
     async fn delete_tasks(&self, ids: &[TaskId]) -> Result<usize, TaskStoreError> {
         let ids = id_array(ids)?;
-        Ok(self
-            .db
+        self.db
             .run(move |c| {
-                c.execute(
-                    "DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?1))",
-                    [ids],
-                )
-                .map_err(store_error)
+                let tx = c.transaction().map_err(store_error)?;
+                if touches_read_only_list(&tx, &ids)? {
+                    return Ok(Err(TaskStoreError::ReadOnlyList));
+                }
+                let deleted = tx
+                    .execute(
+                        "DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?1))",
+                        [&ids],
+                    )
+                    .map_err(store_error)?;
+                tx.commit().map_err(store_error)?;
+                Ok(Ok(deleted))
             })
-            .await?)
+            .await?
     }
 
     async fn delete_task(&self, id: TaskId) -> Result<bool, TaskStoreError> {
-        let deleted = self
-            .db
-            .run(move |c| {
-                c.execute("DELETE FROM tasks WHERE id = ?1", [id.get()])
-                    .map_err(store_error)
-            })
-            .await?;
-        Ok(deleted > 0)
+        Ok(self.delete_tasks(&[id]).await? > 0)
     }
 
     async fn import_tasks(
@@ -340,6 +345,9 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 let tx = c.transaction().map_err(store_error)?;
                 if !list_exists(&tx, list)? {
                     return Ok(Err(TaskStoreError::UnknownList));
+                }
+                if is_list_read_only(&tx, list.get())? {
+                    return Ok(Err(TaskStoreError::ReadOnlyList));
                 }
                 for (data, keys, task) in &replace {
                     let changed = tx
@@ -415,6 +423,9 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 let Some(list) = list else {
                     return Ok(Err(TaskStoreError::UnknownTask));
                 };
+                if is_list_read_only(&tx, list)? {
+                    return Ok(Err(TaskStoreError::ReadOnlyList));
+                }
                 if next.uid() == done.uid()
                     || uid_taken(&tx, list, next.uid(), Some(id))?
                     || uid_taken(&tx, list, done.uid(), Some(id))?
@@ -463,6 +474,33 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
     }
 }
 
+/// La liste `list` est reliée à une liste du serveur sans droit
+/// d'écriture : seule la synchronisation écrit ses tâches.
+fn is_list_read_only(c: &Connection, list: i64) -> Result<bool, StoreError> {
+    c.query_row(
+        "SELECT 1 FROM caldav_task_lists WHERE list_id = ?1 AND writable = 0",
+        [list],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|found| found.is_some())
+    .map_err(store_error)
+}
+
+/// L'une des tâches `ids` (tableau JSON) est dans une liste en lecture
+/// seule.
+fn touches_read_only_list(c: &Connection, ids: &str) -> Result<bool, StoreError> {
+    c.query_row(
+        "SELECT 1 FROM tasks t JOIN caldav_task_lists l ON l.list_id = t.list_id \
+         WHERE l.writable = 0 AND t.id IN (SELECT value FROM json_each(?1)) LIMIT 1",
+        [ids],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|found| found.is_some())
+    .map_err(store_error)
+}
+
 // ---------------------------------------------------------------------
 // Lecture
 // ---------------------------------------------------------------------
@@ -476,8 +514,9 @@ fn read_list(r: &Row<'_>) -> rusqlite::Result<Option<TaskListSummary>> {
         tolerant(r.get::<_, bool>(2))?,
         r.get::<_, i64>(3)?,
         r.get::<_, i64>(4)?,
+        r.get::<_, bool>(5)?,
     );
-    let (Some(name), Some(default), open, done) = fields else {
+    let (Some(name), Some(default), open, done, read_only) = fields else {
         skip_corrupted("task_lists", id, &"type de colonne");
         return Ok(None);
     };
@@ -493,6 +532,7 @@ fn read_list(r: &Row<'_>) -> rusqlite::Result<Option<TaskListSummary>> {
         },
         open: usize::try_from(open).unwrap_or(0),
         done: usize::try_from(done).unwrap_or(0),
+        read_only,
     }))
 }
 
@@ -682,7 +722,9 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
                     .prepare_cached(
                         "SELECT l.id, l.name, l.is_default, \
                          (SELECT count(*) FROM tasks t WHERE t.list_id = l.id AND t.done = 0), \
-                         (SELECT count(*) FROM tasks t WHERE t.list_id = l.id AND t.done = 1) \
+                         (SELECT count(*) FROM tasks t WHERE t.list_id = l.id AND t.done = 1), \
+                         EXISTS (SELECT 1 FROM caldav_task_lists r \
+                         WHERE r.list_id = l.id AND r.writable = 0) \
                          FROM task_lists l ORDER BY l.is_default DESC, l.id",
                     )
                     .map_err(store_error)?;

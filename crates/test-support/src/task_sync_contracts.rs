@@ -7,7 +7,9 @@ use std::collections::HashMap;
 
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::event::EventTime;
-use norelly_domain::calendar::remote::tasks::{PlannedTaskListLink, RemoteTaskListLink};
+use norelly_domain::calendar::remote::tasks::{
+    PlannedTaskListLink, RemoteTaskListLink, is_task_list_read_only,
+};
 use norelly_domain::calendar::remote::{
     CTag, CollectionState, ETag, Href, LocalObject, RemoteCalendar, RemoteResource, ResourceLink,
     ResourceState, SyncToken,
@@ -55,6 +57,13 @@ impl FakeTaskSync {
     }
 
     /// La tâche `id` vient d'être supprimée : sa ressource est datée.
+    /// La liste `list` est reliée à une liste du serveur en lecture seule.
+    pub(crate) fn read_only(&self, list: TaskListId) -> bool {
+        let links: Vec<RemoteTaskListLink> =
+            self.links.iter().map(|(_, link)| link.clone()).collect();
+        is_task_list_read_only(list, &links)
+    }
+
     pub(crate) fn deleted(&mut self, id: TaskId) {
         self.marks.remove(&id);
         let at = fake_clock();
@@ -354,6 +363,11 @@ fn entry(path: &str, tag: &str) -> RemoteResource {
         href: Href::parse(path).unwrap_or_else(|e| panic!("{e}")),
         etag: ETag::parse(tag).unwrap_or_else(|| panic!("ETag {tag}")),
     }
+}
+
+/// Tâche jamais construite : un refus attendu n'en rend pas.
+fn unreachable_task() -> StoredTask {
+    unreachable!("refus attendu")
 }
 
 fn fail(what: &str) -> CalendarSyncStoreError {
@@ -686,6 +700,72 @@ where
         !store
             .remove_pulled_task(courses, "lait", lait_now.revision, &href)
             .await?
+    );
+
+    // Liste reliée en lecture seule : seule la synchronisation l'écrit.
+    let refused = Err(TaskStoreError::ReadOnlyList);
+    assert_eq!(
+        store
+            .create_task(lecture, &titled("journal", "Journal"))
+            .await,
+        refused.clone().map(|()| unreachable_task())
+    );
+    store
+        .pull_task(
+            lecture,
+            &titled("roman", "Roman"),
+            None,
+            &entry("/cal/lecture/roman.ics", "\"1\""),
+        )
+        .await?;
+    let roman = stored_task(store, lecture, "roman")
+        .await?
+        .ok_or_else(|| fail("tâche reprise dans une liste en lecture seule"))?;
+    assert_eq!(
+        store
+            .replace_task(roman.id, &titled("roman", "Autre"))
+            .await,
+        refused
+    );
+    assert_eq!(
+        store.delete_task(roman.id).await,
+        refused.clone().map(|()| false)
+    );
+    assert_eq!(
+        store.delete_tasks(&[roman.id]).await,
+        refused.clone().map(|()| 0)
+    );
+    assert_eq!(
+        store
+            .import_tasks(lecture, &[titled("essai", "Essai")], &[])
+            .await,
+        refused
+    );
+    assert_eq!(
+        store
+            .advance_task(
+                roman.id,
+                &titled("roman", "Roman"),
+                &titled("roman-2", "Roman")
+            )
+            .await
+            .map(|_| ()),
+        refused
+    );
+    assert_eq!(
+        stored_task(store, lecture, "roman").await?.map(|t| t.task),
+        Some(titled("roman", "Roman"))
+    );
+    let summaries = store.task_lists().await?;
+    assert!(
+        summaries
+            .iter()
+            .any(|s| s.stored.id == lecture && s.read_only)
+    );
+    assert!(
+        summaries
+            .iter()
+            .any(|s| s.stored.id == courses && !s.read_only)
     );
 
     // Supprimer une liste reliée oublie son lien.

@@ -3908,6 +3908,11 @@ pub enum TaskStoreError {
     /// Une tâche de même `UID` est déjà dans la liste.
     #[error("UID déjà présent dans la liste")]
     DuplicateUid,
+    /// Liste reliée à une liste du serveur sans droit d'écriture : ses
+    /// tâches ne s'écrivent que par la synchronisation
+    /// ([`crate::calendar::remote::tasks::is_task_list_read_only`]).
+    #[error("liste de tâches en lecture seule")]
+    ReadOnlyList,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -4005,6 +4010,8 @@ pub struct TaskListSummary {
     pub open: usize,
     /// Tâches faites.
     pub done: usize,
+    /// Reliée à une liste du serveur sans droit d'écriture.
+    pub read_only: bool,
 }
 
 /// Lectures d'écran des tâches (CQRS léger). Une liste ou une tâche

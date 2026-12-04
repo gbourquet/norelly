@@ -285,6 +285,23 @@ impl FakeTaskState {
         self.lists.iter().any(|stored| stored.id == id)
     }
 
+    /// Refus d'écrire dans la liste `list` si elle est en lecture seule.
+    fn check_writable(&self, list: TaskListId) -> Result<(), TaskStoreError> {
+        if self.sync.read_only(list) {
+            return Err(TaskStoreError::ReadOnlyList);
+        }
+        Ok(())
+    }
+
+    /// Refus d'écrire l'une des tâches `ids` si sa liste est en lecture
+    /// seule.
+    fn check_writable_tasks(&self, ids: &[TaskId]) -> Result<(), TaskStoreError> {
+        self.tasks
+            .iter()
+            .filter(|stored| ids.contains(&stored.id))
+            .try_for_each(|stored| self.check_writable(stored.list))
+    }
+
     fn uid_taken(&self, list: TaskListId, uid: &str, except: Option<TaskId>) -> bool {
         self.tasks.iter().any(|stored| {
             stored.list == list && stored.task.uid() == uid && Some(stored.id) != except
@@ -367,6 +384,7 @@ impl TaskStore for InMemoryTaskStore {
         if !state.has_list(list) {
             return Err(TaskStoreError::UnknownList);
         }
+        state.check_writable(list)?;
         if state.uid_taken(list, task.uid(), None) {
             return Err(TaskStoreError::DuplicateUid);
         }
@@ -389,6 +407,7 @@ impl TaskStore for InMemoryTaskStore {
             .find(|stored| stored.id == id)
             .map(|stored| stored.list)
             .ok_or(TaskStoreError::UnknownTask)?;
+        state.check_writable(list)?;
         if state.uid_taken(list, task.uid(), Some(id)) {
             return Err(TaskStoreError::DuplicateUid);
         }
@@ -401,13 +420,18 @@ impl TaskStore for InMemoryTaskStore {
 
     async fn delete_tasks(&self, ids: &[TaskId]) -> Result<usize, TaskStoreError> {
         let mut state = self.state();
+        state.check_writable_tasks(ids)?;
         let before = state.tasks.len();
         state.tasks.retain(|stored| !ids.contains(&stored.id));
+        for id in ids {
+            state.sync.deleted(*id);
+        }
         Ok(before - state.tasks.len())
     }
 
     async fn delete_task(&self, id: TaskId) -> Result<bool, TaskStoreError> {
         let mut state = self.state();
+        state.check_writable_tasks(&[id])?;
         let before = state.tasks.len();
         state.tasks.retain(|stored| stored.id != id);
         let removed = state.tasks.len() < before;
@@ -427,6 +451,7 @@ impl TaskStore for InMemoryTaskStore {
         if !state.has_list(list) {
             return Err(TaskStoreError::UnknownList);
         }
+        state.check_writable(list)?;
         // Tout est vérifié avant la moindre écriture : un refus n'écrit rien.
         if replace
             .iter()
@@ -475,6 +500,7 @@ impl TaskStore for InMemoryTaskStore {
             .find(|stored| stored.id == id)
             .map(|stored| stored.list)
             .ok_or(TaskStoreError::UnknownTask)?;
+        state.check_writable(list)?;
         if next.uid() == done.uid()
             || state.uid_taken(list, next.uid(), Some(id))
             || state.uid_taken(list, done.uid(), Some(id))
@@ -531,6 +557,7 @@ impl TaskQuery for InMemoryTaskStore {
                     stored: stored.clone(),
                     open: open.len(),
                     done: done.len(),
+                    read_only: state.sync.read_only(stored.id),
                 }
             })
             .collect();

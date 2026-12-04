@@ -18,6 +18,7 @@
 
 mod record;
 mod remote;
+mod scheduling;
 mod search;
 mod sharing;
 mod subscriptions;

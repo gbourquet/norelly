@@ -111,6 +111,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0035_reponses_invitations.sql")),
         M::up(include_str!("../migrations/0036_abonnements.sql")),
         M::up(include_str!("../migrations/0037_agenda_en_ligne.sql")),
+        M::up(include_str!("../migrations/0038_envoi_par_le_serveur.sql")),
     ])
 }
 
@@ -844,6 +845,11 @@ mod tests {
          VALUES (1, '/cal/v37/v30.ics', '\"v37\"', 'v30@norelly', 1, 1); \
          INSERT INTO caldav_resources (calendar_id, href, etag) \
          VALUES (1, '/cal/v37/todo.ics', '\"t\"');",
+        // v38 : le serveur de l'agenda en ligne de la v37 envoie les
+        // invitations du compte.
+        "INSERT INTO caldav_scheduling (account_id, auto_schedule, inbox, outbox, addresses) \
+         VALUES (1, 1, 'https://dav.example.com/inbox/', 'https://dav.example.com/outbox/', \
+         'v37@example.com');",
     ];
 
     /// Montée vers la version 37 : les objets déjà présents valent 0

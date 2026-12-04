@@ -3383,6 +3383,19 @@ pub trait CalDavClient: Send + Sync {
         credentials: &crate::calendar::remote::DavCredentials,
     ) -> impl Future<Output = Result<crate::calendar::remote::CalDavService, CalDavError>> + Send;
 
+    /// L'adresse `start` répond comme un serveur d'agenda, **sans
+    /// qu'aucun identifiant ne lui soit envoyé** : `PROPFIND` de découverte
+    /// (profondeur 0) qui demande des identifiants HTTP Basic (401) ou
+    /// aboutit (207). Redirections suivies si `origin` les admet, au plus
+    /// [`crate::calendar::remote::MAX_DAV_REDIRECTS`]. Sert à montrer à
+    /// l'utilisateur l'hôte qui demande le mot de passe avant de le lui
+    /// envoyer ([`crate::calendar::remote::requires_host_confirmation`]).
+    fn probe(
+        &self,
+        start: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+    ) -> impl Future<Output = Result<(), CalDavError>> + Send;
+
     /// État de l'agenda (`getctag`, `sync-token`).
     fn collection_state(
         &self,

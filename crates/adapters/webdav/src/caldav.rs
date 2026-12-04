@@ -372,6 +372,44 @@ impl CalDavClient for WebDavClient {
         })
     }
 
+    async fn probe(&self, start: &DavUrl, origin: &SecretOrigin) -> Result<(), CalDavError> {
+        if !origin.allows(start) {
+            return Err(protocol("adresse hors de l'origine"));
+        }
+        let mut url = start.clone();
+        let mut followed = 0;
+        loop {
+            // Jamais d'identifiants : l'hôte n'est pas encore confirmé.
+            let answer = self
+                .send_anonymous(
+                    "PROPFIND",
+                    &url,
+                    &[
+                        ("Depth", "0"),
+                        ("Content-Type", "application/xml; charset=utf-8"),
+                    ],
+                    Some(xml::CALDAV_DISCOVERY_PROPFIND.to_owned()),
+                    MAX_DISCOVERY_RESPONSE_BYTES,
+                )
+                .await
+                .map_err(from_transport)?;
+            match answer.status.as_u16() {
+                207 => return Ok(()),
+                401 if answer.basic_challenge => return Ok(()),
+                301 | 302 | 303 | 307 | 308 => {
+                    if followed >= MAX_REDIRECTS {
+                        return Err(protocol("trop de redirections"));
+                    }
+                    url = origin
+                        .cite(&url, answer.location.as_deref().unwrap_or_default())
+                        .ok_or_else(|| protocol("redirection hors du serveur"))?;
+                    followed += 1;
+                }
+                code => return Err(status_error(code)),
+            }
+        }
+    }
+
     async fn collection_state(
         &self,
         calendar: &DavUrl,

@@ -103,6 +103,73 @@ async fn discovery_reads_calendars_rights_colours_and_the_default() {
 }
 
 #[tokio::test]
+async fn the_probe_never_sends_credentials() {
+    let (_ca, server, client) = setup().await;
+    for path in ["/", "/.well-known/caldav"] {
+        let start = at(&server, path);
+        assert_eq!(
+            client.probe(&start, &SecretOrigin::of(&start)).await,
+            Ok(())
+        );
+    }
+    // Redirection suivie sur la même origine, jusqu'à la demande
+    // d'identifiants.
+    server.override_response(
+        "PROPFIND",
+        "/.well-known/caldav",
+        RawResponse {
+            status: 301,
+            headers: vec![("Location".into(), "/dav/".into())],
+            body: Vec::new(),
+        },
+    );
+    let start = at(&server, "/.well-known/caldav");
+    assert_eq!(
+        client.probe(&start, &SecretOrigin::of(&start)).await,
+        Ok(())
+    );
+    let requests = server.requests();
+    assert!(requests.iter().any(|r| r.path == "/dav/"), "{requests:?}");
+    assert!(requests.iter().all(|r| !r.authorized), "{requests:?}");
+}
+
+#[tokio::test]
+async fn the_probe_reports_an_address_that_is_not_a_calendar_server() {
+    let (_ca, server, client) = setup().await;
+    // Site web du domaine : rien à cette adresse.
+    server.override_response(
+        "PROPFIND",
+        "/.well-known/caldav",
+        RawResponse {
+            status: 404,
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+    );
+    let start = at(&server, "/.well-known/caldav");
+    assert_eq!(
+        client.probe(&start, &SecretOrigin::of(&start)).await,
+        Err(CalDavError::NotFound)
+    );
+    // Identifiants demandés autrement qu'en HTTP Basic : jamais envoyés.
+    server.override_response(
+        "PROPFIND",
+        "/",
+        RawResponse {
+            status: 401,
+            headers: vec![("WWW-Authenticate".into(), "Bearer".into())],
+            body: Vec::new(),
+        },
+    );
+    let root = at(&server, "/");
+    assert_eq!(
+        client.probe(&root, &SecretOrigin::of(&root)).await,
+        Err(CalDavError::Unauthorized)
+    );
+    assert!(server.requests().iter().all(|r| !r.authorized));
+}
+
+#[tokio::test]
 async fn discovery_starts_from_the_well_known_address_or_a_calendar() {
     let (_ca, server, client) = setup().await;
     let well_known = at(&server, "/.well-known/caldav");

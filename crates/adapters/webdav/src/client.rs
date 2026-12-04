@@ -54,7 +54,7 @@ pub(crate) struct Answer {
     pub(crate) dav: Vec<String>,
     /// Le serveur demande des identifiants HTTP Basic (401 avec
     /// `WWW-Authenticate: Basic`).
-    basic_challenge: bool,
+    pub(crate) basic_challenge: bool,
     pub(crate) body: Vec<u8>,
 }
 
@@ -204,6 +204,20 @@ impl WebDavClient {
                     .await
             }
         }
+    }
+
+    /// Envoie une requête vers `url` sans aucun identifiant, même si le
+    /// serveur en demande.
+    pub(crate) async fn send_anonymous(
+        &self,
+        verb: &str,
+        url: &DavUrl,
+        headers: &[(&str, &str)],
+        body: Option<String>,
+        max_bytes: usize,
+    ) -> Result<Answer, CardDavError> {
+        self.send_once(verb, url, None, headers, body, max_bytes)
+            .await
     }
 
     async fn send_once(

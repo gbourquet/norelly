@@ -217,6 +217,19 @@ impl CalDavClient for FakeCalDavClient {
         })
     }
 
+    /// Le modèle demande toujours des identifiants : la sonde aboutit, sans
+    /// qu'aucun ne soit envoyé.
+    async fn probe(&self, start: &DavUrl, origin: &SecretOrigin) -> Result<(), CalDavError> {
+        lock(&self.calls).push("probe");
+        if *lock(&self.offline) {
+            return Err(CalDavError::Network("hors connexion".into()));
+        }
+        if !origin.allows(start) {
+            return Err(CalDavError::Protocol("adresse hors de l'origine".into()));
+        }
+        Ok(())
+    }
+
     async fn collection_state(
         &self,
         calendar: &DavUrl,
@@ -387,6 +400,16 @@ pub async fn caldav_client_contract<C: CalDavClient>(
 ) -> Result<(), CalDavError> {
     let ok = credentials(user, password);
     let origin = SecretOrigin::of(server);
+
+    // Le serveur répond comme un serveur d'agenda sans recevoir
+    // d'identifiants ; une adresse hors de l'origine n'est pas sondée.
+    client.probe(server, &origin).await?;
+    let elsewhere =
+        DavUrl::parse("https://ailleurs.example.net/").unwrap_or_else(|e| panic!("adresse : {e}"));
+    assert!(matches!(
+        client.probe(&elsewhere, &origin).await,
+        Err(CalDavError::Protocol(_))
+    ));
 
     // Mot de passe refusé.
     assert_eq!(

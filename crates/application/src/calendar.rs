@@ -5,7 +5,8 @@
 //! d'agenda joint à un mail dans [`attachment`] ; export d'un agenda et
 //! événement envoyé par mail dans [`export`] ; rappels et leur
 //! planificateur dans [`reminders`] ; abonnements aux agendas publiés par
-//! lien et leur planificateur dans [`subscriptions`].
+//! lien et leur planificateur dans [`subscriptions`] ; disponibilités
+//! d'une réunion et créneaux proposés dans [`availability`].
 //!
 //! Les règles (plage d'un objet, bornes du développement, coût d'un calcul
 //! et budget d'un passage, pagination du planning, agendas principaux)
@@ -14,6 +15,7 @@
 //! ([`off_runtime`]).
 
 pub mod attachment;
+pub mod availability;
 pub mod counter;
 pub mod events;
 pub mod export;

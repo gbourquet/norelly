@@ -12,15 +12,17 @@
 //! - [`from_mail`] : tâche créée depuis un mail, préremplie, avec un lien
 //!   vers ce mail ;
 //! - [`list`] : listes de tâches, « Mes tâches » créée d'office ;
-//! - [`page`] : tâches d'une liste lues par pages (curseur) ;
+//! - [`page`] : tâches d'une liste lues par pages (curseur), filtrées et
+//!   triées ;
+//! - [`priority`] : priorité en trois niveaux, avancement ;
 //! - [`import`] : import des tâches d'un fichier iCalendar ;
 //! - [`export`] : export d'une liste dans un fichier iCalendar ;
 //! - [`subtasks`] : sous-tâches (`RELATED-TO;RELTYPE=PARENT`), un seul
 //!   niveau affiché, boucles et parentes absentes neutralisées.
 //!
-//! Les propriétés d'un VTODO que le modèle ne lit pas encore (priorité,
-//! répétition `RRULE`, rappels `VALARM`…) restent
-//! opaques et sont réécrites telles quelles.
+//! Les propriétés d'un VTODO que le modèle ne lit pas encore (répétition
+//! `RRULE`, rappels `VALARM`…) restent opaques et sont réécrites telles
+//! quelles.
 
 pub mod edit;
 pub mod export;
@@ -28,5 +30,6 @@ pub mod from_mail;
 pub mod import;
 pub mod list;
 pub mod page;
+pub mod priority;
 pub mod subtasks;
 pub mod task;

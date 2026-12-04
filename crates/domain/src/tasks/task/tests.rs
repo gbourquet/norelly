@@ -1,6 +1,7 @@
 use super::*;
 use crate::calendar::event::tests::ZoneTable;
 use crate::calendar::time::{Date, DateTime, Time, TimeZoneId};
+use crate::tasks::priority::{PriorityLevel, TaskPercent, TaskPriority};
 
 fn day(y: i32, m: u8, d: u8) -> Date {
     Date::new(y, m, d).unwrap()
@@ -210,4 +211,54 @@ fn partage_sans_lien_vers_le_mail() {
     assert_eq!(shared.input().mail_link, None);
     assert_eq!(shared.input().title, "Relire");
     assert_eq!(shared.uid(), task.uid());
+}
+
+fn priority(raw: u8) -> Option<TaskPriority> {
+    TaskPriority::new(raw)
+}
+
+#[test]
+fn priorite_reglee_par_niveau_valeur_recue_gardee() {
+    let mut received = input("Ranger");
+    received.priority = priority(2);
+    let task = Task::from_stored(received).unwrap();
+    assert_eq!(task.priority_level(), Some(PriorityLevel::High));
+    // Même niveau : la valeur reçue reste.
+    assert_eq!(
+        task.with_priority(Some(PriorityLevel::High))
+            .input()
+            .priority,
+        priority(2)
+    );
+    let low = task.with_priority(Some(PriorityLevel::Low));
+    assert_eq!(low.input().priority, priority(9));
+    assert_eq!(low.priority_level(), Some(PriorityLevel::Low));
+    assert_eq!(low.input().title, "Ranger");
+    assert_eq!(task.with_priority(None).input().priority, None);
+    assert_eq!(task.with_priority(None).priority_level(), None);
+}
+
+#[test]
+fn marquer_en_cours_puis_a_faire() {
+    let mut done = input("Ranger");
+    done.status = Some(TaskStatus::Completed);
+    done.completed = Some(at(10));
+    done.percent = TaskPercent::new(40);
+    let done = Task::from_stored(done).unwrap();
+
+    let started = done.in_process(true);
+    assert!(started.is_in_process());
+    assert!(!started.is_done());
+    assert_eq!(started.input().status, Some(TaskStatus::InProcess));
+    assert_eq!(started.input().completed, None);
+    assert_eq!(started.input().percent, TaskPercent::new(40));
+
+    let stopped = started.in_process(false);
+    assert!(!stopped.is_in_process());
+    assert_eq!(stopped.input().status, Some(TaskStatus::NeedsAction));
+
+    // Retirer « en cours » d'une tâche qui ne l'est pas : sans effet.
+    assert_eq!(done.in_process(false), done);
+    // Cocher une tâche en cours la rend faite.
+    assert!(started.completed_at(at(20)).is_done());
 }

@@ -2,8 +2,9 @@
 //!
 //! Une tâche garde son `UID`, son titre (`SUMMARY`), ses notes
 //! (`DESCRIPTION`), son échéance (`DUE`) en date seule, en heure flottante
-//! ou à une heure UTC ou d'un fuseau, son état (`STATUS`) et l'instant où
-//! elle a été faite (`COMPLETED`). Les autres propriétés et
+//! ou à une heure UTC ou d'un fuseau, son état (`STATUS`), l'instant où
+//! elle a été faite (`COMPLETED`), sa priorité (`PRIORITY`) et son
+//! avancement (`PERCENT-COMPLETE`). Les autres propriétés et
 //! sous-composants restent opaques, réécrits tels quels.
 
 use crate::calendar::event::{
@@ -13,6 +14,7 @@ use crate::calendar::mail_link::MailLink;
 use crate::calendar::time::Instant;
 use crate::calendar::zone::TimeZoneError;
 use crate::ports::TimeZones;
+use crate::tasks::priority::{PriorityLevel, TaskPercent, TaskPriority, level_of, priority_for};
 
 /// Longueur maximale d'un titre, en caractères.
 pub const MAX_TASK_TITLE_CHARS: usize = 1000;
@@ -89,6 +91,10 @@ pub struct TaskInput {
     /// `UID` de la tâche parente (`RELATED-TO;RELTYPE=PARENT`), pour une
     /// sous-tâche ([`super::subtasks`]).
     pub parent: Option<String>,
+    /// Priorité (`PRIORITY`), telle que reçue.
+    pub priority: Option<TaskPriority>,
+    /// Avancement (`PERCENT-COMPLETE`), tel que reçu.
+    pub percent: Option<TaskPercent>,
     /// Propriétés et sous-composants inconnus, réécrits tels quels.
     pub extra: OpaqueProperties,
     /// Lien vers le mail d'où la tâche a été créée, propre au poste :
@@ -108,6 +114,8 @@ impl TaskInput {
             status: None,
             completed: None,
             parent: None,
+            priority: None,
+            percent: None,
             extra: OpaqueProperties::default(),
             mail_link: None,
         }
@@ -212,6 +220,43 @@ impl Task {
     pub fn without_mail_link(&self) -> Self {
         let mut input = self.0.clone();
         input.mail_link = None;
+        Self(input)
+    }
+
+    /// Niveau de priorité affiché ([`level_of`]).
+    #[must_use]
+    pub fn priority_level(&self) -> Option<PriorityLevel> {
+        level_of(self.0.priority)
+    }
+
+    /// La même tâche réglée au niveau de priorité `level` ([`priority_for`] :
+    /// une priorité reçue de même niveau est gardée).
+    #[must_use]
+    pub fn with_priority(&self, level: Option<PriorityLevel>) -> Self {
+        let mut input = self.0.clone();
+        input.priority = priority_for(input.priority, level);
+        Self(input)
+    }
+
+    /// En cours : état `IN-PROCESS`.
+    #[must_use]
+    pub fn is_in_process(&self) -> bool {
+        self.0.status == Some(TaskStatus::InProcess)
+    }
+
+    /// La même tâche marquée en cours (`on` : état `IN-PROCESS`, sans
+    /// instant de fin) ou plus en cours (`IN-PROCESS` devient
+    /// `NEEDS-ACTION` ; une tâche qui n'était pas en cours ne change pas).
+    /// L'avancement reçu est gardé.
+    #[must_use]
+    pub fn in_process(&self, on: bool) -> Self {
+        let mut input = self.0.clone();
+        if on {
+            input.status = Some(TaskStatus::InProcess);
+            input.completed = None;
+        } else if self.is_in_process() {
+            input.status = Some(TaskStatus::NeedsAction);
+        }
         Self(input)
     }
 

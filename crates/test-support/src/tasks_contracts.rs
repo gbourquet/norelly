@@ -8,7 +8,10 @@ use std::sync::{Mutex, PoisonError};
 
 use norelly_domain::calendar::codec::{CalendarCodecError, MAX_ICALENDAR_TASKS};
 use norelly_domain::calendar::event::{EventTime, OpaqueProperties};
-use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
+use norelly_domain::calendar::recurrence::{
+    Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
+};
+use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
 use norelly_domain::ports::{
     CalendarCodec, StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError,
 };
@@ -72,8 +75,8 @@ pub fn sample_tasks() -> Vec<Task> {
 }
 
 /// Tâches de formes variées : échéance flottante, en UTC, sans état ni
-/// échéance, en cours (avancée de 40 %), annulée, faite sans état ;
-/// priorités normale, non définie (0) et basse reçue (7).
+/// échéance, en cours (avancée de 40 %), annulée, faite sans état,
+/// répétées ; priorités normale, non définie (0) et basse reçue (7).
 #[must_use]
 pub fn other_tasks() -> Vec<Task> {
     let mut floating = TaskInput::new("flottante@norelly.test");
@@ -111,7 +114,40 @@ pub fn other_tasks() -> Vec<Task> {
         task(bare),
         task(dated),
         task(step),
+        task(weekly_bins()),
+        task(monthly_rent()),
     ]
+}
+
+/// Tâche répétée chaque semaine le mardi et le vendredi, échéance à Paris,
+/// jusqu'au 31 décembre 2025 (`UNTIL` en UTC).
+fn weekly_bins() -> TaskInput {
+    let mut input = TaskInput::new("poubelles@norelly.test");
+    input.title = "Sortir les poubelles".to_owned();
+    input.due = Some(EventTime::Zoned {
+        local: wall(date(2025, 6, 3), 19, 0),
+        zone: TimeZoneId::new("Europe/Paris").unwrap_or_else(|_| panic!("fuseau")),
+    });
+    input.status = Some(TaskStatus::NeedsAction);
+    let mut rule = RecurrenceRuleInput::new(Frequency::Weekly);
+    rule.by_day = vec![
+        WeekdayNum::every(Weekday::Tuesday),
+        WeekdayNum::every(Weekday::Friday),
+    ];
+    rule.end = RecurrenceEnd::Until(EventTime::Utc(wall(date(2025, 12, 31), 22, 59)));
+    input.rule = Some(RecurrenceRule::new(rule).unwrap_or_else(|e| panic!("règle : {e}")));
+    input
+}
+
+/// Tâche répétée chaque mois, échéance en date seule, douze fois.
+fn monthly_rent() -> TaskInput {
+    let mut input = TaskInput::new("loyer@norelly.test");
+    input.title = "Payer le loyer".to_owned();
+    input.due = Some(EventTime::Date(date(2025, 6, 5)));
+    let mut rule = RecurrenceRuleInput::new(Frequency::Monthly);
+    rule.end = RecurrenceEnd::Count(12);
+    input.rule = Some(RecurrenceRule::new(rule).unwrap_or_else(|e| panic!("règle : {e}")));
+    input
 }
 
 /// Instant d'écriture des ressources du contrat.

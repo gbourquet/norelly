@@ -22,8 +22,7 @@
 //! [`RecurrenceExpander`] (ADR-018), sur des périodes bornées.
 
 use super::task::{Task, TaskError, TaskStatus};
-use crate::calendar::event::Event;
-use crate::calendar::event::{EventInput, EventTime};
+use crate::calendar::event::{Event, EventInput, EventTime};
 use crate::calendar::expansion::{
     ExpansionError, ExpansionRange, MAX_EXPANSION_DAYS, OccurrenceLimit,
 };

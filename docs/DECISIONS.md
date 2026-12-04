@@ -80,8 +80,8 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     L'activer demanderait un flux de décompression dans notre pilote d'E/S
     (avec une borne contre les bombes de décompression).
 
-  Défauts trouvés et contournés (à valider par le mainteneur, à signaler
-  en amont) :
+  Défauts trouvés et contournés (contournements validés par le mainteneur
+  le 2026-12-04, à signaler en amont) :
   - `imap-next` journalise en TRACE chaque fragment envoyé, **mot de passe
     compris** (`src/fragment.rs`, sans garde `debug_assertions`). Le niveau
     TRACE est supprimé à la compilation pour tout le binaire
@@ -762,7 +762,7 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     d'un document de message ; l'export n'écrit que des JPEG relus, dans
     un budget de 10 Mio de photos (au-delà, les contacts suivants sont
     exportés sans photo).
-    **Export** (choix de l'agent, à valider) : les vCard 4.0 et 3.0
+    **Export** (choix de l'agent, validé par le mainteneur le 2026-12-04) : les vCard 4.0 et 3.0
     écrivent la photo réencodée, intégrée (`data:image/jpeg;base64` en
     4.0, `ENCODING=b;TYPE=JPEG` en 3.0) ; CSV et LDIF ne l'écrivent pas.
     Synchronisation CardDAV (ADR-014) : une `PHOTO` reçue du serveur est
@@ -871,13 +871,13 @@ est majoritairement écrit par Claude et relu par le mainteneur.
 
 ## ADR-014 : synchronisation CardDAV du carnet (adaptateur `webdav`)
 
-- **Statut** : Proposée (2026-11-18), **à valider par le mainteneur**.
-  Décisions du mainteneur avant le code : mot de passe d'application en
-  HTTP Basic sur TLS, gardé dans le trousseau (OAuth reporté) ; conflits
-  tranchés par la dernière modification. Le reste (configuration du
-  compte, choix du carnet, bornes) a été fixé par l'agent sur délégation
-  du mainteneur, pour l'utilisateur grand public, et attend sa
-  validation.
+- **Statut** : Acceptée (2026-12-04). Décisions du mainteneur avant le
+  code : mot de passe d'application en HTTP Basic sur TLS, gardé dans le
+  trousseau (OAuth reporté) ; conflits tranchés par la dernière
+  modification. Le reste (configuration du compte, choix du carnet,
+  bornes), fixé par l'agent sur délégation du mainteneur pour
+  l'utilisateur grand public, a été validé par le mainteneur le
+  2026-12-04.
 - **Contexte** : le carnet est local (ADR-012), calqué sur vCard pour
   qu'une synchronisation CardDAV s'ajoute sans reprise du schéma.
   L'utilisateur veut retrouver ses contacts sur ses autres appareils
@@ -1001,9 +1001,9 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     synchronisation ;
   - un serveur dont le carnet est sur un autre hôte que l'adresse saisie
     (iCloud renvoie vers `pNN-contacts.icloud.com`) n'est pas suivi : la
-    règle de même origine l'écarte. L'accepter demande de décider quels
-    hôtes cités par le serveur reçoivent le mot de passe : **à trancher
-    par le mainteneur** ;
+    règle de même origine l'écarte. La règle qui permettra de l'accepter
+    est tranchée par l'ADR-019 (hôtes autorisés déclarés fournisseur par
+    fournisseur) ; elle n'est pas encore appliquée au carnet ;
   - Google Contacts exige OAuth : hors de ce lot ;
   - tests : suite de contrat du client jouée contre un faux client et
     contre l'adaptateur réel branché sur un faux serveur CardDAV en HTTPS
@@ -1407,15 +1407,16 @@ est majoritairement écrit par Claude et relu par le mainteneur.
 
 ## ADR-019 : synchronisation de l'agenda par CalDAV (agenda en ligne d'un compte mail)
 
-- **Statut** : Proposée (2026-12-04), **à valider par le mainteneur**
-  avant le code. Décisions du mainteneur du 2026-11-30 : agenda en ligne
+- **Statut** : Acceptée (2026-12-04), validée par le mainteneur avant le
+  code, avec les deux points qu'elle laissait ouverts (mot de passe du
+  courrier réutilisable, hôtes autorisés d'iCloud). Décisions du mainteneur du 2026-11-30 : agenda en ligne
   relié au compte mail et réglé depuis son menu (Google par sa connexion
   OAuth, Microsoft par Graph, les autres par une adresse CalDAV découverte
   et un mot de passe d'application) ; la dernière modification gagne ;
   tout l'historique est synchronisé, suivi par ETag et par `sync-token`
   quand le serveur le propose. Le reste (rattachement des agendas,
-  découverte, invitations, fréquence, bornes) est proposé par l'agent ;
-  les points marqués « à trancher » attendent une réponse explicite.
+  découverte, invitations, fréquence, bornes), proposé par l'agent, a
+  été validé par le mainteneur le 2026-12-04.
 - **Contexte** : l'agenda est local (ADR-018) : chaque compte mail a un
   agenda principal et peut en avoir d'autres, un agenda « Sur cet
   ordinateur » existe hors compte. L'utilisateur veut retrouver ses
@@ -1466,7 +1467,7 @@ est majoritairement écrit par Claude et relu par le mainteneur.
       d'application au trousseau (clé `caldav:<compte>:password`). Le
       formulaire propose « Utiliser le même mot de passe que pour le
       courrier » (coché d'office) : Rust recopie alors le secret IMAP,
-      l'interface ne le voit jamais (**à trancher**).
+      l'interface ne le voit jamais (validé par le mainteneur).
   - **Découverte depuis l'adresse mail** (autres fournisseurs) :
     l'utilisateur n'a rien à saisir dans le cas courant. Sont essayés dans
     l'ordre : enregistrement SRV `_caldavs._tcp.<domaine>` (par le port
@@ -1505,13 +1506,13 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     après un 401 (Basic) ; toute adresse citée par le serveur revalidée
     par le domaine ; redirections suivies en découverte seulement, même
     origine, 3 au plus ; DTD refusée.
-  - **Origine d'iCloud** (**à trancher**, même question ouverte qu'à
-    l'ADR-014) : iCloud renvoie les agendas sur `pNN-caldav.icloud.com`.
-    Proposition : la table des fournisseurs du domaine déclare, pour un
-    fournisseur, les hôtes autorisés à recevoir le secret (pour iCloud :
-    `caldav.icloud.com` et `p<chiffres>-caldav.icloud.com`) ; aucune
-    autre exception, jamais une règle générale de « même domaine ». Sans
-    accord, iCloud n'est pas pris en charge.
+  - **Origine d'iCloud** (validée par le mainteneur ; question laissée
+    ouverte par l'ADR-014) : iCloud renvoie les agendas sur
+    `pNN-caldav.icloud.com`. La table des fournisseurs du domaine déclare,
+    pour un fournisseur, les hôtes autorisés à recevoir le secret (pour
+    iCloud : `caldav.icloud.com` et `p<chiffres>-caldav.icloud.com`) ;
+    aucune autre exception, jamais une règle générale de « même
+    domaine ».
   - **Suivi des changements** : par agenda, `sync-collection` (RFC 6578)
     quand le serveur l'annonce (`supported-report-set`), avec son jeton ;
     jeton refusé (`valid-sync-token`) : retour à la liste complète. Sinon

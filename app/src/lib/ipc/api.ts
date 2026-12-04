@@ -801,12 +801,26 @@ export const api = {
     unwrap(commands.forgetOnlineCalendarSearch(account)),
 
   /** Relie les agendas choisis parmi ceux de la dernière recherche. */
+  /** Relie les agendas `calendars` et les listes de tâches `taskLists`
+   * (adresses de la dernière recherche) ; `taskListFallbackName` nomme une
+   * liste que le serveur ne nomme pas (lu seulement si des listes sont
+   * choisies). */
   linkOnlineCalendars: (
     account: number,
     calendars: string[],
     fallbackName: string,
+    taskLists: string[] = [],
+    taskListFallbackName = '',
   ): Promise<OnlineCalendarStatus> =>
-    unwrap(commands.linkOnlineCalendars(account, calendars, fallbackName)),
+    unwrap(
+      commands.linkOnlineCalendars(
+        account,
+        calendars,
+        fallbackName,
+        taskLists,
+        taskListFallbackName,
+      ),
+    ),
 
   onlineCalendarStatus: (account: number): Promise<OnlineCalendarStatus> =>
     unwrap(commands.onlineCalendarStatus(account)),

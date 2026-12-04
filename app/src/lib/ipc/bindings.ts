@@ -679,11 +679,13 @@ export const commands = {
 	 */
 	forgetOnlineCalendarSearch: (account: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("forget_online_calendar_search", { account })),
 	/**
-	 *  Relie les agendas `calendars` (adresses proposées par la dernière
-	 *  recherche) ; `fallback_name` nomme un agenda que le serveur ne nomme
-	 *  pas. Une première synchronisation suit aussitôt.
+	 *  Relie les agendas `calendars` et les listes de tâches `task_lists`
+	 *  (adresses proposées par la dernière recherche ; des listes seulement
+	 *  est admis) ; `fallback_name` nomme un agenda que le serveur ne nomme
+	 *  pas, `task_list_fallback_name` une liste (lu seulement si des listes
+	 *  sont choisies). Une première synchronisation suit aussitôt.
 	 */
-	linkOnlineCalendars: (account: number, calendars: string[], fallbackName: string) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("link_online_calendars", { account, calendars, fallbackName })),
+	linkOnlineCalendars: (account: number, calendars: string[], fallbackName: string, taskLists: string[], taskListFallbackName: string) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("link_online_calendars", { account, calendars, fallbackName, taskLists, taskListFallbackName })),
 	/**  État de l'agenda en ligne du compte. */
 	onlineCalendarStatus: (account: number) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("online_calendar_status", { account })),
 	/**
@@ -3725,6 +3727,10 @@ export type OnlineCalendarLinkDto = {
 	calendars: number[],
 	/**  Parmi eux, ceux en lecture seule. */
 	read_only: number[],
+	/**  Listes de tâches reliées (identifiants des listes de Norelly). */
+	task_lists: number[],
+	/**  Parmi elles, celles en lecture seule. */
+	read_only_task_lists: number[],
 };
 
 /**
@@ -3777,6 +3783,11 @@ export type OnlineCalendarSearchDto_Deserialize = {
 	 */
 	confirm_step?: string | null,
 	calendars: OnlineCalendarChoiceDto_Deserialize[],
+	/**
+	 *  Listes de tâches proposées (collections qui acceptent les tâches ;
+	 *  une collection mixte figure aussi dans `calendars`).
+	 */
+	task_lists: OnlineCalendarChoiceDto_Deserialize[],
 };
 
 /**
@@ -3798,6 +3809,11 @@ export type OnlineCalendarSearchDto_Serialize = {
 	 */
 	confirm_step: string | null,
 	calendars: OnlineCalendarChoiceDto_Serialize[],
+	/**
+	 *  Listes de tâches proposées (collections qui acceptent les tâches ;
+	 *  une collection mixte figure aussi dans `calendars`).
+	 */
+	task_lists: OnlineCalendarChoiceDto_Serialize[],
 };
 
 /**  État de l'agenda en ligne d'un compte. */

@@ -2970,6 +2970,9 @@ pub struct OnlineCalendarSearchDto {
     /// refusée sans effet.
     pub confirm_step: Option<String>,
     pub calendars: Vec<OnlineCalendarChoiceDto>,
+    /// Listes de tâches proposées (collections qui acceptent les tâches ;
+    /// une collection mixte figure aussi dans `calendars`).
+    pub task_lists: Vec<OnlineCalendarChoiceDto>,
 }
 
 /// Bilan d'une synchronisation de l'agenda en ligne.
@@ -3015,6 +3018,10 @@ pub struct OnlineCalendarLinkDto {
     pub calendars: Vec<u32>,
     /// Parmi eux, ceux en lecture seule.
     pub read_only: Vec<u32>,
+    /// Listes de tâches reliées (identifiants des listes de Norelly).
+    pub task_lists: Vec<u32>,
+    /// Parmi elles, celles en lecture seule.
+    pub read_only_task_lists: Vec<u32>,
 }
 
 /// État de l'agenda en ligne d'un compte.

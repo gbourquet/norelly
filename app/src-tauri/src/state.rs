@@ -691,6 +691,7 @@ impl AppState {
             online: OnlineCalendarServices::new(
                 caldav.clone(),
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
+                norelly_sqlite::tasks::SqliteTaskStore::new(db.clone()),
                 Arc::clone(&secrets),
                 online_srv,
                 SqliteAccountRepository::new(db.clone()),
@@ -721,6 +722,15 @@ impl AppState {
         self.reminders.changed();
         for calendar in calendars {
             self.online.local_change(*calendar);
+        }
+    }
+
+    /// Des tâches des listes `lists` ont été écrites ici : le compte de
+    /// chacune de ces listes, si elle est reliée à une liste en ligne, est
+    /// synchronisé peu après (les autres comptes ne le sont pas).
+    pub fn task_list_changed(&self, lists: &[norelly_domain::tasks::list::TaskListId]) {
+        for list in lists {
+            self.online.local_task_change(*list);
         }
     }
 

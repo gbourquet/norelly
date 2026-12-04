@@ -8,9 +8,18 @@
 //! écriture, étiquette `getctag` et jeton `sync-token` de chaque agenda,
 //! écritures conditionnelles (`If-Match`, `If-None-Match: *`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
-pub use crate::carddav_server::ModelError;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+
+pub use crate::carddav_server::{LoggedRequest, ModelError, RawResponse};
+use crate::carddav_server::{
+    Request, base64, escape, lock, prop_response, read_request, requested_hrefs, status, xml,
+};
+use crate::certs::{CertError, TestCa};
 
 /// Objet d'un faux agenda.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +244,388 @@ impl CalDavModel {
     pub fn expire_tokens(&mut self) {
         self.token_floor = self.next + 1;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Serveur HTTPS
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct Shared {
+    model: Arc<Mutex<CalDavModel>>,
+    user: String,
+    authorization: String,
+    etag_on_put: Mutex<bool>,
+    overrides: Mutex<HashMap<(String, String), RawResponse>>,
+    log: Mutex<Vec<LoggedRequest>>,
+}
+
+/// Faux serveur CalDAV en HTTPS sur `127.0.0.1`, nommé `localhost`.
+///
+/// Chemin de découverte d'un serveur réel : `/.well-known/caldav`
+/// redirige vers `/dav/`, qui désigne le principal
+/// `/dav/principals/<user>/`, dont le dossier des agendas est
+/// `/dav/calendars/<user>/` ; ce dossier liste les agendas du modèle et
+/// une boîte de réception qui désigne l'agenda par défaut. Objets par
+/// `PROPFIND`, `REPORT calendar-multiget` et `sync-collection`, `PUT`
+/// (`If-Match`, `If-None-Match: *`) et `DELETE` (`If-Match`). Identifiants
+/// en HTTP Basic, demandés par 401.
+#[derive(Debug, Clone)]
+pub struct FakeCalDavServer {
+    shared: Arc<Shared>,
+    port: u16,
+}
+
+impl FakeCalDavServer {
+    /// Démarre le serveur sur le modèle `model` ; son certificat est émis
+    /// par `ca` pour `localhost`.
+    pub async fn start(
+        ca: &TestCa,
+        user: &str,
+        password: &str,
+        model: Arc<Mutex<CalDavModel>>,
+    ) -> Result<Self, CertError> {
+        let config = ca.issue(&["localhost"])?.server_config()?;
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| CertError::Rustls(rustls::Error::General(e.to_string())))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| CertError::Rustls(rustls::Error::General(e.to_string())))?
+            .port();
+        let shared = Arc::new(Shared {
+            model,
+            user: user.to_owned(),
+            authorization: format!("Basic {}", base64(format!("{user}:{password}").as_bytes())),
+            etag_on_put: Mutex::new(true),
+            overrides: Mutex::new(HashMap::new()),
+            log: Mutex::new(Vec::new()),
+        });
+        let acceptor = TlsAcceptor::from(config);
+        let server = Arc::clone(&shared);
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                let shared = Arc::clone(&server);
+                tokio::spawn(async move {
+                    if let Ok(stream) = acceptor.accept(tcp).await {
+                        let _ = serve(stream, &shared).await;
+                    }
+                });
+            }
+        });
+        Ok(Self { shared, port })
+    }
+
+    /// Adresse du serveur (racine).
+    #[must_use]
+    pub fn url(&self) -> String {
+        format!("https://localhost:{}/", self.port)
+    }
+
+    /// Dossier des agendas de l'utilisateur.
+    #[must_use]
+    pub fn home_path(&self) -> String {
+        format!("/dav/calendars/{}/", self.shared.user)
+    }
+
+    /// Modèle partagé.
+    #[must_use]
+    pub fn model(&self) -> Arc<Mutex<CalDavModel>> {
+        Arc::clone(&self.shared.model)
+    }
+
+    /// ETag rendue (ou non) après un `PUT`.
+    pub fn set_etag_on_put(&self, on: bool) {
+        *lock(&self.shared.etag_on_put) = on;
+    }
+
+    /// Réponse imposée pour `method` sur `path`.
+    pub fn override_response(&self, method: &str, path: &str, response: RawResponse) {
+        lock(&self.shared.overrides).insert((method.to_owned(), path.to_owned()), response);
+    }
+
+    /// Requêtes reçues.
+    #[must_use]
+    pub fn requests(&self) -> Vec<LoggedRequest> {
+        lock(&self.shared.log).clone()
+    }
+}
+
+fn caldav_multistatus(responses: &str, token: Option<&str>) -> RawResponse {
+    let token = token.map_or_else(String::new, |t| {
+        format!("<d:sync-token>{}</d:sync-token>", escape(t))
+    });
+    xml(
+        207,
+        format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<d:multistatus xmlns:d=\"DAV:\" \
+             xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:cs=\"http://calendarserver.org/ns/\" \
+             xmlns:a=\"http://apple.com/ns/ical/\">{responses}{token}</d:multistatus>"
+        ),
+    )
+}
+
+/// Propriétés d'un agenda du modèle.
+fn calendar_props(model: &CalDavModel, path: &str, calendar: &ModelCalendar) -> String {
+    let mut props = format!(
+        "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>\
+         <d:displayname>{}</d:displayname>",
+        escape(&calendar.name)
+    );
+    if let Some(color) = &calendar.color {
+        props.push_str(&format!(
+            "<a:calendar-color>{}</a:calendar-color>",
+            escape(color)
+        ));
+    }
+    props.push_str("<c:supported-calendar-component-set>");
+    for comp in &calendar.components {
+        props.push_str(&format!("<c:comp name=\"{}\"/>", escape(comp)));
+    }
+    props.push_str("</c:supported-calendar-component-set><d:current-user-privilege-set>");
+    props.push_str("<d:privilege><d:read/></d:privilege>");
+    if calendar.writable {
+        props.push_str(
+            "<d:privilege><d:write/></d:privilege><d:privilege><d:write-content/></d:privilege>",
+        );
+    }
+    props.push_str("</d:current-user-privilege-set>");
+    if let Some(ctag) = model.ctag(path) {
+        props.push_str(&format!("<cs:getctag>{}</cs:getctag>", escape(&ctag)));
+    }
+    if model.supports_sync {
+        props.push_str(
+            "<d:supported-report-set><d:supported-report><d:report><d:sync-collection/>\
+             </d:report></d:supported-report></d:supported-report-set>",
+        );
+        if let Some(token) = model.token(path) {
+            props.push_str(&format!("<d:sync-token>{}</d:sync-token>", escape(&token)));
+        }
+    }
+    props
+}
+
+/// Texte de l'élément `name` dans `body`.
+fn element_text(body: &str, name: &str) -> Option<String> {
+    let start = body.find(&format!("{name}>"))? + name.len() + 1;
+    let end = start + body[start..].find('<')?;
+    Some(body[start..end].replace("&amp;", "&"))
+}
+
+fn not_found_response(href: &str) -> String {
+    format!(
+        "<d:response><d:href>{}</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>",
+        escape(href)
+    )
+}
+
+fn handle(request: &Request, shared: &Shared) -> RawResponse {
+    if let Some(r) = lock(&shared.overrides).get(&(request.method.clone(), request.path.clone())) {
+        return r.clone();
+    }
+    if request.header("authorization") != Some(shared.authorization.as_str()) {
+        return RawResponse {
+            status: 401,
+            headers: vec![(
+                "WWW-Authenticate".into(),
+                "Basic realm=\"norelly-test\"".into(),
+            )],
+            body: Vec::new(),
+        };
+    }
+    let user = &shared.user;
+    let principal = format!("/dav/principals/{user}/");
+    let home = format!("/dav/calendars/{user}/");
+    let inbox = format!("{home}inbox/");
+    let depth = request.header("depth").unwrap_or("0");
+    let path = request.path.as_str();
+    let body = String::from_utf8_lossy(&request.body).into_owned();
+    let mut model = lock(&shared.model);
+    let calendar = model.calendar_of(path);
+    match request.method.as_str() {
+        "PROPFIND" if path == "/.well-known/caldav" => RawResponse {
+            status: 301,
+            headers: vec![("Location".into(), "/dav/".into())],
+            body: Vec::new(),
+        },
+        "PROPFIND" if path == "/dav/" || path == "/" => caldav_multistatus(
+            &prop_response(
+                path,
+                &format!(
+                    "<d:current-user-principal><d:href>{principal}</d:href></d:current-user-principal>\
+                     <d:resourcetype><d:collection/></d:resourcetype>"
+                ),
+            ),
+            None,
+        ),
+        "PROPFIND" if path == principal => caldav_multistatus(
+            &prop_response(
+                path,
+                &format!(
+                    "<c:calendar-home-set><d:href>{home}</d:href></c:calendar-home-set>\
+                     <d:resourcetype><d:principal/></d:resourcetype>"
+                ),
+            ),
+            None,
+        ),
+        "PROPFIND" if path == home => {
+            let mut out = prop_response(&home, "<d:resourcetype><d:collection/></d:resourcetype>");
+            if depth == "1" {
+                for (calendar_path, calendar) in &model.calendars {
+                    out.push_str(&prop_response(
+                        calendar_path,
+                        &calendar_props(&model, calendar_path, calendar),
+                    ));
+                }
+                let default = model.default_calendar.as_ref().map_or_else(String::new, |d| {
+                    format!(
+                        "<c:schedule-default-calendar-URL><d:href>{}</d:href></c:schedule-default-calendar-URL>",
+                        escape(d)
+                    )
+                });
+                out.push_str(&prop_response(
+                    &inbox,
+                    &format!(
+                        "<d:resourcetype><d:collection/><c:schedule-inbox/></d:resourcetype>{default}"
+                    ),
+                ));
+            }
+            caldav_multistatus(&out, None)
+        }
+        "PROPFIND" if model.calendars.contains_key(path) => {
+            let Some(c) = model.calendars.get(path) else {
+                return status(404);
+            };
+            let mut out = prop_response(path, &calendar_props(&model, path, c));
+            if depth == "1" {
+                for (href, object) in model.list(path) {
+                    out.push_str(&prop_response(
+                        &href,
+                        &format!(
+                            "<d:getetag>{}</d:getetag><d:resourcetype/>",
+                            escape(&object)
+                        ),
+                    ));
+                }
+            }
+            caldav_multistatus(&out, None)
+        }
+        "REPORT" if model.calendars.contains_key(path) && body.contains("sync-collection") => {
+            let token = element_text(&body, "sync-token").unwrap_or_default();
+            match model.changes_since(path, &token) {
+                Ok(changes) => {
+                    let mut out = String::new();
+                    for (href, etag) in &changes.changed {
+                        out.push_str(&prop_response(
+                            href,
+                            &format!("<d:getetag>{}</d:getetag>", escape(etag)),
+                        ));
+                    }
+                    for href in &changes.removed {
+                        out.push_str(&not_found_response(href));
+                    }
+                    caldav_multistatus(&out, Some(&changes.token))
+                }
+                Err(InvalidToken) => xml(
+                    403,
+                    "<?xml version=\"1.0\"?><d:error xmlns:d=\"DAV:\"><d:valid-sync-token/></d:error>"
+                        .to_owned(),
+                ),
+            }
+        }
+        "REPORT" if model.calendars.contains_key(path) => {
+            let mut out = String::new();
+            for href in requested_hrefs(&body) {
+                match model.object(&href) {
+                    Some(object) => out.push_str(&prop_response(
+                        &href,
+                        &format!(
+                            "<d:getetag>{}</d:getetag><c:calendar-data>{}</c:calendar-data>",
+                            escape(&object.etag),
+                            escape(&object.data)
+                        ),
+                    )),
+                    None => out.push_str(&not_found_response(&href)),
+                }
+            }
+            caldav_multistatus(&out, None)
+        }
+        "GET" if calendar.is_some() => match model.object(path) {
+            Some(object) => RawResponse {
+                status: 200,
+                headers: vec![
+                    ("Content-Type".into(), "text/calendar".into()),
+                    ("ETag".into(), object.etag.clone()),
+                ],
+                body: object.data.clone().into_bytes(),
+            },
+            None => status(404),
+        },
+        "PUT" | "DELETE" if calendar.is_some() => {
+            let writable = calendar
+                .as_ref()
+                .and_then(|c| model.calendars.get(c))
+                .is_some_and(|c| c.writable);
+            if !writable {
+                return status(403);
+            }
+            let if_match = request.header("if-match");
+            if request.method == "DELETE" {
+                let Some(if_match) = if_match else {
+                    return status(428);
+                };
+                return match model.delete_if(path, if_match) {
+                    Ok(()) => status(204),
+                    Err(ModelError::NotFound) => status(404),
+                    Err(ModelError::Precondition) => status(412),
+                };
+            }
+            let none_match = request.header("if-none-match") == Some("*");
+            if if_match.is_none() && !none_match {
+                // Écriture inconditionnelle : jamais faite par le client.
+                return status(428);
+            }
+            match model.put_if(path, if_match, &body) {
+                Ok(etag) => {
+                    let mut headers = Vec::new();
+                    if *lock(&shared.etag_on_put) {
+                        headers.push(("ETag".into(), etag));
+                    }
+                    RawResponse {
+                        status: if if_match.is_some() { 204 } else { 201 },
+                        headers,
+                        body: Vec::new(),
+                    }
+                }
+                Err(_) => status(412),
+            }
+        }
+        _ => status(404),
+    }
+}
+
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    shared: &Shared,
+) -> std::io::Result<()> {
+    while let Some(request) = read_request(&mut stream).await {
+        lock(&shared.log).push(LoggedRequest {
+            method: request.method.clone(),
+            path: request.path.clone(),
+            authorized: request.header("authorization").is_some(),
+        });
+        let response = handle(&request, shared);
+        let mut head = format!("HTTP/1.1 {} X\r\n", response.status);
+        for (name, value) in &response.headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str(&format!("Content-Length: {}\r\n\r\n", response.body.len()));
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(&response.body).await?;
+        stream.flush().await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

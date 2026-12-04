@@ -155,7 +155,7 @@ pub struct FakeCardDavServer {
     port: u16,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -250,7 +250,7 @@ pub(crate) struct Request {
     pub(crate) method: String,
     pub(crate) path: String,
     pub(crate) headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub(crate) body: Vec<u8>,
 }
 
 impl Request {
@@ -309,7 +309,7 @@ pub(crate) async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> Option
     })
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -324,7 +324,7 @@ fn multistatus(responses: &str) -> RawResponse {
     )
 }
 
-fn xml(status: u16, body: String) -> RawResponse {
+pub(crate) fn xml(status: u16, body: String) -> RawResponse {
     RawResponse {
         status,
         headers: vec![(
@@ -335,7 +335,7 @@ fn xml(status: u16, body: String) -> RawResponse {
     }
 }
 
-fn status(code: u16) -> RawResponse {
+pub(crate) fn status(code: u16) -> RawResponse {
     RawResponse {
         status: code,
         headers: Vec::new(),
@@ -343,7 +343,7 @@ fn status(code: u16) -> RawResponse {
     }
 }
 
-fn prop_response(href: &str, props: &str) -> String {
+pub(crate) fn prop_response(href: &str, props: &str) -> String {
     format!(
         "<d:response><d:href>{}</d:href><d:propstat><d:prop>{props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
         escape(href)
@@ -351,7 +351,7 @@ fn prop_response(href: &str, props: &str) -> String {
 }
 
 /// Chemins `href` cités dans un corps `REPORT addressbook-multiget`.
-fn requested_hrefs(body: &str) -> Vec<String> {
+pub(crate) fn requested_hrefs(body: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = body;
     while let Some(start) = rest.find("href>") {

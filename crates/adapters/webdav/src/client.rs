@@ -42,21 +42,21 @@ pub struct WebDavClient {
 }
 
 /// Réponse lue, corps borné.
-struct Answer {
-    status: StatusCode,
-    location: Option<String>,
-    etag: Option<String>,
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) location: Option<String>,
+    pub(crate) etag: Option<String>,
     /// Le serveur demande des identifiants HTTP Basic (401 avec
     /// `WWW-Authenticate: Basic`).
     basic_challenge: bool,
-    body: Vec<u8>,
+    pub(crate) body: Vec<u8>,
 }
 
 /// Envoi des identifiants : toujours (carnet relié, origine confirmée),
 /// ou seulement une fois que le serveur les a demandés (découverte : un
 /// nom de domaine saisi peut désigner un site web qui n'est pas le serveur
 /// de contacts ; il ne reçoit jamais le mot de passe).
-enum Auth<'a> {
+pub(crate) enum Auth<'a> {
     Always,
     OnChallenge(&'a mut bool),
 }
@@ -105,7 +105,7 @@ fn transport_error(error: reqwest::Error) -> CardDavError {
 /// Valeur d'`If-Match` pour `etag`. `If-Match` compare fortement : une
 /// ETag faible (`W/"…"`, donnée par certains serveurs ou mandataires) ne
 /// correspondrait jamais, sa partie opaque est envoyée.
-fn if_match(etag: &ETag) -> &str {
+pub(crate) fn if_match(etag: &ETag) -> &str {
     let raw = etag.as_str();
     raw.strip_prefix("W/").unwrap_or(raw)
 }
@@ -144,7 +144,7 @@ impl WebDavClient {
     /// Envoie une requête vers `url` (validée par le domaine), avec ou sans
     /// identifiants selon `auth`, et lit au plus `max_bytes` octets de
     /// réponse (`TooLarge` au-delà).
-    async fn send(
+    pub(crate) async fn send(
         &self,
         verb: &str,
         url: &DavUrl,
@@ -166,7 +166,7 @@ impl WebDavClient {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn send_with(
+    pub(crate) async fn send_with(
         &self,
         verb: &str,
         url: &DavUrl,

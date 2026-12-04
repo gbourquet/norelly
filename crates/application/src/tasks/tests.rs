@@ -1,11 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
 use norelly_domain::calendar::event::EventTime;
-use norelly_domain::calendar::time::Date;
+use norelly_domain::calendar::repeat::{Repeat, RepeatEnd, RepeatFrequency, SimpleRepeat};
+use norelly_domain::calendar::time::{Date, TimeZoneId};
 use norelly_domain::tasks::page::{TaskFilter, TaskOrder};
 use norelly_domain::tasks::priority::{PriorityLevel, TaskPriority};
 use norelly_domain::tasks::task::TaskStatus;
-use norelly_test_support::calendar_contracts::FakeTimeZones;
+use norelly_test_support::calendar_contracts::{FakeRecurrenceExpander, FakeTimeZones};
 use norelly_test_support::tasks_contracts::{InMemoryTaskStore, view};
 
 use super::*;
@@ -421,6 +422,90 @@ async fn regler_la_priorite_et_marquer_en_cours() {
     );
     assert_eq!(
         edit.set_in_process(added.id, true).await,
+        Err(TaskFailure::Store(TaskStoreError::UnknownTask))
+    );
+}
+
+fn june(day: u8) -> EventTime {
+    EventTime::Date(Date::new(2025, 6, day).unwrap_or_else(|e| panic!("{e}")))
+}
+
+#[tokio::test]
+async fn cocher_une_tache_repetee_l_avance_et_garde_l_occurrence_faite() {
+    let store = InMemoryTaskStore::default();
+    let mine = with_default(&store).await;
+    let zones = FakeTimeZones;
+    let expander = FakeRecurrenceExpander::default();
+    let edit = EditTasks {
+        store: &store,
+        zones: &zones,
+    };
+    let complete = CompleteTask {
+        store: &store,
+        zones: &zones,
+        expander: &expander,
+    };
+    let read = ReadTasks { query: &store };
+    let page = |filter| {
+        read.page(
+            mine.id,
+            view(filter, TaskOrder::Added),
+            None,
+            TaskPageSize::new(10),
+        )
+    };
+    let utc = TimeZoneId::utc();
+
+    // Chaque jour, deux fois en tout.
+    let mut draft = TaskDraft::new("Arroser");
+    draft.due = Some(june(10));
+    draft.repeat = Repeat::Simple(SimpleRepeat {
+        end: RepeatEnd::After(2),
+        ..SimpleRepeat::new(RepeatFrequency::Daily)
+    });
+    let added = edit.create(mine.id, "arroser@t", draft).await.unwrap();
+
+    let checked = complete
+        .execute(added.id, now(), "fait-1@t", &utc)
+        .await
+        .unwrap();
+    let advanced = read.task(added.id).await.unwrap();
+    assert_eq!(checked.task, advanced);
+    assert_eq!(advanced.task.uid(), "arroser@t");
+    assert_eq!(advanced.task.input().due, Some(june(11)));
+    assert!(!advanced.task.is_done());
+    let done = checked.done.unwrap();
+    assert_eq!(done.task.uid(), "fait-1@t");
+    assert_eq!(done.task.input().due, Some(june(10)));
+    assert_eq!(done.task.input().completed, Some(now()));
+    assert_eq!(page(TaskFilter::Open).await.unwrap().tasks, vec![advanced]);
+    assert_eq!(page(TaskFilter::Done).await.unwrap().tasks, vec![done]);
+
+    // La dernière fois : la tâche elle-même est faite, sans suivante.
+    let last = complete
+        .execute(added.id, now(), "fait-2@t", &utc)
+        .await
+        .unwrap();
+    assert_eq!(last.done, None);
+    assert!(last.task.task.is_done());
+    assert_eq!(last.task, read.task(added.id).await.unwrap());
+    assert_eq!(page(TaskFilter::Open).await.unwrap().tasks, vec![]);
+
+    // Une tâche simple : cochée, comme set_done.
+    let plain = edit
+        .create(mine.id, "simple@t", TaskDraft::new("Simple"))
+        .await
+        .unwrap();
+    let checked = complete
+        .execute(plain.id, now(), "inutile@t", &utc)
+        .await
+        .unwrap();
+    assert_eq!(checked.done, None);
+    assert_eq!(checked.task.task, plain.task.completed_at(now()));
+    assert_eq!(
+        complete
+            .execute(TaskId::new(9_999).unwrap(), now(), "x@t", &utc)
+            .await,
         Err(TaskFailure::Store(TaskStoreError::UnknownTask))
     );
 }

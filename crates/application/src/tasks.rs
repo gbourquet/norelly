@@ -1,13 +1,16 @@
 //! Cas d'usage des tâches : listes (« Mes tâches » créée d'office, créer,
-//! renommer, supprimer), tâches (ajouter, modifier, cocher, décocher,
-//! régler la priorité, marquer en cours, supprimer), sous-tâches (ajouter,
-//! cocher une tâche avec ses sous-tâches, supprimer une tâche avec elles)
-//! et lectures d'écran (filtres et tris).
+//! renommer, supprimer), tâches (ajouter, modifier, cocher, une tâche
+//! répétée avancée à son échéance suivante, décocher, régler la
+//! priorité, marquer en cours, supprimer), sous-tâches (ajouter, cocher
+//! une tâche avec ses sous-tâches, supprimer une tâche avec elles) et
+//! lectures d'écran (filtres et tris).
 //!
-//! Les règles (tâche validée, saisie, cochée ou décochée, nom libre, liste
-//! par défaut, pages, plan des sous-tâches) sont dans `norelly_domain::tasks` ; l'`UID` d'une
-//! nouvelle tâche et l'instant courant sont fournis par l'appelant (le
-//! domaine ne tire pas d'aléa et ne lit pas l'horloge).
+//! Les règles (tâche validée, saisie, cochée ou décochée, répétée, nom
+//! libre, liste par défaut, pages, plan des sous-tâches) sont dans
+//! `norelly_domain::tasks` ; l'`UID` d'une nouvelle tâche (ou de
+//! l'occurrence faite d'une tâche répétée) et l'instant courant sont
+//! fournis par l'appelant (le domaine ne tire pas d'aléa et ne lit pas
+//! l'horloge).
 //!
 //! [`from_mail`] : préremplir une tâche d'après un mail.
 
@@ -18,9 +21,10 @@ pub mod import;
 
 use std::collections::HashMap;
 
-use norelly_domain::calendar::time::Instant;
+use norelly_domain::calendar::time::{Instant, TimeZoneId};
 use norelly_domain::ports::{
-    StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError, TimeZones,
+    RecurrenceExpander, StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError,
+    TimeZones,
 };
 use norelly_domain::tasks::edit::{TaskDraft, edited_task, new_task};
 use norelly_domain::tasks::list::{
@@ -31,6 +35,7 @@ use norelly_domain::tasks::page::{
     StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView,
 };
 use norelly_domain::tasks::priority::PriorityLevel;
+use norelly_domain::tasks::repeat::complete_task;
 use norelly_domain::tasks::subtasks::{SubtaskProgress, TaskOutline, new_subtask};
 use norelly_domain::tasks::task::{Task, TaskError};
 
@@ -299,6 +304,67 @@ pub struct TaskEntry {
 pub struct TaskOutlinePage {
     pub entries: Vec<TaskEntry>,
     pub next: Option<TaskCursor>,
+}
+
+/// Tâche cochée par [`CompleteTask`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedTask {
+    /// La tâche cochée telle qu'enregistrée : faite, ou avancée à
+    /// l'échéance suivante si elle se répète.
+    pub task: StoredTask,
+    /// L'occurrence faite d'une tâche répétée, ajoutée à sa liste.
+    pub done: Option<StoredTask>,
+}
+
+/// Cas d'usage : cocher une tâche, répétée ou non
+/// ([`complete_task`] : une tâche répétée avance à l'échéance suivante,
+/// l'occurrence faite devient une tâche faite).
+#[derive(Debug)]
+pub struct CompleteTask<'a, S, Z, E> {
+    pub store: &'a S,
+    pub zones: &'a Z,
+    pub expander: &'a E,
+}
+
+impl<S, Z, E> CompleteTask<'_, S, Z, E>
+where
+    S: TaskStore + TaskQuery,
+    Z: TimeZones,
+    E: RecurrenceExpander,
+{
+    /// Coche la tâche `id` à l'instant `now` ; `done_uid` est l'`UID` de
+    /// l'occurrence faite d'une tâche répétée, `floating_zone` le fuseau
+    /// de l'utilisateur.
+    pub async fn execute(
+        &self,
+        id: TaskId,
+        now: Instant,
+        done_uid: &str,
+        floating_zone: &TimeZoneId,
+    ) -> Result<CheckedTask, TaskFailure> {
+        let mut stored = existing(self.store, id).await?;
+        let completion = complete_task(
+            &stored.task,
+            now,
+            done_uid,
+            self.zones,
+            self.expander,
+            floating_zone,
+        )?;
+        let done = match completion.next {
+            Some(next) => {
+                let added = self.store.advance_task(id, &next, &completion.done).await?;
+                stored.task = next;
+                Some(added)
+            }
+            None => {
+                self.store.replace_task(id, &completion.done).await?;
+                stored.task = completion.done;
+                None
+            }
+        };
+        Ok(CheckedTask { task: stored, done })
+    }
 }
 
 /// Cas d'usage : lectures d'écran des tâches.

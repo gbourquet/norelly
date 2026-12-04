@@ -9,6 +9,8 @@
 //! - [`task`] : tâche validée (titre, notes, échéance, état, fin) ;
 //! - [`edit`] : saisie d'une tâche (création, modification), cochée ou
 //!   décochée ;
+//! - [`from_mail`] : tâche créée depuis un mail, préremplie, avec un lien
+//!   vers ce mail ;
 //! - [`list`] : listes de tâches, « Mes tâches » créée d'office ;
 //! - [`page`] : tâches d'une liste lues par pages (curseur) ;
 //! - [`import`] : import des tâches d'un fichier iCalendar ;
@@ -22,6 +24,7 @@
 
 pub mod edit;
 pub mod export;
+pub mod from_mail;
 pub mod import;
 pub mod list;
 pub mod page;

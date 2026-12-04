@@ -199,3 +199,15 @@ fn parent_recu_neutralise_s_il_est_illisible_ou_soi_meme() {
     assert_eq!(received_parent("t1", "a\u{0}b"), None);
     assert_eq!(received_parent("t1", &"x".repeat(10_000)), None);
 }
+
+#[test]
+fn partage_sans_lien_vers_le_mail() {
+    use crate::account::AccountId;
+    let mut task = input("Relire");
+    task.mail_link = Some(MailLink::new(AccountId::new(3).unwrap(), "abc@x").unwrap());
+    let task = Task::new(task, &ZoneTable).unwrap();
+    let shared = task.without_mail_link();
+    assert_eq!(shared.input().mail_link, None);
+    assert_eq!(shared.input().title, "Relire");
+    assert_eq!(shared.uid(), task.uid());
+}

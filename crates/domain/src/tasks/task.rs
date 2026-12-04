@@ -9,6 +9,7 @@
 use crate::calendar::event::{
     EventError, EventTime, NoZones, OpaqueProperties, TextFault, check_uid, text_fault,
 };
+use crate::calendar::mail_link::MailLink;
 use crate::calendar::time::Instant;
 use crate::calendar::zone::TimeZoneError;
 use crate::ports::TimeZones;
@@ -90,6 +91,9 @@ pub struct TaskInput {
     pub parent: Option<String>,
     /// Propriétés et sous-composants inconnus, réécrits tels quels.
     pub extra: OpaqueProperties,
+    /// Lien vers le mail d'où la tâche a été créée, propre au poste :
+    /// jamais écrit dans un VTODO exporté ou synchronisé.
+    pub mail_link: Option<MailLink>,
 }
 
 impl TaskInput {
@@ -105,6 +109,7 @@ impl TaskInput {
             completed: None,
             parent: None,
             extra: OpaqueProperties::default(),
+            mail_link: None,
         }
     }
 }
@@ -198,6 +203,15 @@ impl Task {
     pub fn without_alarms(&self) -> Self {
         let mut input = self.0.clone();
         input.extra = input.extra.without_alarms();
+        Self(input)
+    }
+
+    /// La même tâche sans lien vers un mail, pour la partager hors de
+    /// Norelly (export, synchronisation).
+    #[must_use]
+    pub fn without_mail_link(&self) -> Self {
+        let mut input = self.0.clone();
+        input.mail_link = None;
         Self(input)
     }
 

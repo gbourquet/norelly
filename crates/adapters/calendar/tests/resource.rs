@@ -123,3 +123,28 @@ fn un_message_itip_ne_porte_aucun_parametre_d_envoi_du_serveur() {
     assert!(!text.contains("SCHEDULE-"), "{text}");
     assert!(text.contains("CUTYPE=INDIVIDUAL"), "{text}");
 }
+
+#[test]
+fn une_ressource_envoyee_par_le_serveur_ne_porte_aucun_parametre_d_envoi() {
+    let pulled = MEETING.replace(
+        "PARTSTAT=NEEDS-ACTION:",
+        "PARTSTAT=NEEDS-ACTION;SCHEDULE-STATUS=1.2;SCHEDULE-AGENT=CLIENT:",
+    );
+    let object = ICalendarCodec
+        .decode(pulled.as_bytes())
+        .unwrap()
+        .objects
+        .remove(0);
+    let written = ICalendarCodec
+        .encode_resource(&object, stamp(), ScheduleAgent::Server)
+        .unwrap();
+    let text = String::from_utf8(written).unwrap();
+    // Sans `SCHEDULE-AGENT`, le serveur envoie lui-même les invitations
+    // (RFC 6638) ; les états d'envoi qu'il avait posés ne repartent pas.
+    assert!(!text.contains("SCHEDULE-"), "{text}");
+    assert!(
+        text.contains("ORGANIZER;CN=Alice:mailto:alice@example.com"),
+        "{text}"
+    );
+    assert!(text.contains("CUTYPE=INDIVIDUAL"), "{text}");
+}

@@ -824,7 +824,8 @@ fn set_last_modified(calendar: &mut ICalendar, id: u32, stamp: Instant) {
 /// Paramètres d'envoi par le serveur (RFC 6638) de l'organisateur et des
 /// participants du VEVENT `id` : ceux reçus d'un serveur sont retirés ;
 /// avec `Some(Client)`, `SCHEDULE-AGENT=CLIENT` est écrit (le serveur
-/// n'envoie aucune invitation). Un message iTIP n'en porte aucun.
+/// n'envoie aucune invitation) ; avec `Some(Server)`, aucun (le serveur
+/// les envoie). Un message iTIP n'en porte aucun.
 fn set_schedule_agent(calendar: &mut ICalendar, id: u32, agent: Option<ScheduleAgent>) {
     let Some(event) = calendar.components.get_mut(id as usize) else {
         return;
@@ -844,11 +845,10 @@ fn set_schedule_agent(calendar: &mut ICalendar, id: u32, agent: Option<ScheduleA
                     | ICalendarParameterName::ScheduleForceSend
             )
         });
-        match agent {
-            Some(ScheduleAgent::Client) => entry.params.push(ICalendarParameter::schedule_agent(
+        if agent == Some(ScheduleAgent::Client) {
+            entry.params.push(ICalendarParameter::schedule_agent(
                 ICalendarScheduleAgentValue::Client,
-            )),
-            None => {}
+            ));
         }
     }
 }

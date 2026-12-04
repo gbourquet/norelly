@@ -1,6 +1,7 @@
 //! Commandes IPC des tâches : listes (« Mes tâches » créée d'office,
 //! créer, renommer, supprimer), tâches (ajouter, lire par pages, modifier,
-//! cocher, décocher, supprimer).
+//! cocher, décocher, supprimer, priorité, « en cours » ; pages filtrées
+//! et triées).
 //!
 //! Identifiants, noms, dates, heures et fuseau reçus de l'interface sont
 //! revalidés par le domaine (`TaskListId::new`, `TaskId::new`,
@@ -24,6 +25,7 @@ use norelly_domain::tasks::page::{
     StoredTask, TaskCursor, TaskFilter, TaskId, TaskNow, TaskOrder, TaskPageSize, TaskSortKey,
     TaskView,
 };
+use norelly_domain::tasks::priority::PriorityLevel;
 use norelly_domain::tasks::task::{TaskError, TaskField};
 use norelly_sqlite::tasks::SqliteTaskStore;
 use tauri::State;
@@ -32,7 +34,8 @@ use crate::calendar::events::{new_uid, user_zone};
 use crate::calendar::from_mail::{link_dto, link_of};
 use crate::ipc::{
     CivilDateDto, CivilDateTimeDto, ErrorCodeDto, FieldDto, IpcError, SubtaskDto, SubtaskGroupDto,
-    TaskDraftDto, TaskDto, TaskDueDto, TaskListDto, TaskPageDto, id32,
+    TaskDraftDto, TaskDto, TaskDueDto, TaskFilterDto, TaskListDto, TaskOrderDto, TaskPageDto,
+    TaskPriorityDto, TaskViewPageDto, id32,
 };
 use crate::state::AppState;
 
@@ -124,7 +127,75 @@ fn task_dto(
         due: input.due.as_ref().map(|due| due_dto(due, zone, zones)),
         done: stored.task.is_done(),
         mail: input.mail_link.as_ref().map(link_dto).transpose()?,
+        priority: stored.task.priority_level().map(priority_dto),
+        in_process: stored.task.is_in_process(),
     })
+}
+
+fn priority_dto(level: PriorityLevel) -> TaskPriorityDto {
+    match level {
+        PriorityLevel::High => TaskPriorityDto::High,
+        PriorityLevel::Normal => TaskPriorityDto::Normal,
+        PriorityLevel::Low => TaskPriorityDto::Low,
+    }
+}
+
+fn priority_level(dto: TaskPriorityDto) -> PriorityLevel {
+    match dto {
+        TaskPriorityDto::High => PriorityLevel::High,
+        TaskPriorityDto::Normal => PriorityLevel::Normal,
+        TaskPriorityDto::Low => PriorityLevel::Low,
+    }
+}
+
+fn filter_of(dto: TaskFilterDto) -> TaskFilter {
+    match dto {
+        TaskFilterDto::Open => TaskFilter::Open,
+        TaskFilterDto::Today => TaskFilter::Today,
+        TaskFilterDto::Overdue => TaskFilter::Overdue,
+        TaskFilterDto::Done => TaskFilter::Done,
+        TaskFilterDto::All => TaskFilter::All,
+    }
+}
+
+fn order_of(dto: TaskOrderDto) -> TaskOrder {
+    match dto {
+        TaskOrderDto::Added => TaskOrder::Added,
+        TaskOrderDto::Due => TaskOrder::Due,
+        TaskOrderDto::Priority => TaskOrder::Priority,
+    }
+}
+
+/// Curseur rendu à l'interface : clé de tri et identifiant de la dernière
+/// tâche lue, `premier:second:identifiant`.
+fn cursor_text(cursor: TaskCursor) -> String {
+    let key = cursor.key();
+    format!("{}:{}:{}", key.first, key.second, cursor.last().get())
+}
+
+/// Curseur repassé par l'interface, revalidé : trois entiers, un
+/// identifiant valide.
+fn cursor_of(raw: &str) -> Result<TaskCursor, IpcError> {
+    let invalid = || IpcError::invalid(FieldDto::Cursor);
+    let parts = raw
+        .split(':')
+        .map(|part| part.parse::<i64>().map_err(|_| invalid()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [first, second, id] = parts[..] else {
+        return Err(invalid());
+    };
+    let id = TaskId::new(id).ok_or_else(invalid)?;
+    Ok(TaskCursor::after(TaskSortKey { first, second }, id))
+}
+
+/// Instant courant dans le fuseau `zone` de l'utilisateur.
+fn task_now(zone: &TimeZoneId, zones: &impl TimeZones) -> Result<TaskNow, IpcError> {
+    TaskNow::new(
+        Instant::saturating_from_unix_seconds(unix_now()),
+        zone,
+        zones,
+    )
+    .map_err(|_| IpcError::invalid(FieldDto::TimeZone))
 }
 
 fn list_dto(summary: &TaskListSummary) -> Result<TaskListDto, IpcError> {
@@ -302,12 +373,7 @@ pub async fn list_tasks(
         .map_err(|_| IpcError::invalid(FieldDto::Cursor))?;
     let zone = user_zone(&state, &zone)?;
     let zones = &state.calendar.zones;
-    let now = TaskNow::new(
-        Instant::saturating_from_unix_seconds(unix_now()),
-        &zone,
-        zones,
-    )
-    .map_err(|_| IpcError::invalid(FieldDto::TimeZone))?;
+    let now = task_now(&zone, zones)?;
     let view = TaskView {
         filter: if done {
             TaskFilter::Done
@@ -359,6 +425,94 @@ pub async fn list_tasks(
             .transpose()?,
         subtasks,
     })
+}
+
+/// Page des tâches de la liste `list` retenues par `filter` (aujourd'hui
+/// et en retard jugés dans le fuseau IANA `zone`), rangées par `order`,
+/// après le curseur `after` rendu par la page précédente ; au plus `limit`
+/// (borné par le domaine).
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+pub async fn view_tasks(
+    state: State<'_, AppState>,
+    list: u32,
+    filter: TaskFilterDto,
+    order: TaskOrderDto,
+    after: Option<String>,
+    limit: u32,
+    zone: String,
+) -> Result<TaskViewPageDto, IpcError> {
+    let id = list_id(list)?;
+    let after = after.as_deref().map(cursor_of).transpose()?;
+    let zone = user_zone(&state, &zone)?;
+    let zones = &state.calendar.zones;
+    let view = TaskView {
+        filter: filter_of(filter),
+        order: order_of(order),
+        now: task_now(&zone, zones)?,
+    };
+    let size = TaskPageSize::new(usize::try_from(limit).unwrap_or(usize::MAX));
+    let page = ReadTasks {
+        query: &state.tasks.store,
+    }
+    .page(id, view, after, size)
+    .await
+    .map_err(IpcError::storage)?;
+    Ok(TaskViewPageDto {
+        tasks: page
+            .tasks
+            .iter()
+            .map(|stored| task_dto(stored, &zone, zones))
+            .collect::<Result<_, _>>()?,
+        next: page.next.map(cursor_text),
+    })
+}
+
+/// Règle le niveau de priorité de la tâche `task` (`None` : aucune).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_task_priority(
+    state: State<'_, AppState>,
+    task: u32,
+    priority: Option<TaskPriorityDto>,
+    zone: String,
+) -> Result<TaskDto, IpcError> {
+    let id = task_id(task)?;
+    let zone = user_zone(&state, &zone)?;
+    let zones = &state.calendar.zones;
+    let stored = EditTasks {
+        store: &state.tasks.store,
+        zones,
+    }
+    .set_priority(id, priority.map(priority_level))
+    .await
+    .map_err(failure)?;
+    state.task_list_changed(&[stored.list]);
+    task_dto(&stored, &zone, zones)
+}
+
+/// Marque la tâche `task` en cours (`on`) ou la remet à faire.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_task_in_process(
+    state: State<'_, AppState>,
+    task: u32,
+    on: bool,
+    zone: String,
+) -> Result<TaskDto, IpcError> {
+    let id = task_id(task)?;
+    let zone = user_zone(&state, &zone)?;
+    let zones = &state.calendar.zones;
+    let stored = EditTasks {
+        store: &state.tasks.store,
+        zones,
+    }
+    .set_in_process(id, on)
+    .await
+    .map_err(failure)?;
+    state.task_list_changed(&[stored.list]);
+    task_dto(&stored, &zone, zones)
 }
 
 /// Tâche `task`, échéance rendue dans le fuseau IANA `zone`.

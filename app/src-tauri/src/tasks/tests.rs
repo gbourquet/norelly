@@ -1,5 +1,5 @@
 use super::*;
-use crate::ipc::{ErrorCodeDto, FieldDto};
+use crate::ipc::{ErrorCodeDto, FieldDto, TaskFilterDto, TaskOrderDto, TaskPriorityDto};
 use crate::test_app::{TestApp, test_app};
 
 const ZONE: &str = "Europe/Paris";
@@ -510,6 +510,56 @@ async fn sous_taches_ajoutees_cochees_et_supprimees() {
     );
     assert_eq!(
         code(complete_task_with_subtasks(t.state(), parent.id).await),
+
+/// Titres d'une vue lue page par page (`limit` tâches par page).
+async fn view_titles(
+    t: &TestApp,
+    list: u32,
+    filter: TaskFilterDto,
+    order: TaskOrderDto,
+    limit: u32,
+) -> Vec<String> {
+    let mut titles = Vec::new();
+    let mut after = None;
+    loop {
+        let page = ok(view_tasks(t.state(), list, filter, order, after, limit, ZONE.into()).await);
+        titles.extend(page.tasks.into_iter().map(|task| task.title));
+        match page.next {
+            Some(next) => after = Some(next),
+            None => return titles,
+        }
+    }
+}
+
+#[tokio::test]
+async fn priorite_et_en_cours_reglables() {
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    let task = ok(create_task(t.state(), list, draft("Rapport"), ZONE.into()).await);
+    assert_eq!((task.priority, task.in_process), (None, false));
+
+    let high =
+        ok(set_task_priority(t.state(), task.id, Some(TaskPriorityDto::High), ZONE.into()).await);
+    assert_eq!(high.priority, Some(TaskPriorityDto::High));
+    assert_eq!(ok(get_task(t.state(), task.id, ZONE.into()).await), high);
+    let none = ok(set_task_priority(t.state(), task.id, None, ZONE.into()).await);
+    assert_eq!(none.priority, None);
+
+    let doing = ok(set_task_in_process(t.state(), task.id, true, ZONE.into()).await);
+    assert!(doing.in_process && !doing.done);
+    let done = ok(set_task_done(t.state(), task.id, true, ZONE.into()).await);
+    assert!(done.done && !done.in_process);
+    let doing = ok(set_task_in_process(t.state(), task.id, true, ZONE.into()).await);
+    assert!(doing.in_process && !doing.done);
+    let open = ok(set_task_in_process(t.state(), task.id, false, ZONE.into()).await);
+    assert!(!open.in_process && !open.done);
+
+    assert_eq!(
+        code(set_task_priority(t.state(), 0, None, ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Task))
+    );
+    assert_eq!(
+        code(set_task_in_process(t.state(), 999, true, ZONE.into()).await),
         (ErrorCodeDto::NotFound, Some(FieldDto::Task))
     );
 }
@@ -525,4 +575,86 @@ async fn sous_taches_marquent_leur_liste_a_synchroniser() {
     assert_eq!(changed(&t), vec![g]);
     ok(complete_task_with_subtasks(t.state(), in_h).await);
     assert_eq!(changed(&t), vec![g, h]);
+
+async fn add_due(t: &TestApp, list: u32, title: &str, due: Option<TaskDueDto>) -> TaskDto {
+    let mut input = draft(title);
+    input.due = due;
+    ok(create_task(t.state(), list, input, ZONE.into()).await)
+}
+
+#[tokio::test]
+async fn vue_filtree_et_triee_par_pages() {
+    use TaskFilterDto as F;
+    use TaskOrderDto as O;
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    let on = |d| Some(TaskDueDto::Day { date: d });
+    add_due(&t, list, "Retard", on(day(2020, 1, 2))).await;
+    let later = add_due(&t, list, "Plus tard", on(day(2999, 1, 2))).await;
+    let bare = add_due(&t, list, "Sans date", None).await;
+    let finished = add_due(&t, list, "Finie", None).await;
+    let high = Some(TaskPriorityDto::High);
+    ok(set_task_priority(t.state(), later.id, high, ZONE.into()).await);
+    let low = Some(TaskPriorityDto::Low);
+    ok(set_task_priority(t.state(), bare.id, low, ZONE.into()).await);
+    ok(set_task_done(t.state(), finished.id, true, ZONE.into()).await);
+
+    for limit in [1, 2, 50] {
+        assert_eq!(
+            view_titles(&t, list, F::Open, O::Added, limit).await,
+            ["Retard", "Plus tard", "Sans date"]
+        );
+        assert_eq!(
+            view_titles(&t, list, F::Open, O::Due, limit).await,
+            ["Retard", "Plus tard", "Sans date"]
+        );
+        assert_eq!(
+            view_titles(&t, list, F::Open, O::Priority, limit).await,
+            ["Plus tard", "Sans date", "Retard"]
+        );
+        assert_eq!(
+            view_titles(&t, list, F::All, O::Added, limit).await,
+            ["Retard", "Plus tard", "Sans date", "Finie"]
+        );
+    }
+    assert_eq!(
+        view_titles(&t, list, F::Overdue, O::Added, 50).await,
+        ["Retard"]
+    );
+    assert!(
+        view_titles(&t, list, F::Today, O::Added, 50)
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        view_titles(&t, list, F::Done, O::Added, 50).await,
+        ["Finie"]
+    );
+
+    for bad in ["", "x", "1:2", "1:2:0", "1:2:3:4", "a:b:c"] {
+        let r = view_tasks(
+            t.state(),
+            list,
+            F::Open,
+            O::Added,
+            Some(bad.into()),
+            50,
+            ZONE.into(),
+        );
+        assert_eq!(
+            code(r.await),
+            (ErrorCodeDto::InvalidInput, Some(FieldDto::Cursor)),
+            "{bad}"
+        );
+    }
+    let r = view_tasks(
+        t.state(),
+        list,
+        F::Open,
+        O::Added,
+        None,
+        50,
+        "Pas/Un".into(),
+    );
+    assert_eq!(code(r.await).0, ErrorCodeDto::InvalidInput);
 }

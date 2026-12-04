@@ -4006,6 +4006,49 @@ pub struct TaskDto {
     pub done: bool,
     /// Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »).
     pub mail: Option<MailLinkDto>,
+    /// Niveau de priorité ; absent : aucune priorité.
+    pub priority: Option<TaskPriorityDto>,
+    /// « En cours ».
+    pub in_process: bool,
+}
+
+/// Niveau de priorité d'une tâche (la valeur reçue d'un serveur est
+/// gardée tant que le niveau ne change pas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPriorityDto {
+    High,
+    Normal,
+    Low,
+}
+
+/// Filtre de la vue Tâches : à faire, aujourd'hui, en retard, terminées,
+/// toutes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskFilterDto {
+    Open,
+    Today,
+    Overdue,
+    Done,
+    All,
+}
+
+/// Tri de la vue Tâches : ordre d'ajout, échéance, priorité.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskOrderDto {
+    Added,
+    Due,
+    Priority,
+}
+
+/// Page de tâches filtrée et triée ; `next` : curseur opaque à repasser
+/// comme `after` pour la page suivante, absent à la fin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskViewPageDto {
+    pub tasks: Vec<TaskDto>,
+    pub next: Option<String>,
 }
 
 /// Saisie d'une tâche, revalidée par le domaine.

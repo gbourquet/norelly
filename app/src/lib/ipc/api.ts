@@ -91,6 +91,10 @@ import {
   type TaskPageDto_Serialize,
   type SubtaskDto_Serialize,
   type SubtaskGroupDto_Serialize,
+  type TaskFilterDto,
+  type TaskOrderDto,
+  type TaskPriorityDto,
+  type TaskViewPageDto_Serialize,
   type PrimaryCalendarNamesDto,
   type CalendarEventDto_Serialize,
   type CalendarEventRefDto,
@@ -338,6 +342,10 @@ export type SubtaskGroupDto = SubtaskGroupDto_Serialize;
 /** Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
  * supprimée. */
 export type SubtaskDto = SubtaskDto_Serialize;
+export type { TaskFilterDto, TaskOrderDto, TaskPriorityDto };
+/** Page filtrée et triée ; `next` : curseur opaque à repasser pour la
+ * suite. */
+export type TaskViewPageDto = TaskViewPageDto_Serialize;
 
 export { IpcFailure } from "../errors";
 
@@ -1173,6 +1181,26 @@ export const api = {
     unwrap(commands.updateTask(task, draft, zone)),
   setTaskDone: (task: number, done: boolean, zone: string): Promise<TaskDto> =>
     unwrap(commands.setTaskDone(task, done, zone)),
+  /** Règle le niveau de priorité (`null` : aucune). */
+  setTaskPriority: (
+    task: number,
+    priority: TaskPriorityDto | null,
+    zone: string,
+  ): Promise<TaskDto> => unwrap(commands.setTaskPriority(task, priority, zone)),
+  /** Marque la tâche en cours (`on`) ou la remet à faire. */
+  setTaskInProcess: (task: number, on: boolean, zone: string): Promise<TaskDto> =>
+    unwrap(commands.setTaskInProcess(task, on, zone)),
+  /** Page filtrée et triée ; `after` : curseur opaque rendu par la page
+   * précédente. */
+  viewTasks: (
+    list: number,
+    filter: TaskFilterDto,
+    order: TaskOrderDto,
+    after: string | null,
+    limit: number,
+    zone: string,
+  ): Promise<TaskViewPageDto> =>
+    unwrap(commands.viewTasks(list, filter, order, after, limit, zone)),
   deleteTask: (task: number): Promise<boolean> => unwrap(commands.deleteTask(task)),
   createSubtask: (parent: number, draft: TaskDraftDto, zone: string): Promise<TaskDto> =>
     unwrap(commands.createSubtask(parent, draft, zone)),

@@ -34,11 +34,11 @@ use crate::calendar::online::OnlineCalendarServices;
 use crate::calendar::reminders::ReminderServices;
 use crate::calendar::sharing::SharingServices;
 use crate::calendar::subscriptions::SubscriptionServices;
-use crate::tasks::TaskServices;
 use crate::carddav::CardDavServices;
 use crate::contact_import::PendingImport;
 use crate::mail::MailServices;
 use crate::remote_images::RemoteImageProxy;
+use crate::tasks::TaskServices;
 
 /// Ouverture du trousseau du système, rejouée tant qu'il manque.
 type KeyringOpener<S> = Arc<dyn Fn() -> Result<S, SecretStoreError> + Send + Sync>;

@@ -216,3 +216,196 @@ async fn creer_renommer_supprimer_une_liste() {
         .collect();
     assert_eq!(names, vec!["Mes tâches".to_owned()]);
 }
+
+/// Listes marquées modifiées ici (à synchroniser peu après si reliées).
+fn changed(t: &TestApp) -> Vec<u32> {
+    let mut lists: Vec<u32> = t
+        .state()
+        .online
+        .control
+        .local_task_changes()
+        .into_keys()
+        .map(|id| u32::try_from(id.get()).unwrap_or(u32::MAX))
+        .collect();
+    lists.sort_unstable();
+    lists
+}
+
+/// Tâche écrite sans passer par une commande (la liste n'est pas marquée).
+async fn seeded(t: &TestApp, list: u32, title: &str) -> u32 {
+    let stored = ok(EditTasks {
+        store: &t.state().tasks.store,
+        zones: &t.state().calendar.zones,
+    }
+    .create(
+        ok(list_id(list)),
+        &format!("{title}@test"),
+        TaskDraft::new(title),
+    )
+    .await
+    .map_err(failure));
+    ok(id32(stored.id.get()))
+}
+
+async fn new_list(t: &TestApp, name: &str) -> u32 {
+    ok(create_task_list(t.state(), name.into()).await).id
+}
+
+#[tokio::test]
+async fn chaque_ecriture_marque_sa_liste_a_synchroniser() {
+    let t = test_app().await;
+    let (a, b, c, d, e) = (
+        new_list(&t, "A").await,
+        new_list(&t, "B").await,
+        new_list(&t, "C").await,
+        new_list(&t, "D").await,
+        new_list(&t, "E").await,
+    );
+    let in_b = seeded(&t, b, "b").await;
+    let in_c = seeded(&t, c, "c").await;
+    let in_d = seeded(&t, d, "d").await;
+    // Une liste créée ici n'est reliée à rien : rien à marquer.
+    assert_eq!(changed(&t), Vec::<u32>::new());
+
+    ok(create_task(t.state(), a, draft("a"), ZONE.into()).await);
+    assert_eq!(changed(&t), vec![a]);
+    ok(update_task(t.state(), in_b, draft("b2"), ZONE.into()).await);
+    assert_eq!(changed(&t), vec![a, b]);
+    ok(set_task_done(t.state(), in_c, true, ZONE.into()).await);
+    assert_eq!(changed(&t), vec![a, b, c]);
+    assert!(ok(delete_task(t.state(), in_d).await));
+    assert_eq!(changed(&t), vec![a, b, c, d]);
+    ok(rename_task_list(t.state(), e, "E2".into()).await);
+    assert_eq!(changed(&t), vec![a, b, c, d, e]);
+
+    // Un refus n'écrit rien : rien de plus à marquer.
+    let f = new_list(&t, "F").await;
+    assert!(
+        update_task(t.state(), in_b, draft(" "), ZONE.into())
+            .await
+            .is_err()
+    );
+    assert!(!ok(delete_task(t.state(), in_d).await));
+    assert!(!changed(&t).contains(&f));
+    assert_eq!(changed(&t).len(), 5);
+}
+
+#[tokio::test]
+async fn supprimer_une_liste_reliee_oublie_son_lien() {
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::calendar::remote::tasks::PlannedTaskListLink;
+    use norelly_domain::calendar::remote::{DavUrl, RemoteCalendar};
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{
+        AccountRepository, CalendarStore, CalendarSyncStore, TaskSyncStore,
+    };
+    use norelly_domain::tasks::list::TaskList;
+
+    let t = test_app().await;
+    let account = t
+        .state()
+        .accounts
+        .insert(&norelly_test_support::contracts::sample_account(
+            "courses@example.com",
+            false,
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    t.state()
+        .calendar
+        .store
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Agenda").unwrap_or_else(|e| panic!("{e}")),
+                color: LabelColor::new(1, 2, 3),
+                visible: true,
+                owner: CalendarOwner::Account(account.id()),
+            },
+            true,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    t.state()
+        .calendar
+        .store
+        .link(
+            account.id(),
+            &norelly_test_support::calendar_sync_contracts::sample_settings("courses@example.com"),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let store = &t.state().tasks.store;
+    let links = store
+        .link_task_lists(
+            account.id(),
+            &[PlannedTaskListLink {
+                remote: RemoteCalendar {
+                    url: DavUrl::parse("https://dav.example.com/cal/courses/")
+                        .unwrap_or_else(|e| panic!("{e}")),
+                    name: "Courses".into(),
+                    color: None,
+                    events: false,
+                    tasks: true,
+                    writable: true,
+                    supports_sync: true,
+                },
+                list: TaskList {
+                    name: TaskListName::new("Courses").unwrap_or_else(|e| panic!("{e}")),
+                },
+            }],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(links.len(), 1);
+    let list = ok(id32(links[0].list.get()));
+
+    let linked = store
+        .remote_task_lists(account.id())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(linked, links);
+
+    assert_eq!(ok(delete_task_list(t.state(), list).await), 0);
+    let left = store
+        .remote_task_lists(account.id())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(left, vec![]);
+}
+
+#[tokio::test]
+async fn tache_repetee_sans_echeance_refusee_sur_l_echeance() {
+    use norelly_domain::calendar::repeat::{RepeatEnd, RepeatFrequency, SimpleRepeat};
+
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    // Tâche répétée reçue d'ailleurs : la fenêtre garde sa répétition.
+    let stored = EditTasks {
+        store: &t.state().tasks.store,
+        zones: &t.state().calendar.zones,
+    }
+    .create(
+        ok(list_id(list)),
+        "poubelles@test",
+        TaskDraft {
+            due: Some(EventTime::Date(
+                Date::new(2025, 6, 10).unwrap_or_else(|e| panic!("{e:?}")),
+            )),
+            repeat: Repeat::Simple(SimpleRepeat {
+                frequency: RepeatFrequency::Daily,
+                interval: 1,
+                weekdays: Vec::new(),
+                end: RepeatEnd::Never,
+            }),
+            ..TaskDraft::new("Poubelles")
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let id = ok(id32(stored.id.get()));
+    assert_eq!(
+        code(update_task(t.state(), id, draft("Poubelles"), ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::TaskDue))
+    );
+}

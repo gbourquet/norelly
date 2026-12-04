@@ -13,7 +13,9 @@ use norelly_application::account_actor::unix_now;
 use norelly_application::tasks::{
     EditTasks, EnsureDefaultTaskList, ManageTaskLists, ReadTasks, TaskFailure,
 };
+use norelly_calendar::JiffTimeZones;
 use norelly_domain::calendar::event::EventTime;
+use norelly_domain::calendar::repeat::Repeat;
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{TaskListSummary, TaskStoreError, TimeZones};
 use norelly_domain::tasks::edit::TaskDraft;
@@ -23,7 +25,6 @@ use norelly_domain::tasks::page::{
     TaskView,
 };
 use norelly_domain::tasks::task::{TaskError, TaskField};
-use norelly_calendar::JiffTimeZones;
 use norelly_sqlite::tasks::SqliteTaskStore;
 use tauri::State;
 
@@ -134,7 +135,8 @@ fn list_dto(summary: &TaskListSummary) -> Result<TaskListDto, IpcError> {
     })
 }
 
-/// Refus en code : saisie refusée (titre, notes, échéance), nom de liste
+/// Refus en code : saisie refusée (titre, notes, échéance, dont celle
+/// qu'une tâche répétée ne peut perdre), nom de liste
 /// pris ou invalide, liste par défaut, liste ou tâche inconnues ; le reste
 /// est une erreur de stockage.
 fn failure(e: TaskFailure) -> IpcError {
@@ -149,9 +151,9 @@ fn failure(e: TaskFailure) -> IpcError {
         | TaskFailure::Task(TaskError::InvalidCharacter(TaskField::Notes)) => {
             IpcError::invalid(FieldDto::TaskNotes)
         }
-        TaskFailure::Task(TaskError::UnknownTimeZone | TaskError::OutOfRange) => {
-            IpcError::invalid(FieldDto::TaskDue)
-        }
+        TaskFailure::Task(
+            TaskError::UnknownTimeZone | TaskError::OutOfRange | TaskError::RuleWithoutDue,
+        ) => IpcError::invalid(FieldDto::TaskDue),
         TaskFailure::Task(_) => IpcError::invalid(FieldDto::Task),
         TaskFailure::List(TaskListError::NameTaken) => IpcError {
             field: Some(FieldDto::TaskListName),
@@ -170,13 +172,15 @@ fn failure(e: TaskFailure) -> IpcError {
 
 /// Brouillon du domaine d'après la saisie (échéance revalidée ici, le
 /// reste par le domaine). Aucun mail d'origine : la saisie de la vue
-/// Tâches n'en a pas.
+/// Tâches n'en a pas ; la répétition de la tâche modifiée est gardée (la
+/// fenêtre ne la propose pas).
 fn draft_of(dto: TaskDraftDto, zone: &TimeZoneId) -> Result<TaskDraft, IpcError> {
     Ok(TaskDraft {
         title: dto.title,
         notes: dto.notes,
         due: dto.due.map(|due| due_of(due, zone)).transpose()?,
         mail: None,
+        repeat: Repeat::Keep,
     })
 }
 
@@ -215,7 +219,7 @@ pub async fn ensure_default_task_list(
     .map_err(failure)
 }
 
-/// Nouvelle liste nommée `name`.
+/// Nouvelle liste nommée `name`, reliée à rien : rien à synchroniser.
 #[tauri::command]
 #[specta::specta]
 pub async fn create_task_list(
@@ -249,10 +253,14 @@ pub async fn rename_task_list(
     }
     .rename(id, name)
     .await
-    .map_err(failure)
+    .map_err(failure)?;
+    state.task_list_changed(&[id]);
+    Ok(())
 }
 
-/// Supprime la liste et ses tâches ; renvoie leur nombre.
+/// Supprime la liste et ses tâches ; renvoie leur nombre. Rien à
+/// synchroniser : son lien avec une liste en ligne est oublié avec elle,
+/// la liste du serveur reste.
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_task_list(state: State<'_, AppState>, list: u32) -> Result<u32, IpcError> {
@@ -288,8 +296,12 @@ pub async fn list_tasks(
         .map_err(|_| IpcError::invalid(FieldDto::Cursor))?;
     let zone = user_zone(&state, &zone)?;
     let zones = &state.calendar.zones;
-    let now = TaskNow::new(Instant::saturating_from_unix_seconds(unix_now()), &zone, zones)
-        .map_err(|_| IpcError::invalid(FieldDto::TimeZone))?;
+    let now = TaskNow::new(
+        Instant::saturating_from_unix_seconds(unix_now()),
+        &zone,
+        zones,
+    )
+    .map_err(|_| IpcError::invalid(FieldDto::TimeZone))?;
     let view = TaskView {
         filter: if done {
             TaskFilter::Done
@@ -360,6 +372,7 @@ pub async fn create_task(
     .create(id, &uid, draft)
     .await
     .map_err(failure)?;
+    state.task_list_changed(&[stored.list]);
     task_dto(&stored, &zone, zones)
 }
 
@@ -383,6 +396,7 @@ pub async fn update_task(
     .update(id, draft)
     .await
     .map_err(failure)?;
+    state.task_list_changed(&[stored.list]);
     task_dto(&stored, &zone, zones)
 }
 
@@ -405,21 +419,37 @@ pub async fn set_task_done(
     .set_done(id, done, Instant::saturating_from_unix_seconds(unix_now()))
     .await
     .map_err(failure)?;
+    state.task_list_changed(&[stored.list]);
     task_dto(&stored, &zone, zones)
 }
 
-/// Supprime la tâche `task` ; `false` si elle n'existait plus.
+/// Supprime la tâche `task` et ses sous-tâches ; `false` si elle
+/// n'existait plus.
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_task(state: State<'_, AppState>, task: u32) -> Result<bool, IpcError> {
     let id = task_id(task)?;
-    EditTasks {
+    let list = match (ReadTasks {
+        query: &state.tasks.store,
+    })
+    .task(id)
+    .await
+    {
+        Ok(stored) => stored.list,
+        Err(TaskFailure::Store(TaskStoreError::UnknownTask)) => return Ok(false),
+        Err(e) => return Err(failure(e)),
+    };
+    let deleted = EditTasks {
         store: &state.tasks.store,
         zones: &state.calendar.zones,
     }
     .delete(id)
     .await
-    .map_err(failure)
+    .map_err(failure)?;
+    if deleted {
+        state.task_list_changed(&[list]);
+    }
+    Ok(deleted)
 }
 
 #[cfg(test)]

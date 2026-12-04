@@ -734,10 +734,14 @@ export const commands = {
 	 *  au démarrage.
 	 */
 	ensureDefaultTaskList: (name: string) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("ensure_default_task_list", { name })),
-	/**  Nouvelle liste nommée `name`. */
+	/**  Nouvelle liste nommée `name`, reliée à rien : rien à synchroniser. */
 	createTaskList: (name: string) => typedError<TaskListDto, IpcError_Serialize>(__TAURI_INVOKE("create_task_list", { name })),
 	renameTaskList: (list: number, name: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("rename_task_list", { list, name })),
-	/**  Supprime la liste et ses tâches ; renvoie leur nombre. */
+	/**
+	 *  Supprime la liste et ses tâches ; renvoie leur nombre. Rien à
+	 *  synchroniser : son lien avec une liste en ligne est oublié avec elle,
+	 *  la liste du serveur reste.
+	 */
 	deleteTaskList: (list: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_task_list", { list })),
 	/**
 	 *  Page des tâches de la liste `list`, à faire (`done` faux) ou faites,
@@ -756,7 +760,10 @@ export const commands = {
 	updateTask: (task: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("update_task", { task, draft, zone })),
 	/**  Coche (`done`) ou décoche la tâche `task`. */
 	setTaskDone: (task: number, done: boolean, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_done", { task, done, zone })),
-	/**  Supprime la tâche `task` ; `false` si elle n'existait plus. */
+	/**
+	 *  Supprime la tâche `task` et ses sous-tâches ; `false` si elle
+	 *  n'existait plus.
+	 */
 	deleteTask: (task: number) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("delete_task", { task })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),

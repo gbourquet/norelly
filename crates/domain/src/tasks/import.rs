@@ -1,0 +1,239 @@
+//! Import des tâches d'un fichier iCalendar (VTODO), lues avec ses
+//! événements ([`crate::calendar::codec::DecodedTasks`]) : mêmes règles
+//! que l'import d'un agenda ([`crate::calendar::import`]), tâche par
+//! tâche, dans une liste de destination.
+//!
+//! Chaque tâche du fichier est comparée à la tâche de même `UID` de la
+//! liste :
+//! - une tâche absente de la liste est ajoutée ;
+//! - une tâche de même contenu ([`same_task_content`] : les horodatages
+//!   `DTSTAMP`, `LAST-MODIFIED` et `CREATED` n'en font pas partie) est
+//!   ignorée ;
+//! - une tâche de version plus ancienne que celle de la liste
+//!   ([`task_revision`] : `SEQUENCE`, puis `DTSTAMP`, comme un événement)
+//!   est ignorée : un vieux fichier n'efface jamais une version plus
+//!   récente ;
+//! - sinon, la tâche du fichier remplace celle de la liste ;
+//! - un `UID` répété dans le fichier est ignoré.
+//!
+//! D'une pièce jointe de mail (écrite par son expéditeur, qui peut
+//! connaître l'`UID` d'une tâche de l'utilisateur), une tâche de la liste
+//! n'est jamais remplacée (comptée ignorée) : seules les nouvelles tâches
+//! sont ajoutées, sans les rappels (`VALARM`) de l'expéditeur. Un fichier
+//! choisi par l'utilisateur garde les siens (sauvegarde réimportée).
+
+use std::collections::{HashMap, HashSet};
+
+use crate::calendar::freebusy::parse_utc;
+use crate::calendar::import::{CalendarImportCounts, ImportSource, without_revision_stamps};
+use crate::calendar::itip::updates::Revision;
+use crate::ports::TaskStoreError;
+
+use super::task::Task;
+
+/// Version d'une tâche : `SEQUENCE` et `DTSTAMP` de ses propriétés gardées
+/// telles quelles (au premier niveau, hors rappels), comme pour un
+/// événement ([`Revision`]). Une valeur absente ou illisible compte pour
+/// une version zéro, sans horodatage.
+#[must_use]
+pub fn task_revision(task: &Task) -> Revision {
+    let mut revision = Revision {
+        sequence: 0,
+        stamp: None,
+    };
+    let mut sequence_seen = false;
+    let mut stamp_seen = false;
+    for line in top_level_lines(task.input().extra.as_str()) {
+        let Some((head, value)) = line.split_once(':') else {
+            continue;
+        };
+        let name = head.split(';').next().unwrap_or_default();
+        if name.eq_ignore_ascii_case("SEQUENCE") && !sequence_seen {
+            sequence_seen = true;
+            revision.sequence = value.trim().parse().unwrap_or(0);
+        } else if name.eq_ignore_ascii_case("DTSTAMP") && !stamp_seen {
+            stamp_seen = true;
+            revision.stamp = parse_utc(value.trim());
+        }
+    }
+    revision
+}
+
+/// Lignes de premier niveau du texte opaque `extra` (hors
+/// sous-composants), lignes repliées recollées.
+fn top_level_lines(extra: &str) -> Vec<String> {
+    let starts = |line: &str, prefix: &str| {
+        line.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let mut depth = 0_usize;
+    let mut continuing = false;
+    for physical in extra.split_inclusive('\n') {
+        let content = physical.trim_end_matches(['\r', '\n']);
+        if let Some(rest) = content.strip_prefix([' ', '\t']) {
+            if continuing && let Some(last) = lines.last_mut() {
+                last.push_str(rest);
+            }
+            continue;
+        }
+        continuing = false;
+        if starts(content, "BEGIN:") {
+            depth += 1;
+        } else if starts(content, "END:") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 {
+            lines.push(content.to_owned());
+            continuing = true;
+        }
+    }
+    lines
+}
+
+/// Deux tâches de même contenu : tout ce qu'elles portent, hormis leurs
+/// horodatages (`DTSTAMP`, `LAST-MODIFIED`, `CREATED`).
+#[must_use]
+pub fn same_task_content(a: &Task, b: &Task) -> bool {
+    comparable(a) == comparable(b)
+}
+
+fn comparable(task: &Task) -> super::task::TaskInput {
+    let mut input = task.input().clone();
+    input.extra = without_revision_stamps(&input.extra);
+    input
+}
+
+/// Plan d'import des tâches dans une liste.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskImportPlan {
+    /// Nouvelles tâches, dans l'ordre du fichier.
+    pub create: Vec<Task>,
+    /// Tâches de la liste remplacées (contenu complet après import, même
+    /// `UID`), dans l'ordre du fichier.
+    pub replace: Vec<Task>,
+    /// Tâches du fichier ignorées : déjà dans la liste, plus anciennes
+    /// qu'elle, protégées, ou `UID` répété dans le fichier.
+    pub ignored: usize,
+}
+
+impl TaskImportPlan {
+    #[must_use]
+    pub fn counts(&self) -> CalendarImportCounts {
+        CalendarImportCounts {
+            added: self.create.len(),
+            updated: self.replace.len(),
+            ignored: self.ignored,
+        }
+    }
+
+    /// `true` si l'import n'écrirait rien.
+    #[must_use]
+    pub fn is_noop(&self) -> bool {
+        self.create.is_empty() && self.replace.is_empty()
+    }
+}
+
+/// La tâche du fichier `task` telle que la liste la garde : d'une pièce
+/// jointe, sans les rappels de l'expéditeur.
+fn adopt(task: &Task, source: ImportSource) -> Task {
+    match source {
+        ImportSource::File => task.clone(),
+        ImportSource::MailAttachment => task.without_alarms(),
+    }
+}
+
+/// Ce que l'import fait d'une tâche du fichier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Add,
+    Update,
+    Ignore,
+}
+
+/// Parcourt les tâches du fichier dans l'ordre et décide de chacune.
+fn walk<'a>(
+    incoming: &'a [Task],
+    existing: &[&Task],
+    source: ImportSource,
+    mut visit: impl FnMut(&'a Task, Fate),
+) {
+    let known: HashMap<&str, &Task> = existing.iter().map(|t| (t.uid(), *t)).collect();
+    let mut seen = HashSet::new();
+    for task in incoming {
+        let fate = if !seen.insert(task.uid()) {
+            Fate::Ignore
+        } else {
+            match known.get(task.uid()) {
+                None => Fate::Add,
+                Some(_) if source == ImportSource::MailAttachment => Fate::Ignore,
+                Some(known) if task_revision(task) < task_revision(known) => Fate::Ignore,
+                Some(known) if same_task_content(task, known) => Fate::Ignore,
+                Some(_) => Fate::Update,
+            }
+        };
+        visit(task, fate);
+    }
+}
+
+/// Plan d'import des tâches `incoming`, venues de `source`, dans une liste
+/// dont `existing` sont les tâches de même `UID` qu'une tâche du fichier
+/// (les autres sont sans effet).
+#[must_use]
+pub fn plan_task_import(
+    incoming: &[Task],
+    existing: &[Task],
+    source: ImportSource,
+) -> TaskImportPlan {
+    let existing: Vec<&Task> = existing.iter().collect();
+    let mut plan = TaskImportPlan::default();
+    walk(incoming, &existing, source, |task, fate| match fate {
+        Fate::Add => plan.create.push(adopt(task, source)),
+        Fate::Update => plan.replace.push(adopt(task, source)),
+        Fate::Ignore => plan.ignored += 1,
+    });
+    plan
+}
+
+/// Chiffres de [`plan_task_import`], sans construire les tâches à écrire,
+/// pour l'aperçu de chaque liste de destination.
+#[must_use]
+pub fn count_task_import(
+    incoming: &[Task],
+    existing: &[&Task],
+    source: ImportSource,
+) -> CalendarImportCounts {
+    let mut counts = CalendarImportCounts::default();
+    walk(incoming, existing, source, |_, fate| match fate {
+        Fate::Add => counts.added += 1,
+        Fate::Update => counts.updated += 1,
+        Fate::Ignore => counts.ignored += 1,
+    });
+    counts
+}
+
+/// `UID` des tâches du fichier, une fois chacun, dans l'ordre du fichier :
+/// les tâches de la liste à lire avant [`plan_task_import`].
+#[must_use]
+pub fn task_import_uids(incoming: &[Task]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    incoming
+        .iter()
+        .map(Task::uid)
+        .filter(|uid| seen.insert(*uid))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `true` si le refus d'un import vient d'une liste qui a changé depuis la
+/// lecture qui a servi au plan : tâche ajoutée entre-temps
+/// (`DuplicateUid`) ou supprimée (`UnknownTask`).
+#[must_use]
+pub fn task_plan_outdated(error: &TaskStoreError) -> bool {
+    matches!(
+        error,
+        TaskStoreError::DuplicateUid | TaskStoreError::UnknownTask
+    )
+}
+
+#[cfg(test)]
+mod tests;

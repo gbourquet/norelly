@@ -10,13 +10,17 @@
 //! - [`edit`] : saisie d'une tâche (création, modification), cochée ou
 //!   décochée ;
 //! - [`list`] : listes de tâches, « Mes tâches » créée d'office ;
-//! - [`page`] : tâches d'une liste lues par pages (curseur).
+//! - [`page`] : tâches d'une liste lues par pages (curseur) ;
+//! - [`import`] : import des tâches d'un fichier iCalendar ;
+//! - [`export`] : export d'une liste dans un fichier iCalendar.
 //!
 //! Les propriétés d'un VTODO que le modèle ne lit pas encore (priorité,
 //! sous-tâches `RELATED-TO`, répétition `RRULE`, rappels `VALARM`…) restent
 //! opaques et sont réécrites telles quelles.
 
 pub mod edit;
+pub mod export;
+pub mod import;
 pub mod list;
 pub mod page;
 pub mod task;

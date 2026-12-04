@@ -172,6 +172,15 @@ impl Task {
         Self(input)
     }
 
+    /// La même tâche sans ses rappels (`VALARM`, gardés parmi ses
+    /// propriétés inconnues) : mêmes champs, propriétés plus courtes.
+    #[must_use]
+    pub fn without_alarms(&self) -> Self {
+        let mut input = self.0.clone();
+        input.extra = input.extra.without_alarms();
+        Self(input)
+    }
+
     /// La même tâche décochée : à faire (`NEEDS-ACTION`), sans instant de
     /// fin.
     #[must_use]

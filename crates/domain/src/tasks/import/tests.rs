@@ -1,0 +1,193 @@
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+use crate::calendar::codec::{DecodedCalendar, DecodedTasks};
+use crate::calendar::event::OpaqueProperties;
+use crate::calendar::import::{CalendarImportError, check_file_importable};
+use crate::calendar::itip::Method;
+use crate::calendar::time::Instant;
+use crate::tasks::task::{TaskInput, TaskStatus};
+
+/// Tâche `uid` titrée `title`, version `sequence` horodatée `stamp`
+/// (`AAAAMMJJTHHMMSSZ`), propriétés inconnues comme le traducteur les
+/// garde.
+fn task(uid: &str, title: &str, sequence: u32, stamp: &str) -> Task {
+    task_with(
+        uid,
+        title,
+        &format!("DTSTAMP:{stamp}\r\nSEQUENCE:{sequence}\r\nX-AUTRE:garde\r\n"),
+    )
+}
+
+fn task_with(uid: &str, title: &str, extra: &str) -> Task {
+    let mut input = TaskInput::new(uid);
+    input.title = title.to_owned();
+    input.status = Some(TaskStatus::NeedsAction);
+    input.extra = OpaqueProperties::new(extra.to_owned()).unwrap();
+    Task::from_stored(input).unwrap()
+}
+
+/// Fichier sans événement, portant les tâches `tasks`.
+fn decoded(tasks: Vec<Task>) -> DecodedCalendar {
+    DecodedCalendar {
+        method: None,
+        objects: Vec::new(),
+        skipped: 0,
+        tasks: DecodedTasks { tasks, skipped: 0 },
+    }
+}
+
+fn counts(added: usize, updated: usize, ignored: usize) -> CalendarImportCounts {
+    CalendarImportCounts {
+        added,
+        updated,
+        ignored,
+    }
+}
+
+#[test]
+fn revision_lue_dans_les_proprietes_inconnues() {
+    let revision = task_revision(&task("a", "A", 3, "20250601T100000Z"));
+    assert_eq!(revision.sequence, 3);
+    assert_eq!(
+        revision.stamp,
+        Some(Instant::from_unix_seconds(1_748_772_000).unwrap())
+    );
+    // Sans SEQUENCE ni DTSTAMP lisibles : version zéro, sans horodatage.
+    let bare = task_revision(&task_with(
+        "b",
+        "B",
+        "SEQUENCE:abc\r\nDTSTAMP:hier\r\nBEGIN:VALARM\r\nSEQUENCE:9\r\nEND:VALARM\r\n",
+    ));
+    assert_eq!(
+        bare,
+        Revision {
+            sequence: 0,
+            stamp: None
+        }
+    );
+    // Paramètres et casse tolérés ; ligne repliée recollée.
+    let odd = task_revision(&task_with(
+        "c",
+        "C",
+        "sequence;X-A=1:12\r\nDTSTAMP:20250601T1\r\n 00000Z\r\n",
+    ));
+    assert_eq!(odd.sequence, 12);
+    assert!(odd.stamp.is_some());
+}
+
+#[test]
+fn meme_contenu_aux_horodatages_pres() {
+    let a = task("a", "A", 1, "20250601T100000Z");
+    let b = task_with(
+        "a",
+        "A",
+        "DTSTAMP:20250701T100000Z\r\nSEQUENCE:1\r\nX-AUTRE:garde\r\nLAST-MODIFIED:20250701T100000Z\r\n",
+    );
+    assert!(same_task_content(&a, &b));
+    assert!(!same_task_content(
+        &a,
+        &task("a", "Autre", 1, "20250601T100000Z")
+    ));
+}
+
+#[test]
+fn nouvelles_taches_ajoutees_dans_l_ordre_du_fichier() {
+    let incoming = [
+        task("a", "A", 0, "20250601T100000Z"),
+        task("b", "B", 0, "20250601T100000Z"),
+        task("a", "A bis", 0, "20250601T100000Z"),
+    ];
+    let plan = plan_task_import(&incoming, &[], ImportSource::File);
+    let uids: Vec<&str> = plan.create.iter().map(Task::uid).collect();
+    assert_eq!(uids, ["a", "b"]);
+    assert_eq!(plan.counts(), counts(2, 0, 1), "UID répété ignoré");
+    assert!(!plan.is_noop());
+}
+
+#[test]
+fn version_plus_recente_remplace_plus_ancienne_ou_identique_ignoree() {
+    let known = [
+        task("same", "Pareil", 1, "20250601T100000Z"),
+        task("old", "Récent", 2, "20250601T100000Z"),
+        task("new", "Ancien", 1, "20250601T100000Z"),
+        task("stamp", "Ancien", 1, "20250601T100000Z"),
+    ];
+    let incoming = [
+        // Même contenu, horodatage plus récent : rien à écrire.
+        task("same", "Pareil", 1, "20250801T100000Z"),
+        // SEQUENCE plus petite : un vieux fichier n'efface rien.
+        task("old", "Vieux", 1, "20250901T100000Z"),
+        // SEQUENCE plus grande : remplace.
+        task("new", "Nouveau", 2, "20250501T100000Z"),
+        // Même SEQUENCE, DTSTAMP plus récent : remplace.
+        task("stamp", "Retouché", 1, "20250602T100000Z"),
+    ];
+    let plan = plan_task_import(&incoming, &known, ImportSource::File);
+    assert_eq!(plan.counts(), counts(0, 2, 2));
+    let titles: Vec<&str> = plan
+        .replace
+        .iter()
+        .map(|t| t.input().title.as_str())
+        .collect();
+    assert_eq!(titles, ["Nouveau", "Retouché"]);
+
+    let known: Vec<&Task> = known.iter().collect();
+    assert_eq!(
+        count_task_import(&incoming, &known, ImportSource::File),
+        counts(0, 2, 2)
+    );
+}
+
+#[test]
+fn piece_jointe_ajoute_sans_rappels_et_ne_remplace_rien() {
+    let alarm = "DTSTAMP:20250901T100000Z\r\nSEQUENCE:5\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n\
+                 TRIGGER:-PT5M\r\nEND:VALARM\r\n";
+    let incoming = [
+        task_with("a", "Nouvelle", alarm),
+        task_with("k", "Changée", alarm),
+    ];
+    let known = [task("k", "Connue", 1, "20250601T100000Z")];
+    let plan = plan_task_import(&incoming, &known, ImportSource::MailAttachment);
+    assert_eq!(plan.counts(), counts(1, 0, 1));
+    let extra = plan.create[0].input().extra.as_str();
+    assert!(!extra.contains("VALARM"), "{extra}");
+    assert!(extra.contains("SEQUENCE:5"), "{extra}");
+
+    // D'un fichier choisi, les rappels sont gardés (sauvegarde).
+    let plan = plan_task_import(&incoming[..1], &[], ImportSource::File);
+    assert!(plan.create[0].input().extra.as_str().contains("VALARM"));
+}
+
+#[test]
+fn uids_des_taches_une_fois_chacun() {
+    let incoming = [
+        task("a", "A", 0, "20250601T100000Z"),
+        task("b", "B", 0, "20250601T100000Z"),
+        task("a", "A", 0, "20250601T100000Z"),
+    ];
+    assert_eq!(task_import_uids(&incoming), ["a", "b"]);
+}
+
+#[test]
+fn plan_perime_si_la_liste_a_change() {
+    assert!(task_plan_outdated(&TaskStoreError::DuplicateUid));
+    assert!(task_plan_outdated(&TaskStoreError::UnknownTask));
+    assert!(!task_plan_outdated(&TaskStoreError::UnknownList));
+}
+
+#[test]
+fn fichier_de_taches_seules_importable() {
+    let only_tasks = decoded(vec![task("a", "A", 0, "20250601T100000Z")]);
+    assert_eq!(check_file_importable(&only_tasks), Ok(()));
+    assert_eq!(
+        check_file_importable(&decoded(Vec::new())),
+        Err(CalendarImportError::NoEvents)
+    );
+    let mut reply = only_tasks;
+    reply.method = Some(Method::Reply);
+    assert_eq!(
+        check_file_importable(&reply),
+        Err(CalendarImportError::NotAnAgenda)
+    );
+}

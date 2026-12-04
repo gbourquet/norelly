@@ -566,7 +566,40 @@ async fn the_server_inbox_is_processed_at_each_sync() {
         .sync(w.account, at(0))
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(remote_paths(&w, INBOX).is_empty());
+    // Refusé : laissé sur le serveur pour les autres clients.
+    let left = vec![format!("{INBOX}illisible.ics")];
+    assert_eq!(remote_paths(&w, INBOX), left);
+    // Inchangé : sauté aux synchronisations suivantes.
+    w.online.client.take_calls();
+    w.online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(!w.online.client.take_calls().contains(&"fetch"));
+    assert_eq!(remote_paths(&w, INBOX), left);
+}
+
+#[tokio::test]
+async fn unlinking_forgets_the_inbox_messages_left_on_the_server() {
+    let w = scheduled(world().await);
+    model(&w.model).enable_scheduling("alice", USER);
+    linked(&w).await;
+    model(&w.model).put(&format!("{INBOX}illisible.ics"), "pas un agenda");
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    w.online
+        .unlink(w.account)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    linked(&w).await;
+    w.online.client.take_calls();
+    w.online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(w.online.client.take_calls().contains(&"fetch"));
 }
 
 #[tokio::test]

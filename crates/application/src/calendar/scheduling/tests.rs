@@ -1,5 +1,8 @@
 use std::sync::Mutex;
 
+use norelly_domain::calendar::remote::MAX_MULTIGET_HREFS;
+use norelly_domain::calendar::remote::scheduling::SeenInboxMessages;
+
 use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::itip::PartStat;
 use norelly_domain::calendar::remote::scheduling::InvitationRoute;
@@ -32,6 +35,7 @@ struct World {
     client: FakeCalDavClient,
     calendars: InMemoryCalendarStore,
     codec: Arc<FakeCalendarCodec>,
+    seen: Mutex<SeenInboxMessages>,
 }
 
 impl World {
@@ -54,6 +58,7 @@ impl World {
                 SAMPLE_INVITATION.as_bytes().to_vec(),
                 sample_invitation(),
             )),
+            seen: Mutex::default(),
         }
     }
 
@@ -71,8 +76,10 @@ impl World {
             .list(INBOX)
     }
 
+    /// Un passage dans la boîte, avec la mémoire des passages précédents.
     async fn process(&self) -> InboxReport {
-        ProcessServerInbox {
+        let mut seen = std::mem::take(&mut *self.seen.lock().unwrap_or_else(|e| panic!("{e}")));
+        let report = ProcessServerInbox {
             client: &self.client,
             calendars: &self.calendars,
             codec: self.codec.clone(),
@@ -82,9 +89,22 @@ impl World {
             &bob(),
             &sample_settings(BOB),
             &credentials(BOB, "secret"),
+            &mut seen,
         )
         .await
-        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|e| panic!("{e}"));
+        *self.seen.lock().unwrap_or_else(|e| panic!("{e}")) = seen;
+        report
+    }
+
+    fn inbox_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .inbox()
+            .into_iter()
+            .map(|(path, _)| path.trim_start_matches(INBOX).to_owned())
+            .collect();
+        names.sort();
+        names
     }
 }
 
@@ -145,7 +165,7 @@ async fn envoi_par_le_serveur_lu_et_memorise() {
 }
 
 #[tokio::test]
-async fn invitation_deposee_par_le_serveur_traitee_puis_supprimee() {
+async fn invitation_appliquee_supprimee_du_serveur_message_refuse_laisse() {
     let w = World::new().await;
     w.deposit("invitation.ics", SAMPLE_INVITATION);
     w.deposit("illisible.ics", "pas du iCalendar");
@@ -154,7 +174,7 @@ async fn invitation_deposee_par_le_serveur_traitee_puis_supprimee() {
         report,
         InboxReport {
             applied: 1,
-            removed: 2
+            removed: 1
         }
     );
     // Comme une invitation reçue par mail : en attente dans l'agenda.
@@ -168,9 +188,53 @@ async fn invitation_deposee_par_le_serveur_traitee_puis_supprimee() {
         entry.object.master().and_then(|e| e.invitation_state()),
         Some(PartStat::NeedsAction)
     );
-    assert!(w.inbox().is_empty(), "boîte du serveur vidée");
-    // Déjà traitée : rien de plus.
+    // Le message refusé reste pour les autres clients de l'utilisateur.
+    assert_eq!(w.inbox_names(), ["illisible.ics"]);
+    // Déjà vu, inchangé : ni relu ni supprimé.
+    w.client.take_calls();
     assert_eq!(w.process().await, InboxReport::default());
+    assert!(!w.client.take_calls().contains(&"fetch"));
+    assert_eq!(w.inbox_names(), ["illisible.ics"]);
+}
+
+#[tokio::test]
+async fn message_sans_effet_laisse_sur_le_serveur() {
+    let w = World::new().await;
+    w.deposit("invitation.ics", SAMPLE_INVITATION);
+    assert_eq!(w.process().await.applied, 1);
+    // Le même message déposé à nouveau ne change rien : il reste.
+    w.deposit("encore.ics", SAMPLE_INVITATION);
+    assert_eq!(w.process().await, InboxReport::default());
+    assert_eq!(w.inbox_names(), ["encore.ics"]);
+}
+
+#[tokio::test]
+async fn message_refuse_relu_quand_il_change() {
+    let w = World::new().await;
+    w.deposit("message.ics", "pas du iCalendar");
+    assert_eq!(w.process().await, InboxReport::default());
+    // Nouvelle version sur le serveur (autre ETag) : relue et appliquée.
+    w.deposit("message.ics", SAMPLE_INVITATION);
+    assert_eq!(
+        w.process().await,
+        InboxReport {
+            applied: 1,
+            removed: 1
+        }
+    );
+    assert!(w.inbox().is_empty());
+}
+
+#[tokio::test]
+async fn messages_refuses_ne_bloquent_pas_les_nouveaux() {
+    let w = World::new().await;
+    for i in 0..MAX_MULTIGET_HREFS {
+        w.deposit(&format!("illisible-{i:02}.ics"), "pas du iCalendar");
+    }
+    assert_eq!(w.process().await, InboxReport::default());
+    w.deposit("invitation.ics", SAMPLE_INVITATION);
+    assert_eq!(w.process().await.applied, 1);
+    assert_eq!(w.inbox().len(), MAX_MULTIGET_HREFS);
 }
 
 #[tokio::test]

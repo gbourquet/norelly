@@ -27,7 +27,9 @@ use std::time::Duration;
 use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{CalendarId, CalendarName, StoredCalendar};
-use norelly_domain::calendar::remote::scheduling::{ServerScheduling, schedule_agent_for};
+use norelly_domain::calendar::remote::scheduling::{
+    SeenInboxMessages, ServerScheduling, schedule_agent_for,
+};
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncAction, CalendarSyncReport, CollectionState, DavCredentials, DavUrl,
     DavUsername, ETag, FetchedResource, Href, LinkChoiceError, LocalObject, MAX_MULTIGET_HREFS,
@@ -183,6 +185,9 @@ pub struct OnlineCalendars<C, S, K, R, X> {
     scheduling: Option<ServerSchedulingSupport>,
     discoveries: StdMutex<HashMap<AccountId, Discovery>>,
     running: StdMutex<HashMap<AccountId, Arc<Mutex<()>>>>,
+    /// Messages de la boîte de réception d'agenda laissés sur le serveur,
+    /// par compte : en mémoire seulement, relus une fois au démarrage.
+    inbox_seen: StdMutex<HashMap<AccountId, SeenInboxMessages>>,
 }
 
 /// Adresses mail d'un compte (celles sous lesquelles il organise et
@@ -218,6 +223,7 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
             scheduling: None,
             discoveries: StdMutex::new(HashMap::new()),
             running: StdMutex::new(HashMap::new()),
+            inbox_seen: StdMutex::new(HashMap::new()),
         }
     }
 
@@ -401,6 +407,10 @@ where
         let _running = guard.lock().await;
         self.secrets.delete(&SecretKey::for_caldav(account)).await?;
         self.store.unlink(account).await?;
+        self.inbox_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&account);
         Ok(())
     }
 
@@ -539,13 +549,25 @@ where
         if let Some(support) = &self.scheduling
             && !own.is_empty()
         {
+            // Une seule synchronisation à la fois par compte : la mémoire
+            // du compte est sortie le temps du passage, puis remise.
+            let mut seen = self
+                .inbox_seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&account)
+                .unwrap_or_default();
             let inbox = ProcessServerInbox {
                 client: &self.client,
                 calendars: &self.store,
                 codec: Arc::clone(&support.codec),
             }
-            .execute(account, &own, settings, &credentials)
+            .execute(account, &own, settings, &credentials, &mut seen)
             .await;
+            self.inbox_seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(account, seen);
             match inbox {
                 Ok(done) => report.pulled += done.applied,
                 Err(_) => {

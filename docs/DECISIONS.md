@@ -1559,6 +1559,12 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     par le serveur, sans iMIP. Google ne suit pas toujours
     `SCHEDULE-AGENT` : son comportement est vérifié sur un vrai compte
     avant d'ouvrir Google (tranche Google).
+  - **Boîte de réception d'agenda** (complément du 2026-12-04, décision
+    du mainteneur) : seuls les messages effectivement appliqués à
+    l'agenda sont supprimés du serveur ; les autres (refusés, illisibles,
+    sans effet) y restent pour les autres clients de l'utilisateur et sont
+    sautés, par adresse et ETag retenues en mémoire, tant qu'ils ne
+    changent pas.
   - **Contenu** : seuls les objets `VEVENT` sont repris ; un objet du
     serveur que l'agenda ne peut pas reprendre (`VTODO`, `VJOURNAL`,
     invalide, trop gros, refusé par les bornes de l'ADR-018) est

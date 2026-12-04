@@ -198,3 +198,69 @@ fn inbox_items_are_kept_under_the_inbox() {
     assert!(in_inbox(&inbox, &inside));
     assert!(!in_inbox(&inbox, &outside));
 }
+
+fn listed(entries: &[(&str, &str)]) -> Vec<RemoteResource> {
+    entries
+        .iter()
+        .map(|(href, etag)| RemoteResource {
+            href: Href::parse(href).unwrap_or_else(|e| panic!("{e}")),
+            etag: ETag::parse(etag).unwrap_or_else(|| panic!("{etag}")),
+        })
+        .collect()
+}
+
+fn hrefs(raw: &[&str]) -> Vec<Href> {
+    raw.iter()
+        .map(|h| Href::parse(h).unwrap_or_else(|e| panic!("{e}")))
+        .collect()
+}
+
+#[test]
+fn inbox_messages_left_on_the_server_are_skipped_until_they_change() {
+    let inbox = url("https://dav.example.com/inbox/alice/");
+    let mut seen = SeenInboxMessages::default();
+    let first = listed(&[
+        ("/inbox/alice/a.ics", "\"1\""),
+        ("/inbox/alice/b.ics", "\"1\""),
+        ("/calendars/alice/c.ics", "\"1\""),
+    ]);
+    assert_eq!(
+        seen.to_read(&inbox, first.clone(), 10),
+        hrefs(&["/inbox/alice/a.ics", "/inbox/alice/b.ics"])
+    );
+    seen.remember(first[0].href.clone(), first[0].etag.clone());
+    // Déjà vu, même version : sauté ; l'autre est relu.
+    assert_eq!(
+        seen.to_read(&inbox, first, 10),
+        hrefs(&["/inbox/alice/b.ics"])
+    );
+    // Changé sur le serveur : relu.
+    let changed = listed(&[
+        ("/inbox/alice/a.ics", "\"2\""),
+        ("/inbox/alice/b.ics", "\"1\""),
+    ]);
+    assert_eq!(
+        seen.to_read(&inbox, changed, 10),
+        hrefs(&["/inbox/alice/a.ics", "/inbox/alice/b.ics"])
+    );
+    // La version vue n'est plus listée : oubliée.
+    assert_eq!(seen, SeenInboxMessages::default());
+}
+
+#[test]
+fn inbox_messages_seen_do_not_take_the_place_of_new_ones() {
+    let inbox = url("https://dav.example.com/inbox/alice/");
+    let mut seen = SeenInboxMessages::default();
+    let mut now = listed(&[
+        ("/inbox/alice/a.ics", "\"1\""),
+        ("/inbox/alice/b.ics", "\"1\""),
+    ]);
+    for item in &now {
+        seen.remember(item.href.clone(), item.etag.clone());
+    }
+    now.extend(listed(&[
+        ("/inbox/alice/c.ics", "\"1\""),
+        ("/inbox/alice/d.ics", "\"1\""),
+    ]));
+    assert_eq!(seen.to_read(&inbox, now, 1), hrefs(&["/inbox/alice/c.ics"]));
+}

@@ -17,7 +17,9 @@
 //!   dans la boîte de réception d'agenda (`schedule-inbox`), traités
 //!   comme les invitations reçues par mail.
 
-use super::{DavUrl, Href, ScheduleAgent, SecretOrigin};
+use std::collections::HashSet;
+
+use super::{DavUrl, ETag, Href, RemoteResource, ScheduleAgent, SecretOrigin};
 use crate::address::EmailAddress;
 use crate::calendar::itip::{ItipMessage, Method, same_address};
 use crate::mailbox::Correspondent;
@@ -209,6 +211,46 @@ pub fn inbox_sender(message: &ItipMessage) -> Vec<Correspondent> {
 #[must_use]
 pub fn in_inbox(inbox: &DavUrl, href: &Href) -> bool {
     inbox.contains(href)
+}
+
+/// Messages de la boîte de réception d'agenda déjà lus et laissés sur le
+/// serveur (refusés ou sans effet) : seuls les messages appliqués en sont
+/// supprimés, les autres restent pour les autres clients de
+/// l'utilisateur. Ils sont sautés tant que leur ETag ne change pas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenInboxMessages(HashSet<(Href, ETag)>);
+
+impl SeenInboxMessages {
+    /// Messages de la boîte `inbox` à lire parmi ceux de la liste
+    /// `listed` : sous la boîte, pas déjà vus avec la même ETag, au plus
+    /// `limit`. Les messages vus qui ne sont plus listés tels quels sont
+    /// oubliés.
+    pub fn to_read(
+        &mut self,
+        inbox: &DavUrl,
+        listed: Vec<RemoteResource>,
+        limit: usize,
+    ) -> Vec<Href> {
+        let listed: Vec<(Href, ETag)> = listed
+            .into_iter()
+            .filter(|item| in_inbox(inbox, &item.href))
+            .map(|item| (item.href, item.etag))
+            .collect();
+        let still_listed: HashSet<&(Href, ETag)> = listed.iter().collect();
+        self.0.retain(|seen| still_listed.contains(seen));
+        listed
+            .iter()
+            .filter(|item| !self.0.contains(*item))
+            .take(limit)
+            .map(|(href, _)| href.clone())
+            .collect()
+    }
+
+    /// Retient le message `href`, dans sa version `etag`, laissé sur le
+    /// serveur.
+    pub fn remember(&mut self, href: Href, etag: ETag) {
+        self.0.insert((href, etag));
+    }
 }
 
 /// Une valeur de l'en-tête `DAV` (liste séparée par des virgules) annonce

@@ -340,8 +340,11 @@ plus par mail depuis Norelly.
   par mail : les services en ligne ne les transmettent pas.
 - Les invitations et réponses que le service reçoit pour l'utilisateur
   sont traitées comme celles reçues par mail (même vérification de
-  l'organisateur, même entrée « en attente » dans l'agenda), puis retirées
-  de sa boîte de réception d'agenda. Une invitation reçue à la fois par
+  l'organisateur, même entrée « en attente » dans l'agenda). Seules
+  celles qui ont changé l'agenda sont retirées de sa boîte de réception
+  d'agenda ; les autres (organisateur douteux, message illisible, déjà
+  connu) y restent pour les autres appareils de l'utilisateur, et Norelly
+  ne les relit que si elles changent. Une invitation reçue à la fois par
   mail et par le service n'apparaît qu'une fois.
 
 ## Cas limites

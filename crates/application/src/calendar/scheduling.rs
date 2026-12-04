@@ -8,7 +8,10 @@
 //!   (`norelly_domain::calendar::remote::scheduling::invitation_route`) ;
 //! - [`ProcessServerInbox`] traite les messages que le serveur dépose dans
 //!   la boîte de réception d'agenda comme les invitations reçues par mail
-//!   (même chemin du domaine), puis les supprime du serveur.
+//!   (même chemin du domaine) ; seuls les messages appliqués sont
+//!   supprimés du serveur, les autres y restent pour les autres clients
+//!   de l'utilisateur et sont sautés tant qu'ils ne changent pas
+//!   ([`SeenInboxMessages`]).
 //!
 //! À lancer avec la synchronisation de l'agenda en ligne du compte.
 
@@ -21,7 +24,7 @@ use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::itip::Method;
 use norelly_domain::calendar::itip::{ItipMessage, MAX_INVITATION_BYTES};
 use norelly_domain::calendar::remote::scheduling::{
-    InvitationRoute, ServerScheduling, in_inbox, inbox_sender, invitation_route,
+    InvitationRoute, SeenInboxMessages, ServerScheduling, in_inbox, inbox_sender, invitation_route,
 };
 use norelly_domain::calendar::remote::{
     DavCredentials, Href, MAX_MULTIGET_HREFS, RemoteCalendarSettings,
@@ -140,13 +143,16 @@ where
     /// Traite au plus [`norelly_domain::calendar::remote::MAX_MULTIGET_HREFS`]
     /// messages de la boîte du compte `account` (d'adresses `own`), les
     /// suivants attendant le passage d'après ; seulement si son serveur
-    /// envoie les invitations (sinon elles arrivent par mail).
+    /// envoie les invitations (sinon elles arrivent par mail). `seen` :
+    /// messages laissés sur le serveur aux passages précédents, sautés
+    /// tant que leur ETag ne change pas, et complétée ici.
     pub async fn execute(
         &self,
         account: AccountId,
         own: &[EmailAddress],
         settings: &RemoteCalendarSettings,
         credentials: &DavCredentials,
+        seen: &mut SeenInboxMessages,
     ) -> Result<InboxReport, SchedulingFailure> {
         let mut report = InboxReport::default();
         let Some(scheduling) = self
@@ -165,16 +171,8 @@ where
         else {
             return Ok(report);
         };
-        let hrefs: Vec<Href> = self
-            .client
-            .list(inbox, credentials)
-            .await?
-            .entries
-            .into_iter()
-            .filter(|entry| in_inbox(inbox, &entry.href))
-            .take(MAX_MULTIGET_HREFS)
-            .map(|entry| entry.href)
-            .collect();
+        let listed = self.client.list(inbox, credentials).await?.entries;
+        let hrefs: Vec<Href> = seen.to_read(inbox, listed, MAX_MULTIGET_HREFS);
         if hrefs.is_empty() {
             return Ok(report);
         }
@@ -182,24 +180,34 @@ where
             if !in_inbox(inbox, &item.href) {
                 continue;
             }
-            if let Some(message) = self.read(item.data.into_bytes()).await? {
-                let from = inbox_sender(&message);
-                let delivery = Delivery {
-                    from: &from,
-                    // Aucune attestation de l'expéditeur : le serveur a
-                    // déposé le message, l'organisateur reste à vérifier
-                    // comme pour un mail non authentifié.
-                    auth: SenderAuth::Unknown,
-                    link: None,
-                    mailbox: MailboxRole::Inbox,
-                };
-                match apply_itip(self.calendars, account, own, &message, &delivery, &[]).await? {
-                    Applied::Changed => report.applied += 1,
-                    Applied::Unchanged => {}
-                    // Sans agenda principal, le message reste sur le
-                    // serveur jusqu'au passage suivant.
-                    Applied::NoPrimary => continue,
+            let applied = match self.read(item.data.into_bytes()).await? {
+                Some(message) => {
+                    let from = inbox_sender(&message);
+                    let delivery = Delivery {
+                        from: &from,
+                        // Aucune attestation de l'expéditeur : le serveur a
+                        // déposé le message, l'organisateur reste à vérifier
+                        // comme pour un mail non authentifié.
+                        auth: SenderAuth::Unknown,
+                        link: None,
+                        mailbox: MailboxRole::Inbox,
+                    };
+                    apply_itip(self.calendars, account, own, &message, &delivery, &[]).await?
                 }
+                None => Applied::Unchanged,
+            };
+            match applied {
+                Applied::Changed => report.applied += 1,
+                // Refusé ou sans effet : laissé sur le serveur pour les
+                // autres clients de l'utilisateur, sauté tant qu'il ne
+                // change pas.
+                Applied::Unchanged => {
+                    seen.remember(item.href, item.etag);
+                    continue;
+                }
+                // Sans agenda principal, le message est revu au passage
+                // suivant.
+                Applied::NoPrimary => continue,
             }
             match self
                 .client

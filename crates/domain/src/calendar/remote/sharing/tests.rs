@@ -566,3 +566,132 @@ fn a_too_long_host_is_cut_between_its_labels() {
         format!("…{}.example.org", "e".repeat(60))
     );
 }
+
+/// Nom de l'invitant lu dans une invitation de `owner` (adresse connue ou
+/// non).
+fn owner_name(owner: Option<&str>, name: &str) -> String {
+    read_invitation(
+        &RawInvitation {
+            owner: owner.map(Into::into),
+            owner_name: name.into(),
+            ..raw_invitation("u1", "/cal/")
+        },
+        ShareDialect::CalendarServer,
+        &SecretOrigin::of(&url("https://dav.example.com/")),
+        &url("https://dav.example.com/n/"),
+    )
+    .unwrap_or_else(|| panic!("invitation"))
+    .owner_name
+}
+
+#[test]
+fn names_without_anything_visible_are_empty() {
+    let sharee = |name: &str| {
+        Sharee::read(
+            "principal:/u/p",
+            name,
+            ShareAccess::Read,
+            ShareStatus::Accepted,
+        )
+        .unwrap_or_else(|| panic!("personne"))
+        .name
+    };
+    // Remplissages hangûl, braille vide, liant de graphème, étiquettes,
+    // marques combinantes seules : rien à lire, l'identifiant ou
+    // l'adresse s'affiche à la place.
+    for blank in [
+        "\u{3164}",
+        "\u{115F}\u{1160}",
+        "\u{2800}",
+        "\u{FFA0}",
+        "\u{034F}",
+        "\u{E0041}\u{E0042}",
+        "\u{0301}",
+        " \u{3164} \u{0301}\u{0308} ",
+    ] {
+        assert_eq!(sharee(blank), "", "{blank:?}");
+        assert_eq!(owner_name(None, blank), "", "{blank:?}");
+        assert_eq!(
+            owner_name(Some("mailto:anne@example.com"), blank),
+            "",
+            "{blank:?}"
+        );
+    }
+    // Une marque attachée à une lettre fait partie du nom.
+    assert_eq!(sharee("Zoe\u{0308}"), "Zoe\u{0308}");
+    assert_eq!(owner_name(None, "Hồ Chí Minh"), "Hồ Chí Minh");
+}
+
+#[test]
+fn a_blank_inviter_name_falls_back_to_the_address_or_the_host() {
+    let invitation = |owner: Option<&str>| {
+        read_invitation(
+            &RawInvitation {
+                owner: owner.map(Into::into),
+                owner_name: "\u{3164}".into(),
+                name: String::new(),
+                ..raw_invitation("u1", "/cal/")
+            },
+            ShareDialect::CalendarServer,
+            &SecretOrigin::of(&url("https://dav.example.com/")),
+            &url("https://dav.example.com/n/"),
+        )
+        .unwrap_or_else(|| panic!("invitation"))
+    };
+    let name = |i: &ShareInvitation| shared_calendar_name(i).map(|n| n.as_str().to_owned());
+    assert_eq!(
+        name(&invitation(Some("mailto:anne@example.com"))).as_deref(),
+        Some("anne@example.com")
+    );
+    assert_eq!(name(&invitation(None)).as_deref(), Some("dav.example.com"));
+}
+
+#[test]
+fn joiners_and_selectors_do_not_hide_an_address_or_a_domain() {
+    let sharee = |id: &str, name: &str| {
+        Sharee::read(id, name, ShareAccess::Read, ShareStatus::Accepted)
+            .unwrap_or_else(|| panic!("personne"))
+            .name
+    };
+    let anne = Some("mailto:anne@example.com");
+    for imitation in [
+        "alice\u{200D}@entreprise.fr",
+        "support a\u{200D}t banque.fr",
+    ] {
+        assert_eq!(
+            sharee("mailto:anne@example.com", imitation),
+            "",
+            "{imitation:?}"
+        );
+        assert_eq!(owner_name(anne, imitation), "", "{imitation:?}");
+    }
+    for domain in ["banque\u{200D}.fr", "Banque.f\u{FE0F}r"] {
+        assert_eq!(sharee("principal:/u/p", domain), "", "{domain:?}");
+        assert_eq!(owner_name(None, domain), "", "{domain:?}");
+    }
+}
+
+#[test]
+fn an_invited_calendar_name_imitating_an_address_is_dropped() {
+    let calendar_name = |name: &str| {
+        read_invitation(
+            &RawInvitation {
+                name: name.into(),
+                ..raw_invitation("u1", "/cal/")
+            },
+            ShareDialect::CalendarServer,
+            &SecretOrigin::of(&url("https://dav.example.com/")),
+            &url("https://dav.example.com/n/"),
+        )
+        .unwrap_or_else(|| panic!("invitation"))
+        .name
+    };
+    assert_eq!(calendar_name("patron@banque.fr"), "");
+    assert_eq!(calendar_name("Agenda <patron@banque.fr>"), "");
+    assert_eq!(calendar_name("patron (at) banque point fr"), "");
+    // Un nom de domaine reste admis pour un agenda.
+    assert_eq!(
+        calendar_name("Jours fériés fr.wikipedia.org"),
+        "Jours fériés fr.wikipedia.org"
+    );
+}

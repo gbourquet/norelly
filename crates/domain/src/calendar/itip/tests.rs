@@ -501,6 +501,24 @@ fn nom_affiche_d_un_participant_garde_ses_liants_et_ses_variantes() {
 }
 
 #[test]
+fn nom_affiche_d_un_participant_liant_ou_selecteur_ne_masque_ni_adresse_ni_domaine() {
+    assert_eq!(shown_participant_name("alice\u{200D}@entreprise.fr"), "");
+    assert_eq!(shown_participant_name("banque\u{200D}.fr"), "");
+    assert_eq!(shown_participant_name("Banque.f\u{FE0F}r"), "");
+    assert_eq!(shown_participant_name("support a\u{200D}t banque.fr"), "");
+}
+
+#[test]
+fn nom_affiche_d_un_participant_fait_de_marques_combinantes_seules_vide() {
+    assert_eq!(shown_participant_name("\u{0301}"), "");
+    assert_eq!(shown_participant_name(" \u{0301}\u{0308} "), "");
+    // Marques attachées à une lettre : le nom reste intact.
+    assert_eq!(shown_participant_name("Zoë"), "Zoë");
+    assert_eq!(shown_participant_name("Zoe\u{0308}"), "Zoe\u{0308}");
+    assert_eq!(shown_participant_name("Hồ Chí Minh"), "Hồ Chí Minh");
+}
+
+#[test]
 fn nom_de_participant_sans_guillemet_ni_circonflexe() {
     assert_eq!(
         participant_name("  Bob\";PARTSTAT=ACCEPTED:mailto:evil@example.com "),

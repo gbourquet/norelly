@@ -61,30 +61,42 @@ pub fn participant_name(raw: &str) -> String {
     super::event::clean_single_line(&kept, MAX_PARTICIPANT_NAME_CHARS)
 }
 
-/// Nom d'un organisateur ou d'un participant à afficher : caractères
-/// invisibles et de mise en forme retirés (contrôles bidirectionnels
-/// compris), sauf un liant entre deux caractères visibles (persan, émoji
-/// composé, voir [`super::event::clean_single_line`]) et un sélecteur de
-/// variante (émoji) ; caractères de contrôle remplacés par une espace.
-/// Vide s'il ne garde rien de visible, s'il imite une adresse
+/// Nom d'une personne reçu d'un tiers (participant d'un événement,
+/// invitant ou personne qui a accès à un agenda partagé), nettoyé pour
+/// l'affichage : caractères invisibles et de mise en forme retirés
+/// (contrôles bidirectionnels compris), sauf un liant entre deux
+/// caractères visibles (persan, émoji composé, voir
+/// [`super::event::clean_single_line`]) et un sélecteur de variante
+/// (émoji) ; caractères de contrôle remplacés par une espace, blancs
+/// réduits à une espace, au plus `max_chars` caractères. Vide s'il ne
+/// garde rien de visible : ni lettre, ni chiffre, ni symbole, seulement
+/// des blancs, des invisibles ou des marques combinantes seules. Les
+/// règles d'imitation (adresse, domaine) restent à appliquer par
+/// l'appelant.
+#[must_use]
+pub fn received_person_name(raw: &str, max_chars: usize) -> String {
+    let kept: String = raw
+        .chars()
+        .filter(|&c| !crate::contacts::is_invisible(c) || is_joiner(c) || is_variation_selector(c))
+        .collect();
+    let cleaned = super::event::clean_single_line(&kept, max_chars);
+    let shown = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let has_visible = shown.chars().any(|c| {
+        !c.is_whitespace() && !crate::contacts::is_invisible(c) && !crate::sender::is_combining(c)
+    });
+    if has_visible { shown } else { String::new() }
+}
+
+/// Nom d'un organisateur ou d'un participant à afficher
+/// ([`received_person_name`]). Vide aussi s'il imite une adresse
 /// ([`crate::sender::imitates_address`]) ou s'il contient un nom de
 /// domaine ([`crate::sender::names_a_domain`]) : comme pour l'expéditeur
 /// d'un mail, l'adresse, seule information fiable, s'affiche alors à sa
 /// place.
 #[must_use]
 pub fn shown_participant_name(name: &str) -> String {
-    let kept: String = name
-        .chars()
-        .filter(|&c| !crate::contacts::is_invisible(c) || is_joiner(c) || is_variation_selector(c))
-        .collect();
-    let shown = super::event::clean_single_line(&kept, MAX_PARTICIPANT_NAME_CHARS);
-    let has_visible = shown
-        .chars()
-        .any(|c| !c.is_whitespace() && !crate::contacts::is_invisible(c));
-    if !has_visible
-        || crate::sender::imitates_address(&shown)
-        || crate::sender::names_a_domain(&shown)
-    {
+    let shown = received_person_name(name, MAX_PARTICIPANT_NAME_CHARS);
+    if crate::sender::imitates_address(&shown) || crate::sender::names_a_domain(&shown) {
         String::new()
     } else {
         shown

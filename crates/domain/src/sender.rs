@@ -138,10 +138,14 @@ const LETTER_LOOK_ALIKES: [(char, char); 15] = [
 ];
 
 fn is_invisible_or_combining(c: char) -> bool {
-    is_invisible(c)
-        || COMBINING
-            .iter()
-            .any(|&(low, high)| (low..=high).contains(&c))
+    is_invisible(c) || is_combining(c)
+}
+
+/// Marque combinante ([`COMBINING`]) : seule, elle n'écrit rien de lisible.
+pub(crate) fn is_combining(c: char) -> bool {
+    COMBINING
+        .iter()
+        .any(|&(low, high)| (low..=high).contains(&c))
 }
 
 /// Lettre ou chiffre des symboles alphanumériques mathématiques (gras,

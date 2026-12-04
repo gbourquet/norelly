@@ -28,6 +28,7 @@ use super::{
 };
 use crate::address::EmailAddress;
 use crate::calendar::agenda::{CalendarName, MAX_CALENDAR_NAME_CHARS};
+use crate::calendar::itip::received_person_name;
 use crate::carddav::MAX_DAV_URL_CHARS;
 use crate::sender::{imitates_address, names_a_domain};
 
@@ -147,9 +148,11 @@ impl ShareeId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sharee {
     pub id: ShareeId,
-    /// Nom donné par le serveur, nettoyé ; vide s'il n'en donne pas, ou
-    /// s'il pourrait faire passer la personne pour une autre (même règle
-    /// que pour l'invitant, voir `inviter_name`).
+    /// Nom donné par le serveur, nettoyé comme celui d'un participant
+    /// ([`received_person_name`]) ; vide s'il n'en donne pas, s'il ne
+    /// garde rien de visible, ou s'il pourrait faire passer la personne
+    /// pour une autre (même règle que pour l'invitant, voir
+    /// `inviter_name`).
     pub name: String,
     pub access: ShareAccess,
     pub status: ShareStatus,
@@ -408,7 +411,8 @@ pub struct ShareInvitation {
     /// Nom du propriétaire, nettoyé ; vide s'il n'en a pas, ou s'il
     /// pourrait faire passer l'invitant pour un autre ([`read_invitation`]).
     pub owner_name: String,
-    /// Nom de l'agenda, nettoyé ; vide s'il n'en a pas.
+    /// Nom de l'agenda, nettoyé ; vide s'il n'en a pas ou s'il imite une
+    /// adresse ([`read_invitation`]).
     pub name: String,
     pub access: ShareAccess,
     pub status: ShareStatus,
@@ -438,18 +442,34 @@ pub fn read_invitation(
         sharee: ShareeId::parse(&raw.sharee)?,
         owner,
         owner_name,
-        name: clean_calendar_name(&raw.name),
+        name: invited_calendar_name(&raw.name),
         access: raw.access.unwrap_or(ShareAccess::Read),
         status: raw.status.unwrap_or(ShareStatus::Pending),
     })
 }
 
-/// Nom `raw` de l'invitant ou d'une personne qui a accès à l'agenda, à
-/// afficher, nettoyé ; vide s'il imite une adresse, ou s'il contient un
-/// nom de domaine sans adresse connue pour le démentir (comme pour l'expéditeur d'un mail, [`crate::sender`]).
-/// L'adresse, quand elle est connue, s'affiche toujours à côté.
-fn inviter_name(raw: &str, address_known: bool) -> String {
+/// Nom `raw` de l'agenda d'une invitation, nettoyé
+/// ([`clean_calendar_name`]) ; vide s'il imite une adresse : ce nom vient
+/// de l'invitant et s'affiche comme le sien. Un nom de domaine reste admis
+/// (« Jours fériés fr.wikipedia.org »).
+fn invited_calendar_name(raw: &str) -> String {
     let name = clean_calendar_name(raw);
+    if imitates_address(&name) {
+        String::new()
+    } else {
+        name
+    }
+}
+
+/// Nom `raw` de l'invitant ou d'une personne qui a accès à l'agenda, à
+/// afficher, nettoyé comme celui d'un participant
+/// ([`received_person_name`], vide s'il ne garde rien de visible) ; vide
+/// aussi s'il imite une adresse, ou s'il contient un nom de domaine sans
+/// adresse connue pour le démentir (comme pour l'expéditeur d'un mail,
+/// [`crate::sender`]). L'adresse, quand elle est connue, s'affiche
+/// toujours à côté.
+fn inviter_name(raw: &str, address_known: bool) -> String {
+    let name = received_person_name(raw, MAX_CALENDAR_NAME_CHARS);
     if imitates_address(&name) || (!address_known && names_a_domain(&name)) {
         String::new()
     } else {

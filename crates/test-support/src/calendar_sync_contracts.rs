@@ -590,6 +590,19 @@ fn not_linked(state: &FakeRemoteState, calendar: CalendarId) -> Result<(), Calen
     }
 }
 
+impl InMemoryCalendarStore {
+    /// Les agendas du compte `account` sont reliés depuis `seconds`
+    /// secondes de plus (les objets écrits juste après la liaison le sont
+    /// alors franchement après).
+    pub fn backdate_links(&self, account: AccountId, seconds: i64) {
+        for (a, link) in &mut self.state().remote.calendars {
+            if *a == account {
+                link.linked_at = link.linked_at.saturating_sub(seconds);
+            }
+        }
+    }
+}
+
 impl CalendarSyncStore for InMemoryCalendarStore {
     async fn linked_accounts(&self) -> Result<Vec<AccountId>, StoreError> {
         Ok(self.state().remote.accounts.keys().copied().collect())
@@ -642,6 +655,7 @@ impl CalendarSyncStore for InMemoryCalendarStore {
                 writable: planned.remote.writable,
                 supports_sync: planned.remote.supports_sync,
                 state: CollectionState::default(),
+                linked_at: fake_clock(),
             });
         }
         let mut state = self.state();
@@ -955,8 +969,16 @@ where
         .await
         .map_err(store_error)?;
 
-    // Relier : principal et nouvel agenda.
+    // Relier : principal et nouvel agenda, datés de la liaison.
+    let before = fake_clock();
     let links = store.link(account, &settings, &planned).await?;
+    let after = fake_clock();
+    assert!(
+        links
+            .iter()
+            .all(|l| (before..=after).contains(&l.linked_at)),
+        "{links:?}"
+    );
     assert_eq!(links.len(), 2);
     assert_eq!(links[0].calendar, primary.id);
     assert_eq!(links[0].url, home.url);

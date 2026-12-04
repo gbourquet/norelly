@@ -752,6 +752,10 @@ pub struct RemoteCalendarLink {
     pub supports_sync: bool,
     /// État à la dernière synchronisation réussie.
     pub state: CollectionState,
+    /// Date de la liaison (secondes Unix, posée par la base ; 0 :
+    /// inconnue) : seules les réunions modifiées ici depuis voient leurs
+    /// invitations envoyées par le serveur ([`push_agent`]).
+    pub linked_at: i64,
 }
 
 /// L'agenda `calendar` est relié (parmi `links`) à un agenda du serveur
@@ -966,6 +970,27 @@ pub enum ScheduleAgent {
     /// Le serveur (RFC 6638) : aucun paramètre `SCHEDULE-AGENT` n'est
     /// écrit, Norelly n'envoie pas de mail ([`scheduling`]).
     Server,
+}
+
+/// Qui envoie les invitations de l'objet `local` écrit sur le serveur d'un
+/// agenda relié à la date `linked_at` (secondes Unix), quand le compte en
+/// confie l'envoi à `server`. Le serveur ne les envoie que pour une
+/// réunion modifiée ici **après** la liaison : une réunion déjà là
+/// (reprise initiale, objet absent du serveur à la liaison, date
+/// inconnue) part avec [`ScheduleAgent::Client`], pour que le serveur ne
+/// renvoie pas des invitations déjà envoyées par mail.
+#[must_use]
+pub const fn push_agent(
+    server: ScheduleAgent,
+    linked_at: i64,
+    local: &LocalObject,
+) -> ScheduleAgent {
+    match server {
+        ScheduleAgent::Server if local.modified_at > linked_at && local.modified_at > 0 => {
+            ScheduleAgent::Server
+        }
+        _ => ScheduleAgent::Client,
+    }
 }
 
 /// L'objet tel qu'il part sur le serveur : sans ses marques propres au

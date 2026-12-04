@@ -734,6 +734,7 @@ async fn meetings_pushed_to_a_scheduling_server_are_sent_by_it() {
     let w = scheduled(world().await);
     model(&w.model).enable_scheduling("alice", USER);
     linked(&w).await;
+    w.online.store.backdate_links(w.account, 60);
     w.online
         .store
         .create_object(
@@ -752,6 +753,29 @@ async fn meetings_pushed_to_a_scheduling_server_are_sent_by_it() {
         .unwrap_or_else(|| panic!("envoi non mémorisé"));
     assert!(found.auto_schedule());
     assert_eq!(w.online.codec.agents(), [ScheduleAgent::Server]);
+}
+
+#[tokio::test]
+async fn meetings_already_here_at_the_link_are_never_sent_again_by_the_server() {
+    let w = scheduled(world().await);
+    model(&w.model).enable_scheduling("alice", USER);
+    w.online
+        .store
+        .create_object(
+            w.primary.id,
+            &single_event("ancienne@example.com", paris(day(3), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    linked(&w).await;
+    let report = w
+        .online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(report.pushed, 1);
+    // Invitations déjà envoyées par mail : le serveur n'en renvoie pas.
+    assert_eq!(w.online.codec.agents(), [ScheduleAgent::Client]);
 }
 
 #[tokio::test]

@@ -65,26 +65,29 @@ impl CalendarShareStore for SqliteCalendarStore {
                 let raw = tx.last_insert_rowid();
                 let id = CalendarId::new(raw)
                     .ok_or_else(|| StoreError(format!("identifiant d'agenda {raw}")))?;
+                let linked_at: i64 = tx
+                    .query_row(
+                        "INSERT INTO caldav_calendars \
+                         (calendar_id, account_id, url, writable, supports_sync, linked_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, unixepoch()) RETURNING linked_at",
+                        params![
+                            id.get(),
+                            account.get(),
+                            url,
+                            remote.writable,
+                            remote.supports_sync
+                        ],
+                        |r| r.get(0),
+                    )
+                    .map_err(store_error)?;
                 let link = RemoteCalendarLink {
                     calendar: id,
                     url: remote.url.collection(),
                     writable: remote.writable,
                     supports_sync: remote.supports_sync,
                     state: CollectionState::default(),
+                    linked_at,
                 };
-                tx.execute(
-                    "INSERT INTO caldav_calendars \
-                     (calendar_id, account_id, url, writable, supports_sync) \
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        id.get(),
-                        account.get(),
-                        url,
-                        link.writable,
-                        link.supports_sync
-                    ],
-                )
-                .map_err(store_error)?;
                 tx.commit().map_err(store_error)?;
                 Ok(Ok(link))
             })

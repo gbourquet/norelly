@@ -1077,6 +1077,35 @@ fn guard_holds_unsafe_deletions_and_writes() {
 }
 
 #[test]
+fn only_meetings_changed_after_the_link_are_sent_by_the_server() {
+    const LINKED: i64 = NOW - 600;
+    let before = local("a", "Réunion d'avant", 1, LINKED - 3600);
+    let same_second = local("b", "Réunion", 1, LINKED);
+    let after = local("c", "Réunion d'après", 2, LINKED + 1);
+    let unknown_date = local("d", "Réunion d'avant 0037", 1, 0);
+    // Le serveur envoie les invitations : seulement pour une réunion
+    // modifiée ici après la liaison, jamais pour une réunion déjà là.
+    for (object, expected) in [
+        (&before, ScheduleAgent::Client),
+        (&same_second, ScheduleAgent::Client),
+        (&after, ScheduleAgent::Server),
+        (&unknown_date, ScheduleAgent::Client),
+    ] {
+        assert_eq!(
+            push_agent(ScheduleAgent::Server, LINKED, object),
+            expected,
+            "{}",
+            object.object.uid()
+        );
+    }
+    // Il ne les envoie pas : toujours Norelly.
+    assert_eq!(
+        push_agent(ScheduleAgent::Client, LINKED, &after),
+        ScheduleAgent::Client
+    );
+}
+
+#[test]
 fn report_counts_each_side() {
     let mut report = CalendarSyncReport::default();
     report.count(&CalendarSyncAction::PushCreate {

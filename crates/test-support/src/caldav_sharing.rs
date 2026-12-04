@@ -781,6 +781,7 @@ impl CalendarShareStore for InMemoryCalendarStore {
             writable: planned.remote.writable,
             supports_sync: planned.remote.supports_sync,
             state: CollectionState::default(),
+            linked_at: crate::calendar_sync_contracts::fake_clock(),
         };
         self.state().remote.calendars.push((account, link.clone()));
         Ok(link)

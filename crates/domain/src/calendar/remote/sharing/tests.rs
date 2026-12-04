@@ -39,6 +39,7 @@ fn link(path: &str, writable: bool) -> RemoteCalendarLink {
         writable,
         supports_sync: true,
         state: CollectionState::default(),
+        linked_at: 0,
     }
 }
 

@@ -126,8 +126,8 @@ fn upsert_resource(
 }
 
 /// Agenda relié d'une ligne (`calendar_id`, `url`, `writable`,
-/// `supports_sync`, `sync_token`, `ctag`), revalidé ; `None` (et signalé)
-/// s'il est illisible.
+/// `supports_sync`, `sync_token`, `ctag`, `linked_at`), revalidé ; `None`
+/// (et signalé) s'il est illisible.
 fn read_link(r: &Row<'_>) -> rusqlite::Result<Option<RemoteCalendarLink>> {
     let id: i64 = r.get(0)?;
     let fields = (
@@ -136,22 +136,29 @@ fn read_link(r: &Row<'_>) -> rusqlite::Result<Option<RemoteCalendarLink>> {
         tolerant(r.get::<_, bool>(3))?,
         tolerant(r.get::<_, Option<String>>(4))?,
         tolerant(r.get::<_, Option<String>>(5))?,
+        tolerant(r.get::<_, i64>(6))?,
     );
     let link = match fields {
-        (Some(url), Some(writable), Some(supports_sync), Some(token), Some(ctag)) => {
-            CalendarId::new(id)
-                .zip(DavUrl::parse(&url).ok())
-                .map(|(calendar, url)| RemoteCalendarLink {
-                    calendar,
-                    url,
-                    writable,
-                    supports_sync,
-                    state: CollectionState {
-                        ctag: ctag.as_deref().and_then(CTag::parse),
-                        sync_token: token.as_deref().and_then(SyncToken::parse),
-                    },
-                })
-        }
+        (
+            Some(url),
+            Some(writable),
+            Some(supports_sync),
+            Some(token),
+            Some(ctag),
+            Some(linked_at),
+        ) => CalendarId::new(id)
+            .zip(DavUrl::parse(&url).ok())
+            .map(|(calendar, url)| RemoteCalendarLink {
+                calendar,
+                url,
+                writable,
+                supports_sync,
+                state: CollectionState {
+                    ctag: ctag.as_deref().and_then(CTag::parse),
+                    sync_token: token.as_deref().and_then(SyncToken::parse),
+                },
+                linked_at,
+            }),
         _ => None,
     };
     if link.is_none() {
@@ -321,27 +328,30 @@ impl CalendarSyncStore for SqliteCalendarStore {
                                 .ok_or_else(|| StoreError(format!("identifiant d'agenda {raw}")))?
                         }
                     };
-                    let link = RemoteCalendarLink {
+                    let url = planned.remote.url.collection();
+                    let linked_at: i64 = tx
+                        .query_row(
+                            "INSERT INTO caldav_calendars \
+                             (calendar_id, account_id, url, writable, supports_sync, linked_at) \
+                             VALUES (?1, ?2, ?3, ?4, ?5, unixepoch()) RETURNING linked_at",
+                            params![
+                                calendar.get(),
+                                account.get(),
+                                url.to_string(),
+                                planned.remote.writable,
+                                planned.remote.supports_sync
+                            ],
+                            |r| r.get(0),
+                        )
+                        .map_err(store_error)?;
+                    out.push(RemoteCalendarLink {
                         calendar,
-                        url: planned.remote.url.collection(),
+                        url,
                         writable: planned.remote.writable,
                         supports_sync: planned.remote.supports_sync,
                         state: CollectionState::default(),
-                    };
-                    tx.execute(
-                        "INSERT INTO caldav_calendars \
-                         (calendar_id, account_id, url, writable, supports_sync) \
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![
-                            calendar.get(),
-                            account.get(),
-                            link.url.to_string(),
-                            link.writable,
-                            link.supports_sync
-                        ],
-                    )
-                    .map_err(store_error)?;
-                    out.push(link);
+                        linked_at,
+                    });
                 }
                 tx.commit().map_err(store_error)?;
                 Ok(Ok(out))
@@ -371,8 +381,8 @@ impl CalendarSyncStore for SqliteCalendarStore {
             .read(move |c| {
                 let mut stmt = c
                     .prepare_cached(
-                        "SELECT calendar_id, url, writable, supports_sync, sync_token, ctag \
-                         FROM caldav_calendars WHERE account_id = ?1 ORDER BY calendar_id",
+                        "SELECT calendar_id, url, writable, supports_sync, sync_token, ctag, \
+                         linked_at FROM caldav_calendars WHERE account_id = ?1 ORDER BY calendar_id",
                     )
                     .map_err(store_error)?;
                 let rows = stmt

@@ -43,8 +43,9 @@ use norelly_domain::calendar::remote::{
     RemoteCalendarSettings, RemoteObjectData, RemoteResource, RemoteService, ResourceLink,
     ResourceState, ScheduleAgent, SecretOrigin, SyncFailure, chosen_calendars, confirmation_host,
     discovery_candidates, discovery_expired, guard_actions, hrefs_to_fetch, new_resource_href,
-    next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object, read_resource,
-    requires_host_confirmation, server_copy, srv_server, unchanged_view, view_after_changes,
+    next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object, push_agent,
+    read_resource, requires_host_confirmation, server_copy, srv_server, unchanged_view,
+    view_after_changes,
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::credentials::Secret;
@@ -1107,7 +1108,7 @@ where
                 let Some(href) = new_resource_href(url, local.object.uid(), &name) else {
                     return Ok(Step::Skipped);
                 };
-                let body = self.encode(agent, local, now)?;
+                let body = self.encode(push_agent(agent, link.linked_at, local), local, now)?;
                 match self.client.create(url, credentials, &href, &body).await {
                     Ok(etag) => {
                         self.link_to(calendar, href, etag.unwrap_or_else(unknown_etag), local)
@@ -1117,7 +1118,7 @@ where
                 }
             }
             CalendarSyncAction::PushUpdate { href, etag, local } => {
-                let body = self.encode(agent, local, now)?;
+                let body = self.encode(push_agent(agent, link.linked_at, local), local, now)?;
                 match self
                     .client
                     .update(url, credentials, href, etag, &body)

@@ -152,3 +152,50 @@ fn cocher_une_tache_faite_sans_date_la_date() {
     let task = Task::from_stored(input).unwrap();
     assert_eq!(task.completed_at(at(5)).input().completed, Some(at(5)));
 }
+
+#[test]
+fn parent_valide_par_les_regles_d_un_uid() {
+    let mut child = input("Étape");
+    child.parent = Some("parent@norelly".to_owned());
+    assert_eq!(
+        Task::from_stored(child.clone()).unwrap().parent(),
+        Some("parent@norelly")
+    );
+
+    child.parent = Some("a\u{202E}b".to_owned());
+    assert_eq!(
+        Task::from_stored(child.clone()),
+        Err(TaskError::InvalidCharacter(TaskField::Parent))
+    );
+    child.parent = Some("x".repeat(10_000));
+    assert_eq!(
+        Task::from_stored(child.clone()),
+        Err(TaskError::TooLong(TaskField::Parent))
+    );
+    child.parent = Some("  ".to_owned());
+    assert_eq!(
+        Task::from_stored(child),
+        Err(TaskError::InvalidCharacter(TaskField::Parent))
+    );
+}
+
+#[test]
+fn une_tache_n_est_pas_son_propre_parent() {
+    let mut own = input("Boucle");
+    own.parent = Some(own.uid.clone());
+    assert_eq!(Task::from_stored(own), Err(TaskError::OwnParent));
+}
+
+#[test]
+fn parent_recu_neutralise_s_il_est_illisible_ou_soi_meme() {
+    assert_eq!(
+        received_parent("t1", " p@x "),
+        Some("p@x".to_owned()),
+        "blancs retirés"
+    );
+    assert_eq!(received_parent("t1", "t1"), None, "soi-même");
+    assert_eq!(received_parent("t1", " t1 "), None, "soi-même, blancs");
+    assert_eq!(received_parent("t1", ""), None);
+    assert_eq!(received_parent("t1", "a\u{0}b"), None);
+    assert_eq!(received_parent("t1", &"x".repeat(10_000)), None);
+}

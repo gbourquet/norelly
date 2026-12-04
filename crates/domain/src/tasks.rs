@@ -12,10 +12,12 @@
 //! - [`list`] : listes de tâches, « Mes tâches » créée d'office ;
 //! - [`page`] : tâches d'une liste lues par pages (curseur) ;
 //! - [`import`] : import des tâches d'un fichier iCalendar ;
-//! - [`export`] : export d'une liste dans un fichier iCalendar.
+//! - [`export`] : export d'une liste dans un fichier iCalendar ;
+//! - [`subtasks`] : sous-tâches (`RELATED-TO;RELTYPE=PARENT`), un seul
+//!   niveau affiché, boucles et parentes absentes neutralisées.
 //!
 //! Les propriétés d'un VTODO que le modèle ne lit pas encore (priorité,
-//! sous-tâches `RELATED-TO`, répétition `RRULE`, rappels `VALARM`…) restent
+//! répétition `RRULE`, rappels `VALARM`…) restent
 //! opaques et sont réécrites telles quelles.
 
 pub mod edit;
@@ -23,4 +25,5 @@ pub mod export;
 pub mod import;
 pub mod list;
 pub mod page;
+pub mod subtasks;
 pub mod task;

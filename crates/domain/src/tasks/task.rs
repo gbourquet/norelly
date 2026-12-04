@@ -37,6 +37,8 @@ pub enum TaskField {
     Uid,
     Title,
     Notes,
+    /// `UID` de la tâche parente (`RELATED-TO;RELTYPE=PARENT`).
+    Parent,
 }
 
 /// Tâche refusée.
@@ -55,6 +57,9 @@ pub enum TaskError {
     UnknownTimeZone,
     #[error("heure hors des années 1 à 9999")]
     OutOfRange,
+    /// Une tâche n'est pas sa propre parente.
+    #[error("tâche parente d'elle-même")]
+    OwnParent,
 }
 
 impl From<TimeZoneError> for TaskError {
@@ -80,6 +85,9 @@ pub struct TaskInput {
     pub status: Option<TaskStatus>,
     /// Instant où la tâche a été faite (`COMPLETED`, UTC).
     pub completed: Option<Instant>,
+    /// `UID` de la tâche parente (`RELATED-TO;RELTYPE=PARENT`), pour une
+    /// sous-tâche ([`super::subtasks`]).
+    pub parent: Option<String>,
     /// Propriétés et sous-composants inconnus, réécrits tels quels.
     pub extra: OpaqueProperties,
 }
@@ -95,6 +103,7 @@ impl TaskInput {
             due: None,
             status: None,
             completed: None,
+            parent: None,
             extra: OpaqueProperties::default(),
         }
     }
@@ -112,6 +121,8 @@ impl Task {
     ///   ou bidirectionnel hormis un liant entre deux caractères visibles,
     ///   longueurs bornées ([`MAX_TASK_TITLE_CHARS`],
     ///   [`MAX_TASK_NOTES_CHARS`]) ;
+    /// - parent, s'il y en a un, accepté comme un `UID` et autre que la
+    ///   tâche elle-même ([`TaskError::OwnParent`]) ;
     /// - fuseau de l'échéance connu du port `zones`.
     pub fn new(input: TaskInput, zones: &impl TimeZones) -> Result<Self, TaskError> {
         Self::validate(input, Some(zones))
@@ -129,6 +140,9 @@ impl Task {
         check_uid(&input.uid).map_err(uid_error)?;
         check(TaskField::Title, &input.title, MAX_TASK_TITLE_CHARS, false)?;
         check(TaskField::Notes, &input.notes, MAX_TASK_NOTES_CHARS, true)?;
+        if let Some(parent) = &input.parent {
+            check_parent(&input.uid, parent)?;
+        }
         if let (Some(EventTime::Zoned { local, zone }), Some(zones)) = (&input.due, zones) {
             zones.resolve(zone, *local)?;
         }
@@ -148,6 +162,12 @@ impl Task {
     #[must_use]
     pub fn uid(&self) -> &str {
         &self.0.uid
+    }
+
+    /// `UID` de la tâche parente, pour une sous-tâche.
+    #[must_use]
+    pub fn parent(&self) -> Option<&str> {
+        self.0.parent.as_deref()
     }
 
     /// Faite : état `COMPLETED`, ou sans état mais datée de sa fin
@@ -190,6 +210,27 @@ impl Task {
         input.completed = None;
         Self(input)
     }
+}
+
+/// Parent reçu d'un fichier ou d'un serveur (`raw`) pour la tâche
+/// `own_uid`.
+#[must_use]
+pub fn received_parent(own_uid: &str, raw: &str) -> Option<String> {
+    let parent = raw.trim();
+    (check_parent(own_uid, parent).is_ok()).then(|| parent.to_owned())
+}
+
+/// Parent `parent` accepté pour la tâche `own_uid` : un `UID` accepté par
+/// [`check_uid`], autre que le sien.
+fn check_parent(own_uid: &str, parent: &str) -> Result<(), TaskError> {
+    check_uid(parent).map_err(|error| match error {
+        EventError::TooLong(_) => TaskError::TooLong(TaskField::Parent),
+        _ => TaskError::InvalidCharacter(TaskField::Parent),
+    })?;
+    if parent == own_uid {
+        return Err(TaskError::OwnParent);
+    }
+    Ok(())
 }
 
 /// Erreur d'un `UID` refusé par [`check_uid`].

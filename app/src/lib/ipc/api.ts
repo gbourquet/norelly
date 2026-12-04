@@ -119,7 +119,6 @@ import {
   type OnlineCalendarProposalDto,
   type OnlineCalendarReportDto,
   type OnlineCalendarStatusDto_Serialize,
-
   type CalendarSharesDto_Serialize,
   type CalendarSharingDto,
   type CalendarSharingStateDto,

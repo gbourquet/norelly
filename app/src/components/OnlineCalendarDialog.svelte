@@ -145,9 +145,7 @@
           aria-describedby="online-calendar-server-hint"
           disabled={form.busy}
         />
-        <span id="online-calendar-server-hint" class="hint"
-          >{m.online_calendar_server_hint()}</span
-        >
+        <span id="online-calendar-server-hint" class="hint">{m.online_calendar_server_hint()}</span>
       </label>
       <label class="field">
         <span>{m.online_calendar_username()}</span>

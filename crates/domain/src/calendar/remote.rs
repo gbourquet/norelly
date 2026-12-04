@@ -37,12 +37,12 @@ use super::itip::without_local_marks;
 use super::object::CalendarObject;
 use crate::account::AccountId;
 use crate::address::EmailAddress;
+use crate::carddav::parse_rev;
 pub use crate::carddav::{
     DavCredentials, DavUrl, DavUrlError, DavUsername, ETag, Href, MAX_DAV_REDIRECTS,
-    MAX_DISCOVERY_RESPONSE_BYTES, MAX_LISTING_BYTES, MAX_UNCHECKED_LOCAL_DELETIONS,
-    MAX_XML_DEPTH, Side, SyncFailure, newest_side, redirect_target,
+    MAX_DISCOVERY_RESPONSE_BYTES, MAX_LISTING_BYTES, MAX_UNCHECKED_LOCAL_DELETIONS, MAX_XML_DEPTH,
+    Side, SyncFailure, newest_side, redirect_target,
 };
-use crate::carddav::parse_rev;
 use crate::discovery::SrvRecord;
 use crate::endpoint::Host;
 use crate::labels::LabelColor;
@@ -574,8 +574,8 @@ pub fn plan_links(
             let target = if proposed.default {
                 LinkTarget::Primary
             } else {
-                let base = CalendarName::new(&proposed.remote.name)
-                    .unwrap_or_else(|_| fallback.clone());
+                let base =
+                    CalendarName::new(&proposed.remote.name).unwrap_or_else(|_| fallback.clone());
                 let name = free_name(&base, &mut taken);
                 let color = proposed.remote.color.unwrap_or_else(|| {
                     rank += 1;
@@ -822,7 +822,10 @@ pub fn last_modified(raw: &str) -> Option<i64> {
 /// Vue du serveur après des changements : les ressources connues, moins
 /// celles supprimées, mises à jour par celles changées.
 #[must_use]
-pub fn view_after_changes(links: &[ResourceLink], changes: &ResourceChanges) -> Vec<RemoteResource> {
+pub fn view_after_changes(
+    links: &[ResourceLink],
+    changes: &ResourceChanges,
+) -> Vec<RemoteResource> {
     let removed: HashSet<&Href> = changes.removed.iter().collect();
     let changed: HashMap<&Href, &RemoteResource> =
         changes.changed.iter().map(|r| (&r.href, r)).collect();
@@ -1178,8 +1181,9 @@ impl<'a> Planner<'a> {
         }
         for local in self.local_order {
             if !self.taken.contains(local.object.uid()) {
-                self.actions
-                    .push(CalendarSyncAction::PushCreate { local: local.clone() });
+                self.actions.push(CalendarSyncAction::PushCreate {
+                    local: local.clone(),
+                });
             }
         }
         self.actions

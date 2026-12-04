@@ -69,7 +69,9 @@ describe("agenda en ligne d'un compte", () => {
     const window = await openOnlineCalendar();
     await expect(field("Identifiant")).toHaveValue(address);
     await expect(
-      window.$('//label[span[normalize-space()="Utiliser le même mot de passe que pour le courrier"]]//input'),
+      window.$(
+        '//label[span[normalize-space()="Utiliser le même mot de passe que pour le courrier"]]//input',
+      ),
     ).toBeSelected();
     await expect(field("Mot de passe de l'agenda")).not.toBeDisplayed();
   });

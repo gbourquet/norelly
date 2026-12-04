@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use calcard_next::icalendar::timezone::TzResolver;
 use calcard_next::icalendar::{
     ICalendar, ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarEntry,
-    ICalendarParameter, ICalendarParameterName, ICalendarScheduleAgentValue, ICalendarParameterValue, ICalendarProperty, ICalendarRelated,
-    ICalendarTransparency, ICalendarValue,
+    ICalendarParameter, ICalendarParameterName, ICalendarParameterValue, ICalendarProperty,
+    ICalendarRelated, ICalendarScheduleAgentValue, ICalendarTransparency, ICalendarValue,
 };
 use calcard_next::{Entry, Parser};
 use norelly_domain::calendar::agenda::CalendarName;

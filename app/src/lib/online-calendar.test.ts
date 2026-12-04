@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OnlineCalendarChoiceDto, OnlineCalendarStatus } from "./ipc/api";
 import { IpcFailure } from "./errors";
-import { OnlineCalendarState, syncAllOnline, type OnlineCalendarApi } from "./online-calendar.svelte";
+import {
+  OnlineCalendarState,
+  syncAllOnline,
+  type OnlineCalendarApi,
+} from "./online-calendar.svelte";
 
 const none: OnlineCalendarStatus = { account: 1, link: null, last_sync: null, syncing: false };
 const linked: OnlineCalendarStatus = {
@@ -20,8 +24,20 @@ const synced: OnlineCalendarStatus = {
   last_sync: { at: 1_700_000_000, report: { pulled: 2, pushed: 1, skipped: 0 }, failure: null },
 };
 const choices: OnlineCalendarChoiceDto[] = [
-  { url: "https://dav.example.com/cal/home/", name: "Maison", color: null, writable: true, default: true },
-  { url: "https://dav.example.com/cal/holidays/", name: "Fériés", color: null, writable: false, default: false },
+  {
+    url: "https://dav.example.com/cal/home/",
+    name: "Maison",
+    color: null,
+    writable: true,
+    default: true,
+  },
+  {
+    url: "https://dav.example.com/cal/holidays/",
+    name: "Fériés",
+    color: null,
+    writable: false,
+    default: false,
+  },
 ];
 
 function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
@@ -77,7 +93,13 @@ describe("agenda en ligne d'un compte", () => {
     const state = new OnlineCalendarState(api);
     await state.open(1);
     await state.search();
-    expect(api.findOnlineCalendars).toHaveBeenCalledWith(1, "example.com", "alice@example.com", true, "");
+    expect(api.findOnlineCalendars).toHaveBeenCalledWith(
+      1,
+      "example.com",
+      "alice@example.com",
+      true,
+      "",
+    );
     expect(state.choices).toEqual(choices);
     expect(state.chosen).toEqual(choices.map((c) => c.url));
     state.toggle(choices[1]?.url ?? "");

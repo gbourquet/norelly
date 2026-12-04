@@ -30,10 +30,10 @@ use norelly_domain::ports::{
 };
 
 use crate::caldav_server::{CalDavModel, ModelCalendar};
-use crate::carddav_server::{RawResponse, Request, escape, prop_response, status, xml};
 use crate::calendar_store_contracts::{InMemoryCalendarStore, paris, single_event};
 use crate::calendar_sync_contracts::sample_settings;
 pub use crate::carddav_contracts::{credentials, dav_url};
+use crate::carddav_server::{RawResponse, Request, escape, prop_response, status, xml};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -546,7 +546,11 @@ fn invite(uid: &str, host: &str, user: &str, name: &str, access: ShareAccess) ->
     ModelInvite {
         uid: uid.to_owned(),
         host: host.to_owned(),
-        sharee: format!("mailto:{}", user.split_once('@').map_or_else(|| format!("{user}@example.com"), |_| user.to_owned())),
+        sharee: format!(
+            "mailto:{}",
+            user.split_once('@')
+                .map_or_else(|| format!("{user}@example.com"), |_| user.to_owned())
+        ),
         owner: "mailto:anne@example.com".to_owned(),
         owner_name: "Anne".to_owned(),
         name: name.to_owned(),

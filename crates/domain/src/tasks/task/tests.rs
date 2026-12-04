@@ -1,5 +1,6 @@
 use super::*;
 use crate::calendar::event::tests::ZoneTable;
+use crate::calendar::recurrence::{Frequency, RecurrenceEnd, RecurrenceRuleInput};
 use crate::calendar::time::{Date, DateTime, Time, TimeZoneId};
 use crate::tasks::priority::{PriorityLevel, TaskPercent, TaskPriority};
 
@@ -261,4 +262,58 @@ fn marquer_en_cours_puis_a_faire() {
     assert_eq!(done.in_process(false), done);
     // Cocher une tâche en cours la rend faite.
     assert!(started.completed_at(at(20)).is_done());
+}
+
+fn rule(edit: impl FnOnce(&mut RecurrenceRuleInput)) -> RecurrenceRule {
+    let mut input = RecurrenceRuleInput::new(Frequency::Daily);
+    edit(&mut input);
+    RecurrenceRule::new(input).unwrap()
+}
+
+#[test]
+fn tache_repetee_valide_selon_la_forme_de_son_echeance() {
+    let date = EventTime::Date(day(2025, 6, 10));
+    let floating = EventTime::Floating(DateTime::new(day(2025, 6, 10), Time::MIDNIGHT));
+    let end_of_day = DateTime::new(day(2025, 7, 1), Time::new(23, 59, 59).unwrap());
+    for (due, until) in [
+        (date.clone(), EventTime::Date(day(2025, 7, 1))),
+        (floating.clone(), EventTime::Floating(end_of_day)),
+        (zoned("Europe/Paris"), EventTime::Utc(end_of_day)),
+    ] {
+        let mut task = input("Arroser");
+        task.due = Some(due);
+        task.rule = Some(rule(|r| r.end = RecurrenceEnd::Until(until.clone())));
+        assert!(Task::new(task, &ZoneTable).is_ok());
+    }
+
+    // Sans échéance, la règle n'a rien à quoi s'appliquer.
+    let mut task = input("Arroser");
+    task.rule = Some(rule(|_| {}));
+    assert_eq!(
+        Task::new(task.clone(), &ZoneTable),
+        Err(TaskError::RuleWithoutDue)
+    );
+    assert_eq!(Task::from_stored(task), Err(TaskError::RuleWithoutDue));
+
+    // Échéance d'un jour entier : pas d'heure fixée par la règle.
+    let mut task = input("Arroser");
+    task.due = Some(date.clone());
+    task.rule = Some(rule(|r| r.by_hour = vec![9]));
+    assert_eq!(Task::new(task, &ZoneTable), Err(TaskError::RuleNotAllDay));
+
+    // UNTIL de la forme de l'échéance.
+    let mut task = input("Arroser");
+    task.due = Some(date);
+    task.rule = Some(rule(|r| r.end = RecurrenceEnd::Until(floating.clone())));
+    assert_eq!(
+        Task::new(task, &ZoneTable),
+        Err(TaskError::UntilKindMismatch)
+    );
+    let mut task = input("Arroser");
+    task.due = Some(zoned("Europe/Paris"));
+    task.rule = Some(rule(|r| r.end = RecurrenceEnd::Until(floating)));
+    assert_eq!(
+        Task::new(task, &ZoneTable),
+        Err(TaskError::UntilKindMismatch)
+    );
 }

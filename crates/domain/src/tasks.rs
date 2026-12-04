@@ -6,7 +6,8 @@
 //! telles quelles, si bien qu'un VTODO lu d'un fichier ou d'un serveur
 //! d'agenda se réécrit fidèlement.
 //!
-//! - [`task`] : tâche validée (titre, notes, échéance, état, fin) ;
+//! - [`task`] : tâche validée (titre, notes, échéance, état, fin,
+//!   répétition) ;
 //! - [`edit`] : saisie d'une tâche (création, modification), cochée ou
 //!   décochée ;
 //! - [`from_mail`] : tâche créée depuis un mail, préremplie, avec un lien
@@ -18,11 +19,12 @@
 //! - [`import`] : import des tâches d'un fichier iCalendar ;
 //! - [`export`] : export d'une liste dans un fichier iCalendar ;
 //! - [`subtasks`] : sous-tâches (`RELATED-TO;RELTYPE=PARENT`), un seul
-//!   niveau affiché, boucles et parentes absentes neutralisées.
+//!   niveau affiché, boucles et parentes absentes neutralisées ;
+//! - [`repeat`] : tâches répétées, cochées puis avancées à l'échéance
+//!   suivante.
 //!
-//! Les propriétés d'un VTODO que le modèle ne lit pas encore (répétition
-//! `RRULE`, rappels `VALARM`…) restent opaques et sont réécrites telles
-//! quelles.
+//! Les propriétés d'un VTODO que le modèle ne lit pas encore (rappels
+//! `VALARM`…) restent opaques et sont réécrites telles quelles.
 
 pub mod edit;
 pub mod export;
@@ -31,5 +33,6 @@ pub mod import;
 pub mod list;
 pub mod page;
 pub mod priority;
+pub mod repeat;
 pub mod subtasks;
 pub mod task;

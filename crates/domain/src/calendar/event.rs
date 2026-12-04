@@ -442,19 +442,7 @@ impl Event {
             return Err(EventError::RecurringOverride);
         }
         if let Some(rule) = &input.rule {
-            if kind == TimeKind::AllDay && rule.sets_time_of_day() {
-                return Err(EventError::RuleNotAllDay);
-            }
-            if let RecurrenceEnd::Until(until) = rule.end() {
-                let expected = match kind {
-                    TimeKind::AllDay => matches!(until, EventTime::Date(_)),
-                    TimeKind::Floating => matches!(until, EventTime::Floating(_)),
-                    TimeKind::Fixed => matches!(until, EventTime::Utc(_)),
-                };
-                if !expected {
-                    return Err(EventError::UntilKindMismatch);
-                }
-            }
+            check_rule_fits(rule, &input.start)?;
         }
         if input.rdates.len() > MAX_EVENT_EXCEPTIONS || input.exdates.len() > MAX_EVENT_EXCEPTIONS {
             return Err(EventError::TooManyExceptions);
@@ -636,6 +624,29 @@ fn check_participants(input: &EventInput) -> Result<(), EventError> {
             .any(|a| same_address(&a.address, own))
     {
         return Err(EventError::UnknownInvitee);
+    }
+    Ok(())
+}
+
+/// La règle `rule` s'applique-t-elle à une série qui commence à `start`
+/// (début d'un événement, échéance d'une tâche) ? Sans heure fixée ni
+/// fréquence sous le jour pour une journée entière (`RuleNotAllDay`) ;
+/// `UNTIL` en date pour une journée entière, flottant pour un début
+/// flottant, UTC sinon (`UntilKindMismatch`).
+pub fn check_rule_fits(rule: &RecurrenceRule, start: &EventTime) -> Result<(), EventError> {
+    let kind = start.kind();
+    if kind == TimeKind::AllDay && rule.sets_time_of_day() {
+        return Err(EventError::RuleNotAllDay);
+    }
+    if let RecurrenceEnd::Until(until) = rule.end() {
+        let expected = match kind {
+            TimeKind::AllDay => matches!(until, EventTime::Date(_)),
+            TimeKind::Floating => matches!(until, EventTime::Floating(_)),
+            TimeKind::Fixed => matches!(until, EventTime::Utc(_)),
+        };
+        if !expected {
+            return Err(EventError::UntilKindMismatch);
+        }
     }
     Ok(())
 }

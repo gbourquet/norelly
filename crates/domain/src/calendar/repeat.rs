@@ -156,8 +156,27 @@ pub enum RepeatView {
 #[must_use]
 pub fn repeat_view(event: &Event, zones: &impl TimeZones) -> RepeatView {
     let input = event.input();
-    let Some(rule) = &input.rule else {
-        return if input.rdates.is_empty() {
+    rule_repeat_view(
+        input.rule.as_ref(),
+        !input.rdates.is_empty(),
+        &input.start,
+        zones,
+    )
+}
+
+/// Répétition d'une série qui commence à `start` (début d'un événement,
+/// échéance d'une tâche), de règle `rule`, avec ou sans dates ajoutées
+/// (`with_rdates`) : simple si la règle se ramène au choix simple,
+/// personnalisée sinon.
+#[must_use]
+pub fn rule_repeat_view(
+    rule: Option<&RecurrenceRule>,
+    with_rdates: bool,
+    start: &EventTime,
+    zones: &impl TimeZones,
+) -> RepeatView {
+    let Some(rule) = rule else {
+        return if !with_rdates {
             RepeatView::Never
         } else {
             RepeatView::Custom {
@@ -171,7 +190,7 @@ pub fn repeat_view(event: &Event, zones: &impl TimeZones) -> RepeatView {
     let end = match &parts.end {
         RecurrenceEnd::Forever => RepeatEnd::Never,
         RecurrenceEnd::Count(count) => RepeatEnd::After(*count),
-        RecurrenceEnd::Until(until) => RepeatEnd::OnDate(until_date(until, &input.start, zones)),
+        RecurrenceEnd::Until(until) => RepeatEnd::OnDate(until_date(until, start, zones)),
     };
     let custom = RepeatView::Custom {
         frequency: Some(parts.frequency),
@@ -189,7 +208,7 @@ pub fn repeat_view(event: &Event, zones: &impl TimeZones) -> RepeatView {
         && parts.by_week_no.is_empty()
         && parts.by_month.is_empty()
         && parts.by_set_pos.is_empty());
-    if other_parts || !input.rdates.is_empty() {
+    if other_parts || with_rdates {
         return custom;
     }
     let mut weekdays = Vec::new();
@@ -206,7 +225,7 @@ pub fn repeat_view(event: &Event, zones: &impl TimeZones) -> RepeatView {
         if weekdays.len() > 1 && parts.interval > 1 && parts.week_start != Weekday::Monday {
             return custom;
         }
-        if weekdays == [start_date(&input.start).weekday()] {
+        if weekdays == [start_date(start).weekday()] {
             weekdays.clear();
         }
     }

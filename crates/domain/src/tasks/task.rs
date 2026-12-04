@@ -3,14 +3,17 @@
 //! Une tâche garde son `UID`, son titre (`SUMMARY`), ses notes
 //! (`DESCRIPTION`), son échéance (`DUE`) en date seule, en heure flottante
 //! ou à une heure UTC ou d'un fuseau, son état (`STATUS`), l'instant où
-//! elle a été faite (`COMPLETED`), sa priorité (`PRIORITY`) et son
-//! avancement (`PERCENT-COMPLETE`). Les autres propriétés et
-//! sous-composants restent opaques, réécrits tels quels.
+//! elle a été faite (`COMPLETED`), sa priorité (`PRIORITY`), son
+//! avancement (`PERCENT-COMPLETE`) et sa répétition (`RRULE`, appliquée
+//! à l'échéance). Les autres propriétés et sous-composants restent
+//! opaques, réécrits tels quels.
 
 use crate::calendar::event::{
-    EventError, EventTime, NoZones, OpaqueProperties, TextFault, check_uid, text_fault,
+    EventError, EventTime, NoZones, OpaqueProperties, TextFault, check_rule_fits, check_uid,
+    text_fault,
 };
 use crate::calendar::mail_link::MailLink;
+use crate::calendar::recurrence::RecurrenceRule;
 use crate::calendar::time::Instant;
 use crate::calendar::zone::TimeZoneError;
 use crate::ports::TimeZones;
@@ -63,6 +66,18 @@ pub enum TaskError {
     /// Une tâche n'est pas sa propre parente.
     #[error("tâche parente d'elle-même")]
     OwnParent,
+    /// Une tâche répétée a une échéance, à laquelle la règle s'applique.
+    #[error("répétition sans échéance")]
+    RuleWithoutDue,
+    /// Échéance d'un jour entier : la règle ne fixe pas d'heure.
+    #[error("règle à heure fixe pour une échéance sans heure")]
+    RuleNotAllDay,
+    /// `UNTIL` d'une autre forme que l'échéance (date, flottant, UTC).
+    #[error("fin de répétition d'une autre forme que l'échéance")]
+    UntilKindMismatch,
+    /// Répétition saisie refusée (jours, fin, intervalle, nombre).
+    #[error("répétition refusée")]
+    InvalidRepeat,
 }
 
 impl From<TimeZoneError> for TaskError {
@@ -95,6 +110,10 @@ pub struct TaskInput {
     pub priority: Option<TaskPriority>,
     /// Avancement (`PERCENT-COMPLETE`), tel que reçu.
     pub percent: Option<TaskPercent>,
+    /// Répétition (`RRULE`), appliquée à l'échéance : chaque fois qu'elle
+    /// est cochée, la tâche avance à l'échéance suivante
+    /// ([`super::repeat`]).
+    pub rule: Option<RecurrenceRule>,
     /// Propriétés et sous-composants inconnus, réécrits tels quels.
     pub extra: OpaqueProperties,
     /// Lien vers le mail d'où la tâche a été créée, propre au poste :
@@ -116,6 +135,7 @@ impl TaskInput {
             parent: None,
             priority: None,
             percent: None,
+            rule: None,
             extra: OpaqueProperties::default(),
             mail_link: None,
         }
@@ -136,7 +156,9 @@ impl Task {
     ///   [`MAX_TASK_NOTES_CHARS`]) ;
     /// - parent, s'il y en a un, accepté comme un `UID` et autre que la
     ///   tâche elle-même ([`TaskError::OwnParent`]) ;
-    /// - fuseau de l'échéance connu du port `zones`.
+    /// - fuseau de l'échéance connu du port `zones` ;
+    /// - répétition seulement avec une échéance (`RuleWithoutDue`), à
+    ///   laquelle elle s'applique ([`check_rule_fits`]).
     pub fn new(input: TaskInput, zones: &impl TimeZones) -> Result<Self, TaskError> {
         Self::validate(input, Some(zones))
     }
@@ -158,6 +180,13 @@ impl Task {
         }
         if let (Some(EventTime::Zoned { local, zone }), Some(zones)) = (&input.due, zones) {
             zones.resolve(zone, *local)?;
+        }
+        if let Some(rule) = &input.rule {
+            let due = input.due.as_ref().ok_or(TaskError::RuleWithoutDue)?;
+            check_rule_fits(rule, due).map_err(|error| match error {
+                EventError::RuleNotAllDay => TaskError::RuleNotAllDay,
+                _ => TaskError::UntilKindMismatch,
+            })?;
         }
         Ok(Self(input))
     }

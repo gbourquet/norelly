@@ -1,5 +1,5 @@
 //! Saisie d'une tâche par l'utilisateur : création (un titre tapé) et
-//! modification (titre, notes, échéance avec ou sans heure).
+//! modification (titre, notes, échéance avec ou sans heure, répétition).
 //!
 //! L'interface envoie un brouillon ([`TaskDraft`]). Le domaine en fait une
 //! tâche validée, avec l'`UID` reçu en paramètre (le domaine ne tire pas
@@ -7,8 +7,11 @@
 //! propriétés inconnues.
 
 use super::task::{Task, TaskError, TaskInput, TaskStatus};
-use crate::calendar::event::EventTime;
+use crate::calendar::edit::EventEditError;
+use crate::calendar::event::{EventError, EventTime};
 use crate::calendar::mail_link::MailLink;
+use crate::calendar::recurrence::RecurrenceRule;
+use crate::calendar::repeat::{Repeat, RepeatView, retimed_rule, rule_repeat_view};
 use crate::ports::TimeZones;
 
 /// Tâche saisie dans l'interface, non validée.
@@ -22,6 +25,9 @@ pub struct TaskDraft {
     /// Mail d'où la tâche est créée ; lu à la création seulement (une
     /// tâche modifiée garde son lien).
     pub mail: Option<MailLink>,
+    /// Répétition, appliquée à l'échéance : `Keep` garde celle de la tâche
+    /// modifiée (règle personnalisée reçue d'ailleurs).
+    pub repeat: Repeat,
 }
 
 impl TaskDraft {
@@ -33,6 +39,7 @@ impl TaskDraft {
             notes: String::new(),
             due: None,
             mail: None,
+            repeat: Repeat::Never,
         }
     }
 }
@@ -47,7 +54,8 @@ pub fn new_task(uid: &str, draft: TaskDraft, zones: &impl TimeZones) -> Result<T
     apply(input, draft, zones)
 }
 
-/// `input` avec le titre, les notes et l'échéance du brouillon, validée.
+/// `input` avec le titre, les notes, l'échéance et la répétition du
+/// brouillon, validée.
 fn apply(
     mut input: TaskInput,
     draft: TaskDraft,
@@ -59,8 +67,49 @@ fn apply(
     }
     input.title = title.to_owned();
     input.notes = draft.notes.replace("\r\n", "\n").replace('\r', "\n");
+    input.rule = repeat_rule(&input, draft.due.as_ref(), draft.repeat, zones)?;
     input.due = draft.due;
     Task::new(input, zones)
+}
+
+/// Règle de la tâche `current` (avant modification) dont l'échéance
+/// devient `due`, selon la répétition saisie :
+/// - `Never` : plus de règle (la répétition s'arrête) ;
+/// - `Simple` : la règle du choix simple
+///   ([`crate::calendar::repeat::SimpleRepeat::rule`]), qui exige une
+///   échéance (`RuleWithoutDue`) ; refusée : `InvalidRepeat` ;
+/// - `Keep`, ou le choix simple que la tâche présente déjà
+///   ([`super::repeat::task_repeat_view`]) : la règle de la tâche, jamais réécrite sans
+///   que l'utilisateur la change, sa fin (`UNTIL`) réécrite au même
+///   dernier jour si l'échéance change de forme.
+fn repeat_rule(
+    current: &TaskInput,
+    due: Option<&EventTime>,
+    repeat: Repeat,
+    zones: &impl TimeZones,
+) -> Result<Option<RecurrenceRule>, TaskError> {
+    let rejected = |error: EventEditError| match error {
+        EventEditError::Event(EventError::UnknownTimeZone) => TaskError::UnknownTimeZone,
+        _ => TaskError::InvalidRepeat,
+    };
+    let shown = current
+        .due
+        .as_ref()
+        .map(|old| rule_repeat_view(current.rule.as_ref(), false, old, zones));
+    match repeat {
+        Repeat::Never => Ok(None),
+        Repeat::Simple(simple) if shown != Some(RepeatView::Simple(simple.clone())) => {
+            let due = due.ok_or(TaskError::RuleWithoutDue)?;
+            simple.rule(due, zones).map(Some).map_err(rejected)
+        }
+        Repeat::Simple(_) | Repeat::Keep => match (current.rule.clone(), &current.due, due) {
+            (Some(rule), Some(old), Some(new)) => retimed_rule(rule, old, new, zones)
+                .map(Some)
+                .map_err(rejected),
+            (Some(_), _, None) => Err(TaskError::RuleWithoutDue),
+            _ => Ok(None),
+        },
+    }
 }
 
 /// La tâche `task` modifiée par le brouillon (mêmes règles que
@@ -80,7 +129,9 @@ mod tests {
     use super::*;
     use crate::calendar::event::OpaqueProperties;
     use crate::calendar::event::tests::ZoneTable;
-    use crate::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
+    use crate::calendar::recurrence::{Frequency, RecurrenceEnd, RecurrenceRuleInput, WeekdayNum};
+    use crate::calendar::repeat::{RepeatEnd, RepeatFrequency, SimpleRepeat};
+    use crate::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
 
     fn day() -> Date {
         Date::new(2025, 6, 10).unwrap()
@@ -180,5 +231,122 @@ mod tests {
             edited_task(&task, TaskDraft::new(""), &ZoneTable),
             Err(TaskError::NoTitle)
         );
+    }
+
+    fn paris_at(date: Date, hour: u8) -> EventTime {
+        EventTime::Zoned {
+            local: DateTime::new(date, Time::new(hour, 0, 0).unwrap()),
+            zone: TimeZoneId::new("Europe/Paris").unwrap(),
+        }
+    }
+
+    fn weekly(end: RepeatEnd) -> Repeat {
+        Repeat::Simple(SimpleRepeat {
+            frequency: RepeatFrequency::Weekly,
+            interval: 1,
+            weekdays: vec![Weekday::Tuesday, Weekday::Friday],
+            end,
+        })
+    }
+
+    #[test]
+    fn repetition_saisie_appliquee_a_l_echeance() {
+        // Mardi 10 juin 2025.
+        let mut draft = TaskDraft::new("Sortir les poubelles");
+        draft.due = Some(EventTime::Date(day()));
+        draft.repeat = weekly(RepeatEnd::OnDate(Date::new(2025, 12, 31).unwrap()));
+        let task = new_task("u1", draft.clone(), &ZoneTable).unwrap();
+        let rule = task.input().rule.clone().unwrap();
+        assert_eq!(rule.frequency(), Frequency::Weekly);
+        assert_eq!(
+            rule.parts().by_day,
+            vec![
+                WeekdayNum::every(Weekday::Tuesday),
+                WeekdayNum::every(Weekday::Friday)
+            ]
+        );
+        assert_eq!(
+            rule.end(),
+            &RecurrenceEnd::Until(EventTime::Date(Date::new(2025, 12, 31).unwrap()))
+        );
+
+        // Sans échéance : refusée.
+        draft.due = None;
+        assert_eq!(
+            new_task("u1", draft.clone(), &ZoneTable),
+            Err(TaskError::RuleWithoutDue)
+        );
+        // Répétition impossible (fin avant l'échéance) : refusée.
+        draft.due = Some(EventTime::Date(day()));
+        draft.repeat = weekly(RepeatEnd::OnDate(Date::new(2025, 1, 1).unwrap()));
+        assert_eq!(
+            new_task("u1", draft.clone(), &ZoneTable),
+            Err(TaskError::InvalidRepeat)
+        );
+        // « Garder » pour une nouvelle tâche : ne se répète pas.
+        draft.repeat = Repeat::Keep;
+        assert_eq!(
+            new_task("u1", draft, &ZoneTable).unwrap().input().rule,
+            None
+        );
+    }
+
+    #[test]
+    fn modification_garde_arrete_ou_change_la_repetition() {
+        let mut draft = TaskDraft::new("Payer le loyer");
+        draft.due = Some(EventTime::Date(day()));
+        draft.repeat = weekly(RepeatEnd::OnDate(Date::new(2025, 12, 31).unwrap()));
+        let task = new_task("u1", draft.clone(), &ZoneTable).unwrap();
+
+        // Garder : la règle reste ; l'échéance prend une heure, la fin
+        // (UNTIL) suit sa forme, au même dernier jour.
+        let mut keep = draft.clone();
+        keep.repeat = Repeat::Keep;
+        keep.due = Some(paris_at(day(), 9));
+        let kept = edited_task(&task, keep.clone(), &ZoneTable).unwrap();
+        let rule = kept.input().rule.clone().unwrap();
+        assert_eq!(rule.parts().by_day.len(), 2);
+        assert_eq!(
+            rule.end(),
+            &RecurrenceEnd::Until(EventTime::Utc(DateTime::new(
+                Date::new(2025, 12, 31).unwrap(),
+                Time::new(22, 59, 59).unwrap()
+            )))
+        );
+        // Garder sans échéance : refusé.
+        keep.due = None;
+        assert_eq!(
+            edited_task(&task, keep, &ZoneTable),
+            Err(TaskError::RuleWithoutDue)
+        );
+
+        // Le choix simple présenté, renvoyé tel quel : la règle reçue
+        // n'est pas réécrite (ici, son BYDAY du seul jour de l'échéance).
+        let mut received = task.input().clone();
+        received.rule = Some(
+            RecurrenceRule::new(RecurrenceRuleInput {
+                by_day: vec![WeekdayNum::every(Weekday::Tuesday)],
+                ..RecurrenceRuleInput::new(Frequency::Weekly)
+            })
+            .unwrap(),
+        );
+        let received = Task::new(received, &ZoneTable).unwrap();
+        let mut same = TaskDraft::new("Payer le loyer");
+        same.due = Some(EventTime::Date(day()));
+        same.repeat = Repeat::Simple(SimpleRepeat::new(RepeatFrequency::Weekly));
+        assert_eq!(
+            edited_task(&received, same, &ZoneTable)
+                .unwrap()
+                .input()
+                .rule,
+            received.input().rule
+        );
+
+        // Arrêter la répétition : plus de règle, l'échéance reste.
+        let mut stop = draft;
+        stop.repeat = Repeat::Never;
+        let stopped = edited_task(&task, stop, &ZoneTable).unwrap();
+        assert_eq!(stopped.input().rule, None);
+        assert_eq!(stopped.input().due, Some(EventTime::Date(day())));
     }
 }

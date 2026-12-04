@@ -84,12 +84,16 @@ pub fn blocks_time(event: &Event) -> bool {
 }
 
 /// Périodes occupées par des occurrences : celles dont l'événement
-/// ([`blocks_time`]) occupe l'agenda, de durée non nulle.
+/// ([`blocks_time`]) occupe l'agenda, de durée non nulle, hors de l'objet
+/// d'`UID` `exclude` (la réunion qu'on modifie n'occupe pas son propre
+/// créneau).
 pub fn busy_periods<'a>(
     occurrences: impl IntoIterator<Item = (&'a CalendarObject, &'a Occurrence)>,
+    exclude: Option<&str>,
 ) -> Vec<TimeSlot> {
     occurrences
         .into_iter()
+        .filter(|(object, _)| exclude != Some(object.uid()))
         .filter(|(object, occurrence)| {
             let event = match occurrence.source {
                 OccurrenceSource::Master => object.master(),

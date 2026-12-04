@@ -138,8 +138,8 @@ where
             period
                 .occurrences
                 .iter()
-                .map(|o| (&period.objects[o.object].object, &o.occurrence))
-                .filter(|(object, _)| request.exclude.as_deref() != Some(object.uid())),
+                .map(|o| (&period.objects[o.object].object, &o.occurrence)),
+            request.exclude.as_deref(),
         ));
         let (source, attendees) = self.attendees(request).await;
         let busy = combined_busy(&own, &attendees);

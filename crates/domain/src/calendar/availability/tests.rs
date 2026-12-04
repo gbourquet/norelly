@@ -110,8 +110,16 @@ fn occurrences_occupees_selon_leur_evenement() {
         empty,
         occurrence(4, OccurrenceSource::Override(7)),
     ];
-    let busy = busy_periods(occurrences.iter().map(|o| (&object, o)));
+    let busy = busy_periods(occurrences.iter().map(|o| (&object, o)), None);
     assert_eq!(busy, vec![slot(local(1, 10, 0), local(1, 11, 0))]);
+    // La réunion modifiée n'occupe pas son propre créneau.
+    let other = Some("autre@norelly");
+    assert_eq!(
+        busy_periods(occurrences.iter().map(|o| (&object, o)), other),
+        busy
+    );
+    let edited = busy_periods(occurrences.iter().map(|o| (&object, o)), Some("a@norelly"));
+    assert!(edited.is_empty());
 }
 
 #[test]

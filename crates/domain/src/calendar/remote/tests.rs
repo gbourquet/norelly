@@ -419,6 +419,7 @@ fn remote_calendar(path: &str, name: &str, events: bool) -> RemoteCalendar {
         name: name.into(),
         color: None,
         events,
+        tasks: false,
         writable: true,
         supports_sync: true,
     }
@@ -970,9 +971,9 @@ fn unreadable_objects_are_left_aside() {
         state: ResourceState::Ignored,
         synced_revision: 0,
     }];
-    assert!(plan_sync(&links, &[], &remote, &[], &[], NOW).is_empty());
+    assert!(plan_sync::<CalendarObject>(&links, &[], &remote, &[], &[], NOW).is_empty());
     assert_eq!(
-        kinds(&plan_sync(&links, &[], &[], &[], &[], NOW)),
+        kinds(&plan_sync::<CalendarObject>(&links, &[], &[], &[], &[], NOW)),
         ["forget"]
     );
 }
@@ -1188,10 +1189,10 @@ fn report_counts_each_side() {
     report.count(&CalendarSyncAction::PushCreate {
         local: local("a", "A", 1, 0),
     });
-    report.count(&CalendarSyncAction::Defer {
+    report.count(&CalendarSyncAction::<CalendarObject>::Defer {
         href: href("/cal/home/a.ics"),
     });
-    report.count(&CalendarSyncAction::Forget {
+    report.count(&CalendarSyncAction::<CalendarObject>::Forget {
         href: href("/cal/home/a.ics"),
     });
     report.add(CalendarSyncReport {

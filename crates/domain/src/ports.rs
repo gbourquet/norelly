@@ -3657,6 +3657,107 @@ pub trait CalendarSyncStore: Send + Sync {
     ) -> impl Future<Output = Result<Option<CalendarSyncRecord>, StoreError>> + Send;
 }
 
+/// Suivi des listes de tâches d'un agenda en ligne (ADR-019, complément du
+/// 2026-12-04 ; adaptateur `sqlite`) : listes reliées, ressources connues,
+/// révision et date de modification de chaque tâche, posées à chaque
+/// écriture quel que soit le chemin. Une tâche reliée supprimée ici passe
+/// sa ressource à [`crate::calendar::remote::ResourceState::Deleted`],
+/// datée. Supprimer une liste oublie son lien ; délier le compte oublie
+/// ses liens, les listes et leurs tâches restent ici.
+pub trait TaskSyncStore: Send + Sync {
+    /// Relie les listes du serveur `links` au compte `account` (relié à un
+    /// agenda en ligne : `NotLinked` sinon), chacune à une nouvelle liste
+    /// de tâches créée ici, d'un seul tenant.
+    fn link_task_lists(
+        &self,
+        account: AccountId,
+        links: &[crate::calendar::remote::tasks::PlannedTaskListLink],
+    ) -> impl Future<
+        Output = Result<
+            Vec<crate::calendar::remote::tasks::RemoteTaskListLink>,
+            CalendarSyncStoreError,
+        >,
+    > + Send;
+
+    /// Oublie les listes reliées du compte et leurs ressources ; les
+    /// listes et leurs tâches restent, redevenues locales.
+    fn unlink_task_lists(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Listes reliées du compte.
+    fn remote_task_lists(
+        &self,
+        account: AccountId,
+    ) -> impl Future<
+        Output = Result<Vec<crate::calendar::remote::tasks::RemoteTaskListLink>, StoreError>,
+    > + Send;
+
+    /// État de la liste du serveur à la fin d'une synchronisation réussie
+    /// (`NotLinked` si la liste n'est pas reliée).
+    fn save_task_list_state(
+        &self,
+        list: TaskListId,
+        state: &crate::calendar::remote::CollectionState,
+    ) -> impl Future<Output = Result<(), CalendarSyncStoreError>> + Send;
+
+    /// Ressources connues de la liste.
+    fn task_resources(
+        &self,
+        list: TaskListId,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::ResourceLink>, StoreError>> + Send;
+
+    /// Tâches de la liste, avec leur révision et leur date de
+    /// modification.
+    fn local_tasks(
+        &self,
+        list: TaskListId,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::LocalObject<Task>>, StoreError>>
+    + Send;
+
+    /// Enregistre la tâche du serveur `task`, lue à la ressource
+    /// `resource`, d'un seul tenant avec son lien (reliée, à la révision
+    /// écrite) : à la place de la tâche de même `UID` si elle est toujours
+    /// à la révision `expected`, ou comme nouvelle tâche si `expected` est
+    /// `None` et qu'il n'y en a pas. `Ok(false)` sinon (modifiée ou créée
+    /// ici entre-temps) : rien n'est écrit. `NotLinked` si la liste n'est
+    /// pas reliée.
+    fn pull_task(
+        &self,
+        list: TaskListId,
+        task: &Task,
+        expected: Option<i64>,
+        resource: &crate::calendar::remote::RemoteResource,
+    ) -> impl Future<Output = Result<bool, CalendarSyncStoreError>> + Send;
+
+    /// Supprime la tâche `uid`, si elle est toujours à la révision
+    /// `expected`, et oublie la ressource `href`, d'un seul tenant ;
+    /// `Ok(false)` si elle a changé entre-temps (rien n'est écrit).
+    fn remove_pulled_task(
+        &self,
+        list: TaskListId,
+        uid: &str,
+        expected: i64,
+        href: &crate::calendar::remote::Href,
+    ) -> impl Future<Output = Result<bool, CalendarSyncStoreError>> + Send;
+
+    /// Enregistre ou remplace une ressource connue ; reliée à une tâche
+    /// absente, elle n'est reliée à rien (laissée de côté).
+    fn save_task_resource(
+        &self,
+        list: TaskListId,
+        link: &crate::calendar::remote::ResourceLink,
+    ) -> impl Future<Output = Result<(), CalendarSyncStoreError>> + Send;
+
+    /// Oublie une ressource (sans effet si inconnue).
+    fn forget_task_resource(
+        &self,
+        list: TaskListId,
+        href: &crate::calendar::remote::Href,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
 // ---------------------------------------------------------------------------
 // Partage d'un agenda en ligne
 // ---------------------------------------------------------------------------

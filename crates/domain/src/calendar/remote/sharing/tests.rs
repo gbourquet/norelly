@@ -49,6 +49,7 @@ fn remote(path: &str, events: bool) -> RemoteCalendar {
         name: "Agenda".into(),
         color: None,
         events,
+        tasks: false,
         writable: true,
         supports_sync: true,
     }

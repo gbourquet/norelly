@@ -136,6 +136,7 @@ const APP_COMMANDS: &[&str] = &[
     "propose_online_calendar",
     "find_online_calendars",
     "confirm_online_calendar_host",
+    "skip_online_calendar_host",
     "forget_online_calendar_search",
     "link_online_calendars",
     "online_calendar_status",

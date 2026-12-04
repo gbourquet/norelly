@@ -650,14 +650,24 @@ export const commands = {
 	 */
 	findOnlineCalendars: (account: number, server: string, username: string, sameAsMail: boolean, password: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("find_online_calendars", { account, server, username, sameAsMail, password })),
 	/**
-	 *  L'utilisateur confirme l'hôte montré par la dernière recherche du
-	 *  compte : Rust lui envoie le mot de passe (l'hôte est celui que Rust a
-	 *  gardé, l'interface ne le désigne pas) et la recherche continue.
+	 *  L'utilisateur confirme l'hôte `host` montré par la dernière recherche
+	 *  du compte : Rust envoie le mot de passe à l'hôte qu'il a gardé et la
+	 *  recherche continue. `host` n'est jamais une adresse : il est seulement
+	 *  comparé à l'hôte gardé, la confirmation refusée s'il diffère (rejeu,
+	 *  réponse hors séquence).
 	 */
-	confirmOnlineCalendarHost: (account: number) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("confirm_online_calendar_host", { account })),
+	confirmOnlineCalendarHost: (account: number, host: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("confirm_online_calendar_host", { account, host })),
+	/**
+	 *  L'utilisateur refuse d'envoyer le mot de passe à l'hôte `host` montré
+	 *  (« Ne pas envoyer ») : Rust écarte cet hôte pour toute la recherche et
+	 *  essaie l'adresse suivante (hôte suivant à confirmer, agendas trouvés,
+	 *  ou échec si plus rien ne reste). Mêmes contrôles que
+	 *  [`confirm_online_calendar_host`].
+	 */
+	skipOnlineCalendarHost: (account: number, host: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("skip_online_calendar_host", { account, host })),
 	/**
 	 *  Oublie la recherche en cours du compte, mot de passe compris (fenêtre
-	 *  fermée, hôte refusé).
+	 *  fermée).
 	 */
 	forgetOnlineCalendarSearch: (account: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("forget_online_calendar_search", { account })),
 	/**

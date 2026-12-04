@@ -309,7 +309,9 @@ pub(crate) fn online_error(e: OnlineCalendarError) -> IpcError {
         OnlineCalendarError::MailPasswordOAuth => {
             IpcError::new(ErrorCodeDto::OnlineCalendarMailPasswordOauth)
         }
-        OnlineCalendarError::NoDiscovery => {
+        // Hôte différent de celui gardé : rien n'est parti, la recherche
+        // est à reprendre.
+        OnlineCalendarError::NoDiscovery | OnlineCalendarError::HostChanged => {
             IpcError::new(ErrorCodeDto::OnlineCalendarSearchExpired)
         }
         OnlineCalendarError::Choice(_) => IpcError::invalid(FieldDto::OnlineCalendarChoice),
@@ -517,27 +519,52 @@ pub async fn find_online_calendars(
     Ok(search_dto(&step))
 }
 
-/// L'utilisateur confirme l'hôte montré par la dernière recherche du
-/// compte : Rust lui envoie le mot de passe (l'hôte est celui que Rust a
-/// gardé, l'interface ne le désigne pas) et la recherche continue.
+/// L'utilisateur confirme l'hôte `host` montré par la dernière recherche
+/// du compte : Rust envoie le mot de passe à l'hôte qu'il a gardé et la
+/// recherche continue. `host` n'est jamais une adresse : il est seulement
+/// comparé à l'hôte gardé, la confirmation refusée s'il diffère (rejeu,
+/// réponse hors séquence).
 #[tauri::command]
 #[specta::specta]
 pub async fn confirm_online_calendar_host(
     state: State<'_, AppState>,
     account: u32,
+    host: String,
 ) -> Result<OnlineCalendarSearchDto, IpcError> {
     let account = existing_account(&state, account).await?.id();
     let step = state
         .online
         .online
-        .confirm_host(account, system_now())
+        .confirm_host(account, &host, system_now())
+        .await
+        .map_err(online_error)?;
+    Ok(search_dto(&step))
+}
+
+/// L'utilisateur refuse d'envoyer le mot de passe à l'hôte `host` montré
+/// (« Ne pas envoyer ») : Rust écarte cet hôte pour toute la recherche et
+/// essaie l'adresse suivante (hôte suivant à confirmer, agendas trouvés,
+/// ou échec si plus rien ne reste). Mêmes contrôles que
+/// [`confirm_online_calendar_host`].
+#[tauri::command]
+#[specta::specta]
+pub async fn skip_online_calendar_host(
+    state: State<'_, AppState>,
+    account: u32,
+    host: String,
+) -> Result<OnlineCalendarSearchDto, IpcError> {
+    let account = existing_account(&state, account).await?.id();
+    let step = state
+        .online
+        .online
+        .skip_host(account, &host, system_now())
         .await
         .map_err(online_error)?;
     Ok(search_dto(&step))
 }
 
 /// Oublie la recherche en cours du compte, mot de passe compris (fenêtre
-/// fermée, hôte refusé).
+/// fermée).
 #[tauri::command]
 #[specta::specta]
 pub async fn forget_online_calendar_search(

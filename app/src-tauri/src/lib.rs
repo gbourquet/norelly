@@ -173,6 +173,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::online::propose_online_calendar,
             calendar::online::find_online_calendars,
             calendar::online::confirm_online_calendar_host,
+            calendar::online::skip_online_calendar_host,
             calendar::online::forget_online_calendar_search,
             calendar::online::link_online_calendars,
             calendar::online::online_calendar_status,

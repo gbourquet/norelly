@@ -138,6 +138,7 @@ permissions = [
   "allow-propose-online-calendar",
   "allow-find-online-calendars",
   "allow-confirm-online-calendar-host",
+  "allow-skip-online-calendar-host",
   "allow-forget-online-calendar-search",
   "allow-link-online-calendars",
   "allow-online-calendar-status",

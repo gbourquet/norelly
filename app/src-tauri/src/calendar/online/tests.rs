@@ -31,6 +31,12 @@ fn link_refusals_become_codes() {
         online_error(OnlineCalendarError::NoDiscovery).code,
         ErrorCodeDto::OnlineCalendarSearchExpired
     );
+    // Hôte confirmé ou écarté différent de celui gardé : la recherche est
+    // à reprendre, rien n'est parti.
+    assert_eq!(
+        online_error(OnlineCalendarError::HostChanged).code,
+        ErrorCodeDto::OnlineCalendarSearchExpired
+    );
     assert_eq!(
         online_error(OnlineCalendarError::MailPasswordUnavailable).code,
         ErrorCodeDto::OnlineCalendarMailPasswordUnavailable

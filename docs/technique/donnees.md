@@ -82,6 +82,7 @@ système.
 | 39 | `0039_date_de_liaison.sql` | date de liaison d'un agenda en ligne (ADR-019) : `caldav_calendars.linked_at` (secondes Unix, `unixepoch()` à l'insertion de la liaison, comme `calendar_objects.modified_at` ; 0 pour les agendas reliés avant la migration). Quand le serveur envoie les invitations, seule une réunion modifiée ici après cette date part sans `SCHEDULE-AGENT=CLIENT` : une réunion déjà là à la liaison n'est jamais renvoyée par le serveur |
 | 40 | `0040_taches.sql` | tâches (VTODO) : `task_lists` (nom, une seule liste par défaut, « Mes tâches », créée d'office et jamais supprimée) ; `tasks` (liste, `UID` unique dans la liste, `done` pour lire à part les tâches à faire et les tâches faites, tâche en JSON revalidée par le domaine, propriétés inconnues réécrites telles quelles ; identifiant `AUTOINCREMENT`, croissant dans l'ordre d'ajout, curseur des pages) |
 | 41 | `0041_taches_filtres.sql` | filtres et tris des tâches : `tasks.priority_rank` (1 à 9, 10 sans priorité), `due_local` (échéance en date seule ou à une heure flottante, heure murale), `due_at` (échéance à une heure UTC ou d'un fuseau, secondes Unix), calculés par le domaine à chaque écriture ; « aujourd'hui », « en retard » et l'ordre (échéance, priorité) en paramètres liés, curseur (clé de tri, identifiant) ; priorité et avancement reçus gardés dans le JSON |
+| 42 | `0042_taches_agenda_rappels.sql` | tâches dans l'agenda et leurs rappels : `tasks.due_day` (jour de l'échéance tel qu'écrit, en jours depuis 1970, indexé ; rempli d'après le JSON des tâches déjà là) pour lire les tâches d'une période ; `task_reminders` (rappels dus des tâches pas encore acquittés, un par tâche et échéance, report ; supprimés avec leur tâche), à côté de `calendar_reminders`, avec le même dernier passage (`calendar_reminder_mark`) |
 | 44 | `0044_sous_taches.sql` | sous-tâches : `tasks.parent_uid` (`UID` de la tâche parente, `RELATED-TO;RELTYPE=PARENT`, dans la même liste ; `NULL` sans parente), source de la parente relue avec la tâche et des liens d'une liste (`task_links`) dont le domaine tire le plan : un seul niveau affiché, niveaux plus profonds à plat, boucles rompues et parente absente au premier niveau, à l'affichage seulement ; suppression d'une tâche et de ses sous-tâches en une requête (`json_each`, paramètre lié) |
 | 46 | `0046_taches_en_ligne.sql` | listes de tâches d'un agenda en ligne (ADR-019, complément du 2026-12-04) : `tasks.revision` et `tasks.modified_at` (révision et date de la dernière écriture, posées par déclencheur quel que soit le chemin ; 0 pour les tâches d'avant la migration) ; `caldav_task_lists` (liste locale reliée à une collection du serveur : adresse, droit d'écriture, `sync-collection`, jeton et `getctag` ; oubliée avec la liste ou l'agenda en ligne du compte, la liste et ses tâches restant ici) ; `caldav_task_resources` (ressources connues, comme `caldav_resources` : reliée à une tâche, supprimée ici et datée par déclencheur, ou laissée de côté) |
 
@@ -214,6 +215,16 @@ en tête et à chaque table.
   ou une semaine après son échéance. Les rappels dus et le dernier
   passage (`calendar_reminder_mark`) s'enregistrent dans une même
   transaction. Une ligne illisible est écartée de la lecture.
+- Tâches dans l'agenda et leurs rappels
+  (`crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`) : `tasks.due_day`
+  garde le jour de l'échéance tel qu'écrit (date, ou jour de l'heure
+  murale), écrit avec la tâche ; une période de l'agenda lit par cet index
+  les jours de la période élargis de deux jours de chaque côté (écart entre
+  fuseaux), puis le domaine garde les tâches dont l'échéance tombe vraiment
+  dans la période (`TaskQuery::tasks_due`, au plus `MAX_AGENDA_TASKS`). Les
+  rappels d'une tâche sont dans son JSON ; leur état dû est une ligne de
+  `task_reminders` (tâche, `UID`, échéance), aux mêmes règles que
+  `calendar_reminders`, supprimée avec la tâche.
 
 ### Lectures d'écran (CQRS léger)
 
@@ -221,7 +232,7 @@ Les écritures passent par le domaine ; les lectures d'écran passent par des
 ports de requête taillés pour l'écran, paginés par curseur
 (`FolderTreeQuery`, `ConversationQuery`, `MessageListQuery`, `SearchIndex`,
 `ContactQuery`, `ContactDirectory`, `CalendarSearchIndex`) ou par
-période (`CalendarQuery`),
+période (`CalendarQuery`, `TaskQuery::tasks_due`),
 implémentés en SQL dans `crates/adapters/sqlite/src/`.
 Bancs : `crates/adapters/sqlite/benches/` (voir [tests](tests.md)).
 

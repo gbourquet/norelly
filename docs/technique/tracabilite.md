@@ -1200,6 +1200,40 @@ lancement, regroupés), ADR-015 (notifications natives).
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (rappel
   ajouté, fiche, rappel retiré, panneau des rappels).
 
+## Tâches : échéances dans l'agenda et rappels
+
+Décisions : ADR-018 (agenda, rappels seulement quand Norelly tourne,
+rattrapage au lancement), ADR-015 (notifications natives).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Rappels d'une tâche : décalage de l'échéance (`RELATED=END`) ou instant fixé, dix au plus ; un décalage du début est refusé (gardé opaque par le traducteur) ; un décalage saisi est rapporté à l'échéance | `crates/domain/src/tasks/task.rs` (`TaskError::Reminder`), `edit.rs` (`on_due`) |
+| VALARM d'un VTODO lus et écrits : affichés, rapportés à l'échéance ou à un instant fixé, dans le modèle ; les autres opaques | `crates/adapters/calendar/src/todo.rs` (`due_anchored`) |
+| Jour d'échéance tel qu'écrit, jours lus élargis de deux jours (écart entre fuseaux), tâche placée si son échéance tombe dans la période (date seule : sur la journée), ordre de l'agenda ; aucune copie en événement | `crates/domain/src/tasks/agenda.rs` (`due_day`, `DueDays`, `in_period`, `sort_agenda`) |
+| Rappels dus et prochaine échéance d'une tâche, tant qu'elle n'est ni faite ni annulée ; clé du rappel : la tâche et son échéance (`ReminderSource::Task`) | `agenda.rs` (`rings`, `task_due_reminder`, `task_next_reminder`), `crates/domain/src/calendar/reminder.rs` (`ReminderSource`) |
+| Port de requête : tâches par jour d'échéance (index `tasks.due_day`, `MAX_AGENDA_TASKS`) ; état des rappels dus des tâches (`task_reminders`), mêmes règles que ceux des événements, supprimé avec la tâche | `crates/domain/src/ports.rs` (`TaskQuery::tasks_due`), `crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`, migration 42 |
+| Lecture des tâches d'une période ; passage du planificateur, présentation, report et acquittement des rappels de tâche par le même mécanisme (tâche supprimée, faite ou annulée : rappel acquitté) | `crates/application/src/tasks/agenda.rs` (`ReadAgendaTasks`), `crates/application/src/calendar/reminders.rs` |
+| Commandes : `read_calendar_tasks` (jours et fuseau revalidés) ; rappel désigné par la tâche (`task`) au lieu de l'agenda, revalidé ; `AppState::tasks_changed` recalcule les rappels | `app/src-tauri/src/calendar/agenda_tasks.rs`, `reminders.rs`, `state.rs` |
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/tasks/agenda/tests.rs`,
+  `tasks/task/tests.rs` (`rappels_rapportes_a_l_echeance_ou_a_un_instant`),
+  `tasks/edit.rs` (`rappels_ramenes_a_l_echeance`).
+- Traducteur : `crates/adapters/calendar/tests/tasks.rs`
+  (`rappels_de_l_echeance_lus_et_reecrits`).
+- Contrats : `crates/test-support/src/tasks_contracts.rs` (`tasks_due`),
+  `reminder_contracts.rs` (rappel d'une tâche), joués contre les faux et
+  SQLite ; montée depuis la version 40
+  (`upgrading_from_v40_fills_task_due_days`), rappels supprimés avec leur
+  tâche.
+- Cas d'usage : `crates/application/src/tasks/agenda/tests.rs`,
+  `calendar/reminders/tests.rs` (`rappels_d_une_tache_comme_ceux_d_un_evenement`).
+- Commandes contre SQLite réel : `app/src-tauri/src/calendar/agenda_tasks/tests.rs`,
+  `reminders/tests.rs` (`rappel_d_une_tache_presente_reporte_et_ignore`).
+
 ## Agenda : déplacer et redimensionner un événement à la souris
 
 Fiche : [agenda.md](../fonctionnel/agenda.md) (« Déplacer ou changer la

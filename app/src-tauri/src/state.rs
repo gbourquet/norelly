@@ -34,6 +34,7 @@ use crate::calendar::online::OnlineCalendarServices;
 use crate::calendar::reminders::ReminderServices;
 use crate::calendar::sharing::SharingServices;
 use crate::calendar::subscriptions::SubscriptionServices;
+use crate::tasks::TaskServices;
 use crate::carddav::CardDavServices;
 use crate::contact_import::PendingImport;
 use crate::mail::MailServices;
@@ -498,6 +499,8 @@ pub struct AppState {
 
     /// Partage des agendas en ligne.
     pub sharing: SharingServices,
+    /// Tâches et leurs listes.
+    pub tasks: TaskServices,
     pub local_data: FsAccountDataStore,
     pub test: AppTestConnection,
     pub discover: AppDiscoverSettings,
@@ -700,6 +703,9 @@ impl AppState {
                 SqliteAccountRepository::new(db.clone()),
             ),
             sharing: SharingServices::new(caldav),
+            tasks: TaskServices {
+                store: norelly_sqlite::tasks::SqliteTaskStore::new(db.clone()),
+            },
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),
             imports: ContactImports::default(),

@@ -56,7 +56,7 @@ const UID_RANDOM_BYTES: usize = 16;
 
 /// `UID` d'un nouvel événement (RFC 5545 § 3.8.4.7 : unique au monde) :
 /// 128 bits aléatoires en hexadécimal, suivis de `@norelly`.
-pub(super) fn new_uid() -> Result<String, IpcError> {
+pub(crate) fn new_uid() -> Result<String, IpcError> {
     let mut bytes = [0_u8; UID_RANDOM_BYTES];
     getrandom::fill(&mut bytes).map_err(|e| IpcError::internal(format!("aléa : {e}")))?;
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -340,7 +340,7 @@ pub async fn create_calendar_event(
 
 /// Fuseau IANA `raw` de l'utilisateur, revalidé et connu (refusé avant
 /// toute lecture).
-pub(super) fn user_zone(state: &AppState, raw: &str) -> Result<TimeZoneId, IpcError> {
+pub(crate) fn user_zone(state: &AppState, raw: &str) -> Result<TimeZoneId, IpcError> {
     let zone = zone_of(raw)?;
     state
         .calendar

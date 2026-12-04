@@ -28,6 +28,7 @@ pub mod settings;
 pub mod single_instance;
 pub mod state;
 pub mod task_from_mail;
+pub mod tasks;
 #[cfg(test)]
 mod test_app;
 pub mod updates;
@@ -188,6 +189,17 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::sharing::unshare_calendar,
             calendar::sharing::calendar_share_invitations,
             calendar::sharing::reply_calendar_share,
+            tasks::list_task_lists,
+            tasks::ensure_default_task_list,
+            tasks::create_task_list,
+            tasks::rename_task_list,
+            tasks::delete_task_list,
+            tasks::list_tasks,
+            tasks::get_task,
+            tasks::create_task,
+            tasks::update_task,
+            tasks::set_task_done,
+            tasks::delete_task,
             updates::update_status,
             updates::install_update,
         ])

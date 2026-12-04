@@ -723,6 +723,41 @@ export const commands = {
 	 *  l'invitant si ni le serveur ni l'invitation ne le nomment).
 	 */
 	replyCalendarShare: (accountId: number, uid: string, accept: boolean) => typedError<ShareReplyDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("reply_calendar_share", { accountId, uid, accept })),
+	/**
+	 *  Listes de tâches, la liste par défaut d'abord, avec leurs nombres de
+	 *  tâches à faire et faites.
+	 */
+	listTaskLists: () => typedError<TaskListDto[], IpcError_Serialize>(__TAURI_INVOKE("list_task_lists")),
+	/**
+	 *  Crée la liste par défaut nommée `name` (« Mes tâches », dans la langue
+	 *  de l'utilisateur) si elle manque ; `true` si elle a été créée. Appelé
+	 *  au démarrage.
+	 */
+	ensureDefaultTaskList: (name: string) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("ensure_default_task_list", { name })),
+	/**  Nouvelle liste nommée `name`. */
+	createTaskList: (name: string) => typedError<TaskListDto, IpcError_Serialize>(__TAURI_INVOKE("create_task_list", { name })),
+	renameTaskList: (list: number, name: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("rename_task_list", { list, name })),
+	/**  Supprime la liste et ses tâches ; renvoie leur nombre. */
+	deleteTaskList: (list: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_task_list", { list })),
+	/**
+	 *  Page des tâches de la liste `list`, à faire (`done` faux) ou faites,
+	 *  par ordre d'ajout, après la tâche `after` ; au plus `limit` (borné par
+	 *  le domaine). Échéances rendues dans le fuseau IANA `zone`.
+	 */
+	listTasks: (list: number, done: boolean, after: number | null, limit: number, zone: string) => typedError<TaskPageDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("list_tasks", { list, done, after, limit, zone })),
+	/**  Tâche `task`, échéance rendue dans le fuseau IANA `zone`. */
+	getTask: (task: number, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_task", { task, zone })),
+	/**
+	 *  Ajoute une tâche à faire en fin de la liste `list` ; une échéance avec
+	 *  heure est une heure murale du fuseau IANA `zone`.
+	 */
+	createTask: (list: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("create_task", { list, draft, zone })),
+	/**  Modifie le titre, les notes et l'échéance de la tâche `task`. */
+	updateTask: (task: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("update_task", { task, draft, zone })),
+	/**  Coche (`done`) ou décoche la tâche `task`. */
+	setTaskDone: (task: number, done: boolean, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_done", { task, done, zone })),
+	/**  Supprime la tâche `task` ; `false` si elle n'existait plus. */
+	deleteTask: (task: number) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("delete_task", { task })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -2865,6 +2900,10 @@ export type ErrorCodeDto =
 "calendar_share_certificate" | 
 /**  Partage : réponse du serveur en erreur ou illisible. */
 "calendar_share_server_error" | 
+/**  Une liste de tâches porte déjà ce nom. */
+"task_list_exists" | 
+/**  La liste de tâches par défaut ne se supprime pas. */
+"task_list_default" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -3117,7 +3156,19 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Rappel dû désigné (occurrence, durée du report). */
 "reminder" | 
 /**  Commentaire d'une réponse à une invitation. */
-"invitation_comment";
+"invitation_comment" | 
+/**  Liste de tâches (identifiant). */
+"task_list" | 
+/**  Nom d'une liste de tâches. */
+"task_list_name" | 
+/**  Tâche (identifiant). */
+"task" | 
+/**  Titre d'une tâche. */
+"task_title" | 
+/**  Notes d'une tâche. */
+"task_notes" | 
+/**  Échéance d'une tâche. */
+"task_due";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -4435,6 +4486,52 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
  */
 { kind: "calendar_changed"; account: number };
 
+/**  Saisie d'une tâche, revalidée par le domaine. */
+export type TaskDraftDto = TaskDraftDto_Serialize | TaskDraftDto_Deserialize;
+
+/**  Saisie d'une tâche, revalidée par le domaine. */
+export type TaskDraftDto_Deserialize = {
+	title: string,
+	notes: string,
+	due?: TaskDueDto | null,
+};
+
+/**  Saisie d'une tâche, revalidée par le domaine. */
+export type TaskDraftDto_Serialize = {
+	title: string,
+	notes: string,
+	due: TaskDueDto | null,
+};
+
+/**  Une tâche. Textes bruts, affichés échappés. */
+export type TaskDto = TaskDto_Serialize | TaskDto_Deserialize;
+
+/**  Une tâche. Textes bruts, affichés échappés. */
+export type TaskDto_Deserialize = {
+	id: number,
+	list: number,
+	title: string,
+	notes: string,
+	due?: TaskDueDto | null,
+	done: boolean,
+};
+
+/**  Une tâche. Textes bruts, affichés échappés. */
+export type TaskDto_Serialize = {
+	id: number,
+	list: number,
+	title: string,
+	notes: string,
+	due: TaskDueDto | null,
+	done: boolean,
+};
+
+/**
+ *  Échéance d'une tâche : un jour, ou un jour et une heure murale du
+ *  fuseau de l'utilisateur.
+ */
+export type TaskDueDto = { kind: "day"; date: CivilDateDto } | { kind: "at"; at: CivilDateTimeDto };
+
 /**  Préremplissage de la fiche d'une tâche créée depuis un mail. */
 export type TaskFromMailDto = TaskFromMailDto_Serialize | TaskFromMailDto_Deserialize;
 
@@ -4456,6 +4553,41 @@ export type TaskFromMailDto_Serialize = {
 	notes: string,
 	/**  Absent si le mail n'a pas de `Message-ID`. */
 	mail: MailLinkDto | null,
+};
+
+/**  Liste de tâches, avec ses nombres de tâches à faire et faites. */
+export type TaskListDto = {
+	id: number,
+	/**  Texte brut, affiché échappé. */
+	name: string,
+	/**  « Mes tâches » : renommable, jamais supprimée. */
+	default: boolean,
+	open: number,
+	done: number,
+};
+
+/**
+ *  Page de tâches ; `next` : identifiant à repasser comme `after` pour la
+ *  page suivante, absent à la fin.
+ */
+export type TaskPageDto = TaskPageDto_Serialize | TaskPageDto_Deserialize;
+
+/**
+ *  Page de tâches ; `next` : identifiant à repasser comme `after` pour la
+ *  page suivante, absent à la fin.
+ */
+export type TaskPageDto_Deserialize = {
+	tasks: TaskDto_Deserialize[],
+	next?: number | null,
+};
+
+/**
+ *  Page de tâches ; `next` : identifiant à repasser comme `after` pour la
+ *  page suivante, absent à la fin.
+ */
+export type TaskPageDto_Serialize = {
+	tasks: TaskDto_Serialize[],
+	next: number | null,
 };
 
 /**  Période, en heures locales (`AAAA-MM-JJTHH:MM:SS`) du fuseau demandé. */

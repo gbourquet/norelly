@@ -349,6 +349,10 @@ pub enum ErrorCodeDto {
     CalendarShareCertificate,
     /// Partage : réponse du serveur en erreur ou illisible.
     CalendarShareServerError,
+    /// Une liste de tâches porte déjà ce nom.
+    TaskListExists,
+    /// La liste de tâches par défaut ne se supprime pas.
+    TaskListDefault,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -455,6 +459,18 @@ pub enum FieldDto {
     Reminder,
     /// Commentaire d'une réponse à une invitation.
     InvitationComment,
+    /// Liste de tâches (identifiant).
+    TaskList,
+    /// Nom d'une liste de tâches.
+    TaskListName,
+    /// Tâche (identifiant).
+    Task,
+    /// Titre d'une tâche.
+    TaskTitle,
+    /// Notes d'une tâche.
+    TaskNotes,
+    /// Échéance d'une tâche.
+    TaskDue,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -3482,7 +3498,7 @@ pub struct CalendarPlanningDto {
 }
 
 /// Heure murale saisie (sans fuseau), revalidée par le domaine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct CivilDateTimeDto {
     pub date: CivilDateDto,
     pub hour: u8,
@@ -3894,4 +3910,52 @@ pub struct AvailabilityDto {
     pub source: AvailabilitySourceDto,
     pub free: Vec<TimeSlotDto>,
     pub suggestions: Vec<TimeSlotDto>,
+}
+
+/// Liste de tâches, avec ses nombres de tâches à faire et faites.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskListDto {
+    pub id: u32,
+    /// Texte brut, affiché échappé.
+    pub name: String,
+    /// « Mes tâches » : renommable, jamais supprimée.
+    pub default: bool,
+    pub open: u32,
+    pub done: u32,
+}
+
+/// Échéance d'une tâche : un jour, ou un jour et une heure murale du
+/// fuseau de l'utilisateur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TaskDueDto {
+    Day { date: CivilDateDto },
+    At { at: CivilDateTimeDto },
+}
+
+/// Une tâche. Textes bruts, affichés échappés.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskDto {
+    pub id: u32,
+    pub list: u32,
+    pub title: String,
+    pub notes: String,
+    pub due: Option<TaskDueDto>,
+    pub done: bool,
+}
+
+/// Saisie d'une tâche, revalidée par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct TaskDraftDto {
+    pub title: String,
+    pub notes: String,
+    pub due: Option<TaskDueDto>,
+}
+
+/// Page de tâches ; `next` : identifiant à repasser comme `after` pour la
+/// page suivante, absent à la fin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskPageDto {
+    pub tasks: Vec<TaskDto>,
+    pub next: Option<u32>,
 }

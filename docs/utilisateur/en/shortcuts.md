@@ -148,6 +148,7 @@ cursor in the **Search the calendar** box; `Esc` closes the search.
 |---|---|
 | Open tasks | `Ctrl+3` |
 | New task list | palette |
+| Create task | palette |
 
 In tasks, the **Add a task** box adds the typed task to the chosen list
 with `Enter`. See [Tasks](tasks.md).

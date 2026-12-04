@@ -150,6 +150,7 @@ recherche.
 |---|---|
 | Ouvrir les tâches | `Ctrl+3` |
 | Nouvelle liste de tâches | palette |
+| Créer une tâche | palette |
 
 Dans les tâches, le champ **Ajouter une tâche** ajoute la tâche tapée à
 la liste choisie avec `Entrée`. Voir [Tâches](tasks.md).

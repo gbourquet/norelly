@@ -54,6 +54,7 @@ import type {
   MailLinkDto,
   ScopeDto,
   SitePageDto,
+  TaskDraftDto,
   TaskDto,
   TaskListDto,
 } from "./ipc/api";
@@ -365,6 +366,12 @@ class AppState {
   taskListTarget = $state<TaskListDto | null>(null);
   /** Tâche ouverte dans son dialogue (notes, échéance). */
   taskToEdit = $state<TaskDto | null>(null);
+  /** Nouvelle tâche préremplie d'après un mail (fiche ouverte sans tâche
+   * enregistrée). */
+  taskFromMail = $state<TaskDraftDto | null>(null);
+  /** Le mail d'origine de la tâche ouverte n'est plus là (signalé sur la
+   * fiche). */
+  taskMailMissing = $state(false);
 
   /** Affiche les tâches à la place du courrier : « Mes tâches » créée
    * d'office, avec son nom dans la langue de l'interface. */
@@ -385,7 +392,26 @@ class AppState {
   /** Dialogue de la tâche `task` : titre, notes, échéance. */
   openTask(task: TaskDto): void {
     this.taskToEdit = task;
+    this.taskFromMail = null;
+    this.taskMailMissing = false;
     this.open("task-edit");
+  }
+
+  /** Fiche d'une nouvelle tâche préremplie (`draft`, d'après un mail). */
+  newTaskFromMail(draft: TaskDraftDto): void {
+    this.taskToEdit = null;
+    this.taskFromMail = draft;
+    this.taskMailMissing = false;
+    this.open("task-edit");
+  }
+
+  /** « Ouvrir le mail d'origine » de la tâche ouverte : courrier affiché
+   * sur le mail, fiche fermée ; mail supprimé : signalé sur la fiche. */
+  async openTaskMail(): Promise<void> {
+    const link = this.taskToEdit?.mail ?? null;
+    if (link === null) return;
+    if (await openLinkedMail(link)) this.close();
+    else this.taskMailMissing = true;
   }
 
   /** Affiche le carnet d'adresses à la place du courrier. */
@@ -819,6 +845,36 @@ async function createEventFromMessage(): Promise<void> {
     mail: prefill.mail,
   });
 }
+/** « Créer une tâche » : le dernier message de la conversation ouverte
+ * (ou visée, ouverte d'abord) préremplit la fiche d'une nouvelle tâche
+ * (titre, notes citant l'expéditeur et la date, lien vers le mail,
+ * décidés par Rust), dans la liste de tâches affichée. */
+async function createTaskFromMessage(): Promise<void> {
+  if (mail.opened === null) await mail.open();
+  const message = mail.messages.at(-1);
+  if (message === undefined) return;
+  let prefill;
+  try {
+    prefill = await api.prepareTaskFromMessage(
+      message.id,
+      m.task_from_mail_attribution({
+        from: citedSender(message.from),
+        date: longDate(message.date),
+      }),
+    );
+  } catch (e) {
+    mail.notice = { text: errorText(e), undoable: false };
+    return;
+  }
+  await app.showTasks();
+  app.newTaskFromMail({
+    title: prefill.title,
+    notes: prefill.notes,
+    due: null,
+    mail: prefill.mail,
+  });
+}
+
 /** Rappels de l'agenda : manqués présentés au lancement, rappels à
  * échéance notifiés, report et acquittement. */
 export const reminders = new RemindersState(api, {
@@ -1497,6 +1553,16 @@ export function registerAppCommands(): () => void {
       // la liste (menu contextuel), ouverte d'abord.
       when: (ctx) => (ctx.reading ? mail.messages.length > 0 : ctx.hasTargets && ctx.marked === 0),
       run: () => createEventFromMessage(),
+    }),
+    registry.register({
+      id: "tasks.from-message",
+      title: m.cmd_tasks_from_message(),
+      group: m.group_tasks(),
+      keywords: words(m.cmd_tasks_from_message_keywords()),
+      // Comme « Créer un événement » : conversation ouverte, ou une seule
+      // visée dans la liste (menu contextuel), ouverte d'abord.
+      when: (ctx) => (ctx.reading ? mail.messages.length > 0 : ctx.hasTargets && ctx.marked === 0),
+      run: () => createTaskFromMessage(),
     }),
     ...(
       [

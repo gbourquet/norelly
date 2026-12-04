@@ -205,7 +205,7 @@ export class TasksState {
     try {
       const task = await this.#api.createTask(
         id,
-        { title: title.trim(), notes: "", due: null },
+        { title: title.trim(), notes: "", due: null, mail: null },
         this.#zone(),
       );
       // Tâche ajoutée en fin de liste : visible seulement si tout est lu.
@@ -215,6 +215,21 @@ export class TasksState {
     } catch (e) {
       this.error = errorText(e);
       return false;
+    }
+  }
+
+  /** Crée la tâche `draft` (titre, notes, échéance, mail d'origine) dans
+   * la liste choisie ; renvoie le texte du refus, `null` si c'est fait. */
+  async create(draft: TaskDraftDto): Promise<string | null> {
+    const id = this.selectedId;
+    if (id === null) return null;
+    try {
+      const task = await this.#api.createTask(id, draft, this.#zone());
+      if (this.#openNext === null) this.open = [...this.open, task];
+      await this.#refreshCounts();
+      return null;
+    } catch (e) {
+      return errorText(e);
     }
   }
 

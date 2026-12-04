@@ -1,20 +1,37 @@
 <script lang="ts">
   // Une tâche ouverte : titre, notes, échéance (un jour, avec une heure
   // facultative dans le fuseau de l'utilisateur). Rust revalide tout ;
-  // un refus s'affiche sous le formulaire.
+  // un refus s'affiche sous le formulaire. Sans tâche enregistrée mais
+  // avec un préremplissage (créée depuis un mail), la fiche crée la tâche
+  // dans la liste choisie. Une tâche créée depuis un mail propose de
+  // rouvrir ce mail, ou signale qu'il n'est plus là.
   import Modal from "./Modal.svelte";
+  import MailIcon from "@lucide/svelte/icons/mail";
   import { m } from "../lib/paraglide/messages.js";
-  import type { TaskDto } from "../lib/ipc/api";
+  import type { TaskDraftDto, TaskDto } from "../lib/ipc/api";
   import { dueFields, dueOf, type TasksState } from "../lib/tasks.svelte";
 
   interface Props {
     open: boolean;
     task: TaskDto | null;
+    /** Nouvelle tâche préremplie (créée depuis un mail). */
+    prefill?: TaskDraftDto | null;
+    /** Le mail d'origine de `task` n'est plus là. */
+    mailMissing?: boolean;
+    onOpenMail?: () => void;
     tasks: TasksState;
     onClose: () => void;
   }
 
-  let { open, task, tasks, onClose }: Props = $props();
+  let {
+    open,
+    task,
+    prefill = null,
+    mailMissing = false,
+    onOpenMail = () => undefined,
+    tasks,
+    onClose,
+  }: Props = $props();
 
   let title = $state("");
   let notes = $state("");
@@ -23,20 +40,26 @@
   let error = $state<string | null>(null);
   let busy = $state(false);
 
-  // Champs remplis à chaque ouverture, d'après la tâche.
+  // Champs remplis à chaque ouverture, d'après la tâche ou le
+  // préremplissage.
   $effect(() => {
-    if (!open || task === null) return;
-    title = task.title;
-    notes = task.notes;
-    ({ date, time } = dueFields(task.due));
+    const source = task ?? prefill;
+    if (!open || source === null) return;
+    title = source.title;
+    notes = source.notes;
+    ({ date, time } = dueFields(source.due ?? null));
     error = null;
   });
 
   async function submit(): Promise<void> {
-    if (task === null || busy) return;
+    if (busy || (task === null && prefill === null)) return;
     busy = true;
     try {
-      error = await tasks.save(task.id, { title, notes, due: dueOf(date, time) });
+      const due = dueOf(date, time);
+      error =
+        task !== null
+          ? await tasks.save(task.id, { title, notes, due, mail: null })
+          : await tasks.create({ title, notes, due, mail: prefill?.mail ?? null });
       if (error === null) onClose();
     } finally {
       busy = false;
@@ -44,7 +67,13 @@
   }
 </script>
 
-<Modal {open} title={m.tasks_dialog_title()} width="520px" {onClose} locked={busy}>
+<Modal
+  {open}
+  title={task === null && prefill !== null ? m.tasks_new_dialog_title() : m.tasks_dialog_title()}
+  width="520px"
+  {onClose}
+  locked={busy}
+>
   <form
     class="task-form"
     onsubmit={(e) => {
@@ -82,6 +111,16 @@
         >
       {/if}
     </div>
+    {#if task?.mail}
+      {#if mailMissing}
+        <p class="mail-missing" role="status">{m.task_mail_missing()}</p>
+      {:else}
+        <button class="btn btn-ghost mail-link" type="button" disabled={busy} onclick={onOpenMail}>
+          <MailIcon size={16} aria-hidden="true" />
+          {m.task_open_mail()}
+        </button>
+      {/if}
+    {/if}
     {#if error}
       <p class="error" role="alert">{error}</p>
     {/if}
@@ -131,5 +170,17 @@
   .error {
     margin: 0;
     color: var(--color-danger);
+  }
+
+  .mail-link {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .mail-missing {
+    margin: 0;
+    color: var(--color-text-muted);
   }
 </style>

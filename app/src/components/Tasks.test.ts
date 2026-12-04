@@ -23,6 +23,7 @@ const task = (id: number, title: string, extra: Partial<TaskDto> = {}): TaskDto 
   notes: "",
   due: null,
   done: false,
+  mail: null,
   ...extra,
 });
 
@@ -117,7 +118,7 @@ describe("vue de la liste", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Ajouter" }));
     expect(api.createTask).toHaveBeenCalledWith(
       1,
-      { title: "Lait", notes: "", due: null },
+      { title: "Lait", notes: "", due: null, mail: null },
       "Europe/Paris",
     );
     await waitFor(() => expect(field).toHaveValue(""));
@@ -143,9 +144,46 @@ describe("fenêtre de la tâche", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     expect(api.updateTask).toHaveBeenCalledWith(
       2,
-      { title: "Rapport", notes: "Chiffres", due: null },
+      { title: "Rapport", notes: "Chiffres", due: null, mail: null },
       "Europe/Paris",
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("préremplie depuis un mail : « Nouvelle tâche », créée avec son lien", async () => {
+    const { api, tasks } = await shown();
+    const onClose = vi.fn();
+    const mail = { account: 1, message_id: "rap.1@example.com" };
+    const prefill = { title: "Rapport annuel", notes: "Message d'Alice :", due: null, mail };
+    render(TaskDialog, { props: { open: true, task: null, prefill, tasks, onClose } });
+    expect(screen.getByRole("heading", { name: "Nouvelle tâche" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Titre")).toHaveValue("Rapport annuel");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Message d'Alice :");
+    // Pas encore enregistrée : rien à rouvrir.
+    expect(screen.queryByRole("button", { name: "Ouvrir le mail d'origine" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(api.createTask).toHaveBeenCalledWith(
+      1,
+      { title: "Rapport annuel", notes: "Message d'Alice :", due: null, mail },
+      "Europe/Paris",
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("tâche créée depuis un mail : « Ouvrir le mail d'origine », ou mail introuvable", async () => {
+    const { tasks } = await shown();
+    const onOpenMail = vi.fn();
+    const linked = task(4, "Relire", { mail: { account: 1, message_id: "r@example.com" } });
+    const view = render(TaskDialog, {
+      props: { open: true, task: linked, tasks, onClose: vi.fn(), onOpenMail },
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Ouvrir le mail d'origine" }));
+    expect(onOpenMail).toHaveBeenCalled();
+    await view.rerender({ open: true, task: linked, tasks, onClose: vi.fn(), mailMissing: true });
+    expect(screen.queryByRole("button", { name: "Ouvrir le mail d'origine" })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Le mail d'origine n'est plus disponible");
+    // Sans lien : ni bouton ni message.
+    await view.rerender({ open: true, task: open[0] ?? null, tasks, onClose: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Ouvrir le mail d'origine" })).toBeNull();
   });
 });

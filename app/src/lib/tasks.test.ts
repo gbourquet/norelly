@@ -77,6 +77,7 @@ function fakeApi() {
         notes: draft.notes,
         due: draft.due ?? null,
         done: false,
+        mail: draft.mail ?? null,
       };
       tasks.push(task);
       return task;
@@ -129,7 +130,7 @@ describe("tâches", () => {
     expect(await state.add(" Acheter du pain ")).toBe(true);
     expect(api.createTask).toHaveBeenCalledWith(
       state.selected?.id,
-      { title: "Acheter du pain", notes: "", due: null },
+      { title: "Acheter du pain", notes: "", due: null, mail: null },
       "Europe/Paris",
     );
     expect(state.open.map((t) => t.title)).toEqual(["Acheter du pain"]);
@@ -158,17 +159,33 @@ describe("tâches", () => {
     await state.add("Rapport");
     const task = nth(state.open, 0);
     const due = { kind: "day" as const, date: { year: 2025, month: 6, day: 3 } };
-    expect(await state.save(task.id, { title: "Rapport annuel", notes: "Chiffres", due })).toBe(
-      null,
-    );
+    expect(
+      await state.save(task.id, { title: "Rapport annuel", notes: "Chiffres", due, mail: null }),
+    ).toBe(null);
     expect(state.open[0]).toMatchObject({ title: "Rapport annuel", notes: "Chiffres", due });
-    expect(await state.save(task.id, { title: " ", notes: "", due: null })).toBe(
+    expect(await state.save(task.id, { title: " ", notes: "", due: null, mail: null })).toBe(
       "Valeur refusée : titre de la tâche.",
     );
     await state.remove(nth(state.open, 0));
     expect(api.deleteTask).toHaveBeenCalledWith(task.id);
     expect(state.open).toEqual([]);
     expect(state.selected?.open).toBe(0);
+  });
+
+  it("crée une tâche préremplie (depuis un mail) dans la liste choisie, lien gardé", async () => {
+    const { api, state } = await opened();
+    const mail = { account: 1, message_id: "dej.1@example.com" };
+    const draft = { title: "Déjeuner jeudi", notes: "Message d'Alice :", due: null, mail };
+    expect(await state.create(draft)).toBe(null);
+    expect(api.createTask).toHaveBeenCalledWith(state.selected?.id, draft, "Europe/Paris");
+    expect(state.open).toHaveLength(1);
+    expect(state.open[0]).toMatchObject({ title: "Déjeuner jeudi", mail });
+    expect(state.selected?.open).toBe(1);
+    // Refus : le texte de l'erreur, rien d'ajouté.
+    expect(await state.create({ ...draft, title: " " })).toBe(
+      "Valeur refusée : titre de la tâche.",
+    );
+    expect(state.open).toHaveLength(1);
   });
 
   it("crée, renomme et supprime une liste ; la liste par défaut reste", async () => {

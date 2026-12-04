@@ -1108,6 +1108,9 @@
 <TaskDialog
   open={app.dialog === "task-edit"}
   task={app.taskToEdit}
+  prefill={app.taskFromMail}
+  mailMissing={app.taskMailMissing}
+  onOpenMail={() => void app.openTaskMail()}
   {tasks}
   onClose={() => app.close()}
 />

@@ -1771,6 +1771,52 @@ Courrier / Agenda / Tâches).
 - Scénario de bout en bout : `app/e2e/specs/tasks.e2e.mjs` ; captures
   `tasks-*`.
 
+## Tâches : créer une tâche depuis un mail
+
+Fiche : [taches.md](../fonctionnel/taches.md) (« Créer une tâche depuis
+un mail »). Décision : ADR-018 (même lien vers le mail que les
+événements).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Préremplissage : titre = sujet sans préfixes de réponse ou de transfert ; notes = attribution reçue de l'interface (expéditeur, date) puis citation `> ` du début du texte, bornée ; aucune échéance ni rien d'autre lu dans le texte (même règle que l'événement, `prefill_from_mail`) | `crates/domain/src/tasks/from_mail.rs` (`prefill_task_from_mail`) |
+| Lien vers le mail d'origine (`MailLink` : compte et `Message-ID`) : pris à la création seulement (`TaskDraft::mail`), gardé à la modification ; retiré pour un partage (`Task::without_mail_link`) | `crates/domain/src/tasks/edit.rs` (`new_task`, `edited_task`), `task.rs` (`TaskInput::mail_link`) |
+| Mail relu localement sans téléchargement (complet, sinon en-têtes : citation vide ; pas encore téléchargé : introuvable), lecture partagée avec l'événement | `crates/application/src/tasks/from_mail.rs` (`PrepareTaskFromMail`), `crates/application/src/calendar/from_mail.rs` (`read_mail`) |
+| Stockage du lien dans le JSON de la tâche (clé `mail`), relu et revalidé (ligne écartée si invalide) ; sans migration | `crates/adapters/sqlite/src/tasks/record.rs` |
+| Jamais par iCalendar : lien jamais écrit dans un VTODO (ressource synchronisée, export) ; `X-NORELLY-MAIL` d'un fichier reçu écarté, ni lien ni propriété gardée | `crates/adapters/calendar/src/todo.rs` (`todo_model_owned`, `read_task`) |
+| Commandes : message (`MessageId::new`) et lien (`AccountId::new`, `MailLink::new`) revalidés, attribution assainie (`server_text`) ; refus en `invalid_input` (`message`, `account`), `not_found` (`message`) ; mail rouvert par `find_linked_mail` (disparu : `null`, sans erreur) | `app/src-tauri/src/task_from_mail.rs` (`prepare_task_from_message`), `app/src-tauri/src/tasks.rs` (`TaskDraftDto::mail`, `TaskDto::mail`) |
+| Commande « Créer une tâche » (dernier message de la conversation ouverte ou visée) : vue Tâches, fenêtre **Nouvelle tâche** préremplie, créée dans la liste affichée ; fenêtre d'une tâche : « Ouvrir le mail d'origine » (courrier, dossier du mail, conversation ouverte) ou mail introuvable signalé | `app/src/lib/app.svelte.ts` (`tasks.from-message`, `newTaskFromMail`, `openTaskMail`), `app/src/lib/tasks.svelte.ts` (`create`), `TaskDialog.svelte` |
+| Éléments visibles : « Plus… » du mail ouvert, menu contextuel d'une conversation | `app/src/lib/visible-actions.ts` (`readerActions`, `menuActions`) |
+
+### Clés des messages
+
+`cmd_tasks_from_message*`, `task_from_mail_attribution`,
+`task_open_mail`, `task_mail_missing`, `tasks_new_dialog_title`.
+
+### Commandes
+
+`tasks.from-message` (sans raccourci : palette, « Plus… », clic droit).
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/tasks/from_mail.rs`, `edit.rs` (lien pris
+  à la création, gardé à la modification), `task/tests.rs` (partage
+  sans lien).
+- Traducteur : `crates/adapters/calendar/tests/tasks.rs`
+  (`lien_vers_le_mail_jamais_ecrit_ni_lu`).
+- Stockage : `crates/adapters/sqlite/src/tasks/record.rs`
+  (`lien_vers_le_mail_garde`).
+- Cas d'usage : `crates/application/src/tasks/from_mail.rs`.
+- Commandes : `app/src-tauri/src/task_from_mail/tests.rs`,
+  `app/src-tauri/src/tasks/tests.rs`
+  (`une_tache_creee_depuis_un_mail_garde_son_lien`).
+- Interface : `app-task-from-mail.test.ts`, `tasks.test.ts`,
+  `visible-actions.test.ts`, `docs.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/tasks.e2e.mjs`
+  (« crée une tâche depuis un mail »).
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

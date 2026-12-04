@@ -62,6 +62,30 @@ Les tâches restent sur cet ordinateur.
 - Supprimer une liste demande confirmation et dit combien de tâches
   partent avec elle.
 
+### Créer une tâche depuis un mail
+
+- **Créer une tâche** se trouve dans le menu **Plus…** du mail ouvert et
+  dans le menu du clic droit sur une conversation de la liste (et dans la
+  palette de commandes). Il vise le dernier message de la conversation.
+- Les tâches s'affichent, avec la fenêtre **Nouvelle tâche** préremplie :
+  - le **titre** reprend le sujet du mail, sans ses « Re : », « Fwd : »,
+    « TR : » et semblables ;
+  - les **notes** citent l'expéditeur et la date du mail, puis le début
+    de son texte (texte brut, coupé proprement entre deux mots s'il est
+    long) ;
+  - aucune échéance : rien n'est deviné dans le texte du mail.
+- Tout reste modifiable avant d'enregistrer ; **Enregistrer** ajoute la
+  tâche à la liste affichée, **Annuler** ne crée rien.
+- La tâche garde un lien vers le mail d'où elle vient : sa fenêtre
+  propose **Ouvrir le mail d'origine**, qui revient au courrier, sur le
+  dossier du mail, et l'ouvre. Le lien suit le mail s'il est rangé dans
+  un autre dossier. Si le mail a été supprimé, la fenêtre l'indique à la
+  place du lien, sans erreur.
+- Ce lien ne sert qu'à Norelly sur cet ordinateur : il ne quitte jamais
+  l'ordinateur, ni à l'export ni à la synchronisation des tâches.
+- Si le mail n'est pas encore disponible sur l'ordinateur, la commande
+  l'explique et ne crée rien.
+
 ## Règles
 
 - Une seule liste par défaut, **Mes tâches**, toujours présente.
@@ -91,6 +115,8 @@ Les tâches restent sur cet ordinateur.
 - « Supprimer la liste « Courses » ? » — « Ses tâches (3) seront
   supprimées aussi. »
 - « Valeur refusée : échéance de la tâche. »
+- « Le mail d'origine n'est plus disponible (supprimé ou déplacé hors de
+  Norelly). »
 
 ## Raccourcis
 
@@ -98,4 +124,5 @@ Les tâches restent sur cet ordinateur.
 |---|---|
 | Ouvrir les tâches | `Ctrl+3` |
 | Nouvelle liste de tâches | palette de commandes |
+| Créer une tâche (depuis le mail ouvert ou visé) | palette de commandes |
 | Ajouter la tâche tapée | `Entrée` dans le champ **Ajouter une tâche** |

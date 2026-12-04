@@ -58,6 +58,19 @@ Click **Delete** on the right of the task.
 - A list's **⋯** button lets you **rename** or **delete** it (with all its
   tasks, after confirmation). **My tasks** can be renamed but not deleted.
 
+## Creating a task from an email
+
+An email asks you to do something? In the **More…** menu of the open
+email, or by right-clicking the conversation in the list, choose
+**Create task**. The **New task** window opens, already filled in: the
+title is the email's subject, the notes say who sent it and when, with
+the beginning of the message. Add a due date if you need one, then click
+**Save**: the task joins the list on screen.
+
+Later, open the task and click **Open the original email** to read the
+email again. If it has been deleted in the meantime, the window tells
+you.
+
 ## With the keyboard
 
 `Ctrl+3` opens your tasks. See the [keyboard shortcuts cheat

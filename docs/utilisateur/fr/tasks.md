@@ -61,6 +61,20 @@ Cliquez sur **Supprimer** à droite de la tâche.
   **supprimer** (avec toutes ses tâches, après confirmation). **Mes
   tâches** se renomme mais ne se supprime pas.
 
+## Créer une tâche depuis un mail
+
+Un mail vous demande quelque chose ? Dans le menu **Plus…** du mail
+ouvert, ou d'un clic droit sur la conversation dans la liste, choisissez
+**Créer une tâche**. La fenêtre **Nouvelle tâche** s'ouvre, déjà
+remplie : le titre reprend le sujet du mail, les notes rappellent qui
+l'a envoyé et quand, avec le début du message. Ajoutez une échéance si
+besoin, puis cliquez sur **Enregistrer** : la tâche rejoint la liste
+affichée.
+
+Plus tard, ouvrez la tâche et cliquez sur **Ouvrir le mail d'origine**
+pour relire le mail. S'il a été supprimé entre-temps, la fenêtre vous le
+signale.
+
 ## Au clavier
 
 `Ctrl+3` ouvre les tâches. Voir l'[aide-mémoire des

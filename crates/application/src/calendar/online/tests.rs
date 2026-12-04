@@ -333,8 +333,6 @@ async fn the_mail_password_goes_unasked_to_the_known_provider() {
 async fn an_srv_target_outside_the_mail_domain_waits_for_a_confirmation() {
     let w = world().await;
     srv_target(&w, "example.com", "dav.evil.net");
-    // Le serveur saisi, essayé avant la cible SRV, ne sert pas d'agenda.
-    w.online.client.set_absent("example.com");
     let typed = || PasswordChoice::Typed(Secret::new(PASSWORD.into()));
     let step = w
         .online
@@ -347,15 +345,9 @@ async fn an_srv_target_outside_the_mail_domain_waits_for_a_confirmation() {
         )
         .await;
     assert_eq!(step, Ok(DiscoveryStep::ConfirmHost("dav.evil.net".into())));
-    // Aucune requête authentifiée vers cette cible.
-    assert_eq!(
-        w.online.client.take_contacted(),
-        [
-            "discover example.com",
-            "discover example.com",
-            "probe dav.evil.net"
-        ]
-    );
+    // La cible SRV passe avant le serveur saisi ; aucune requête
+    // authentifiée vers elle.
+    assert_eq!(w.online.client.take_contacted(), ["probe dav.evil.net"]);
     // Sans confirmation, rien n'est gardé.
     w.online.forget_discovery(w.account);
     assert_eq!(
@@ -1181,30 +1173,105 @@ async fn a_proposed_provider_server_is_never_diverted_by_srv() {
 }
 
 #[tokio::test]
+async fn with_srv_the_domain_web_server_is_never_contacted_before_the_srv_target() {
+    let w = world().await;
+    srv_target(&w, "example.com", "caldav.example.com");
+    let typed = || PasswordChoice::Typed(Secret::new(PASSWORD.into()));
+    // Cible SRV du domaine, mot de passe saisi : à confirmer (DNS non
+    // authentifié), et contactée avant l'adresse web du domaine.
+    assert_eq!(
+        w.online
+            .discover(
+                &mail_account(&w),
+                &dav_url("https://example.com/"),
+                &username(),
+                typed(),
+                at(0),
+            )
+            .await,
+        Ok(DiscoveryStep::ConfirmHost("caldav.example.com".into()))
+    );
+    assert_eq!(
+        w.online.client.take_contacted(),
+        ["probe caldav.example.com"]
+    );
+    // Refusée : l'adresse web du domaine (hôte saisi) vient ensuite.
+    let proposed = calendars(
+        w.online
+            .skip_host(w.account, "caldav.example.com", at(1))
+            .await,
+    );
+    assert_eq!(w.online.client.take_contacted(), ["discover example.com"]);
+    assert_eq!(proposed.len(), 2);
+    // Cible SRV muette : sondée (adresse bien connue, puis racine) avant
+    // le domaine.
+    w.online.client.set_absent("caldav.example.com");
+    discover_typed(&w, "https://example.com/", 2).await;
+    assert_eq!(
+        w.online.client.take_contacted(),
+        [
+            "probe caldav.example.com",
+            "probe caldav.example.com",
+            "discover example.com"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_password_on_a_confirmed_srv_target_stops_the_search() {
+    let w = world().await;
+    srv_target(&w, "example.com", "caldav.example.com");
+    let step = w
+        .online
+        .discover(
+            &mail_account(&w),
+            &dav_url("https://example.com/"),
+            &username(),
+            PasswordChoice::Typed(Secret::new("mauvais".into())),
+            at(0),
+        )
+        .await;
+    assert_eq!(
+        step,
+        Ok(DiscoveryStep::ConfirmHost("caldav.example.com".into()))
+    );
+    w.online.client.take_contacted();
+    // Le secret refusé par la cible SRV ne part pas vers un second hôte.
+    assert_eq!(
+        w.online
+            .confirm_host(w.account, "caldav.example.com", at(1))
+            .await,
+        Err(OnlineCalendarError::Server(CalDavError::Unauthorized))
+    );
+    assert_eq!(
+        w.online.client.take_contacted(),
+        ["discover caldav.example.com"]
+    );
+}
+
+#[tokio::test]
 async fn declining_a_host_tries_the_next_candidate_and_never_contacts_it_again() {
     let w = world().await;
     srv_target(&w, "example.com", "dav.evil.net");
     assert_eq!(
         discover_mail(&w, "https://example.com/", 0).await,
-        Ok(DiscoveryStep::ConfirmHost("example.com".into()))
-    );
-    assert_eq!(w.online.client.take_contacted(), ["probe example.com"]);
-    // « Ne pas envoyer » : l'adresse suivante, sur un autre hôte.
-    assert_eq!(
-        w.online.skip_host(w.account, "example.com", at(1)).await,
         Ok(DiscoveryStep::ConfirmHost("dav.evil.net".into()))
     );
     assert_eq!(w.online.client.take_contacted(), ["probe dav.evil.net"]);
+    // « Ne pas envoyer » : l'adresse suivante, sur un autre hôte.
+    assert_eq!(
+        w.online.skip_host(w.account, "dav.evil.net", at(1)).await,
+        Ok(DiscoveryStep::ConfirmHost("example.com".into()))
+    );
+    assert_eq!(w.online.client.take_contacted(), ["probe example.com"]);
     // Plus rien à essayer : la recherche échoue et elle est oubliée.
     assert_eq!(
-        w.online.skip_host(w.account, "dav.evil.net", at(2)).await,
+        w.online.skip_host(w.account, "example.com", at(2)).await,
         Err(OnlineCalendarError::Server(CalDavError::NoCalendar))
     );
     assert_eq!(w.online.client.take_contacted(), Vec::<String>::new());
     assert_eq!(
-        w.online
-            .confirm_host(w.account, "dav.evil.net", at(3))
-            .await,
+        w.online.confirm_host(w.account, "example.com", at(3)).await,
         Err(OnlineCalendarError::NoDiscovery)
     );
     assert_eq!(w.online.client.take_calls(), ["probe", "probe"]);
@@ -1218,24 +1285,17 @@ async fn after_a_declined_host_the_next_one_can_be_confirmed() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     w.online
-        .skip_host(w.account, "example.com", at(1))
+        .skip_host(w.account, "dav.example.net", at(1))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     w.online.client.take_contacted();
-    let proposed = calendars(
-        w.online
-            .confirm_host(w.account, "dav.example.net", at(2))
-            .await,
-    );
+    let proposed = calendars(w.online.confirm_host(w.account, "example.com", at(2)).await);
     // Seul l'hôte confirmé a reçu le mot de passe.
-    assert_eq!(
-        w.online.client.take_contacted(),
-        ["discover dav.example.net"]
-    );
+    assert_eq!(w.online.client.take_contacted(), ["discover example.com"]);
     assert!(
         proposed
             .iter()
-            .all(|p| p.remote.url.host().as_str() == "dav.example.net")
+            .all(|p| p.remote.url.host().as_str() == "example.com")
     );
 }
 

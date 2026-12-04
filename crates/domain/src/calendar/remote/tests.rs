@@ -195,7 +195,7 @@ fn candidate(raw: &str, source: CandidateSource) -> DiscoveryCandidate {
 }
 
 #[test]
-fn candidates_try_the_known_provider_and_the_server_before_srv() {
+fn candidates_try_the_known_provider_then_srv_then_the_server() {
     let srv = url("https://dav.provider.net/");
     let got = discovery_candidates(&url("https://fastmail.com/"), Some(&srv));
     let got: Vec<(String, CandidateSource)> =
@@ -207,18 +207,33 @@ fn candidates_try_the_known_provider_and_the_server_before_srv() {
         ),
         ("https://caldav.fastmail.com/", CandidateSource::Provider),
         (
-            "https://fastmail.com/.well-known/caldav",
-            CandidateSource::Server,
-        ),
-        ("https://fastmail.com/", CandidateSource::Server),
-        (
             "https://dav.provider.net/.well-known/caldav",
             CandidateSource::Srv,
         ),
         ("https://dav.provider.net/", CandidateSource::Srv),
+        (
+            "https://fastmail.com/.well-known/caldav",
+            CandidateSource::Server,
+        ),
+        ("https://fastmail.com/", CandidateSource::Server),
     ]
     .map(|(u, s)| (u.to_owned(), s));
     assert_eq!(got, expected);
+    // Sans fournisseur connu : la cible SRV avant l'adresse web du domaine.
+    let got = discovery_candidates(
+        &url("https://asso.fr/"),
+        Some(&url("https://caldav.asso.fr/")),
+    );
+    let got: Vec<String> = got.iter().map(|c| c.url.to_string()).collect();
+    assert_eq!(
+        got,
+        [
+            "https://caldav.asso.fr/.well-known/caldav",
+            "https://caldav.asso.fr/",
+            "https://asso.fr/.well-known/caldav",
+            "https://asso.fr/",
+        ]
+    );
     // Une adresse avec un chemin est essayée seule.
     assert_eq!(
         discovery_candidates(&url("https://dav.example.com/remote.php/dav/"), Some(&srv)),

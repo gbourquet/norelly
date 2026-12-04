@@ -1638,13 +1638,15 @@ est majoritairement écrit par Claude et relu par le mainteneur.
 - **Complément (2026-12-04, décisions du mainteneur après la revue de
   sécurité)** : l'hôte qui reçoit le secret pendant la découverte.
   - **Ordre de découverte** : la table des fournisseurs connus passe
-    **avant** l'enregistrement SRV ; viennent ensuite l'adresse bien
-    connue et la racine du serveur saisi (ou proposé), puis, en dernier,
-    la cible SRV (adresse bien connue, puis racine). Aucun enregistrement
-    SRV n'est cherché quand le serveur saisi est celui d'un fournisseur
-    connu (`srv_lookup_wanted`) : le serveur proposé par le formulaire
-    n'est jamais détourné par un DNS non authentifié. Remplace l'ordre
-    « SRV, adresse bien connue, fournisseurs » de la décision ci-dessus.
+    **avant** l'enregistrement SRV ; viennent ensuite la cible SRV
+    (adresse bien connue, puis racine), puis l'adresse bien connue et la
+    racine du serveur saisi (ou proposé). Aucun enregistrement SRV n'est
+    cherché quand le serveur saisi est celui d'un fournisseur connu
+    (`srv_lookup_wanted`) : le serveur proposé par le formulaire n'est
+    jamais détourné par un DNS non authentifié. Un hôte qui a reçu le
+    secret et l'a refusé (`401`) arrête la découverte : le secret ne part
+    pas vers un second hôte. Remplace l'ordre « SRV, adresse bien connue,
+    fournisseurs » de la décision ci-dessus.
   - **Hôte à confirmer** (un seul mécanisme, règle pure du domaine
     `requires_host_confirmation`) : le secret ne part sans question que
     vers un hôte sûr. Une cible SRV qui n'est ni l'hôte saisi ni un hôte

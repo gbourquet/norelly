@@ -11,7 +11,7 @@
 //!   hôtes autorisés à recevoir le secret ; toute adresse citée par un
 //!   serveur est revalidée ([`SecretOrigin::cite`]) ;
 //! - [`discovery_candidates`] : adresses essayées pour trouver les
-//!   agendas (fournisseur connu, serveur saisi, enregistrement SRV) ;
+//!   agendas (fournisseur connu, enregistrement SRV, serveur saisi) ;
 //!   [`requires_host_confirmation`] : hôte à faire confirmer par
 //!   l'utilisateur avant de lui envoyer le secret ;
 //!   [`discovery_expired`] : échéance d'une découverte en attente ;
@@ -392,9 +392,11 @@ pub struct DiscoveryCandidate {
 /// Adresses à essayer, dans l'ordre, pour trouver les agendas depuis
 /// l'adresse `server` saisie (ou proposée) : une adresse avec un chemin
 /// est essayée seule ; depuis une racine, le serveur du fournisseur connu
-/// du domaine (adresse bien connue, puis racine), puis l'adresse bien
-/// connue du serveur et sa racine, enfin le serveur de l'enregistrement
-/// SRV `srv` (DNS non authentifié : en dernier). Sans doublon.
+/// du domaine (adresse bien connue, puis racine), puis le serveur de
+/// l'enregistrement SRV `srv` (adresse bien connue, puis racine), enfin
+/// l'adresse bien connue du serveur saisi et sa racine. La cible SRV,
+/// venue d'un DNS non authentifié, ne reçoit le secret sans question que
+/// dans les cas de [`requires_host_confirmation`]. Sans doublon.
 #[must_use]
 pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<DiscoveryCandidate> {
     if server.path() != "/" {
@@ -415,12 +417,12 @@ pub fn discovery_candidates(server: &DavUrl, srv: Option<&DavUrl>) -> Vec<Discov
         push(well_known(&provider), CandidateSource::Provider);
         push(Some(provider), CandidateSource::Provider);
     }
-    push(well_known(server), CandidateSource::Server);
-    push(Some(server.clone()), CandidateSource::Server);
     if let Some(srv) = srv {
         push(well_known(srv), CandidateSource::Srv);
         push(Some(srv.clone()), CandidateSource::Srv);
     }
+    push(well_known(server), CandidateSource::Server);
+    push(Some(server.clone()), CandidateSource::Server);
     out
 }
 

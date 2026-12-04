@@ -217,9 +217,10 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   injoignable, certificat non valable, aucun agenda) est expliqué ;
   rien n'est relié.
 - Les serveurs connus des grands fournisseurs sont essayés d'abord, puis
-  le serveur saisi (ou proposé), et seulement ensuite un serveur annoncé
-  par le domaine. Le serveur proposé pour un grand fournisseur n'est
-  jamais remplacé par un serveur annoncé. Un serveur qui pourrait ne pas
+  le serveur annoncé par le domaine, puis le serveur saisi (ou proposé).
+  Le serveur proposé pour un grand fournisseur n'est jamais remplacé par
+  un serveur annoncé. Un serveur qui refuse le mot de passe arrête la
+  recherche : le mot de passe n'est pas essayé ailleurs. Un serveur qui pourrait ne pas
   être celui du fournisseur ne reçoit pas le mot de passe sans
   question : un serveur annoncé par le domaine qui n'est ni le serveur
   saisi ni un serveur connu du fournisseur, ou, quand le mot de passe du

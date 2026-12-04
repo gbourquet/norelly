@@ -472,8 +472,8 @@ where
     /// une racine qui n'est pas le serveur d'un fournisseur connu
     /// ([`srv_lookup_wanted`]), l'enregistrement SRV `_caldavs._tcp` du
     /// domaine est cherché ; les adresses à essayer
-    /// ([`discovery_candidates`] : fournisseur connu, serveur saisi, cible
-    /// SRV) le sont dans l'ordre. Un hôte qui ne peut pas recevoir le
+    /// ([`discovery_candidates`] : fournisseur connu, cible SRV, serveur
+    /// saisi) le sont dans l'ordre. Un hôte qui ne peut pas recevoir le
     /// secret sans question ([`requires_host_confirmation`]) est seulement
     /// sondé, sans identifiants : s'il répond, la découverte s'arrête sur
     /// [`DiscoveryStep::ConfirmHost`] et reprend par [`Self::confirm_host`]

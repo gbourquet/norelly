@@ -3596,6 +3596,79 @@ pub trait CalendarSyncStore: Send + Sync {
     ) -> impl Future<Output = Result<Option<CalendarSyncRecord>, StoreError>> + Send;
 }
 
+// ---------------------------------------------------------------------------
+// Partage d'un agenda en ligne
+// ---------------------------------------------------------------------------
+
+/// Partage d'un agenda en ligne (adaptateur `webdav`, extension de partage
+/// de CalendarServer ou d'ownCloud), mêmes garanties de transport que
+/// [`CalDavClient`]. Toute adresse citée par le serveur est revalidée par
+/// le domaine ; une personne ou une invitation illisible est omise.
+pub trait CalendarSharing: Send + Sync {
+    /// Partage de l'agenda : extension annoncée, agenda partagé avec
+    /// l'utilisateur, personnes qui ont accès
+    /// ([`crate::calendar::remote::sharing::bounded_sharees`]).
+    fn shares(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<Output = Result<crate::calendar::remote::sharing::CalendarShares, CalDavError>> + Send;
+
+    /// Invite une personne, change son droit ou retire son partage, dans
+    /// la forme `dialect` annoncée par le serveur.
+    fn update_share(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        dialect: crate::calendar::remote::sharing::ShareDialect,
+        change: &crate::calendar::remote::sharing::ShareChange,
+    ) -> impl Future<Output = Result<(), CalDavError>> + Send;
+
+    /// Invitations reçues par l'utilisateur dont le principal est
+    /// `principal` (`notification-URL`, notifications d'invitation, au
+    /// plus [`crate::calendar::remote::sharing::MAX_SHARE_INVITATIONS`],
+    /// chacune au plus
+    /// [`crate::calendar::remote::sharing::MAX_NOTIFICATION_BYTES`]) et
+    /// adresse où répondre (`calendar-home-set`) ; adresses retenues si
+    /// `origin` les admet. Toutes les invitations lues, quelle que soit
+    /// leur réponse.
+    fn inbox(
+        &self,
+        principal: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<Output = Result<crate::calendar::remote::sharing::ShareInbox, CalDavError>> + Send;
+
+    /// Accepte ou refuse l'invitation (`invite-reply` envoyé à `home`) ;
+    /// acceptée, l'adresse de l'agenda chez l'utilisateur (`shared-as`)
+    /// si le serveur la donne et que `origin` l'admet.
+    fn reply(
+        &self,
+        home: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+        credentials: &crate::calendar::remote::DavCredentials,
+        invitation: &crate::calendar::remote::sharing::ShareInvitation,
+        accept: bool,
+    ) -> impl Future<Output = Result<Option<crate::calendar::remote::DavUrl>, CalDavError>> + Send;
+}
+
+/// Agendas partagés avec l'utilisateur, reliés au compte après
+/// l'acceptation d'une invitation (adaptateur `sqlite`).
+pub trait CalendarShareStore: Send + Sync {
+    /// Relie à un compte déjà relié un agenda du serveur, en nouvel agenda
+    /// du compte (`LinkTarget::New`), d'un seul tenant. `NotLinked` si le
+    /// compte n'a pas d'agenda en ligne ; `AlreadyLinked` si cet agenda du
+    /// serveur l'est déjà, ou si la cible est l'agenda principal : rien
+    /// n'est écrit.
+    fn link_shared(
+        &self,
+        account: AccountId,
+        planned: &crate::calendar::remote::PlannedLink,
+    ) -> impl Future<
+        Output = Result<crate::calendar::remote::RemoteCalendarLink, CalendarSyncStoreError>,
+    > + Send;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

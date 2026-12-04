@@ -50,6 +50,8 @@ use crate::labels::LabelColor;
 #[cfg(test)]
 mod tests;
 
+pub mod sharing;
+
 /// Objets d'agenda au plus par agenda distant.
 pub const MAX_REMOTE_OBJECTS: usize = 25_000;
 /// Agendas au plus par compte.

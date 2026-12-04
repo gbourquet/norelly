@@ -1,0 +1,377 @@
+use super::*;
+use crate::calendar::agenda::CalendarId;
+use crate::calendar::remote::CollectionState;
+
+fn url(raw: &str) -> DavUrl {
+    DavUrl::parse(raw).unwrap_or_else(|e| panic!("{raw} : {e}"))
+}
+
+fn address(raw: &str) -> EmailAddress {
+    EmailAddress::parse(raw).unwrap_or_else(|e| panic!("{raw} : {e}"))
+}
+
+fn id(raw: &str) -> ShareeId {
+    ShareeId::parse(raw).unwrap_or_else(|| panic!("{raw}"))
+}
+
+fn sharee(raw: &str, access: ShareAccess) -> Sharee {
+    Sharee {
+        id: id(raw),
+        name: String::new(),
+        access,
+        status: ShareStatus::Accepted,
+    }
+}
+
+fn shares(sharees: Vec<Sharee>) -> CalendarShares {
+    CalendarShares {
+        dialect: Some(ShareDialect::CalendarServer),
+        shared_with_me: false,
+        sharees,
+        omitted: 0,
+    }
+}
+
+fn link(path: &str, writable: bool) -> RemoteCalendarLink {
+    RemoteCalendarLink {
+        calendar: CalendarId::new(1).unwrap_or_else(|| panic!("id")),
+        url: url(&format!("https://dav.example.com{path}")),
+        writable,
+        supports_sync: true,
+        state: CollectionState::default(),
+    }
+}
+
+fn remote(path: &str, events: bool) -> RemoteCalendar {
+    RemoteCalendar {
+        url: url(&format!("https://dav.example.com{path}")),
+        name: "Agenda".into(),
+        color: None,
+        events,
+        writable: true,
+        supports_sync: true,
+    }
+}
+
+fn service(calendars: Vec<RemoteCalendar>) -> CalDavService {
+    CalDavService {
+        principal: url("https://dav.example.com/dav/principals/moi/"),
+        calendars,
+        default_calendar: None,
+    }
+}
+
+#[test]
+fn access_codes_round_trip() {
+    for access in [ShareAccess::Read, ShareAccess::ReadWrite] {
+        assert_eq!(ShareAccess::parse(access.as_str()), Some(access));
+    }
+    assert_eq!(ShareAccess::parse("admin"), None);
+}
+
+#[test]
+fn sharee_ids_are_validated_and_canonical() {
+    assert_eq!(
+        id("MAILTO:Anne@Example.COM").as_str(),
+        "mailto:Anne@example.com"
+    );
+    assert_eq!(
+        id("mailto:anne@example.com").address(),
+        Some(address("anne@example.com"))
+    );
+    assert_eq!(
+        id("principal:principals/users/bob").as_str(),
+        "principal:principals/users/bob"
+    );
+    assert_eq!(id("principal:principals/users/bob").address(), None);
+    assert_eq!(id("/principals/%7Ebob/").as_str(), "/principals/~bob/");
+    for refused in [
+        "",
+        "mailto:",
+        "mailto:pas une adresse",
+        "principal:",
+        "principal:a/../b",
+        "principal:a b",
+        "https://evil.example/x",
+        "/a/../b",
+        "bob",
+    ] {
+        assert_eq!(ShareeId::parse(refused), None, "{refused:?}");
+    }
+    assert_eq!(
+        ShareeId::parse(&format!("principal:{}", "a".repeat(MAX_DAV_URL_CHARS + 1))),
+        None
+    );
+}
+
+#[test]
+fn sharee_names_are_cleaned() {
+    let s = Sharee::read(
+        "mailto:anne@example.com",
+        "  Anne\u{202e}\n Martin ",
+        ShareAccess::Read,
+        ShareStatus::Pending,
+    )
+    .unwrap_or_else(|| panic!("personne"));
+    assert_eq!(s.name, "Anne Martin");
+    assert_eq!(
+        Sharee::read("ftp:x", "", ShareAccess::Read, ShareStatus::Pending),
+        None
+    );
+}
+
+#[test]
+fn sharees_are_deduplicated_and_bounded() {
+    let mut read = vec![
+        Some(sharee("mailto:a@example.com", ShareAccess::Read)),
+        None,
+        Some(sharee("MAILTO:a@EXAMPLE.com", ShareAccess::ReadWrite)),
+    ];
+    for n in 0..MAX_SHAREES + 5 {
+        read.push(Some(sharee(
+            &format!("mailto:p{n}@example.com"),
+            ShareAccess::Read,
+        )));
+    }
+    let total = read.len();
+    let (kept, omitted) = bounded_sharees(read);
+    assert_eq!(kept.len(), MAX_SHAREES);
+    assert_eq!(kept[0].access, ShareAccess::Read, "premier gardé");
+    assert_eq!(omitted, total - MAX_SHAREES);
+}
+
+#[test]
+fn only_linked_writable_calendars_can_be_shared() {
+    assert_eq!(
+        sharing_available(None),
+        Err(SharingUnavailable::NotSynchronized)
+    );
+    assert_eq!(
+        sharing_available(Some(&link("/c/", false))),
+        Err(SharingUnavailable::NotOwner)
+    );
+    assert_eq!(sharing_available(Some(&link("/c/", true))), Ok(()));
+}
+
+#[test]
+fn server_must_announce_sharing_for_own_calendar() {
+    let mut s = shares(Vec::new());
+    assert_eq!(server_sharing(&s), Ok(ShareDialect::CalendarServer));
+    s.dialect = None;
+    assert_eq!(server_sharing(&s), Err(SharingUnavailable::NotSupported));
+    s.dialect = Some(ShareDialect::OwnCloud);
+    s.shared_with_me = true;
+    assert_eq!(server_sharing(&s), Err(SharingUnavailable::NotOwner));
+}
+
+#[test]
+fn inviting_new_person_sets_access_by_address() {
+    let s = shares(Vec::new());
+    assert_eq!(
+        invite(&s, &[], &address("bob@example.com"), ShareAccess::ReadWrite),
+        Ok(ShareChange::Set {
+            sharee: id("mailto:bob@example.com"),
+            access: ShareAccess::ReadWrite,
+        })
+    );
+}
+
+#[test]
+fn inviting_known_person_changes_access_with_server_id() {
+    let s = shares(vec![sharee("mailto:Bob@example.com", ShareAccess::Read)]);
+    assert_eq!(
+        invite(&s, &[], &address("bob@EXAMPLE.com"), ShareAccess::ReadWrite),
+        Ok(ShareChange::Set {
+            sharee: id("mailto:Bob@example.com"),
+            access: ShareAccess::ReadWrite,
+        })
+    );
+}
+
+#[test]
+fn inviting_own_address_is_refused() {
+    let s = shares(Vec::new());
+    assert_eq!(
+        invite(
+            &s,
+            &[address("Moi@example.com")],
+            &address("moi@example.com"),
+            ShareAccess::Read
+        ),
+        Err(ShareError::OwnAddress)
+    );
+}
+
+#[test]
+fn inviting_beyond_bound_is_refused_but_changes_are_not() {
+    let full: Vec<Sharee> = (0..MAX_SHAREES)
+        .map(|n| sharee(&format!("mailto:p{n}@example.com"), ShareAccess::Read))
+        .collect();
+    let s = shares(full);
+    assert_eq!(
+        invite(&s, &[], &address("new@example.com"), ShareAccess::Read),
+        Err(ShareError::TooManySharees)
+    );
+    assert!(invite(&s, &[], &address("p3@example.com"), ShareAccess::ReadWrite).is_ok());
+}
+
+#[test]
+fn only_listed_sharees_can_be_removed() {
+    let s = shares(vec![
+        sharee("mailto:bob@example.com", ShareAccess::Read),
+        sharee("principal:principals/users/eve", ShareAccess::Read),
+    ]);
+    assert_eq!(
+        removal(&s, "principal:principals/users/eve"),
+        Ok(ShareChange::Remove(id("principal:principals/users/eve")))
+    );
+    assert_eq!(
+        removal(&s, "mailto:mallory@example.com"),
+        Err(ShareError::UnknownSharee)
+    );
+}
+
+fn raw_invitation(uid: &str, calendar: &str) -> RawInvitation {
+    RawInvitation {
+        uid: uid.into(),
+        calendar: calendar.into(),
+        sharee: "mailto:moi@example.com".into(),
+        owner: Some("mailto:anne@example.com".into()),
+        owner_name: "Anne\u{0}".into(),
+        name: " Famille ".into(),
+        access: Some(ShareAccess::ReadWrite),
+        status: None,
+    }
+}
+
+#[test]
+fn invitations_are_revalidated() {
+    let base = url("https://dav.example.com/dav/notifications/moi/");
+    let origin = SecretOrigin::of(&url("https://dav.example.com/"));
+    let read = read_invitation(
+        &raw_invitation("u1", "/dav/calendars/anne/famille"),
+        ShareDialect::CalendarServer,
+        &origin,
+        &base,
+    )
+    .unwrap_or_else(|| panic!("invitation"));
+    assert_eq!(
+        read.calendar,
+        url("https://dav.example.com/dav/calendars/anne/famille/")
+    );
+    assert_eq!(read.owner, Some(address("anne@example.com")));
+    assert_eq!(read.owner_name, "Anne");
+    assert_eq!(read.name, "Famille");
+    assert_eq!(read.status, ShareStatus::Pending);
+    assert_eq!(read.access, ShareAccess::ReadWrite);
+
+    // Adresse hors de l'origine, identifiant ou personne invalides.
+    for refused in [
+        raw_invitation("u1", "https://evil.example/cal/"),
+        raw_invitation("u 1", "/cal/"),
+        raw_invitation("", "/cal/"),
+        RawInvitation {
+            sharee: "moi".into(),
+            ..raw_invitation("u1", "/cal/")
+        },
+    ] {
+        assert_eq!(
+            read_invitation(&refused, ShareDialect::CalendarServer, &origin, &base),
+            None,
+            "{refused:?}"
+        );
+    }
+
+    // Droit absent : lecture seule.
+    let read_only = read_invitation(
+        &RawInvitation {
+            access: None,
+            ..raw_invitation("u2", "/cal/")
+        },
+        ShareDialect::OwnCloud,
+        &origin,
+        &base,
+    )
+    .unwrap_or_else(|| panic!("invitation"));
+    assert_eq!(read_only.access, ShareAccess::Read);
+}
+
+#[test]
+fn only_pending_invitations_are_shown_once() {
+    let base = url("https://dav.example.com/n/");
+    let origin = SecretOrigin::of(&base);
+    let read = |uid: &str, cal: &str, status| {
+        read_invitation(
+            &RawInvitation {
+                status,
+                ..raw_invitation(uid, cal)
+            },
+            ShareDialect::CalendarServer,
+            &origin,
+            &base,
+        )
+        .unwrap_or_else(|| panic!("invitation"))
+    };
+    let all = vec![
+        read("a", "/c/1/", None),
+        read("a", "/c/2/", None),
+        read("b", "/c/1/", None),
+        read("c", "/c/3/", Some(ShareStatus::Accepted)),
+        read("d", "/c/4/", Some(ShareStatus::Pending)),
+    ];
+    let pending = pending_invitations(all);
+    let uids: Vec<&str> = pending.iter().map(|i| i.uid.as_str()).collect();
+    assert_eq!(uids, ["a", "d"]);
+
+    let many: Vec<ShareInvitation> = (0..MAX_SHARE_INVITATIONS + 3)
+        .map(|n| read(&format!("u{n}"), &format!("/c/{n}/"), None))
+        .collect();
+    assert_eq!(pending_invitations(many).len(), MAX_SHARE_INVITATIONS);
+}
+
+#[test]
+fn accepted_calendar_is_the_one_designated_by_server() {
+    let s = service(vec![
+        remote("/c/mine/", true),
+        remote("/c/shared/", true),
+        remote("/c/other/", true),
+    ]);
+    let linked = [link("/c/mine/", true)];
+    assert_eq!(
+        accepted_calendar(&s, Some(&url("https://dav.example.com/c/shared")), &linked),
+        Some(remote("/c/shared/", true))
+    );
+    // Déjà relié : rien à relier.
+    assert_eq!(
+        accepted_calendar(&s, Some(&url("https://dav.example.com/c/mine/")), &linked),
+        None
+    );
+}
+
+#[test]
+fn without_designation_only_a_single_new_calendar_is_linked() {
+    let linked = [link("/c/mine/", true)];
+    let one = service(vec![
+        remote("/c/mine/", true),
+        remote("/c/shared/", true),
+        remote("/c/tasks/", false),
+    ]);
+    assert_eq!(
+        accepted_calendar(&one, None, &linked),
+        Some(remote("/c/shared/", true))
+    );
+    let two = service(vec![remote("/c/a/", true), remote("/c/b/", true)]);
+    assert_eq!(accepted_calendar(&two, None, &linked), None, "ambigu");
+}
+
+#[test]
+fn accepted_calendar_respects_calendar_bound() {
+    let linked: Vec<RemoteCalendarLink> = (0..MAX_REMOTE_CALENDARS)
+        .map(|n| link(&format!("/c/{n}/"), true))
+        .collect();
+    let s = service(vec![remote("/c/shared/", true)]);
+    assert_eq!(
+        accepted_calendar(&s, Some(&url("https://dav.example.com/c/shared/")), &linked),
+        None
+    );
+}

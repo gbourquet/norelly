@@ -25,6 +25,7 @@ pub mod reading;
 pub mod remote_images;
 pub mod search;
 pub mod settings;
+pub mod single_instance;
 pub mod state;
 #[cfg(test)]
 mod test_app;
@@ -246,12 +247,20 @@ pub fn run() {
     // l'interface, le module n'est appelé que depuis Rust (`updates`).
     #[cfg(feature = "updater")]
     let app = app.plugin(tauri_plugin_updater::Builder::new().build());
-    app.manage(updates::Updates::default())
+    let app = app
+        .manage(updates::Updates::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
             let data_dir = app.path().app_data_dir()?;
             logs::init(&data_dir);
+            // Relance de Norelly : la fenêtre revient au premier plan.
+            if let Some(endpoint) = app.try_state::<single_instance::Endpoint>() {
+                let handle = app.handle().clone();
+                single_instance::listen(endpoint.inner().clone(), move || {
+                    bring_main_window_back(&handle)
+                });
+            }
             let cache_dir = app.path().app_cache_dir()?;
             let state = state::AppState::open(&data_dir, &cache_dir)?;
             app.manage(state);
@@ -336,8 +345,42 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("échec du démarrage de Norelly");
+    // Instance unique (ADR-006) : verrou pris avant l'ouverture de la base
+    // (`setup`) et avant la création de la fenêtre (au lancement de la
+    // boucle d'événements). Un second lancement ramène la fenêtre de
+    // l'instance déjà lancée et se termine sans rien ouvrir.
+    let launch = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|data_dir| single_instance::start(&data_dir));
+    match launch {
+        Ok(single_instance::Launch::Primary { lock, endpoint }) => {
+            app.manage(lock);
+            app.manage(endpoint);
+        }
+        Ok(single_instance::Launch::Secondary) => return,
+        Err(e) => {
+            eprintln!("Norelly : démarrage impossible ({e})");
+            std::process::exit(1);
+        }
+    }
+    app.run(|_, _| {});
+}
+
+/// Restaure, affiche et donne le focus à la fenêtre principale. `false`
+/// si elle n'existe pas (pas encore créée, ou application en train de se
+/// fermer).
+fn bring_main_window_back<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> bool {
+    let Some(window) = handle.get_webview_window("main") else {
+        return false;
+    };
+    let _ = window.unminimize();
+    let shown = window.show().is_ok();
+    let _ = window.set_focus();
+    shown
 }
 
 #[cfg(test)]

@@ -195,6 +195,50 @@ sites publient leur agenda sous forme de lien (`webcal://…` ou
   les déplacer à la souris ; un nouvel événement ne peut pas y être
   rangé (il n'est pas proposé dans la liste des agendas).
 
+### Agenda en ligne d'un compte
+
+Beaucoup de fournisseurs de messagerie offrent aussi un agenda en ligne,
+celui que montrent le téléphone et le site du fournisseur. Norelly peut
+le tenir à jour avec l'agenda du compte, dans les deux sens.
+
+- Le menu **⋯** d'un compte propose **Agenda en ligne…**. La fenêtre
+  propose l'adresse du serveur, déduite de l'adresse du compte, et
+  l'identifiant du compte ; les deux se modifient. La case **Utiliser le
+  même mot de passe que pour le courrier** est cochée : le mot de passe
+  n'est pas redemandé ni montré. Décochée (ou pour un compte connecté
+  sans mot de passe), un mot de passe se saisit ; il est gardé dans le
+  trousseau du système, jamais ailleurs.
+- **Rechercher les agendas** trouve les agendas du compte sur le serveur
+  (nom du serveur seul, ou l'adresse complète donnée par le
+  fournisseur) et les liste, tous cochés : couleur et nom du serveur,
+  l'agenda principal et ceux en lecture seule signalés. Les listes de
+  tâches ne sont pas proposées. Un refus (mot de passe, serveur
+  injoignable, certificat non valable, aucun agenda) est expliqué ;
+  rien n'est relié.
+- **Relier** : l'agenda principal du serveur devient l'agenda du compte
+  dans Norelly ; chaque autre agenda coché devient un agenda du compte,
+  avec son nom et sa couleur. Une première synchronisation suit aussitôt :
+  les événements du serveur arrivent, ceux de l'agenda du compte partent
+  sur le serveur.
+- Un agenda que le serveur ne laisse pas modifier est en lecture seule
+  ici aussi.
+- La synchronisation se fait toute seule : au lancement, régulièrement
+  pendant que Norelly est ouvert, et quelques secondes après une
+  modification (plusieurs modifications rapprochées partent ensemble).
+  **Synchroniser maintenant**, dans la fenêtre et sous la liste des
+  agendas, la lance tout de suite. Une seule synchronisation à la fois
+  par compte.
+- Un événement modifié des deux côtés garde la modification la plus
+  récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
+  Sans connexion, les modifications faites ici attendent la prochaine
+  synchronisation.
+- La fenêtre montre ensuite le serveur, le nombre d'agendas reliés, la
+  dernière synchronisation (événements reçus et envoyés) ou la cause de
+  son échec.
+- **Délier** garde les agendas et les événements ici, ne supprime rien
+  sur le serveur et oublie le mot de passe. Supprimer le compte délie
+  aussi son agenda en ligne.
+
 ### Semaine et jour
 
 - La barre du haut porte, de gauche à droite : **Aujourd'hui**, la
@@ -621,5 +665,5 @@ utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
 - Tâches.
-- Synchronisation avec un serveur d'agenda ; s'abonner à un agenda
-  publié qui demande un identifiant et un mot de passe.
+- S'abonner à un agenda publié qui demande un identifiant et un mot
+  de passe.

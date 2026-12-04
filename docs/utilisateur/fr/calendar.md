@@ -510,6 +510,37 @@ dans le trousseau, désabonnez-vous puis abonnez-vous de nouveau avec le
 même lien. Les rappels prévus par le site ne sont pas repris : un agenda
 abonné ne vous envoie pas de notification.
 
+### Retrouver l'agenda de votre compte sur vos autres appareils
+
+Si votre fournisseur de messagerie offre un agenda en ligne (celui de
+votre téléphone ou de son site), Norelly peut le tenir à jour avec
+l'agenda de votre compte, dans les deux sens.
+
+1. Dans la liste des comptes, cliquez sur **⋯** à côté du compte, puis
+   sur **Agenda en ligne…**.
+2. L'adresse du serveur et l'identifiant sont déjà remplis. Changez
+   l'adresse si votre fournisseur en donne une autre. Laissez cochée
+   **Utiliser le même mot de passe que pour le courrier**, ou décochez-la
+   pour saisir un mot de passe d'application.
+3. Cliquez sur **Rechercher les agendas** : vos agendas en ligne
+   s'affichent, tous cochés. Décochez ceux que vous ne voulez pas.
+4. Cliquez sur **Relier**.
+
+L'agenda principal du serveur devient l'agenda du compte ; les autres
+apparaissent sous le compte. Ceux marqués **lecture seule** ne se
+modifient que sur le serveur.
+
+Norelly synchronise ensuite tout seul : au lancement, toutes les quinze
+minutes et quelques secondes après chaque modification. Pour le faire
+tout de suite, cliquez sur **Synchroniser maintenant** sous la liste des
+agendas. Si un rendez-vous a été modifié des deux côtés, la modification
+la plus récente l'emporte. Sans connexion, vos modifications attendent la
+prochaine synchronisation.
+
+Pour arrêter, rouvrez **Agenda en ligne…** et cliquez sur **Délier** :
+vos rendez-vous restent dans Norelly, rien n'est supprimé sur le serveur
+et le mot de passe est oublié.
+
 ## Importer un ancien fichier d'agenda (.vcs)
 
 Un vieil Outlook ou un ancien téléphone exporte parfois l'agenda dans un

@@ -931,6 +931,14 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   jeton) ; fichier d'agenda joint : `crates/domain/src/calendar/attachment.rs`,
   `crates/application/src/calendar/attachment.rs` (lecture bornée,
   sérialisée, gardée), `app/src-tauri/src/calendar/attachment.rs` ;
+- agenda en ligne (CalDAV, ADR-019) : `crates/domain/src/calendar/remote.rs`
+  (origine du secret, adresses citées, plan de synchronisation),
+  `crates/adapters/webdav/src/caldav.rs` et `xml.rs`,
+  `crates/adapters/sqlite/src/calendar/remote.rs`,
+  `crates/adapters/sqlite/migrations/0037_agenda_en_ligne.sql`,
+  `crates/application/src/calendar/online.rs` (mot de passe du courrier
+  recopié au trousseau, agendas choisis parmi la dernière découverte),
+  `app/src-tauri/src/calendar/online.rs`, `app/e2e/caldav.mjs` ;
 - agendas abonnés par lien : `crates/domain/src/calendar/subscription.rs`
   (lien du flux, redirections, lecture seule),
   `crates/adapters/webdav/src/feed.rs` (requête HTTPS du flux),

@@ -1520,6 +1520,42 @@ publique : `only_public_addresses_are_kept`,
 `visible-actions.test.ts`, cible de fuzz `feed_url`, scénario
 `app/e2e/specs/calendar-subscription.e2e.mjs`.
 
+## Agenda en ligne d'un compte (CalDAV)
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Agenda en ligne d'un
+compte »). Décision : ADR-019 ; transport comme CardDAV (ADR-002,
+ADR-014).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Adresse et identifiant proposés d'après l'adresse du compte (fournisseur connu, sinon son domaine) | `crates/domain/src/calendar/remote.rs` (`link_proposal`, `Provider::for_domain`) |
+| Découverte : SRV `_caldavs._tcp` (`srv_server`), puis adresse bien connue, puis table des fournisseurs (`discovery_candidates`) ; mot de passe envoyé seulement après un défi `401` Basic ; toute adresse suivie (citée, redirection, `MAX_DAV_REDIRECTS` au plus) admise par l'origine du secret (`SecretOrigin::allows`, `SecretOrigin::cite`) | `remote.rs`, `crates/domain/src/discovery.rs` (`SrvService::Caldavs`), `crates/adapters/webdav/src/caldav.rs` |
+| Agendas proposés : collections d'événements seulement (`accepts_events`, listes de tâches écartées), lecture seule sans `write-content` (`writable`), nom nettoyé et couleur relue (`clean_calendar_name`, `parse_calendar_color`), agenda par défaut (`schedule-default-calendar-URL`) relié à l'agenda principal du compte (`proposed_calendars`, `plan_links`) ; choix revalidé parmi la dernière découverte gardée en Rust (`chosen_calendars`, `LinkChoiceError`) | `remote.rs`, `crates/application/src/calendar/online.rs` |
+| Synchronisation : la dernière modification gagne (`last_modified`, révision et date posées par déclencheur), rien ne disparaît sans suppression d'un côté, écritures conditionnelles (`If-Match`, `If-None-Match: *`), jeton `sync-collection` refusé : liste complète ; état de la collection retenu seulement après une synchronisation achevée ; bornes `MAX_REMOTE_OBJECTS`, `MAX_OBJECT_BYTES`, `MAX_MULTIGET_HREFS` | `remote.rs`, `crates/adapters/webdav/src/caldav.rs`, `crates/adapters/sqlite/src/calendar/remote.rs` |
+| Mot de passe au trousseau seulement (`SecretKey::for_caldav`, `caldav:<compte>:password`), recopié depuis celui du courrier en Rust (`PasswordChoice::SameAsMail`), effacé à la déliaison et à la suppression du compte | `crates/domain/src/ports.rs`, `online.rs`, `crates/application/src/accounts.rs` |
+| Ports `CalDavClient` et `CalendarSyncStore` ; tables `caldav_accounts`, `caldav_calendars`, `caldav_resources` (migration 37) ; agenda en lecture seule refusé à l'écriture | `ports.rs`, `crates/adapters/sqlite/migrations/0037_agenda_en_ligne.sql`, `crates/adapters/sqlite/src/calendar.rs` (`is_read_only`) |
+| Planification : au lancement, toutes les `SYNC_INTERVAL_SECONDS`, `LOCAL_CHANGE_DELAY_SECONDS` après une modification locale (rapprochées regroupées) ; une synchronisation à la fois par compte | `online.rs` (`OnlineCalendars::due_accounts`, `OnlineCalendars::sync`, `OnlineCalendars::is_syncing`, `CalendarSyncControl`, `run_calendar_sync_scheduler`), `app/src-tauri/src/state.rs` (`AppState::calendar_changed`) |
+| Commandes `propose_online_calendar`, `find_online_calendars`, `link_online_calendars`, `online_calendar_status`, `sync_online_calendar`, `unlink_online_calendar` (entrées revalidées, erreurs en codes `online_calendar_*`) ; `OnlineCalendarEventDto` après une synchronisation de fond | `app/src-tauri/src/calendar/online.rs`, `ipc.rs`, `lib.rs` |
+| « Agenda en ligne… » dans le menu « ⋯ » d'un compte (`account.online-calendar`), « Synchroniser maintenant » sous la liste des agendas (`calendar.sync-online`) ; fenêtre : adresse, identifiant, même mot de passe coché, choix des agendas, état, Délier | `app/src/components/Sidebar.svelte`, `app/src/lib/visible-actions.ts` (`calendarListActions`), `app/src/lib/online-calendar.svelte.ts`, `app/src/components/OnlineCalendarDialog.svelte`, `app/src/lib/app.svelte.ts`, `App.svelte` |
+
+Clés des messages : `online_calendar_*`, `err_online_calendar_*`,
+`field_online_calendar_*`, `cmd_account_online_calendar*`,
+`cmd_calendar_sync_online*`, `calendar_sync_online`,
+`sidebar_online_calendar`.
+
+Vérifications : `crates/domain/src/calendar/remote/tests.rs`,
+`caldav_client_contract` (faux client et client HTTPS contre le faux
+serveur CalDAV, `crates/adapters/webdav/tests/caldav.rs`),
+`calendar_sync_store_contract` (faux et SQLite,
+`sqlite_calendar_sync_store_passes_contract`),
+`crates/application/src/calendar/online/tests.rs`,
+`crates/application/src/accounts/tests.rs` (secret effacé avec le
+compte), `app/src-tauri/src/calendar/online/tests.rs`,
+`online-calendar.test.ts`, `visible-actions.test.ts`, `errors.test.ts`,
+scénario `app/e2e/specs/online-calendar.e2e.mjs`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

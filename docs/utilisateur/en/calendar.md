@@ -485,6 +485,35 @@ unsubscribe, then subscribe again with the same link. Reminders set by
 the site are not kept: a subscribed calendar never sends you
 notifications.
 
+### Finding your account's calendar on your other devices
+
+If your mail provider offers an online calendar (the one on your phone
+or on its website), Norelly can keep it up to date with your account's
+calendar, both ways.
+
+1. In the list of accounts, click **⋯** next to the account, then
+   **Online calendar…**.
+2. The server address and username are already filled in. Change the
+   address if your provider gives another one. Leave **Use the same
+   password as for mail** checked, or uncheck it to type an app password.
+3. Click **Find calendars**: your online calendars are listed, all
+   checked. Uncheck the ones you do not want.
+4. Click **Link**.
+
+The server's main calendar becomes the account's calendar; the others
+appear under the account. Those marked **read-only** can only be changed
+on the server.
+
+Norelly then syncs on its own: at startup, every fifteen minutes and a
+few seconds after each change. To sync right away, click **Sync now**
+under the list of calendars. If an appointment was changed on both
+sides, the most recent change wins. Without a connection, your changes
+wait for the next sync.
+
+To stop, open **Online calendar…** again and click **Unlink**: your
+appointments stay in Norelly, nothing is deleted on the server and the
+password is forgotten.
+
 ## Importing an old calendar file (.vcs)
 
 An old Outlook or an old phone sometimes exports its calendar as a `.vcs`

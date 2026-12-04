@@ -2903,7 +2903,7 @@ async fn trapped_online_calendar_cannot_alter_the_database()
             at(0),
         )
         .await?;
-    let DiscoveryStep::Calendars(proposed) = step else {
+    let DiscoveryStep::Calendars(proposed, _) = step else {
         return Err(format!("agendas attendus : {step:?}").into());
     };
     assert_eq!(proposed.len(), 2, "{proposed:?}");

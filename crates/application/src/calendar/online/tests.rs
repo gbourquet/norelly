@@ -236,7 +236,7 @@ fn mail_account<X>(w: &World<X>) -> OnlineAccount {
 
 fn calendars(step: Result<DiscoveryStep, OnlineCalendarError>) -> Vec<ProposedCalendar> {
     match step {
-        Ok(DiscoveryStep::Calendars(proposed)) => proposed,
+        Ok(DiscoveryStep::Calendars(proposed, _)) => proposed,
         other => panic!("agendas attendus : {other:?}"),
     }
 }
@@ -476,7 +476,7 @@ async fn the_mail_password_of_an_oauth_account_is_refused() {
         )
         .await;
     assert!(
-        matches!(typed, Ok(DiscoveryStep::Calendars(_))),
+        matches!(typed, Ok(DiscoveryStep::Calendars(..))),
         "{typed:?}"
     );
 }

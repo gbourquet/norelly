@@ -1567,6 +1567,24 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     **lecture seule** dans Norelly, comme un abonnement. Un agenda relié
     est l'un de ceux que la dernière découverte a proposés pour ce compte
     (mémoire en Rust), jamais une adresse fournie par l'interface.
+    **Listes de tâches** (complément du 2026-12-04, décision du
+    mainteneur) : les collections qui acceptent les `VTODO` sont
+    proposées, dans le même écran et avec des cases, comme **listes de
+    tâches** du compte. Propositions de l'agent, à valider par le
+    mainteneur : une collection n'est une liste de tâches que si son
+    `supported-calendar-component-set` cite `VTODO` (ensemble absent :
+    agenda seulement) ; une collection mixte (`VEVENT` et `VTODO`) est
+    proposée deux fois, comme agenda et comme liste de tâches, chaque
+    lien ne reprenant que sa part et laissant l'autre de côté sans y
+    toucher ; les listes sont toutes cochées, chacune reliée à une
+    **nouvelle** liste de tâches locale (nom du serveur, suivi d'un
+    numéro s'il est pris), « Mes tâches » restant locale ; on peut ne
+    choisir que des listes ; une liste sans droit d'écriture ne reçoit
+    aucune écriture du poste, comme un agenda en lecture seule. Les
+    listes n'appartenant à aucun compte, délier l'agenda en ligne,
+    supprimer le compte ou supprimer ici une liste reliée oublie le lien
+    et garde les listes et leurs tâches ici (sauf la liste supprimée),
+    sans rien supprimer sur le serveur.
   - **Délier** l'agenda en ligne garde les événements ici (les agendas
     redeviennent locaux au compte) et ne supprime rien sur le serveur ;
     supprimer le compte supprime ses agendas locaux (ADR-018), rien sur le
@@ -1644,6 +1662,15 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     invalide, trop gros, refusé par les bornes de l'ADR-018) est
     **laissé de côté**, compté, revu quand il change, jamais supprimé du
     serveur.
+    Les `VTODO` (complément du 2026-12-04, décision du mainteneur) sont
+    repris dans les deux sens dans les listes de tâches reliées, par le
+    même moteur (plan, ETag, rapprochement par `UID`, la dernière
+    modification gagne d'après le `LAST-MODIFIED` du `VTODO`,
+    garde-fous, bornes, propriétés inconnues gardées). Dans une liste,
+    une ressource n'est reprise que si elle porte une seule tâche, sans
+    événement ni méthode ; le reste est laissé de côté comme ci-dessus.
+    Deux versions d'une tâche qui ne diffèrent que par `DTSTAMP` et
+    `LAST-MODIFIED` sont égales (proposition de l'agent, à valider).
   - **Garde-fous** (repris de l'ADR-014) : aucune suppression locale si
     la liste du serveur n'est pas sûre (réponse omise, liste vide) ou si
     elle en emporterait plus de la moitié au-delà de 10 ; un objet n'est

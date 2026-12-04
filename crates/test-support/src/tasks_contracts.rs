@@ -11,6 +11,7 @@ use norelly_domain::calendar::event::{EventTime, OpaqueProperties};
 use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
+use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
 use norelly_domain::ports::{
     CalendarCodec, StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError,
@@ -40,6 +41,15 @@ fn wall(d: Date, h: u8, mi: u8) -> DateTime {
 
 fn task(input: TaskInput) -> Task {
     Task::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("tâche : {e}"))
+}
+
+/// Rappel `offset_seconds` secondes après l'échéance (avant si négatif).
+fn on_due(offset_seconds: i64) -> Reminder {
+    Reminder::new(ReminderTrigger::Relative {
+        anchor: ReminderAnchor::End,
+        offset_seconds,
+    })
+    .unwrap_or_else(|_| panic!("rappel"))
 }
 
 fn opaque(raw: &str) -> OpaqueProperties {
@@ -76,7 +86,8 @@ pub fn sample_tasks() -> Vec<Task> {
 
 /// Tâches de formes variées : échéance flottante, en UTC, sans état ni
 /// échéance, en cours (avancée de 40 %), annulée, faite sans état,
-/// répétées ; priorités normale, non définie (0) et basse reçue (7).
+/// répétées ; priorités normale, non définie (0) et basse reçue (7) ;
+/// rappels de l'échéance et à un instant fixé.
 #[must_use]
 pub fn other_tasks() -> Vec<Task> {
     let mut floating = TaskInput::new("flottante@norelly.test");
@@ -85,12 +96,21 @@ pub fn other_tasks() -> Vec<Task> {
     floating.status = Some(TaskStatus::InProcess);
     floating.priority = TaskPriority::new(5);
     floating.percent = TaskPercent::new(40);
+    floating.reminders = vec![on_due(-15 * 60), on_due(0)];
 
     let mut utc = TaskInput::new("utc@norelly.test");
     utc.title = "Envoyer le dossier".to_owned();
     utc.due = Some(EventTime::Utc(wall(date(2025, 6, 5), 9, 0)));
     utc.status = Some(TaskStatus::Cancelled);
     utc.priority = TaskPriority::new(0);
+    utc.reminders = vec![
+        Reminder::new(ReminderTrigger::Absolute(Instant::from_utc(wall(
+            date(2025, 6, 4),
+            18,
+            0,
+        ))))
+        .unwrap_or_else(|_| panic!("rappel")),
+    ];
 
     let mut bare = TaskInput::new("nue@norelly.test");
     bare.title = "Tâche nue, \u{1F468}\u{200D}\u{1F469} ; virgule".to_owned();

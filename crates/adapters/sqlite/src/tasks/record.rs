@@ -1,10 +1,11 @@
 //! Tâche telle que stockée en JSON (colonne `tasks.data`), relue puis
 //! revalidée par le domaine ([`Task::from_stored`]). Le `UID` est dans sa
 //! propre colonne, la parente (`parent_uid`) et les propriétés inconnues
-//! aussi. Les dates et la règle de répétition sont stockées comme celles
-//! des événements ([`TimeRecord`], [`RuleRecord`]) ; l'instant de fin en
-//! secondes Unix ; la priorité et l'avancement tels que reçus ; le lien
-//! vers le mail d'origine comme celui d'un événement (compte, `Message-ID`).
+//! aussi. Les dates, la règle de répétition et les rappels sont stockés
+//! comme ceux des événements ([`TimeRecord`], [`RuleRecord`],
+//! [`ReminderRecord`]) ; l'instant de fin en secondes Unix ; la priorité
+//! et l'avancement tels que reçus ; le lien vers le mail d'origine comme
+//! celui d'un événement (compte, `Message-ID`).
 
 use std::fmt;
 
@@ -12,6 +13,7 @@ use norelly_domain::account::AccountId;
 use norelly_domain::calendar::event::OpaqueProperties;
 use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::recurrence::MAX_RULE_PART_VALUES;
+use norelly_domain::calendar::reminder::MAX_REMINDERS_PER_EVENT;
 use norelly_domain::calendar::time::{Instant, MAX_TIME_ZONE_ID_LEN};
 use norelly_domain::compose::draft::MAX_MESSAGE_ID_LEN;
 use norelly_domain::ports::StoreError;
@@ -21,7 +23,7 @@ use norelly_domain::tasks::task::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::calendar::record::{RuleRecord, TimeRecord};
+use crate::calendar::record::{ReminderRecord, RuleRecord, TimeRecord};
 
 /// Octets au plus d'une chaîne JSON de `chars` caractères (échappement
 /// `\u00XX` dans le pire cas).
@@ -31,9 +33,11 @@ const fn json_text(chars: usize) -> usize {
 
 /// Octets au plus du JSON d'une tâche que le domaine accepte : titre,
 /// notes, échéance, lien vers un mail, règle (neuf parties d'au plus
-/// [`MAX_RULE_PART_VALUES`] valeurs, au plus 16 octets chacune), plus 256
-/// octets de clés et de nombres.
+/// [`MAX_RULE_PART_VALUES`] valeurs, au plus 16 octets chacune), rappels
+/// (une quarantaine d'octets chacun), plus 256 octets de clés et de
+/// nombres.
 const WORST_TASK_BYTES: usize = 256
+    + 40 * MAX_REMINDERS_PER_EVENT
     + json_text(MAX_TASK_TITLE_CHARS)
     + json_text(MAX_TASK_NOTES_CHARS)
     + 64
@@ -131,6 +135,8 @@ struct TaskRecord {
     percent: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rule: Option<RuleRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reminders: Vec<ReminderRecord>,
 }
 
 /// JSON de la tâche `task` (sans son `UID` ni ses propriétés inconnues).
@@ -149,6 +155,7 @@ pub(super) fn encode(task: &Task) -> Result<String, StoreError> {
         priority: input.priority.map(TaskPriority::get),
         percent: input.percent.map(TaskPercent::get),
         rule: input.rule.as_ref().map(RuleRecord::of),
+        reminders: input.reminders.iter().map(ReminderRecord::of).collect(),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("tâche en JSON : {e}")))
 }
@@ -200,6 +207,15 @@ pub(super) fn decode(
         .map(RuleRecord::into_rule)
         .transpose()
         .map_err(|_| TaskDefect::Rule)?;
+    if record.reminders.len() > MAX_REMINDERS_PER_EVENT {
+        return Err(TaskDefect::Task(TaskError::Reminder));
+    }
+    input.reminders = record
+        .reminders
+        .into_iter()
+        .map(ReminderRecord::into_reminder)
+        .collect::<Result<_, _>>()
+        .map_err(|_| TaskDefect::Time)?;
     input.extra = OpaqueProperties::new(extra).map_err(|_| TaskDefect::TooLarge)?;
     Task::from_stored(input).map_err(TaskDefect::Task)
 }

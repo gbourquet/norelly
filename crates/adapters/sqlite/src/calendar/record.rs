@@ -488,7 +488,7 @@ impl ParticipantRecord {
 /// Déclencheur d'un rappel affiché : décalage en secondes du début ou de
 /// la fin, ou instant fixé (secondes Unix).
 #[derive(Debug, Serialize, Deserialize)]
-enum ReminderRecord {
+pub(crate) enum ReminderRecord {
     #[serde(rename = "start")]
     Start(i64),
     #[serde(rename = "end")]
@@ -498,7 +498,7 @@ enum ReminderRecord {
 }
 
 impl ReminderRecord {
-    const fn of(reminder: &Reminder) -> Self {
+    pub(crate) const fn of(reminder: &Reminder) -> Self {
         match reminder.trigger() {
             ReminderTrigger::Relative {
                 anchor: ReminderAnchor::Start,
@@ -512,7 +512,7 @@ impl ReminderRecord {
         }
     }
 
-    fn into_reminder(self) -> Result<Reminder, Defect> {
+    pub(crate) fn into_reminder(self) -> Result<Reminder, Defect> {
         let trigger = match self {
             Self::Start(offset_seconds) => ReminderTrigger::Relative {
                 anchor: ReminderAnchor::Start,

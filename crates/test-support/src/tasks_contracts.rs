@@ -422,6 +422,38 @@ impl TaskStore for InMemoryTaskStore {
         }
         Ok(())
     }
+
+    async fn advance_task(
+        &self,
+        id: TaskId,
+        next: &Task,
+        done: &Task,
+    ) -> Result<StoredTask, TaskStoreError> {
+        let mut state = self.state();
+        let list = state
+            .tasks
+            .iter()
+            .find(|stored| stored.id == id)
+            .map(|stored| stored.list)
+            .ok_or(TaskStoreError::UnknownTask)?;
+        if next.uid() == done.uid()
+            || state.uid_taken(list, next.uid(), Some(id))
+            || state.uid_taken(list, done.uid(), Some(id))
+        {
+            return Err(TaskStoreError::DuplicateUid);
+        }
+        if let Some(stored) = state.tasks.iter_mut().find(|stored| stored.id == id) {
+            stored.task = next.clone();
+        }
+        state.last_task += 1;
+        let added = StoredTask {
+            id: new_id(state.last_task)?,
+            list,
+            task: done.clone(),
+        };
+        state.tasks.push(added.clone());
+        Ok(added)
+    }
 }
 
 impl TaskQuery for InMemoryTaskStore {
@@ -599,6 +631,72 @@ fn summary(lists: &[TaskListSummary], id: TaskListId) -> (usize, usize) {
         .map_or((usize::MAX, usize::MAX), |summary| {
             (summary.open, summary.done)
         })
+}
+
+/// Contrat d'une tâche répétée cochée ([`TaskStore::advance_task`]) : la
+/// tâche avancée remplace la tâche répétée, à sa place ; la tâche faite
+/// est ajoutée en fin de liste ; un refus est sans effet. `created` : les
+/// tâches de la liste, dont une répétée.
+async fn advance_contract<S>(store: &S, created: &[StoredTask]) -> Result<(), TaskStoreError>
+where
+    S: TaskStore + TaskQuery,
+{
+    let Some(repeating) = created
+        .iter()
+        .find(|stored| stored.task.input().rule.is_some())
+    else {
+        panic!("tâche répétée parmi les exemples");
+    };
+    let Some(other) = created.iter().find(|stored| stored.id != repeating.id) else {
+        panic!("deux tâches");
+    };
+    let mut next = repeating.task.input().clone();
+    next.title = "Avancée".to_owned();
+    // Sous-tâches : la parente de l'une et de l'autre est gardée.
+    next.parent = Some("projet@norelly.test".to_owned());
+    let next = task(next);
+    let mut done = repeating.task.input().clone();
+    done.uid = "fait@norelly.test".to_owned();
+    done.rule = None;
+    done.parent = Some("projet@norelly.test".to_owned());
+    let done = task(done).completed_at(task_stamp());
+
+    // Refus sans effet : tâche inconnue, UID déjà pris dans la liste.
+    assert_eq!(
+        store.advance_task(unknown_task(), &next, &done).await,
+        Err(TaskStoreError::UnknownTask)
+    );
+    let mut taken = done.input().clone();
+    taken.uid = other.task.uid().to_owned();
+    assert_eq!(
+        store.advance_task(repeating.id, &next, &task(taken)).await,
+        Err(TaskStoreError::DuplicateUid)
+    );
+    assert_eq!(
+        store.advance_task(repeating.id, &next, &next).await,
+        Err(TaskStoreError::DuplicateUid),
+        "même UID pour les deux"
+    );
+    assert_eq!(
+        store.task(repeating.id).await?,
+        Some(repeating.clone()),
+        "refus sans effet"
+    );
+
+    let added = store.advance_task(repeating.id, &next, &done).await?;
+    assert_eq!(added.list, repeating.list);
+    assert_eq!(added.task, done);
+    assert!(
+        created.iter().all(|stored| stored.id < added.id),
+        "tâche faite en fin de liste"
+    );
+    assert_eq!(store.task(added.id).await?, Some(added.clone()));
+    assert_eq!(
+        store.task(repeating.id).await?.map(|stored| stored.task),
+        Some(next),
+        "tâche répétée avancée à sa place"
+    );
+    Ok(())
 }
 
 /// Contrat du stockage des tâches (base sans liste au départ).
@@ -793,6 +891,9 @@ where
         "UID d'une autre tâche de la liste"
     );
 
+    // Tâche répétée cochée : une tâche faite de plus dans la liste.
+    advance_contract(store, &created).await?;
+
     // Suppression d'une tâche.
     assert!(store.delete_task(other.id).await?);
     assert!(!store.delete_task(other.id).await?);
@@ -810,7 +911,8 @@ where
     );
     assert_eq!(
         store.delete_task_list(shopping.id).await?,
-        created.len() - 1
+        created.len(),
+        "tâches créées et tâche faite ajoutée, moins la supprimée"
     );
     assert_eq!(store.task(target.id).await?, None);
     assert_eq!(

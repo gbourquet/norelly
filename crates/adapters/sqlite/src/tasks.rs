@@ -375,6 +375,72 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
             })
             .await?
     }
+
+    async fn advance_task(
+        &self,
+        id: TaskId,
+        next: &Task,
+        done: &Task,
+    ) -> Result<StoredTask, TaskStoreError> {
+        let next_data = record::encode(next)?;
+        let done_data = record::encode(done)?;
+        let (next, done) = (next.clone(), done.clone());
+        self.db
+            .run(move |c| {
+                let tx = c.transaction().map_err(store_error)?;
+                let list: Option<i64> = tx
+                    .query_row("SELECT list_id FROM tasks WHERE id = ?1", [id.get()], |r| {
+                        r.get(0)
+                    })
+                    .optional()
+                    .map_err(store_error)?;
+                let Some(list) = list else {
+                    return Ok(Err(TaskStoreError::UnknownTask));
+                };
+                if next.uid() == done.uid()
+                    || uid_taken(&tx, list, next.uid(), Some(id))?
+                    || uid_taken(&tx, list, done.uid(), Some(id))?
+                {
+                    return Ok(Err(TaskStoreError::DuplicateUid));
+                }
+                tx.execute(
+                    "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
+                     parent_uid = ?6 WHERE id = ?1",
+                    params![
+                        id.get(),
+                        next.uid(),
+                        next.is_done(),
+                        next_data,
+                        next.input().extra.as_str(),
+                        next.parent()
+                    ],
+                )
+                .map_err(store_error)?;
+                tx.execute(
+                    "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        list,
+                        done.uid(),
+                        done.is_done(),
+                        done_data,
+                        done.input().extra.as_str(),
+                        done.parent()
+                    ],
+                )
+                .map_err(store_error)?;
+                let added = new_task_id(tx.last_insert_rowid())?;
+                let list = TaskListId::new(list)
+                    .ok_or_else(|| StoreError(format!("identifiant de liste {list}")))?;
+                tx.commit().map_err(store_error)?;
+                Ok(Ok(StoredTask {
+                    id: added,
+                    list,
+                    task: done,
+                }))
+            })
+            .await?
+    }
 }
 
 // ---------------------------------------------------------------------

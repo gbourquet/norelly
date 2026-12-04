@@ -3881,6 +3881,19 @@ pub trait TaskStore: Send + Sync {
         &self,
         ids: &[TaskId],
     ) -> impl Future<Output = Result<usize, TaskStoreError>> + Send;
+
+    /// Tâche répétée cochée ([`crate::tasks::repeat::complete_task`]), en
+    /// une fois : remplace la tâche `id` par `next` (à sa place) et ajoute
+    /// `done` à sa liste, après toutes les autres ; rend la tâche ajoutée.
+    /// `UnknownTask` ; `DuplicateUid` si `next` ou `done` prend l'`UID`
+    /// d'une autre tâche de la liste, ou s'ils ont le même ; sans effet en
+    /// cas de refus.
+    fn advance_task(
+        &self,
+        id: TaskId,
+        next: &Task,
+        done: &Task,
+    ) -> impl Future<Output = Result<StoredTask, TaskStoreError>> + Send;
 }
 
 /// Ligne de la liste des listes de tâches.

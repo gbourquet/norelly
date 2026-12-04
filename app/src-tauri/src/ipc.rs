@@ -318,6 +318,10 @@ pub enum ErrorCodeDto {
     /// « Même mot de passe que pour le courrier » : le compte n'en a pas
     /// (connexion par le fournisseur) ou le trousseau ne le rend pas.
     OnlineCalendarMailPasswordUnavailable,
+    /// « Même mot de passe que pour le courrier » pour un compte connecté
+    /// par son fournisseur : il n'a pas de mot de passe de courrier, un
+    /// mot de passe d'application est à saisir.
+    OnlineCalendarMailPasswordOauth,
 
     /// Partage : l'agenda n'est pas un agenda en ligne.
     CalendarShareNotOnline,
@@ -2937,6 +2941,17 @@ pub struct OnlineCalendarChoiceDto {
     pub writable: bool,
     /// Agenda par défaut du serveur, relié à l'agenda principal du compte.
     pub default: bool,
+}
+
+/// Étape de la recherche des agendas en ligne : agendas trouvés, ou hôte
+/// qui demande le mot de passe et ne le recevra qu'une fois confirmé
+/// (`confirm_online_calendar_host`).
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct OnlineCalendarSearchDto {
+    /// Hôte à confirmer avant de lui envoyer le mot de passe (nom, suivi du
+    /// port s'il n'est pas 443) ; `calendars` est alors vide.
+    pub confirm_host: Option<String>,
+    pub calendars: Vec<OnlineCalendarChoiceDto>,
 }
 
 /// Bilan d'une synchronisation de l'agenda en ligne.

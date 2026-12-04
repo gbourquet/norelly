@@ -118,6 +118,7 @@ import {
   type OnlineCalendarFailureDto,
   type OnlineCalendarProposalDto,
   type OnlineCalendarReportDto,
+  type OnlineCalendarSearchDto_Serialize,
   type OnlineCalendarStatusDto_Serialize,
   type AvailabilityDto_Serialize,
   type AvailabilityRequestDto_Deserialize,
@@ -298,6 +299,8 @@ export type {
 };
 /** Agenda trouvé sur le serveur, proposé à la liaison. */
 export type OnlineCalendarChoiceDto = OnlineCalendarChoiceDto_Serialize;
+/** Étape de la recherche des agendas : hôte à confirmer, ou agendas trouvés. */
+export type OnlineCalendarSearchDto = OnlineCalendarSearchDto_Serialize;
 /** Agenda en ligne d'un compte : liaison et dernière synchronisation. */
 export type OnlineCalendarStatus = OnlineCalendarStatusDto_Serialize;
 export type { AvailabilitySourceDto, TimeSlotDto };
@@ -760,16 +763,26 @@ export const api = {
   proposeOnlineCalendar: (account: number): Promise<OnlineCalendarProposalDto> =>
     unwrap(commands.proposeOnlineCalendar(account)),
 
-  /** Agendas du serveur ; `sameAsMail` : Rust reprend le mot de passe du
-   * courrier au trousseau (`password` est alors ignoré). */
+  /** Agendas du serveur, ou hôte à confirmer avant de lui envoyer le mot
+   * de passe ; `sameAsMail` : Rust reprend le mot de passe du courrier au
+   * trousseau (`password` est alors ignoré). */
   findOnlineCalendars: (
     account: number,
     server: string,
     username: string,
     sameAsMail: boolean,
     password: string,
-  ): Promise<OnlineCalendarChoiceDto[]> =>
+  ): Promise<OnlineCalendarSearchDto> =>
     unwrap(commands.findOnlineCalendars(account, server, username, sameAsMail, password)),
+
+  /** Confirme l'hôte montré par la dernière recherche (gardé par Rust) :
+   * il reçoit le mot de passe et la recherche continue. */
+  confirmOnlineCalendarHost: (account: number): Promise<OnlineCalendarSearchDto> =>
+    unwrap(commands.confirmOnlineCalendarHost(account)),
+
+  /** Oublie la recherche en cours, mot de passe compris. */
+  forgetOnlineCalendarSearch: (account: number): Promise<null> =>
+    unwrap(commands.forgetOnlineCalendarSearch(account)),
 
   /** Relie les agendas choisis parmi ceux de la dernière recherche. */
   linkOnlineCalendars: (

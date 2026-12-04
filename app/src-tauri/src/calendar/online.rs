@@ -15,8 +15,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use norelly_application::calendar::online::{
-    AccountAddresses, CalendarSyncControl, CalendarSyncError, OnlineCalendarError, OnlineCalendars,
-    PasswordChoice, ServerSchedulingSupport, run_calendar_sync_scheduler,
+    AccountAddresses, CalendarSyncControl, CalendarSyncError, DiscoveryStep, OnlineAccount,
+    OnlineCalendarError, OnlineCalendars, PasswordChoice, ServerSchedulingSupport,
+    run_calendar_sync_scheduler,
 };
 use norelly_calendar::ICalendarCodec;
 use norelly_domain::account::AccountId;
@@ -44,8 +45,8 @@ use crate::compose::account_of;
 use crate::ipc::{
     ErrorCodeDto, FieldDto, IpcError, LabelColorDto, OnlineCalendarChoiceDto,
     OnlineCalendarEventDto, OnlineCalendarFailureDto, OnlineCalendarLinkDto,
-    OnlineCalendarProposalDto, OnlineCalendarReportDto, OnlineCalendarStatusDto,
-    OnlineCalendarSyncDto, date_dto, id32,
+    OnlineCalendarProposalDto, OnlineCalendarReportDto, OnlineCalendarSearchDto,
+    OnlineCalendarStatusDto, OnlineCalendarSyncDto, date_dto, id32,
 };
 use crate::state::{AppSecrets, AppSrvResolver, AppState};
 
@@ -83,6 +84,10 @@ impl CalDavClient for AppCalDavClient {
         credentials: &DavCredentials,
     ) -> Result<CalDavService, CalDavError> {
         self.https()?.discover(start, origin, credentials).await
+    }
+
+    async fn probe(&self, start: &DavUrl, origin: &SecretOrigin) -> Result<(), CalDavError> {
+        self.https()?.probe(start, origin).await
     }
 
     async fn collection_state(
@@ -300,6 +305,9 @@ pub(crate) fn online_error(e: OnlineCalendarError) -> IpcError {
         OnlineCalendarError::MailPasswordUnavailable => {
             IpcError::new(ErrorCodeDto::OnlineCalendarMailPasswordUnavailable)
         }
+        OnlineCalendarError::MailPasswordOAuth => {
+            IpcError::new(ErrorCodeDto::OnlineCalendarMailPasswordOauth)
+        }
         OnlineCalendarError::NoDiscovery => {
             IpcError::new(ErrorCodeDto::OnlineCalendarSearchExpired)
         }
@@ -459,9 +467,24 @@ pub async fn propose_online_calendar(
     })
 }
 
+fn search_dto(step: &DiscoveryStep) -> OnlineCalendarSearchDto {
+    match step {
+        DiscoveryStep::Calendars(proposed) => OnlineCalendarSearchDto {
+            confirm_host: None,
+            calendars: proposed.iter().map(choice_dto).collect(),
+        },
+        DiscoveryStep::ConfirmHost(host) => OnlineCalendarSearchDto {
+            confirm_host: Some(host.clone()),
+            calendars: Vec::new(),
+        },
+    }
+}
+
 /// Agendas du serveur `server` pour l'identifiant `username`, avec le mot
-/// de passe du courrier (`same_as_mail`) ou `password`. La recherche est
-/// gardée pour la liaison.
+/// de passe du courrier (`same_as_mail`, refusé pour un compte connecté
+/// par son fournisseur) ou `password`. La recherche peut s'arrêter sur un
+/// hôte à confirmer avant de lui envoyer le mot de passe. Elle est gardée
+/// pour la liaison quelques minutes au plus.
 #[tauri::command]
 #[specta::specta]
 pub async fn find_online_calendars(
@@ -471,8 +494,8 @@ pub async fn find_online_calendars(
     username: String,
     same_as_mail: bool,
     password: String,
-) -> Result<Vec<OnlineCalendarChoiceDto>, IpcError> {
-    let account = existing_account(&state, account).await?.id();
+) -> Result<OnlineCalendarSearchDto, IpcError> {
+    let account = OnlineAccount::of(&existing_account(&state, account).await?);
     let server = DavUrl::parse(server.trim())
         .map_err(|_| IpcError::invalid(FieldDto::OnlineCalendarServer))?;
     let username =
@@ -484,13 +507,45 @@ pub async fn find_online_calendars(
         validate_password(&secret).map_err(|_| IpcError::invalid(FieldDto::Password))?;
         PasswordChoice::Typed(secret)
     };
-    let proposed = state
+    let step = state
         .online
         .online
-        .discover(account, &server, &username, password)
+        .discover(&account, &server, &username, password, system_now())
         .await
         .map_err(online_error)?;
-    Ok(proposed.iter().map(choice_dto).collect())
+    Ok(search_dto(&step))
+}
+
+/// L'utilisateur confirme l'hôte montré par la dernière recherche du
+/// compte : Rust lui envoie le mot de passe (l'hôte est celui que Rust a
+/// gardé, l'interface ne le désigne pas) et la recherche continue.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_online_calendar_host(
+    state: State<'_, AppState>,
+    account: u32,
+) -> Result<OnlineCalendarSearchDto, IpcError> {
+    let account = existing_account(&state, account).await?.id();
+    let step = state
+        .online
+        .online
+        .confirm_host(account, system_now())
+        .await
+        .map_err(online_error)?;
+    Ok(search_dto(&step))
+}
+
+/// Oublie la recherche en cours du compte, mot de passe compris (fenêtre
+/// fermée, hôte refusé).
+#[tauri::command]
+#[specta::specta]
+pub async fn forget_online_calendar_search(
+    state: State<'_, AppState>,
+    account: u32,
+) -> Result<(), IpcError> {
+    let account = existing_account(&state, account).await?.id();
+    state.online.online.forget_discovery(account);
+    Ok(())
 }
 
 /// Relie les agendas `calendars` (adresses proposées par la dernière
@@ -510,7 +565,7 @@ pub async fn link_online_calendars(
     state
         .online
         .online
-        .link(account, &calendars, &fallback)
+        .link(account, &calendars, &fallback, system_now())
         .await
         .map_err(online_error)?;
     state.online.control.changed();

@@ -264,6 +264,7 @@ describe("traduction des erreurs IPC", () => {
       online_calendar_already_linked: true,
       online_calendar_search_expired: true,
       online_calendar_mail_password_unavailable: true,
+      online_calendar_mail_password_oauth: true,
       calendar_share_not_online: true,
       calendar_share_not_owner: true,
       calendar_share_not_supported: true,

@@ -36,6 +36,10 @@ fn link_refusals_become_codes() {
         ErrorCodeDto::OnlineCalendarMailPasswordUnavailable
     );
     assert_eq!(
+        online_error(OnlineCalendarError::MailPasswordOAuth).code,
+        ErrorCodeDto::OnlineCalendarMailPasswordOauth
+    );
+    assert_eq!(
         online_error(OnlineCalendarError::Link(
             CalendarSyncStoreError::AlreadyLinked
         ))

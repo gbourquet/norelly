@@ -368,6 +368,8 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_online_calendar_search_expired();
     case "online_calendar_mail_password_unavailable":
       return m.err_online_calendar_mail_password_unavailable();
+    case "online_calendar_mail_password_oauth":
+      return m.err_online_calendar_mail_password_oauth();
     case "calendar_exists":
       return m.err_calendar_exists();
     case "calendar_primary":

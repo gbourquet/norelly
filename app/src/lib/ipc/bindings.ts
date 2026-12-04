@@ -643,10 +643,23 @@ export const commands = {
 	proposeOnlineCalendar: (account: number) => typedError<OnlineCalendarProposalDto, IpcError_Serialize>(__TAURI_INVOKE("propose_online_calendar", { account })),
 	/**
 	 *  Agendas du serveur `server` pour l'identifiant `username`, avec le mot
-	 *  de passe du courrier (`same_as_mail`) ou `password`. La recherche est
-	 *  gardée pour la liaison.
+	 *  de passe du courrier (`same_as_mail`, refusé pour un compte connecté
+	 *  par son fournisseur) ou `password`. La recherche peut s'arrêter sur un
+	 *  hôte à confirmer avant de lui envoyer le mot de passe. Elle est gardée
+	 *  pour la liaison quelques minutes au plus.
 	 */
-	findOnlineCalendars: (account: number, server: string, username: string, sameAsMail: boolean, password: string) => typedError<OnlineCalendarChoiceDto_Serialize[], IpcError_Serialize>(__TAURI_INVOKE("find_online_calendars", { account, server, username, sameAsMail, password })),
+	findOnlineCalendars: (account: number, server: string, username: string, sameAsMail: boolean, password: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("find_online_calendars", { account, server, username, sameAsMail, password })),
+	/**
+	 *  L'utilisateur confirme l'hôte montré par la dernière recherche du
+	 *  compte : Rust lui envoie le mot de passe (l'hôte est celui que Rust a
+	 *  gardé, l'interface ne le désigne pas) et la recherche continue.
+	 */
+	confirmOnlineCalendarHost: (account: number) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("confirm_online_calendar_host", { account })),
+	/**
+	 *  Oublie la recherche en cours du compte, mot de passe compris (fenêtre
+	 *  fermée, hôte refusé).
+	 */
+	forgetOnlineCalendarSearch: (account: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("forget_online_calendar_search", { account })),
 	/**
 	 *  Relie les agendas `calendars` (adresses proposées par la dernière
 	 *  recherche) ; `fallback_name` nomme un agenda que le serveur ne nomme
@@ -2784,6 +2797,12 @@ export type ErrorCodeDto =
  *  (connexion par le fournisseur) ou le trousseau ne le rend pas.
  */
 "online_calendar_mail_password_unavailable" | 
+/**
+ *  « Même mot de passe que pour le courrier » pour un compte connecté
+ *  par son fournisseur : il n'a pas de mot de passe de courrier, un
+ *  mot de passe d'application est à saisir.
+ */
+"online_calendar_mail_password_oauth" | 
 /**  Partage : l'agenda n'est pas un agenda en ligne. */
 "calendar_share_not_online" | 
 /**  Partage : agenda partagé avec l'utilisateur ou en lecture seule. */
@@ -3692,6 +3711,41 @@ export type OnlineCalendarReportDto = {
 	pushed: number,
 	/**  Événements laissés de côté ou remis à la prochaine fois. */
 	skipped: number,
+};
+
+/**
+ *  Étape de la recherche des agendas en ligne : agendas trouvés, ou hôte
+ *  qui demande le mot de passe et ne le recevra qu'une fois confirmé
+ *  (`confirm_online_calendar_host`).
+ */
+export type OnlineCalendarSearchDto = OnlineCalendarSearchDto_Serialize | OnlineCalendarSearchDto_Deserialize;
+
+/**
+ *  Étape de la recherche des agendas en ligne : agendas trouvés, ou hôte
+ *  qui demande le mot de passe et ne le recevra qu'une fois confirmé
+ *  (`confirm_online_calendar_host`).
+ */
+export type OnlineCalendarSearchDto_Deserialize = {
+	/**
+	 *  Hôte à confirmer avant de lui envoyer le mot de passe (nom, suivi du
+	 *  port s'il n'est pas 443) ; `calendars` est alors vide.
+	 */
+	confirm_host?: string | null,
+	calendars: OnlineCalendarChoiceDto_Deserialize[],
+};
+
+/**
+ *  Étape de la recherche des agendas en ligne : agendas trouvés, ou hôte
+ *  qui demande le mot de passe et ne le recevra qu'une fois confirmé
+ *  (`confirm_online_calendar_host`).
+ */
+export type OnlineCalendarSearchDto_Serialize = {
+	/**
+	 *  Hôte à confirmer avant de lui envoyer le mot de passe (nom, suivi du
+	 *  port s'il n'est pas 443) ; `calendars` est alors vide.
+	 */
+	confirm_host: string | null,
+	calendars: OnlineCalendarChoiceDto_Serialize[],
 };
 
 /**  État de l'agenda en ligne d'un compte. */

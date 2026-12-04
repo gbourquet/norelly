@@ -48,6 +48,11 @@ describe("partage d'un agenda en ligne", () => {
     await window.waitForDisplayed({ timeout: 10000 });
     await field("Adresse du serveur").setValue("carddav.norelly.test");
     await window.$("button=Rechercher les agendas").click();
+    // Serveur inconnu du fournisseur : confirmé avant de recevoir le mot de
+    // passe du courrier.
+    const send = window.$("button=Envoyer le mot de passe à ce serveur");
+    await send.waitForDisplayed({ timeout: 20000 });
+    await send.click();
     await window.$("fieldset").waitForDisplayed({ timeout: 20000 });
     await window.$("button=Relier").click();
     await window.$("p*=Dernière synchronisation").waitForDisplayed({ timeout: 30000 });

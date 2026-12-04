@@ -1,6 +1,8 @@
 // Agenda en ligne d'un compte (runes Svelte 5, ADR-019) : adresse du
 // serveur et identifiant proposés par Rust, mot de passe du courrier par
-// défaut (Rust le reprend au trousseau, l'interface ne le voit jamais),
+// défaut (Rust le reprend au trousseau, l'interface ne le voit jamais ;
+// jamais proposé pour un compte OAuth), hôte à confirmer avant que Rust
+// lui envoie le mot de passe (l'hôte confirmé est celui que Rust a gardé),
 // choix des agendas trouvés, tous cochés, puis état de la dernière
 // synchronisation, « Synchroniser maintenant » et « Délier ». Toute
 // décision (adresses suivies, agendas reliés, conflits) est prise en Rust ;
@@ -10,6 +12,7 @@ import type {
   Api,
   OnlineCalendarChoiceDto,
   OnlineCalendarReportDto,
+  OnlineCalendarSearchDto,
   OnlineCalendarStatus,
 } from "./ipc/api";
 import { errorText } from "./errors";
@@ -19,6 +22,8 @@ export type OnlineCalendarApi = Pick<
   | "proposeOnlineCalendar"
   | "onlineCalendarStatus"
   | "findOnlineCalendars"
+  | "confirmOnlineCalendarHost"
+  | "forgetOnlineCalendarSearch"
   | "linkOnlineCalendars"
   | "syncOnlineCalendar"
   | "unlinkOnlineCalendar"
@@ -31,10 +36,16 @@ export class OnlineCalendarState {
   status = $state<OnlineCalendarStatus | null>(null);
   server = $state("");
   username = $state("");
+  /** Compte connecté par son fournisseur (OAuth) : il n'a pas de mot de
+   * passe de courrier, la case n'est pas proposée. */
+  oauth = $state(false);
   /** Mot de passe du courrier repris ; décoché pour un compte connecté
    * sans mot de passe (OAuth). */
   sameAsMail = $state(true);
   password = $state("");
+  /** Hôte qui demande le mot de passe et ne le recevra qu'une fois
+   * confirmé ; `null` sans question en attente. */
+  hostToConfirm = $state<string | null>(null);
   /** Agendas trouvés ; `null` tant qu'aucune recherche n'a abouti. */
   choices = $state<OnlineCalendarChoiceDto[] | null>(null);
   /** Adresses des agendas cochés. */
@@ -47,6 +58,7 @@ export class OnlineCalendarState {
       this.account !== null &&
       this.server.trim() !== "" &&
       this.username.trim() !== "" &&
+      this.hostToConfirm === null &&
       (this.sameAsMail || this.password !== ""),
   );
   readonly canLink = $derived(!this.busy && this.choices !== null && this.chosen.length > 0);
@@ -60,6 +72,8 @@ export class OnlineCalendarState {
     this.account = account;
     this.status = null;
     this.password = "";
+    this.oauth = false;
+    this.hostToConfirm = null;
     this.choices = null;
     this.chosen = [];
     this.error = null;
@@ -69,6 +83,7 @@ export class OnlineCalendarState {
       const proposal = await this.#api.proposeOnlineCalendar(account);
       this.server = proposal.server;
       this.username = proposal.username;
+      this.oauth = proposal.oauth;
       this.sameAsMail = !proposal.oauth;
     } catch (e) {
       this.error = errorText(e);
@@ -78,6 +93,7 @@ export class OnlineCalendarState {
   /** Adresse, identifiant ou mot de passe modifiés : les agendas trouvés
    * ne valent plus. */
   edited(): void {
+    this.hostToConfirm = null;
     this.choices = null;
     this.chosen = [];
   }
@@ -96,20 +112,68 @@ export class OnlineCalendarState {
     this.busy = true;
     this.error = null;
     try {
-      const choices = await this.#api.findOnlineCalendars(
+      const found = await this.#api.findOnlineCalendars(
         account,
         this.server,
         this.username,
         this.sameAsMail,
         this.sameAsMail ? "" : this.password,
       );
-      this.choices = choices;
-      this.chosen = choices.map((c) => c.url);
+      this.#found(found);
     } catch (e) {
       this.error = errorText(e);
       this.edited();
     } finally {
       this.busy = false;
+    }
+  }
+
+  /** L'utilisateur confirme l'hôte montré : Rust lui envoie le mot de
+   * passe et la recherche continue. */
+  async confirmHost(): Promise<void> {
+    const account = this.account;
+    if (account === null || this.hostToConfirm === null || this.busy) return;
+    this.busy = true;
+    this.error = null;
+    try {
+      this.#found(await this.#api.confirmOnlineCalendarHost(account));
+    } catch (e) {
+      this.error = errorText(e);
+      this.edited();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** L'utilisateur refuse l'hôte montré : la recherche est oubliée, le
+   * mot de passe ne part pas. */
+  async declineHost(): Promise<void> {
+    this.edited();
+    await this.#forget();
+  }
+
+  /** Étape de la recherche : hôte à confirmer, ou agendas trouvés, tous
+   * cochés. */
+  #found(found: OnlineCalendarSearchDto): void {
+    if (found.confirm_host !== null) {
+      this.hostToConfirm = found.confirm_host;
+      this.choices = null;
+      this.chosen = [];
+      return;
+    }
+    this.hostToConfirm = null;
+    this.choices = found.calendars;
+    this.chosen = found.calendars.map((c) => c.url);
+  }
+
+  /** Rust oublie la recherche en cours (mot de passe compris). */
+  async #forget(): Promise<void> {
+    const account = this.account;
+    if (account === null) return;
+    try {
+      await this.#api.forgetOnlineCalendarSearch(account);
+    } catch {
+      // Oubliée de toute façon à son échéance.
     }
   }
 
@@ -183,11 +247,13 @@ export class OnlineCalendarState {
     }
   }
 
-  /** Fenêtre fermée : le mot de passe saisi est oublié. */
+  /** Fenêtre fermée : le mot de passe saisi est oublié, et la recherche
+   * gardée par Rust aussi. */
   close(): void {
     this.password = "";
     this.edited();
     this.error = null;
+    void this.#forget();
   }
 }
 

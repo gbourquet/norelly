@@ -4,7 +4,9 @@
 // - « Agenda en ligne… » dans le menu « ⋯ » du compte ouvre le dialogue,
 //   identifiant prérempli, « même mot de passe que pour le courrier »
 //   coché ;
-// - nom du serveur seul saisi : Rust trouve les agendas (adresse bien
+// - nom du serveur seul saisi : le serveur, inconnu du fournisseur, est
+//   montré et confirmé avant de recevoir le mot de passe du courrier ;
+//   Rust trouve les agendas (adresse bien
 //   connue, principal, dossier des agendas) ; l'agenda des tâches n'est
 //   pas proposé, l'agenda principal et celui en lecture seule sont
 //   signalés, tous cochés ;
@@ -80,6 +82,12 @@ describe("agenda en ligne d'un compte", () => {
     const window = dialog();
     await field("Adresse du serveur").setValue("carddav.norelly.test");
     await window.$("button=Rechercher les agendas").click();
+    // Serveur inconnu du fournisseur : le mot de passe du courrier ne lui
+    // part qu'une fois l'hôte confirmé.
+    await window.$("p*=Le serveur carddav.norelly.test demande").waitForDisplayed({
+      timeout: 20000,
+    });
+    await window.$("button=Envoyer le mot de passe à ce serveur").click();
     const choices = window.$("fieldset");
     await choices.waitForDisplayed({ timeout: 20000 });
     await expect(choices.$("span=Maison")).toBeDisplayed();

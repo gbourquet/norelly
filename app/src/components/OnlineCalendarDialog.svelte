@@ -1,8 +1,10 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
   // Agenda en ligne d'un compte : adresse du serveur et identifiant
-  // préremplis, « même mot de passe que pour le courrier » coché, choix
-  // des agendas trouvés (tous cochés) ; une fois relié, état de la
+  // préremplis, « même mot de passe que pour le courrier » coché (absent
+  // pour un compte connecté par son fournisseur), hôte à confirmer avant
+  // de lui envoyer le mot de passe (deux boutons), choix des agendas
+  // trouvés (tous cochés) ; une fois relié, état de la
   // dernière synchronisation, « Synchroniser maintenant » et « Délier ».
   import Modal from "./Modal.svelte";
   import type { OnlineCalendarState } from "../lib/online-calendar.svelte";
@@ -128,6 +130,8 @@
     <form
       onsubmit={(e) => {
         e.preventDefault();
+        // Un hôte à confirmer attend l'un des deux boutons : jamais Entrée.
+        if (form.hostToConfirm !== null) return;
         if (form.choices === null) void form.search();
         else void link();
       }}
@@ -159,15 +163,17 @@
           disabled={form.busy}
         />
       </label>
-      <label class="check">
-        <input
-          type="checkbox"
-          bind:checked={form.sameAsMail}
-          onchange={() => form.edited()}
-          disabled={form.busy}
-        />
-        <span>{m.online_calendar_same_password()}</span>
-      </label>
+      {#if !form.oauth}
+        <label class="check">
+          <input
+            type="checkbox"
+            bind:checked={form.sameAsMail}
+            onchange={() => form.edited()}
+            disabled={form.busy}
+          />
+          <span>{m.online_calendar_same_password()}</span>
+        </label>
+      {/if}
       {#if !form.sameAsMail}
         <label class="field">
           <span>{m.online_calendar_password()}</span>
@@ -217,6 +223,11 @@
           {/each}
         </fieldset>
       {/if}
+      {#if form.hostToConfirm !== null}
+        <p class="confirm" role="alert">
+          {m.online_calendar_confirm_host({ host: form.hostToConfirm })}
+        </p>
+      {/if}
       {#if form.error}
         <p class="error" role="alert">{form.error}</p>
       {/if}
@@ -224,7 +235,22 @@
         <button class="btn" type="button" onclick={onClose} disabled={form.busy}
           >{m.common_cancel()}</button
         >
-        {#if form.choices === null}
+        {#if form.hostToConfirm !== null}
+          <button
+            class="btn"
+            type="button"
+            onclick={() => void form.declineHost()}
+            disabled={form.busy}>{m.online_calendar_confirm_host_decline()}</button
+          >
+          <button
+            class="btn btn-primary"
+            type="button"
+            onclick={() => void form.confirmHost()}
+            disabled={form.busy}
+          >
+            {form.busy ? m.online_calendar_searching() : m.online_calendar_confirm_host_send()}
+          </button>
+        {:else if form.choices === null}
           <button class="btn btn-primary" type="submit" disabled={!form.canSearch}>
             {form.busy ? m.online_calendar_searching() : m.online_calendar_search()}
           </button>
@@ -344,5 +370,14 @@
   .error {
     color: var(--color-danger);
     margin: 0;
+  }
+
+  .confirm {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius);
+    background: var(--color-warning-bg);
+    color: var(--color-warning);
+    overflow-wrap: anywhere;
   }
 </style>

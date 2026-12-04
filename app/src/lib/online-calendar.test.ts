@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { OnlineCalendarChoiceDto, OnlineCalendarStatus } from "./ipc/api";
+import type {
+  OnlineCalendarChoiceDto,
+  OnlineCalendarSearchDto,
+  OnlineCalendarStatus,
+} from "./ipc/api";
 import { IpcFailure } from "./errors";
 import {
   OnlineCalendarState,
@@ -49,7 +53,15 @@ function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
       oauth,
     })),
     onlineCalendarStatus: vi.fn(async () => status),
-    findOnlineCalendars: vi.fn(async (): Promise<OnlineCalendarChoiceDto[]> => choices),
+    findOnlineCalendars: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
+      confirm_host: null,
+      calendars: choices,
+    })),
+    confirmOnlineCalendarHost: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
+      confirm_host: null,
+      calendars: choices,
+    })),
+    forgetOnlineCalendarSearch: vi.fn(async () => null),
     linkOnlineCalendars: vi.fn(async () => {
       status = linked;
       return linked;
@@ -82,6 +94,8 @@ describe("agenda en ligne d'un compte", () => {
   it("un compte sans mot de passe de courrier demande un mot de passe", async () => {
     const state = new OnlineCalendarState(fakeApi(none, true));
     await state.open(1);
+    // Compte connecté par son fournisseur : la case n'est pas proposée.
+    expect(state.oauth).toBe(true);
     expect(state.sameAsMail).toBe(false);
     expect(state.canSearch).toBe(false);
     state.password = "mot de passe d'application";
@@ -109,6 +123,47 @@ describe("agenda en ligne d'un compte", () => {
     expect(state.linked).toBe(true);
     expect(state.choices).toBeNull();
     expect(state.password).toBe("");
+  });
+
+  it("un hôte qui demande le mot de passe est montré ; confirmé, ses agendas sont proposés", async () => {
+    const api = fakeApi();
+    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "example.com", calendars: [] });
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    expect(state.hostToConfirm).toBe("example.com");
+    expect(state.choices).toBeNull();
+    expect(state.canSearch).toBe(false);
+    await state.confirmHost();
+    // L'hôte confirmé est celui gardé par Rust : l'interface ne le renvoie pas.
+    expect(api.confirmOnlineCalendarHost).toHaveBeenCalledWith(1);
+    expect(state.hostToConfirm).toBeNull();
+    expect(state.choices).toEqual(choices);
+    expect(state.chosen).toEqual(choices.map((c) => c.url));
+  });
+
+  it("hôte refusé : la recherche est oubliée, rien n'est envoyé", async () => {
+    const api = fakeApi();
+    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "dav.evil.net", calendars: [] });
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    await state.declineHost();
+    expect(api.forgetOnlineCalendarSearch).toHaveBeenCalledWith(1);
+    expect(api.confirmOnlineCalendarHost).not.toHaveBeenCalled();
+    expect(state.hostToConfirm).toBeNull();
+    expect(state.choices).toBeNull();
+    expect(state.canSearch).toBe(true);
+  });
+
+  it("adresse modifiée : l'hôte à confirmer ne vaut plus", async () => {
+    const api = fakeApi();
+    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "example.com", calendars: [] });
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    state.edited();
+    expect(state.hostToConfirm).toBeNull();
   });
 
   it("rien de coché : la liaison n'est pas proposée", async () => {
@@ -188,11 +243,14 @@ describe("agenda en ligne d'un compte", () => {
     expect(api.syncOnlineCalendar).toHaveBeenCalledTimes(4);
   });
 
-  it("fermée : le mot de passe saisi est oublié", async () => {
-    const state = new OnlineCalendarState(fakeApi());
+  it("fermée : le mot de passe saisi et la recherche gardée par Rust sont oubliés", async () => {
+    const api = fakeApi();
+    const state = new OnlineCalendarState(api);
     await state.open(1);
+    await state.search();
     state.password = "secret";
     state.close();
     expect(state.password).toBe("");
+    expect(api.forgetOnlineCalendarSearch).toHaveBeenCalledWith(1);
   });
 });

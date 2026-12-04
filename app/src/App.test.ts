@@ -1362,6 +1362,7 @@ describe("App", () => {
       "Boîte d'envoi",
       "Nouveau dossier…",
       "Choisir le dossier d'archives…",
+      "Agenda en ligne…",
       "Supprimer ce compte…",
     ]);
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Synchroniser" }));

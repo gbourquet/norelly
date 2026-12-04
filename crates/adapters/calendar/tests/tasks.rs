@@ -3,12 +3,16 @@
 //! une tâche est écarté, le nombre de tâches est borné.
 #![allow(clippy::unwrap_used)]
 
-use norelly_calendar::ICalendarCodec;
+use norelly_calendar::{ICalendarCodec, JiffTimeZones};
 use norelly_domain::calendar::codec::MAX_ICALENDAR_TASKS;
-use norelly_domain::calendar::time::Instant;
+use norelly_domain::calendar::event::{EventTime, OpaqueProperties};
+use norelly_domain::calendar::recurrence::{
+    Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput,
+};
+use norelly_domain::calendar::time::{Date, Instant};
 use norelly_domain::ports::CalendarCodec;
 use norelly_domain::tasks::priority::{PriorityLevel, TaskPercent, TaskPriority};
-use norelly_domain::tasks::task::{Task, TaskStatus};
+use norelly_domain::tasks::task::{Task, TaskInput, TaskStatus};
 
 fn calendar(body: &str) -> Vec<u8> {
     format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//T//T//FR\r\n{body}END:VCALENDAR\r\n")
@@ -294,4 +298,77 @@ fn parente_hostile_neutralisee_la_tache_reste() {
         assert_eq!(task.parent(), None, "{task:?}");
         assert!(!task.input().extra.as_str().contains("RELATED-TO"));
     }
+}
+
+#[test]
+fn repetition_lue_quand_elle_part_de_l_echeance() {
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nUID:a@t\r\nDUE;VALUE=DATE:20250610\r\n\
+             RRULE:FREQ=WEEKLY;BYDAY=TU,FR;UNTIL=20251231T235959Z\r\nEND:VTODO\r\n",
+        ))
+        .unwrap();
+    let [task] = decoded.tasks.tasks.as_slice() else {
+        panic!("une tâche : {decoded:?}");
+    };
+    let rule = task.input().rule.as_ref().expect("règle lue");
+    assert_eq!(rule.frequency(), Frequency::Weekly);
+    // UNTIL ramené à la forme de l'échéance (date seule).
+    assert_eq!(
+        rule.end(),
+        &RecurrenceEnd::Until(EventTime::Date(Date::new(2025, 12, 31).unwrap()))
+    );
+    assert!(!task.input().extra.as_str().contains("RRULE"));
+}
+
+#[test]
+fn repetition_hors_du_modele_gardee_opaque() {
+    // Règle appliquée à un début (DTSTART), règle à heure fixe pour une
+    // échéance sans heure : la tâche est lue, sa règle reste opaque.
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nUID:a@t\r\nDTSTART;VALUE=DATE:20250601\r\n\
+             DUE;VALUE=DATE:20250610\r\nRRULE:FREQ=MONTHLY\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:b@t\r\nDUE;VALUE=DATE:20250610\r\n\
+             RRULE:FREQ=DAILY;BYHOUR=9\r\nEND:VTODO\r\n",
+        ))
+        .unwrap();
+    let tasks = &decoded.tasks.tasks;
+    assert_eq!(tasks.len(), 2, "{decoded:?}");
+    for task in tasks {
+        assert_eq!(task.input().rule, None);
+        assert!(task.input().extra.as_str().contains("RRULE:FREQ="));
+        let written = String::from_utf8(
+            ICalendarCodec
+                .encode_task(task, Instant::from_unix_seconds(0).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written.matches("RRULE").count(), 1, "{written}");
+    }
+}
+
+#[test]
+fn repetition_du_modele_remplace_celle_d_un_debut() {
+    // Tâche lue avec DTSTART et règle opaques, puis répétée dans Norelly :
+    // la règle du modèle part de l'échéance ; le début et l'ancienne règle
+    // ne sont pas réécrits.
+    let mut input = TaskInput::new("a@t");
+    input.due = Some(EventTime::Date(Date::new(2025, 6, 10).unwrap()));
+    input.rule = Some(RecurrenceRule::new(RecurrenceRuleInput::new(Frequency::Daily)).unwrap());
+    input.extra = OpaqueProperties::new(
+        "DTSTART;VALUE=DATE:20250601\r\nRRULE:FREQ=MONTHLY\r\nPRIORITY:1\r\n".to_owned(),
+    )
+    .unwrap();
+    let task = Task::new(input, &JiffTimeZones).unwrap();
+    let written = String::from_utf8(
+        ICalendarCodec
+            .encode_task(&task, Instant::from_unix_seconds(0).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(written.matches("RRULE").count(), 1, "{written}");
+    assert!(written.contains("RRULE:FREQ=DAILY"), "{written}");
+    assert!(!written.contains("DTSTART"), "{written}");
+    assert!(written.contains("PRIORITY:1"), "{written}");
 }

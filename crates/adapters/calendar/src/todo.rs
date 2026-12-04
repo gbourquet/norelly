@@ -1,9 +1,15 @@
 //! Tâches (VTODO, RFC 5545 § 3.6.2) : lecture et écriture par
 //! `calcard-next`. Le modèle lit l'`UID`, le titre, les notes, l'échéance,
-//! l'état, l'instant de fin, la priorité, l'avancement et la tâche
-//! parente (`RELATED-TO;RELTYPE=PARENT`) ; le reste (horodatage, rappels,
-//! répétition, autres liens…) est gardé en données opaques et
-//! réécrit tel quel.
+//! l'état, l'instant de fin, la priorité, l'avancement, la tâche
+//! parente (`RELATED-TO;RELTYPE=PARENT`) et la répétition ; le reste
+//! (horodatage, rappels, autres liens…) est gardé en données opaques
+//! et réécrit tel quel.
+//!
+//! La répétition (`RRULE`) n'est lue que si elle part de l'échéance : une
+//! tâche sans début (`DTSTART`) et avec une échéance, que la règle accepte
+//! ([`check_rule_fits`]). Sinon elle reste opaque, réécrite telle quelle.
+//! Une tâche répétée dans Norelly n'écrit ni le début ni l'ancienne règle
+//! opaques : sa règle part de l'échéance.
 
 use std::collections::{HashSet, VecDeque};
 
@@ -15,8 +21,9 @@ use calcard_next::icalendar::{
 };
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedTasks, MAX_ICALENDAR_TASKS};
 use norelly_domain::calendar::event::{
-    EventTime, OpaqueProperties, clean_multi_line, clean_single_line,
+    EventTime, OpaqueProperties, check_rule_fits, clean_multi_line, clean_single_line,
 };
+use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::tasks::list::TaskListName;
 use norelly_domain::tasks::priority::{TaskPercent, TaskPriority};
@@ -29,7 +36,7 @@ use crate::codec::{
     CALENDAR_NAME_PROPERTY, is_mail_link, nestable, new_calendar, restamp, set_last_modified,
     single_valued, stamp_if_missing, text_of, write_subcomponents,
 };
-use crate::convert::{read_time, time_entry};
+use crate::convert::{normalize_until, read_rule, read_time, rule_value, time_entry};
 
 // ---------------------------------------------------------------------
 // Lecture
@@ -113,6 +120,21 @@ fn is_parent_link(entry: &ICalendarEntry) -> bool {
         }
 }
 
+/// Règle de l'entrée `entry` (`RRULE`) appliquée à l'échéance `due` :
+/// `UNTIL` ramené à la forme de l'échéance, règle validée et acceptée pour
+/// elle ; `None` sinon.
+fn due_rule(entry: &ICalendarEntry, due: &EventTime) -> Option<RecurrenceRule> {
+    let Some(ICalendarValue::RecurrenceRule(value)) = entry.values.first() else {
+        return None;
+    };
+    let mut input = read_rule(value)?;
+    if let RecurrenceEnd::Until(until) = input.end {
+        input.end = RecurrenceEnd::Until(normalize_until(until, due));
+    }
+    let rule = RecurrenceRule::new(input).ok()?;
+    check_rule_fits(&rule, due).is_ok().then_some(rule)
+}
+
 fn read_status(entry: &ICalendarEntry) -> Option<TaskStatus> {
     let raw = entry.values.first()?.as_text()?.trim().to_ascii_uppercase();
     match raw.as_str() {
@@ -153,6 +175,11 @@ fn read_task(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opti
     let mut extra = String::new();
     let mut seen = HashSet::new();
     let mut parent: Option<Option<String>> = None;
+    let starts = component
+        .entries
+        .iter()
+        .any(|entry| entry.name == ICalendarProperty::Dtstart);
+    let mut rule_entry = None;
     for entry in &component.entries {
         if is_parent_link(entry) {
             parent.get_or_insert_with(|| Some(text_of(entry)));
@@ -198,7 +225,18 @@ fn read_task(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opti
             {
                 input.percent = small_integer(first).and_then(TaskPercent::new);
             }
+            // La première règle, si la tâche n'a pas de début : lue après
+            // l'échéance, qui peut la suivre.
+            ICalendarProperty::Rrule if !starts && rule_entry.is_none() => {
+                rule_entry = Some(entry);
+            }
             _ => entry.write_to(&mut extra).ok()?,
+        }
+    }
+    if let Some(entry) = rule_entry {
+        match input.due.as_ref().and_then(|due| due_rule(entry, due)) {
+            Some(rule) => input.rule = Some(rule),
+            None => entry.write_to(&mut extra).ok()?,
         }
     }
     let subcomponents: Vec<u32> = component
@@ -279,6 +317,12 @@ fn task_entries(input: &TaskInput) -> Vec<ICalendarEntry> {
                 .with_value(ICalendarValue::Integer(i64::from(percent.get()))),
         );
     }
+    if let Some(rule) = &input.rule {
+        entries.push(
+            ICalendarEntry::new(ICalendarProperty::Rrule)
+                .with_value(ICalendarValue::RecurrenceRule(Box::new(rule_value(rule)))),
+        );
+    }
     entries
 }
 
@@ -322,12 +366,23 @@ fn append_opaque(calendar: &mut ICalendar, id: u32, extra: &str) {
             .iter()
             .filter_map(|entry| todo_single_valued(&entry.name))
             .collect();
+        // Une règle du modèle part de l'échéance : ni début ni autre règle
+        // opaques avec elle.
+        let repeats = target
+            .entries
+            .iter()
+            .any(|entry| entry.name == ICalendarProperty::Rrule);
         target.entries.extend(
             todo.entries
                 .iter()
                 .filter(|entry| {
                     !todo_model_owned(&entry.name)
                         && !is_parent_link(entry)
+                        && !(repeats
+                            && matches!(
+                                entry.name,
+                                ICalendarProperty::Rrule | ICalendarProperty::Dtstart
+                            ))
                         && todo_single_valued(&entry.name).is_none_or(|key| seen.insert(key))
                 })
                 .cloned(),

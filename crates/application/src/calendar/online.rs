@@ -202,6 +202,10 @@ struct Discovery {
 
 #[derive(Debug)]
 enum DiscoveryState {
+    /// Le mot de passe du courrier est en cours de lecture au trousseau :
+    /// [`Discovery::password`] est vide et ne sert jamais (ni requête, ni
+    /// confirmation, ni liaison avant la fin de la lecture).
+    ReadingSecret,
     /// Une étape est en cours : ni confirmation, ni refus, ni liaison
     /// jusqu'à sa fin.
     Exploring,
@@ -498,19 +502,19 @@ where
         self.forget_discovery(account.id);
         self.purge_expired_discoveries(now);
         let reuses_mail_password = matches!(password, PasswordChoice::SameAsMail);
-        let password = match password {
-            PasswordChoice::Typed(secret) => secret,
+        let (typed, state) = match password {
+            PasswordChoice::Typed(secret) => (secret, DiscoveryState::Exploring),
             // Le trousseau d'un compte OAuth garde son jeton de
             // rafraîchissement sous la clé du courrier : il ne part jamais.
             PasswordChoice::SameAsMail if account.oauth => {
                 return Err(OnlineCalendarError::MailPasswordOAuth);
             }
-            PasswordChoice::SameAsMail => self
-                .secrets
-                .get(&SecretKey::for_account(account.id, Protocol::Imap))
-                .await?
-                .ok_or(OnlineCalendarError::MailPasswordUnavailable)?,
+            PasswordChoice::SameAsMail => {
+                (Secret::new(String::new()), DiscoveryState::ReadingSecret)
+            }
         };
+        // Découverte retenue avant toute attente : un oubli, une purge ou
+        // une nouvelle recherche pendant la lecture du trousseau l'emporte.
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         self.lock_discoveries().insert(
             account.id,
@@ -518,10 +522,15 @@ where
                 at: now.unix_seconds(),
                 generation,
                 username: username.clone(),
-                password: password.clone(),
-                state: DiscoveryState::Exploring,
+                password: typed.clone(),
+                state,
             },
         );
+        let password = if reuses_mail_password {
+            self.read_mail_password(account.id, generation).await?
+        } else {
+            typed
+        };
         let srv = if srv_lookup_wanted(server) {
             // Un enregistrement SRV illisible n'empêche pas d'essayer le
             // domaine lui-même.
@@ -548,6 +557,45 @@ where
         };
         self.advance(account.id, generation, &credentials, exploration, now)
             .await
+    }
+
+    /// Lit le mot de passe du courrier pour la découverte `generation` du
+    /// compte, retenue dans l'état « secret en lecture ». Il ne lui est
+    /// remis (état « en cours ») que si elle est toujours celle du compte
+    /// et attend toujours cette lecture ; sinon (oubliée, purgée ou
+    /// remplacée pendant l'attente) le secret lu est oublié et
+    /// `NoDiscovery` rendu. Lecture en échec ou sans mot de passe : la
+    /// découverte est retirée.
+    async fn read_mail_password(
+        &self,
+        account: AccountId,
+        generation: u64,
+    ) -> Result<Secret, OnlineCalendarError> {
+        let read = self
+            .secrets
+            .get(&SecretKey::for_account(account, Protocol::Imap))
+            .await;
+        let mut discoveries = self.lock_discoveries();
+        let Some(discovery) = discoveries.get_mut(&account).filter(|d| {
+            d.generation == generation && matches!(d.state, DiscoveryState::ReadingSecret)
+        }) else {
+            return Err(OnlineCalendarError::NoDiscovery);
+        };
+        match read {
+            Ok(Some(password)) => {
+                discovery.password = password.clone();
+                discovery.state = DiscoveryState::Exploring;
+                Ok(password)
+            }
+            Ok(None) => {
+                discoveries.remove(&account);
+                Err(OnlineCalendarError::MailPasswordUnavailable)
+            }
+            Err(e) => {
+                discoveries.remove(&account);
+                Err(e.into())
+            }
+        }
     }
 
     /// L'utilisateur confirme l'hôte `shown` que la découverte en cours du

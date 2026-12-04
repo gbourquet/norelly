@@ -35,9 +35,31 @@ struct Keyring {
     secrets: Arc<Mutex<BTreeMap<String, String>>>,
     /// Barrière des écritures : chacune attend une autorisation.
     gate: Arc<Mutex<Option<Arc<tokio::sync::Semaphore>>>>,
+    /// Barrière des lectures : chacune attend une autorisation.
+    read_gate: Arc<Mutex<Option<Arc<tokio::sync::Semaphore>>>>,
+    /// Les lectures échouent.
+    broken_reads: Arc<Mutex<bool>>,
 }
 
 impl Keyring {
+    /// Les lectures attendent désormais chacune une autorisation du
+    /// sémaphore rendu (`add_permits`).
+    fn read_gate(&self) -> Arc<tokio::sync::Semaphore> {
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        *self
+            .read_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&gate));
+        gate
+    }
+
+    fn break_reads(&self) {
+        *self
+            .broken_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
     /// Les écritures attendent désormais chacune une autorisation du
     /// sémaphore rendu (`add_permits`).
     fn gate(&self) -> Arc<tokio::sync::Semaphore> {
@@ -57,6 +79,23 @@ impl Keyring {
 
 impl SecretStore for Keyring {
     async fn get(&self, key: &SecretKey) -> Result<Option<Secret>, SecretStoreError> {
+        let gate = self
+            .read_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(gate) = gate
+            && let Ok(permit) = gate.acquire().await
+        {
+            permit.forget();
+        }
+        if *self
+            .broken_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return Err(SecretStoreError::Unavailable("trousseau verrouillé".into()));
+        }
         Ok(self.get_sync(key).map(Secret::new))
     }
     async fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretStoreError> {
@@ -1646,6 +1685,97 @@ async fn a_search_replaced_while_exploring_sends_nothing_more() {
         w.online.client.take_contacted(),
         ["discover dav.example.com", "discover caldav.example.com"]
     );
+}
+
+#[tokio::test]
+async fn a_search_forgotten_while_reading_the_mail_password_sends_nothing() {
+    let w = world().await;
+    let gate = w.online.secrets.read_gate();
+    let account = mail_account(&w);
+    let server = dav_url("https://dav.example.com/");
+    let user = username();
+    let urls = vec![format!("https://dav.example.com{HOME}")];
+    let name = fallback();
+    let (step, (confirmed, linked)) = tokio::join!(
+        w.online
+            .discover(&account, &server, &user, PasswordChoice::SameAsMail, at(0)),
+        async {
+            // Ni confirmation ni liaison tant que le trousseau est lu.
+            let confirmed = w
+                .online
+                .confirm_host(w.account, pending(&w), "dav.example.com", at(0))
+                .await;
+            let linked = w.online.link(w.account, &urls, &name, at(0)).await;
+            // Fenêtre fermée pendant la lecture du trousseau.
+            w.online.forget_discovery(w.account);
+            gate.add_permits(1);
+            (confirmed, linked)
+        }
+    );
+    assert_eq!(confirmed, Err(OnlineCalendarError::NoDiscovery));
+    assert_eq!(linked, Err(OnlineCalendarError::NoDiscovery));
+    assert_eq!(step, Err(OnlineCalendarError::NoDiscovery));
+    assert_eq!(w.online.client.take_contacted(), Vec::<String>::new());
+    assert!(w.online.lock_discoveries().get(&w.account).is_none());
+}
+
+#[tokio::test]
+async fn a_search_restarted_while_reading_the_mail_password_wins() {
+    let w = world().await;
+    let gate = w.online.secrets.read_gate();
+    let account = mail_account(&w);
+    let server = dav_url("https://example.com/");
+    let user = username();
+    let (slow, fresh) = tokio::join!(
+        w.online
+            .discover(&account, &server, &user, PasswordChoice::SameAsMail, at(0)),
+        async {
+            let fresh = discover_typed(&w, "https://dav.example.com/", 0).await;
+            gate.add_permits(1);
+            fresh
+        }
+    );
+    assert_eq!(slow, Err(OnlineCalendarError::NoDiscovery));
+    assert_eq!(
+        w.online.client.take_contacted(),
+        ["discover dav.example.com"]
+    );
+    w.online
+        .link(w.account, &urls_of(&fresh), &fallback(), at(1))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[tokio::test]
+async fn a_search_purged_while_reading_the_mail_password_sends_nothing() {
+    let w = world().await;
+    let ttl = norelly_domain::calendar::remote::DISCOVERY_TTL_SECONDS;
+    let gate = w.online.secrets.read_gate();
+    let account = mail_account(&w);
+    let server = dav_url("https://dav.example.com/");
+    let user = username();
+    let (step, ()) = tokio::join!(
+        w.online
+            .discover(&account, &server, &user, PasswordChoice::SameAsMail, at(0)),
+        async {
+            w.online.purge_expired_discoveries(at(ttl));
+            gate.add_permits(1);
+        }
+    );
+    assert_eq!(step, Err(OnlineCalendarError::NoDiscovery));
+    assert_eq!(w.online.client.take_contacted(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_unreadable_mail_password_leaves_no_search() {
+    let w = world().await;
+    w.online.secrets.break_reads();
+    assert!(matches!(
+        discover_mail(&w, "https://dav.example.com/", 0).await,
+        Err(OnlineCalendarError::Keyring(_))
+    ));
+    assert!(w.online.lock_discoveries().get(&w.account).is_none());
+    assert_eq!(w.online.client.take_contacted(), Vec::<String>::new());
 }
 
 #[tokio::test]

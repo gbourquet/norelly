@@ -204,6 +204,14 @@ agenda. Une copie se trouve dans vos messages envoyés.
 
 Plus tard, si vous ajoutez un participant, lui seul reçoit l'invitation.
 
+Certains agendas en ligne (Fastmail, iCloud, Nextcloud…) envoient
+eux-mêmes les invitations. Pour une réunion rangée dans un tel agenda, la
+note sous le compte l'indique : **Votre agenda en ligne enverra
+l'invitation à chaque nouveau participant à l'enregistrement**. Norelly
+n'envoie alors aucun mail : chaque participant ne reçoit l'invitation
+qu'une fois. Il en va de même pour les mises à jour, les annulations et
+vos réponses aux invitations rangées dans cet agenda.
+
 ## Une proposition d'un autre horaire
 
 Vous organisez une réunion et un participant propose un autre horaire ?

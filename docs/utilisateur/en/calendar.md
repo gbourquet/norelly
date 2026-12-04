@@ -194,6 +194,13 @@ sent messages.
 
 Later, if you add a guest, only that guest receives the invitation.
 
+Some online calendars (Fastmail, iCloud, Nextcloud…) send invitations
+themselves. For a meeting in such a calendar, the note under the account
+says so: **Your online calendar will send each new guest an invitation
+when you save**. Norelly then sends no email, so each guest receives the
+invitation only once. The same goes for updates, cancellations and your
+replies to invitations filed in that calendar.
+
 ## A proposal of a new time
 
 You organise a meeting and a participant proposes another time? When you

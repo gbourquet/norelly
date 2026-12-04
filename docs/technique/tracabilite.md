@@ -1420,6 +1420,28 @@ Vérifications : `crates/domain/src/calendar/counter/tests.rs`,
 « proposition d'un autre horaire reçue » de
 `app/e2e/specs/invitations.e2e.mjs`.
 
+### Agenda en ligne qui envoie lui-même les invitations
+
+ADR-019 (« Invitations (RFC 6638) »).
+
+| Règle | Où |
+|---|---|
+| Envoi annoncé par le serveur (`ServerScheduling` : `calendar-auto-schedule` lu dans l'en-tête `DAV`, `schedule-inbox-URL` et `schedule-outbox-URL` citées revalidées par `SecretOrigin::cite`, adresses `mailto:` de `calendar-user-address-set`, au plus `MAX_SCHEDULING_ADDRESSES`) ; le serveur envoie pour une adresse (`sends_for` : annonce, boîte d'envoi, adresse du compte) | `crates/domain/src/calendar/remote/scheduling.rs` |
+| Voie d'un message iTIP (`invitation_route` : `REQUEST`, `CANCEL`, `REPLY` par le serveur s'il envoie pour l'expéditeur, sinon par mail ; `COUNTER`, `DECLINECOUNTER` toujours par mail) ; agent écrit sur une réunion enregistrée (`schedule_agent_for` : `ScheduleAgent::Server`, aucun paramètre `SCHEDULE-AGENT`, sinon `CLIENT`) | `crates/domain/src/calendar/remote/scheduling.rs`, `remote.rs` (`ScheduleAgent`), `crates/adapters/calendar/src/codec.rs` (`set_schedule_agent`) |
+| Envoi mémorisé avec les réglages du compte (port `ServerSchedulingStore`, table `caldav_scheduling`, oubliée en déliant ; `calendar_scheduling` : agenda relié en écriture seulement) ; lu par `CalDavClient::scheduling` | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/calendar/scheduling.rs`, migration 38 |
+| Cas d'usage des réunions : la voie consultée avant tout mail (`MeetingInvitations::prepare_for`, `AttendeeNotices::prepare_for`, `CreateEvent`, `UpdateEvent`, `DeleteEvent`, `UpdateOccurrence`, `DeleteOccurrence`, `RespondToInvitation`, `AnswerCounter::accept`) | `crates/application/src/calendar/events.rs`, `imip.rs`, `notices.rs`, `reply.rs`, `counter.rs` |
+| Boîte de réception d'agenda (`ProcessServerInbox`) : lue seulement si le serveur envoie et que la boîte est sur l'origine du compte, au plus `MAX_MULTIGET_HREFS` messages par passage, lus hors du runtime en temps borné, appliqués par le même chemin que le courrier (`apply_itip` ; expéditeur présumé `inbox_sender`, sans attestation), puis supprimés (`If-Match`) ; envoi relu et mémorisé (`RefreshServerScheduling`) | `crates/application/src/calendar/scheduling.rs`, `invitations.rs` (`apply_itip`, `Delivery`) |
+| Commande `invitation_route` (agenda et compte revalidés, `InvitationRouteDto`) ; note du dialogue « Votre agenda en ligne enverra l'invitation… » relue quand l'agenda, le compte ou la présence d'invités change, réponse périmée ignorée | `app/src-tauri/src/calendar/scheduling.rs`, `app/src/lib/event-editor.svelte.ts` (`refreshInvitationRoute`), `EventDialog.svelte` |
+
+Clés des messages : `event_invitations_note_server`.
+
+Vérifications : `crates/domain/src/calendar/remote/scheduling/tests.rs`,
+`crates/adapters/calendar/tests/resource.rs`,
+`server_scheduling_store_contract` et `caldav_scheduling_contract`
+(faux et SQLite), `crates/application/src/calendar/scheduling/tests.rs`,
+tests `*aucun_mail` de `crates/application/src/calendar/events/`,
+`reply/tests.rs`, `counter/tests.rs`, `event-editor-meeting.test.ts`.
+
 ## Agenda : import d'un fichier vCalendar 1.0 (.vcs)
 
 Fiche : [agenda.md](../fonctionnel/agenda.md) (« Importer un ancien

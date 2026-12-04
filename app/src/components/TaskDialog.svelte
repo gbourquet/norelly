@@ -1,0 +1,135 @@
+<script lang="ts">
+  // Une tâche ouverte : titre, notes, échéance (un jour, avec une heure
+  // facultative dans le fuseau de l'utilisateur). Rust revalide tout ;
+  // un refus s'affiche sous le formulaire.
+  import Modal from "./Modal.svelte";
+  import { m } from "../lib/paraglide/messages.js";
+  import type { TaskDto } from "../lib/ipc/api";
+  import { dueFields, dueOf, type TasksState } from "../lib/tasks.svelte";
+
+  interface Props {
+    open: boolean;
+    task: TaskDto | null;
+    tasks: TasksState;
+    onClose: () => void;
+  }
+
+  let { open, task, tasks, onClose }: Props = $props();
+
+  let title = $state("");
+  let notes = $state("");
+  let date = $state("");
+  let time = $state("");
+  let error = $state<string | null>(null);
+  let busy = $state(false);
+
+  // Champs remplis à chaque ouverture, d'après la tâche.
+  $effect(() => {
+    if (!open || task === null) return;
+    title = task.title;
+    notes = task.notes;
+    ({ date, time } = dueFields(task.due));
+    error = null;
+  });
+
+  async function submit(): Promise<void> {
+    if (task === null || busy) return;
+    busy = true;
+    try {
+      error = await tasks.save(task.id, { title, notes, due: dueOf(date, time) });
+      if (error === null) onClose();
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<Modal {open} title={m.tasks_dialog_title()} width="520px" {onClose} locked={busy}>
+  <form
+    class="task-form"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void submit();
+    }}
+  >
+    <label class="field">
+      <span>{m.tasks_title_label()}</span>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="input" type="text" bind:value={title} autofocus disabled={busy} />
+    </label>
+    <label class="field">
+      <span>{m.tasks_notes_label()}</span>
+      <textarea class="input notes" rows="5" bind:value={notes} disabled={busy}></textarea>
+    </label>
+    <div class="due">
+      <label class="field">
+        <span>{m.tasks_due_label()}</span>
+        <input class="input" type="date" bind:value={date} disabled={busy} />
+      </label>
+      <label class="field">
+        <span>{m.tasks_due_time_label()}</span>
+        <input class="input" type="time" bind:value={time} disabled={busy || date === ""} />
+      </label>
+      {#if date !== ""}
+        <button
+          class="btn btn-ghost clear"
+          type="button"
+          disabled={busy}
+          onclick={() => {
+            date = "";
+            time = "";
+          }}>{m.tasks_due_clear()}</button
+        >
+      {/if}
+    </div>
+    {#if error}
+      <p class="error" role="alert">{error}</p>
+    {/if}
+    <div class="actions">
+      <button class="btn" type="button" onclick={onClose} disabled={busy}
+        >{m.common_cancel()}</button
+      >
+      <button class="btn btn-primary" type="submit" disabled={busy || title.trim() === ""}>
+        {m.tasks_save()}
+      </button>
+    </div>
+  </form>
+</Modal>
+
+<style>
+  .task-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .notes {
+    resize: vertical;
+    font: inherit;
+  }
+
+  .due {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3);
+  }
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+
+  .error {
+    margin: 0;
+    color: var(--color-danger);
+  }
+</style>

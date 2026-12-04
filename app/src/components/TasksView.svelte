@@ -1,0 +1,337 @@
+<script lang="ts">
+  // Tâches de la liste choisie : champ « Ajouter une tâche » (Entrée ou
+  // bouton « Ajouter »), tâches à faire avec leur case, leur échéance et
+  // les boutons « Modifier » et « Supprimer » ; un clic sur le titre
+  // ouvre aussi la tâche. Les tâches faites se consultent en dépliant
+  // leur section, sous la liste. Textes affichés échappés.
+  import PencilIcon from "@lucide/svelte/icons/pencil";
+  import TrashIcon from "@lucide/svelte/icons/trash-2";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import NotesIcon from "@lucide/svelte/icons/notebook-pen";
+  import ClockIcon from "@lucide/svelte/icons/calendar-clock";
+  import { m } from "../lib/paraglide/messages.js";
+  import { activeLocale } from "../lib/i18n";
+  import type { TaskDto } from "../lib/ipc/api";
+  import { dueText, type TasksState } from "../lib/tasks.svelte";
+
+  interface Props {
+    tasks: TasksState;
+    onOpen: (task: TaskDto) => void;
+  }
+
+  let { tasks, onOpen }: Props = $props();
+
+  let title = $state("");
+  let adding = $state(false);
+  const list = $derived(tasks.selected);
+
+  async function add(): Promise<void> {
+    if (adding) return;
+    adding = true;
+    try {
+      if (await tasks.add(title)) title = "";
+    } finally {
+      adding = false;
+    }
+  }
+</script>
+
+{#snippet row(task: TaskDto)}
+  {@const checkLabel = task.done
+    ? m.tasks_uncheck({ title: task.title })
+    : m.tasks_check({ title: task.title })}
+  <li class="task" class:done={task.done}>
+    <input
+      class="check"
+      type="checkbox"
+      checked={task.done}
+      title={checkLabel}
+      aria-label={checkLabel}
+      onchange={() => void tasks.setDone(task, !task.done)}
+    />
+    <button
+      class="title"
+      type="button"
+      title={m.tasks_edit_task({ title: task.title })}
+      onclick={() => onOpen(task)}
+    >
+      <span class="text">{task.title}</span>
+      {#if task.due !== null || task.notes !== ""}
+        <span class="meta">
+          {#if task.due !== null}
+            <span class="due">
+              <ClockIcon size={14} aria-hidden="true" />
+              {m.tasks_due({ due: dueText(task.due, activeLocale()) })}
+            </span>
+          {/if}
+          {#if task.notes !== ""}
+            <span class="notes" title={m.tasks_has_notes()}>
+              <NotesIcon size={14} aria-hidden="true" />
+              <span class="notes-text">{task.notes}</span>
+            </span>
+          {/if}
+        </span>
+      {/if}
+    </button>
+    <button
+      class="btn btn-ghost row-action"
+      type="button"
+      title={m.tasks_edit_task({ title: task.title })}
+      aria-label={m.tasks_edit_task({ title: task.title })}
+      onclick={() => onOpen(task)}
+    >
+      <PencilIcon size={16} aria-hidden="true" />
+      <span class="row-label">{m.tasks_edit()}</span>
+    </button>
+    <button
+      class="btn btn-ghost row-action"
+      type="button"
+      title={m.tasks_delete_task({ title: task.title })}
+      aria-label={m.tasks_delete_task({ title: task.title })}
+      onclick={() => void tasks.remove(task)}
+    >
+      <TrashIcon size={16} aria-hidden="true" />
+      <span class="row-label">{m.tasks_delete()}</span>
+    </button>
+  </li>
+{/snippet}
+
+<section class="tasks-view" aria-label={m.tasks_view({ name: list?.name ?? "" })}>
+  <header>
+    <h1>{list?.name ?? ""}</h1>
+  </header>
+
+  <form
+    class="add"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void add();
+    }}
+  >
+    <label class="add-field">
+      <span class="visually-hidden">{m.tasks_add_label()}</span>
+      <input
+        class="input"
+        type="text"
+        bind:value={title}
+        placeholder={m.tasks_add_placeholder()}
+        disabled={list === null}
+      />
+    </label>
+    <button
+      class="btn btn-primary"
+      type="submit"
+      disabled={list === null || adding || title.trim() === ""}
+    >
+      <PlusIcon size={16} aria-hidden="true" />
+      <span>{m.tasks_add_button()}</span>
+    </button>
+  </form>
+
+  {#if tasks.error}
+    <p class="error" role="alert">{tasks.error}</p>
+  {/if}
+
+  {#if tasks.open.length === 0}
+    <p class="empty">{m.tasks_empty()}</p>
+  {:else}
+    <ul class="list">
+      {#each tasks.open as task (task.id)}
+        {@render row(task)}
+      {/each}
+    </ul>
+  {/if}
+
+  {#if list !== null && list.done > 0}
+    <button
+      class="btn btn-ghost done-toggle"
+      type="button"
+      aria-expanded={tasks.showDone}
+      onclick={() => void tasks.toggleDone()}
+    >
+      {#if tasks.showDone}
+        <ChevronDownIcon size={16} aria-hidden="true" />
+        <span>{m.tasks_hide_done({ count: list.done })}</span>
+      {:else}
+        <ChevronRightIcon size={16} aria-hidden="true" />
+        <span>{m.tasks_show_done({ count: list.done })}</span>
+      {/if}
+    </button>
+    {#if tasks.showDone}
+      {#if tasks.done.length === 0}
+        <p class="empty">{m.tasks_done_empty()}</p>
+      {:else}
+        <ul class="list">
+          {#each tasks.done as task (task.id)}
+            {@render row(task)}
+          {/each}
+        </ul>
+      {/if}
+    {/if}
+  {/if}
+
+  {#if tasks.hasMore}
+    <button class="btn more" type="button" onclick={() => void tasks.more()}>
+      {m.tasks_more()}
+    </button>
+  {/if}
+</section>
+
+<style>
+  .tasks-view {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    height: 100%;
+    max-width: 860px;
+    padding: var(--space-4);
+    overflow-y: auto;
+  }
+
+  header h1 {
+    margin: 0;
+    font-size: var(--font-size-xl);
+    overflow-wrap: anywhere;
+  }
+
+  .add {
+    display: flex;
+    gap: var(--space-2);
+  }
+
+  .add-field {
+    flex: 1;
+    display: flex;
+  }
+
+  .add-field .input {
+    flex: 1;
+  }
+
+  .add .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .task {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-1);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .task:hover {
+    background: var(--color-hover);
+  }
+
+  .check {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 2px 0 0;
+    accent-color: var(--color-accent);
+    cursor: pointer;
+  }
+
+  .check:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  .title {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .title:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  .text {
+    overflow-wrap: anywhere;
+  }
+
+  .task.done .text {
+    color: var(--color-text-muted);
+    text-decoration: line-through;
+  }
+
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
+  .due,
+  .notes {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+
+  .notes-text {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .row-action {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--color-text-muted);
+  }
+
+  .task:hover .row-action,
+  .row-action:focus-visible {
+    color: var(--color-text);
+  }
+
+  .done-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    align-self: flex-start;
+  }
+
+  .more {
+    align-self: center;
+  }
+
+  .empty {
+    margin: 0;
+    color: var(--color-text-muted);
+  }
+
+  .error {
+    margin: 0;
+    color: var(--color-danger);
+  }
+</style>

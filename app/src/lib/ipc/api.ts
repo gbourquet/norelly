@@ -80,6 +80,12 @@ import {
   type CalendarPeriodDto_Serialize,
   type CalendarPlanningDto_Serialize,
   type CivilDateDto,
+  type CivilDateTimeDto,
+  type TaskListDto,
+  type TaskDto_Serialize,
+  type TaskDueDto,
+  type TaskDraftDto_Deserialize,
+  type TaskPageDto_Serialize,
   type PrimaryCalendarNamesDto,
   type CalendarEventDto_Serialize,
   type CalendarEventRefDto,
@@ -309,6 +315,14 @@ export type { AvailabilitySourceDto, TimeSlotDto };
 export type AvailabilityDto = AvailabilityDto_Serialize;
 /** Disponibilités demandées (revalidées par Rust). */
 export type AvailabilityRequestDto = AvailabilityRequestDto_Deserialize;
+
+export type { CivilDateTimeDto, TaskListDto, TaskDueDto };
+/** Une tâche (textes bruts, affichés échappés). */
+export type TaskDto = TaskDto_Serialize;
+/** Saisie d'une tâche (revalidée par Rust). */
+export type TaskDraftDto = TaskDraftDto_Deserialize;
+/** Page de tâches ; `next` : identifiant à repasser pour la suite. */
+export type TaskPageDto = TaskPageDto_Serialize;
 
 export { IpcFailure } from "../errors";
 
@@ -1098,6 +1112,33 @@ export const api = {
 
   /** Mises à jour : canal pris en charge, version annoncée (signature vérifiée au téléchargement). */
   updateStatus: (): Promise<UpdateStatusDto_Serialize> => commands.updateStatus(),
+
+  /** Listes de tâches, la liste par défaut d'abord. */
+  listTaskLists: (): Promise<TaskListDto[]> => unwrap(commands.listTaskLists()),
+  /** Crée « Mes tâches » (nom traduit) si elle manque. */
+  ensureDefaultTaskList: (name: string): Promise<boolean> =>
+    unwrap(commands.ensureDefaultTaskList(name)),
+  createTaskList: (name: string): Promise<TaskListDto> => unwrap(commands.createTaskList(name)),
+  renameTaskList: (list: number, name: string): Promise<void> =>
+    unwrap(commands.renameTaskList(list, name)).then(() => undefined),
+  /** Supprime la liste et ses tâches ; renvoie leur nombre. */
+  deleteTaskList: (list: number): Promise<number> => unwrap(commands.deleteTaskList(list)),
+  /** Page des tâches à faire (`done` faux) ou faites, dans l'ordre d'ajout. */
+  listTasks: (
+    list: number,
+    done: boolean,
+    after: number | null,
+    limit: number,
+    zone: string,
+  ): Promise<TaskPageDto> => unwrap(commands.listTasks(list, done, after, limit, zone)),
+  getTask: (task: number, zone: string): Promise<TaskDto> => unwrap(commands.getTask(task, zone)),
+  createTask: (list: number, draft: TaskDraftDto, zone: string): Promise<TaskDto> =>
+    unwrap(commands.createTask(list, draft, zone)),
+  updateTask: (task: number, draft: TaskDraftDto, zone: string): Promise<TaskDto> =>
+    unwrap(commands.updateTask(task, draft, zone)),
+  setTaskDone: (task: number, done: boolean, zone: string): Promise<TaskDto> =>
+    unwrap(commands.setTaskDone(task, done, zone)),
+  deleteTask: (task: number): Promise<boolean> => unwrap(commands.deleteTask(task)),
 
   /** Installe la mise à jour trouvée (l'installateur ferme l'application). */
   installUpdate: (): Promise<void> => unwrap(commands.installUpdate()).then(() => undefined),

@@ -167,6 +167,18 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_reminder();
     case "invitation_comment":
       return m.field_invitation_comment();
+    case "task_list":
+      return m.field_task_list();
+    case "task_list_name":
+      return m.field_task_list_name();
+    case "task":
+      return m.field_task();
+    case "task_title":
+      return m.field_task_title();
+    case "task_notes":
+      return m.field_task_notes();
+    case "task_due":
+      return m.field_task_due();
     case null:
       return "?";
   }
@@ -448,6 +460,10 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_calendar_share_certificate();
     case "calendar_share_server_error":
       return m.err_calendar_share_server_error();
+    case "task_list_exists":
+      return m.err_task_list_exists();
+    case "task_list_default":
+      return m.err_task_list_default();
     case "internal":
       return m.err_internal();
   }

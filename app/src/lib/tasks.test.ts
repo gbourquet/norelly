@@ -1,0 +1,258 @@
+import { describe, expect, it, vi } from "vitest";
+import type { TaskDraftDto, TaskDto, TaskListDto } from "./ipc/api";
+import { IpcFailure } from "./errors";
+import { TASK_PAGE, TasksState, dueFields, dueOf, dueText, type TasksApi } from "./tasks.svelte";
+
+/** Élément `i` de `items`, qui doit exister. */
+function nth<T>(items: readonly T[], i: number): T {
+  const item = items[i];
+  if (item === undefined) throw new Error(`élément ${i} absent`);
+  return item;
+}
+
+/** Liste choisie, qui doit exister. */
+function chosen(state: TasksState): TaskListDto {
+  const list = state.selected;
+  if (list === null) throw new Error("aucune liste choisie");
+  return list;
+}
+
+/** Faux stockage des tâches, en mémoire, qui suit les règles de Rust
+ * (liste par défaut unique, nom libre, tâches faites lues à part). */
+function fakeApi() {
+  let lists: TaskListDto[] = [];
+  let tasks: TaskDto[] = [];
+  let nextId = 1;
+  const counts = () =>
+    lists.map((l) => ({
+      ...l,
+      open: tasks.filter((t) => t.list === l.id && !t.done).length,
+      done: tasks.filter((t) => t.list === l.id && t.done).length,
+    }));
+  const find = (id: number) => {
+    const task = tasks.find((t) => t.id === id);
+    if (task === undefined) throw new IpcFailure("not_found", "task", null);
+    return task;
+  };
+  const taken = (name: string, except: number | null) =>
+    lists.some((l) => l.id !== except && l.name.toLowerCase() === name.trim().toLowerCase());
+  const api = {
+    listTaskLists: vi.fn(async () => counts()),
+    ensureDefaultTaskList: vi.fn(async (name: string) => {
+      if (lists.some((l) => l.default)) return false;
+      lists.push({ id: nextId++, name, default: true, open: 0, done: 0 });
+      return true;
+    }),
+    createTaskList: vi.fn(async (name: string) => {
+      if (taken(name, null)) throw new IpcFailure("task_list_exists", "task_list_name", null);
+      const list = { id: nextId++, name: name.trim(), default: false, open: 0, done: 0 };
+      lists.push(list);
+      return list;
+    }),
+    renameTaskList: vi.fn(async (id: number, name: string) => {
+      if (taken(name, id)) throw new IpcFailure("task_list_exists", "task_list_name", null);
+      lists = lists.map((l) => (l.id === id ? { ...l, name: name.trim() } : l));
+    }),
+    deleteTaskList: vi.fn(async (id: number) => {
+      const count = tasks.filter((t) => t.list === id).length;
+      lists = lists.filter((l) => l.id !== id);
+      tasks = tasks.filter((t) => t.list !== id);
+      return count;
+    }),
+    listTasks: vi.fn(
+      async (list: number, done: boolean, after: number | null, limit: number, zone: string) => {
+        void zone;
+        const all = tasks.filter((t) => t.list === list && t.done === done && t.id > (after ?? 0));
+        const page = all.slice(0, limit);
+        return { tasks: page, next: all.length > limit ? (page.at(-1)?.id ?? null) : null };
+      },
+    ),
+    createTask: vi.fn(async (list: number, draft: TaskDraftDto, zone: string) => {
+      void zone;
+      if (draft.title.trim() === "") throw new IpcFailure("invalid_input", "task_title", null);
+      const task: TaskDto = {
+        id: nextId++,
+        list,
+        title: draft.title.trim(),
+        notes: draft.notes,
+        due: draft.due ?? null,
+        done: false,
+      };
+      tasks.push(task);
+      return task;
+    }),
+    updateTask: vi.fn(async (id: number, draft: TaskDraftDto, zone: string) => {
+      void zone;
+      if (draft.title.trim() === "") throw new IpcFailure("invalid_input", "task_title", null);
+      const task = { ...find(id), title: draft.title.trim(), notes: draft.notes };
+      task.due = draft.due ?? null;
+      tasks = tasks.map((t) => (t.id === id ? task : t));
+      return task;
+    }),
+    setTaskDone: vi.fn(async (id: number, done: boolean, zone: string) => {
+      void zone;
+      const task = { ...find(id), done };
+      tasks = tasks.map((t) => (t.id === id ? task : t));
+      return task;
+    }),
+    deleteTask: vi.fn(async (id: number) => {
+      const before = tasks.length;
+      tasks = tasks.filter((t) => t.id !== id);
+      return tasks.length < before;
+    }),
+  } satisfies TasksApi;
+  return api;
+}
+
+async function opened(api = fakeApi()) {
+  const state = new TasksState(api, { zone: () => "Europe/Paris" });
+  await state.show("Mes tâches");
+  return { api, state };
+}
+
+describe("tâches", () => {
+  it("crée « Mes tâches » au premier affichage et la sélectionne", async () => {
+    const { api, state } = await opened();
+    expect(api.ensureDefaultTaskList).toHaveBeenCalledWith("Mes tâches");
+    expect(state.lists.map((l) => l.name)).toEqual(["Mes tâches"]);
+    expect(state.selected?.default).toBe(true);
+    expect(state.open).toEqual([]);
+    // Deuxième affichage : rien n'est recréé, la sélection reste.
+    await state.show("Mes tâches");
+    expect(state.lists).toHaveLength(1);
+  });
+
+  it("ajoute une tâche en tapant son titre ; un titre vide n'ajoute rien", async () => {
+    const { api, state } = await opened();
+    expect(await state.add("   ")).toBe(false);
+    expect(api.createTask).not.toHaveBeenCalled();
+    expect(await state.add(" Acheter du pain ")).toBe(true);
+    expect(api.createTask).toHaveBeenCalledWith(
+      state.selected?.id,
+      { title: "Acheter du pain", notes: "", due: null },
+      "Europe/Paris",
+    );
+    expect(state.open.map((t) => t.title)).toEqual(["Acheter du pain"]);
+    expect(state.selected?.open).toBe(1);
+  });
+
+  it("cocher range la tâche dans les tâches faites, décocher la ramène", async () => {
+    const { state } = await opened();
+    await state.add("Pain");
+    await state.add("Lait");
+    await state.setDone(nth(state.open, 0), true);
+    expect(state.open.map((t) => t.title)).toEqual(["Lait"]);
+    expect(state.selected?.done).toBe(1);
+    // Les tâches faites se consultent en dépliant leur section.
+    expect(state.showDone).toBe(false);
+    await state.toggleDone();
+    expect(state.done.map((t) => t.title)).toEqual(["Pain"]);
+    await state.setDone(nth(state.done, 0), false);
+    expect(state.done).toEqual([]);
+    // Rangée à sa place, dans l'ordre d'ajout.
+    expect(state.open.map((t) => t.title)).toEqual(["Pain", "Lait"]);
+  });
+
+  it("supprime une tâche et modifie ses notes et son échéance", async () => {
+    const { api, state } = await opened();
+    await state.add("Rapport");
+    const task = nth(state.open, 0);
+    const due = { kind: "day" as const, date: { year: 2025, month: 6, day: 3 } };
+    expect(await state.save(task.id, { title: "Rapport annuel", notes: "Chiffres", due })).toBe(
+      null,
+    );
+    expect(state.open[0]).toMatchObject({ title: "Rapport annuel", notes: "Chiffres", due });
+    expect(await state.save(task.id, { title: " ", notes: "", due: null })).toBe(
+      "Valeur refusée : titre de la tâche.",
+    );
+    await state.remove(nth(state.open, 0));
+    expect(api.deleteTask).toHaveBeenCalledWith(task.id);
+    expect(state.open).toEqual([]);
+    expect(state.selected?.open).toBe(0);
+  });
+
+  it("crée, renomme et supprime une liste ; la liste par défaut reste", async () => {
+    const { state } = await opened();
+    expect(await state.createList("Courses")).toBe(null);
+    expect(state.selected?.name).toBe("Courses");
+    expect(await state.createList("courses")).toBe("Une liste de tâches porte déjà ce nom.");
+    expect(await state.renameList(chosen(state).id, "Courses du samedi")).toBe(null);
+    expect(state.lists.map((l) => l.name)).toEqual(["Mes tâches", "Courses du samedi"]);
+    await state.add("Pain");
+    expect(await state.deleteList(chosen(state).id)).toBe(null);
+    expect(state.lists.map((l) => l.name)).toEqual(["Mes tâches"]);
+    expect(state.selected?.default).toBe(true);
+  });
+
+  it("lit les tâches par pages et charge la suite à la demande", async () => {
+    const { api, state } = await opened();
+    for (let i = 0; i < TASK_PAGE + 2; i++) await state.add(`T${i}`);
+    await state.select(chosen(state).id);
+    expect(state.open).toHaveLength(TASK_PAGE);
+    expect(state.hasMore).toBe(true);
+    await state.more();
+    expect(state.open).toHaveLength(TASK_PAGE + 2);
+    expect(state.hasMore).toBe(false);
+    expect(api.listTasks).toHaveBeenLastCalledWith(
+      chosen(state).id,
+      false,
+      nth(state.open, TASK_PAGE - 1).id,
+      TASK_PAGE,
+      "Europe/Paris",
+    );
+  });
+
+  it("une erreur de lecture s'affiche sans rien casser", async () => {
+    const api = fakeApi();
+    api.listTaskLists.mockRejectedValueOnce(new IpcFailure("storage", null, null));
+    const state = new TasksState(api, { zone: () => "Europe/Paris" });
+    await state.show("Mes tâches");
+    expect(state.error).not.toBe(null);
+    expect(state.lists).toEqual([]);
+  });
+});
+
+describe("échéance affichée", () => {
+  it("un jour, ou un jour et une heure", () => {
+    expect(dueText({ kind: "day", date: { year: 2025, month: 6, day: 3 } }, "fr-FR")).toBe(
+      "3 juin 2025",
+    );
+    expect(
+      dueText(
+        { kind: "at", at: { date: { year: 2025, month: 6, day: 3 }, hour: 18, minute: 5 } },
+        "fr-FR",
+      ),
+    ).toBe("3 juin 2025 à 18:05");
+  });
+});
+
+describe("échéance saisie", () => {
+  it("un jour seul, un jour et une heure, ou rien", () => {
+    expect(dueOf("", "")).toBe(null);
+    expect(dueOf("", "18:30")).toBe(null);
+    expect(dueOf("2025-06-03", "")).toEqual({
+      kind: "day",
+      date: { year: 2025, month: 6, day: 3 },
+    });
+    expect(dueOf("2025-06-03", "18:30")).toEqual({
+      kind: "at",
+      at: { date: { year: 2025, month: 6, day: 3 }, hour: 18, minute: 30 },
+    });
+    // Saisie illisible : laissée à Rust, qui la refuse (année hors bornes).
+    expect(dueOf("n'importe", "")).toEqual({
+      kind: "day",
+      date: { year: 0, month: 0, day: 0 },
+    });
+  });
+
+  it("champs du dialogue d'après l'échéance", () => {
+    expect(dueFields(null)).toEqual({ date: "", time: "" });
+    expect(dueFields({ kind: "day", date: { year: 2025, month: 6, day: 3 } })).toEqual({
+      date: "2025-06-03",
+      time: "",
+    });
+    expect(
+      dueFields({ kind: "at", at: { date: { year: 987, month: 1, day: 9 }, hour: 7, minute: 5 } }),
+    ).toEqual({ date: "0987-01-09", time: "07:05" });
+  });
+});

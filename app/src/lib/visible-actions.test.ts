@@ -386,17 +386,18 @@ describe("agenda", () => {
     expect(action.label?.()).toBe("Nouvel événement");
   });
 
-  it("bascule Courrier / Agenda en haut du panneau de navigation", () => {
-    expect(ids(viewSwitchActions())).toEqual(["mail.open", "calendar.open"]);
+  it("bascule Courrier / Agenda / Tâches en haut du panneau de navigation", () => {
+    expect(ids(viewSwitchActions())).toEqual(["mail.open", "calendar.open", "tasks.open"]);
   });
 
   it("bascule : seul le bouton de la vue affichée est pressé, aucun en vue Contacts", () => {
-    const pressed = (view: "mail" | "contacts" | "calendar") =>
+    const pressed = (view: "mail" | "contacts" | "calendar" | "tasks") =>
       viewSwitchActions()
         .filter((a) => viewSwitchPressed(a.command, view))
         .map((a) => a.command);
     expect(pressed("mail")).toEqual(["mail.open"]);
     expect(pressed("calendar")).toEqual(["calendar.open"]);
+    expect(pressed("tasks")).toEqual(["tasks.open"]);
     expect(pressed("contacts")).toEqual([]);
   });
 

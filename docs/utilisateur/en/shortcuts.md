@@ -142,6 +142,16 @@ section (or to the list whose menu is open with a right-click).
 shown; `Ctrl+1` goes back to your mail. In the calendar, `/` puts the
 cursor in the **Search the calendar** box; `Esc` closes the search.
 
+## Tasks
+
+| Action | Shortcut |
+|---|---|
+| Open tasks | `Ctrl+3` |
+| New task list | palette |
+
+In tasks, the **Add a task** box adds the typed task to the chosen list
+with `Enter`. See [Tasks](tasks.md).
+
 ## Invitations
 
 | Action | Shortcut |

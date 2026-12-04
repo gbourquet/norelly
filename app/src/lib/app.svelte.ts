@@ -54,7 +54,10 @@ import type {
   MailLinkDto,
   ScopeDto,
   SitePageDto,
+  TaskDto,
+  TaskListDto,
 } from "./ipc/api";
+import { TasksState } from "./tasks.svelte";
 import { longDate } from "./format";
 import { UpdatesState } from "./updates.svelte";
 import type { ConversationMessage } from "./ipc/api";
@@ -104,7 +107,11 @@ export type DialogName =
   | "online-calendar"
   | "calendar-edit"
   | "calendar-delete"
-  | "calendar-import";
+  | "calendar-import"
+  | "task-list-new"
+  | "task-list-rename"
+  | "task-list-delete"
+  | "task-edit";
 
 export interface AppContext {
   selectedAccount: AccountDto | null;
@@ -156,7 +163,7 @@ function personKind(person: CorrespondentDto | null): PersonKind {
 }
 
 /** Vue affichée dans les panneaux de liste et de lecture. */
-export type ViewName = "mail" | "contacts" | "calendar";
+export type ViewName = "mail" | "contacts" | "calendar" | "tasks";
 
 class AppState {
   accounts = $state<AccountDto[]>([]);
@@ -215,8 +222,9 @@ class AppState {
   }
 
   context(): AppContext {
-    if (this.view === "calendar") {
-      // Courrier et carnet masqués : leurs commandes ne visent rien.
+    if (this.view === "calendar" || this.view === "tasks") {
+      // Courrier et carnet masqués : leurs commandes ne visent rien ;
+      // celles de l'agenda non plus dans les tâches.
       return {
         selectedAccount: this.selectedAccount,
         folder: null,
@@ -236,7 +244,7 @@ class AppState {
         listsView: false,
         listTargets: 0,
         person: null,
-        calendarView: true,
+        calendarView: this.view === "calendar",
       };
     }
     if (this.view === "contacts") {
@@ -352,6 +360,33 @@ class AppState {
 
   /** Contacts dont la suppression est demandée (dialogue ouvert). */
   contactsToDelete = $state<number[]>([]);
+
+  /** Liste de tâches à renommer ou à supprimer (dialogue ouvert). */
+  taskListTarget = $state<TaskListDto | null>(null);
+  /** Tâche ouverte dans son dialogue (notes, échéance). */
+  taskToEdit = $state<TaskDto | null>(null);
+
+  /** Affiche les tâches à la place du courrier : « Mes tâches » créée
+   * d'office, avec son nom dans la langue de l'interface. */
+  async showTasks(): Promise<void> {
+    if (this.view === "tasks") return;
+    this.view = "tasks";
+    this.contactTarget = null;
+    search.close();
+    await tasks.show(m.tasks_default_list());
+  }
+
+  /** Dialogue d'une liste de tâches : renommer ou supprimer `list`. */
+  openTaskList(dialog: "task-list-rename" | "task-list-delete", list: TaskListDto): void {
+    this.taskListTarget = list;
+    this.open(dialog);
+  }
+
+  /** Dialogue de la tâche `task` : titre, notes, échéance. */
+  openTask(task: TaskDto): void {
+    this.taskToEdit = task;
+    this.open("task-edit");
+  }
 
   /** Affiche le carnet d'adresses à la place du courrier. */
   async showContacts(): Promise<void> {
@@ -680,6 +715,10 @@ export const calendarSearch = new CalendarSearchState(api);
 
 /** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
 export const calendarManager = new CalendarManager(api, calendar);
+
+/** Tâches : listes et tâches de la liste choisie, échéances dans le
+ * fuseau du système. */
+export const tasks = new TasksState(api);
 /** Partage des agendas en ligne et invitations reçues. */
 export const calendarSharing = new CalendarSharing(api, calendar);
 /** Import d'un agenda : aperçu d'un fichier, agenda de destination,
@@ -1261,6 +1300,24 @@ export function registerAppCommands(): () => void {
       shortcut: "Ctrl+2",
       keywords: words(m.cmd_calendar_keywords()),
       run: () => app.showCalendar(),
+    }),
+    registry.register({
+      id: "tasks.open",
+      title: m.cmd_tasks(),
+      group: m.group_tasks(),
+      shortcut: "Ctrl+3",
+      keywords: words(m.cmd_tasks_keywords()),
+      run: () => app.showTasks(),
+    }),
+    registry.register({
+      id: "tasks.new-list",
+      title: m.cmd_tasks_new_list(),
+      group: m.group_tasks(),
+      keywords: words(m.cmd_tasks_new_list_keywords()),
+      run: async () => {
+        await app.showTasks();
+        app.open("task-list-new");
+      },
     }),
     registry.register({
       id: "calendar.reminders",

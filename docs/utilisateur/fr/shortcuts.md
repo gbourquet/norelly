@@ -144,6 +144,16 @@ n'est pas affiché ; `Ctrl+1` revient au courrier. Dans l'agenda, `/` place
 le curseur dans le champ **Rechercher dans l'agenda** ; `Échap` ferme la
 recherche.
 
+## Tâches
+
+| Action | Raccourci |
+|---|---|
+| Ouvrir les tâches | `Ctrl+3` |
+| Nouvelle liste de tâches | palette |
+
+Dans les tâches, le champ **Ajouter une tâche** ajoute la tâche tapée à
+la liste choisie avec `Entrée`. Voir [Tâches](tasks.md).
+
 ## Invitations
 
 | Action | Raccourci |

@@ -38,6 +38,7 @@ import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import GlobeIcon from "@lucide/svelte/icons/globe";
 import InboxIcon from "@lucide/svelte/icons/inbox";
 import CalendarIcon from "@lucide/svelte/icons/calendar";
+import ListTodoIcon from "@lucide/svelte/icons/list-todo";
 import CalendarCheckIcon from "@lucide/svelte/icons/calendar-check";
 import CalendarDayIcon from "@lucide/svelte/icons/calendar-1";
 import CalendarRangeIcon from "@lucide/svelte/icons/calendar-range";
@@ -425,25 +426,27 @@ export function contactsHeaderActions(): { primary: VisibleAction[]; more: Visib
 }
 
 /** Bascule en haut du panneau de navigation (ADR-018) : le courrier,
- * puis l'agenda. Les tâches s'y ajouteront. */
+ * l'agenda, puis les tâches. */
 export function viewSwitchActions(): VisibleAction[] {
   return [
     { command: "mail.open", icon: InboxIcon, label: m.sidebar_mail },
     { command: "calendar.open", icon: CalendarIcon, label: m.sidebar_calendar },
+    { command: "tasks.open", icon: ListTodoIcon, label: m.sidebar_tasks },
   ];
 }
 
 /** Vue ouverte par chaque bouton de la bascule. */
-const SWITCH_VIEWS: Record<string, "mail" | "calendar"> = {
+const SWITCH_VIEWS: Record<string, "mail" | "calendar" | "tasks"> = {
   "mail.open": "mail",
   "calendar.open": "calendar",
+  "tasks.open": "tasks",
 };
 
 /** Le bouton de la bascule est pressé quand il ouvre la vue affichée : en
  * vue Contacts (qui a sa propre entrée), aucun ne l'est. */
 export function viewSwitchPressed(
   command: string,
-  view: "mail" | "contacts" | "calendar",
+  view: "mail" | "contacts" | "calendar" | "tasks",
 ): boolean {
   return SWITCH_VIEWS[command] === view;
 }

@@ -58,6 +58,11 @@
   import CalendarDialog from "./components/CalendarDialog.svelte";
   import CalendarImportDialog from "./components/CalendarImportDialog.svelte";
   import DeleteCalendarDialog from "./components/DeleteCalendarDialog.svelte";
+  import TasksView from "./components/TasksView.svelte";
+  import TaskLists from "./components/TaskLists.svelte";
+  import TaskDialog from "./components/TaskDialog.svelte";
+  import TaskListDialog from "./components/TaskListDialog.svelte";
+  import DeleteTaskListDialog from "./components/DeleteTaskListDialog.svelte";
   import CalendarShareDialog from "./components/CalendarShareDialog.svelte";
   import EventQuickDialog from "./components/EventQuickDialog.svelte";
   import EventDialog from "./components/EventDialog.svelte";
@@ -77,6 +82,7 @@
     calendarImport,
     calendarManager,
     calendarSearch,
+    tasks,
     calendarSharing,
     eventEditor,
     meetingAvailability,
@@ -518,7 +524,13 @@
   />
 {/snippet}
 
-<ThreePaneLayout wide={app.view === "calendar" ? calendarMain : undefined}>
+{#snippet tasksMain()}
+  <TasksView {tasks} onOpen={(task) => app.openTask(task)} />
+{/snippet}
+
+<ThreePaneLayout
+  wide={app.view === "calendar" ? calendarMain : app.view === "tasks" ? tasksMain : undefined}
+>
   {#snippet sidebar()}
     <Sidebar
       accounts={app.accounts}
@@ -540,6 +552,7 @@
       {drag}
       contactsActive={app.view === "contacts"}
       calendarActive={app.view === "calendar"}
+      tasksActive={app.view === "tasks"}
       onFolder={(account, folder, target) => {
         if (!target) {
           return { ...app.context(), selectedAccount: app.accountById(account), folder };
@@ -560,6 +573,15 @@
           context={app.context()}
           onEdit={(target) => app.openCalendarForm(target)}
           onDelete={(target) => app.openCalendarDeletion(target)}
+        />
+      {/snippet}
+      {#snippet tasksPane()}
+        <TaskLists
+          {tasks}
+          {registry}
+          context={app.context()}
+          onRename={(list) => app.openTaskList("task-list-rename", list)}
+          onDelete={(list) => app.openTaskList("task-list-delete", list)}
         />
       {/snippet}
     </Sidebar>
@@ -1081,6 +1103,24 @@
 <DeleteCalendarDialog
   open={app.dialog === "calendar-delete"}
   manager={calendarManager}
+  onClose={() => app.close()}
+/>
+<TaskDialog
+  open={app.dialog === "task-edit"}
+  task={app.taskToEdit}
+  {tasks}
+  onClose={() => app.close()}
+/>
+<TaskListDialog
+  open={app.dialog === "task-list-new" || app.dialog === "task-list-rename"}
+  list={app.dialog === "task-list-rename" ? app.taskListTarget : null}
+  {tasks}
+  onClose={() => app.close()}
+/>
+<DeleteTaskListDialog
+  open={app.dialog === "task-list-delete"}
+  list={app.taskListTarget}
+  {tasks}
   onClose={() => app.close()}
 />
 <DeleteContactListDialog

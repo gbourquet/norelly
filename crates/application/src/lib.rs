@@ -20,4 +20,5 @@ pub mod oauth;
 pub mod passes;
 pub mod reading;
 pub mod sync;
+pub mod tasks;
 pub mod test_connection;

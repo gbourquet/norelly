@@ -29,15 +29,6 @@ use norelly_domain::ports::{
 #[cfg(test)]
 mod tests;
 
-/// Clé du mot de passe de l'agenda en ligne du compte dans le trousseau
-/// (ADR-019).
-#[must_use]
-pub fn caldav_password_key(account: AccountId) -> SecretKey {
-    // Clé faite de chiffres et d'ASCII : toujours valide.
-    SecretKey::parse(&format!("caldav:{}:password", account.get()))
-        .unwrap_or_else(|_| unreachable!("clé construite"))
-}
-
 /// Échec d'une action de partage, sans effet.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SharingError {
@@ -154,7 +145,7 @@ where
             ))?;
         let password = self
             .secrets
-            .get(&caldav_password_key(account))
+            .get(&SecretKey::for_caldav(account))
             .await
             .map_err(SharingError::Keyring)?
             .ok_or(SharingError::NoPassword)?;

@@ -170,7 +170,7 @@ async fn world(dialect: Option<ShareDialect>) -> World {
     let keyring = Keyring::default();
     keyring
         .set(
-            &caldav_password_key(account.id()),
+            &SecretKey::for_caldav(account.id()),
             &Secret::new(PASSWORD.into()),
         )
         .await
@@ -299,7 +299,7 @@ async fn own_address_and_unavailable_calendars_are_refused() {
 async fn missing_password_is_reported() {
     let w = world(Some(ShareDialect::CalendarServer)).await;
     w.keyring
-        .delete(&caldav_password_key(w.account))
+        .delete(&SecretKey::for_caldav(w.account))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(

@@ -1404,3 +1404,227 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     `check-domain-deps.sh` refusée par le mainteneur ;
   - base des fuseaux du système : absente ou différente sous Windows,
     résultats différents d'un poste à l'autre.
+
+## ADR-019 : synchronisation de l'agenda par CalDAV (agenda en ligne d'un compte mail)
+
+- **Statut** : Proposée (2026-12-04), **à valider par le mainteneur**
+  avant le code. Décisions du mainteneur du 2026-11-30 : agenda en ligne
+  relié au compte mail et réglé depuis son menu (Google par sa connexion
+  OAuth, Microsoft par Graph, les autres par une adresse CalDAV découverte
+  et un mot de passe d'application) ; la dernière modification gagne ;
+  tout l'historique est synchronisé, suivi par ETag et par `sync-token`
+  quand le serveur le propose. Le reste (rattachement des agendas,
+  découverte, invitations, fréquence, bornes) est proposé par l'agent ;
+  les points marqués « à trancher » attendent une réponse explicite.
+- **Contexte** : l'agenda est local (ADR-018) : chaque compte mail a un
+  agenda principal et peut en avoir d'autres, un agenda « Sur cet
+  ordinateur » existe hors compte. L'utilisateur veut retrouver ses
+  rendez-vous sur son téléphone et sur le web (Google Agenda, Fastmail,
+  iCloud, Nextcloud, Synology…), dans les deux sens. L'ADR-014 a posé un
+  client WebDAV pour le carnet, mais avec **un seul** carnet distant et un
+  compte CardDAV **indépendant** des comptes mail ; un agenda en ligne a
+  d'autres besoins : plusieurs agendas par compte, agendas en lecture
+  seule, invitations que le serveur peut envoyer lui-même (RFC 6638), et
+  un utilisateur qui pense « mon agenda Gmail », pas « un serveur
+  CalDAV ».
+- **Options** :
+  - rattachement : compte CalDAV indépendant (comme le carnet) ; agenda en
+    ligne porté par le compte mail ;
+  - transport : CalDAV partout ; CalDAV et Microsoft Graph ;
+  - adresse : saisie par l'utilisateur ; découverte depuis l'adresse mail
+    (`/.well-known/caldav`, enregistrement SRV `_caldavs._tcp`, table des
+    fournisseurs) ;
+  - suivi des changements : ETag seul (ADR-014) ; `sync-token`
+    (RFC 6578) ; `getctag` ;
+  - invitations : toujours par mail (iMIP, epic invitations) ; par le
+    serveur (RFC 6638) quand il le propose.
+- **Décision** :
+  - **Agenda en ligne porté par le compte mail** (décision du
+    mainteneur) : « Relier l'agenda en ligne » dans le menu « ⋯ » du
+    compte. Réglages (type, adresse, identifiant) enregistrés sur le
+    compte, secret au trousseau ; un compte relie **un** service d'agenda
+    en ligne, qui peut offrir **plusieurs** agendas. C'est un **écart
+    assumé à l'ADR-014** : le carnet reste un compte CardDAV indépendant,
+    inchangé ici. Rattacher plus tard le carnet au compte mail de la même
+    façon serait possible (mêmes réglages, même découverte), mais fera
+    l'objet d'une décision à part.
+  - **Trois façons de se relier, un seul modèle** :
+    - **Google** : CalDAV (`apidata.googleusercontent.com`) avec la
+      connexion OAuth du compte (ADR-013), scope
+      `https://www.googleapis.com/auth/calendar` demandé en plus du scope
+      de messagerie (autorisation incrémentale, nouveau consentement de
+      l'utilisateur). Origine fixée dans la configuration du fournisseur,
+      sans découverte ; jeton présenté à cette seule origine. Proposé
+      seulement après la vérification de l'application par Google (scope
+      sensible).
+    - **Microsoft 365 et Outlook.com** : Microsoft Graph (pas de CalDAV),
+      avec la connexion OAuth du compte. Le transport et la traduction
+      Graph ↔ modèle iCalendar feront l'objet d'un complément à cet ADR
+      avec leur ticket ; le rattachement, le suivi, les conflits et les
+      garde-fous ci-dessous s'appliquent tels quels.
+    - **Les autres** : CalDAV, HTTP Basic sur HTTPS, mot de passe
+      d'application au trousseau (clé `caldav:<compte>:password`). Le
+      formulaire propose « Utiliser le même mot de passe que pour le
+      courrier » (coché d'office) : Rust recopie alors le secret IMAP,
+      l'interface ne le voit jamais (**à trancher**).
+  - **Découverte depuis l'adresse mail** (autres fournisseurs) :
+    l'utilisateur n'a rien à saisir dans le cas courant. Sont essayés dans
+    l'ordre : enregistrement SRV `_caldavs._tcp.<domaine>` (par le port
+    `SrvResolver` de l'autodécouverte, appelé par le cas d'usage : aucun
+    adaptateur n'en appelle un autre), `https://<domaine>/.well-known/caldav`
+    (RFC 6764), puis une table de fournisseurs connus dans le domaine
+    (`fastmail.com` → `caldav.fastmail.com`, `icloud.com`, `me.com`,
+    `mac.com` → `caldav.icloud.com`…). Sans résultat, l'adresse du
+    serveur est demandée, comme pour le carnet. La découverte suit
+    `current-user-principal`, `calendar-home-set` et liste les agendas
+    (`resourcetype` `calendar`, `displayname`, couleur Apple
+    `calendar-color`, `supported-calendar-component-set`,
+    `current-user-privilege-set`). Identifiant proposé : l'adresse mail.
+  - **Choix des agendas** : la liste des agendas du serveur est présentée
+    avec des cases, **toutes cochées** ; les agendas qui n'acceptent pas
+    d'événements (`VTODO` seuls : tâches, epic Tâches) ne sont pas
+    proposés. L'agenda par défaut du serveur
+    (`schedule-default-calendar-URL`, sinon le premier) est relié à
+    l'agenda **principal** du compte ; chaque autre agenda coché devient
+    un agenda du compte (nom et couleur du serveur, modifiables ici sans
+    les renvoyer). Les autres agendas locaux du compte restent locaux. Un
+    agenda sans droit d'écriture (`write-content` absent) est en
+    **lecture seule** dans Norelly, comme un abonnement. Un agenda relié
+    est l'un de ceux que la dernière découverte a proposés pour ce compte
+    (mémoire en Rust), jamais une adresse fournie par l'interface.
+  - **Délier** l'agenda en ligne garde les événements ici (les agendas
+    redeviennent locaux au compte) et ne supprime rien sur le serveur ;
+    supprimer le compte supprime ses agendas locaux (ADR-018), rien sur le
+    serveur. Le secret est effacé du trousseau dans les deux cas.
+  - **Transport** : extension de l'adaptateur **`crates/adapters/webdav`**
+    (client CalDAV à côté du client CardDAV, XML et HTTP communs),
+    **aucune dépendance nouvelle**. Même politique qu'ADR-014 : HTTPS
+    seulement, vérification de la plateforme sans exception, ni cookies ni
+    `Referer`, User-Agent neutre, identifiants jamais dans l'adresse,
+    secret envoyé seulement à l'**origine** de l'adresse découverte et
+    après un 401 (Basic) ; toute adresse citée par le serveur revalidée
+    par le domaine ; redirections suivies en découverte seulement, même
+    origine, 3 au plus ; DTD refusée.
+  - **Origine d'iCloud** (**à trancher**, même question ouverte qu'à
+    l'ADR-014) : iCloud renvoie les agendas sur `pNN-caldav.icloud.com`.
+    Proposition : la table des fournisseurs du domaine déclare, pour un
+    fournisseur, les hôtes autorisés à recevoir le secret (pour iCloud :
+    `caldav.icloud.com` et `p<chiffres>-caldav.icloud.com`) ; aucune
+    autre exception, jamais une règle générale de « même domaine ». Sans
+    accord, iCloud n'est pas pris en charge.
+  - **Suivi des changements** : par agenda, `sync-collection` (RFC 6578)
+    quand le serveur l'annonce (`supported-report-set`), avec son jeton ;
+    jeton refusé (`valid-sync-token`) : retour à la liste complète. Sinon
+    `getctag` (extension répandue) pour savoir sans liste qu'un agenda n'a
+    pas changé, puis la liste `PROPFIND` (profondeur 1, `getetag`) comme
+    le carnet. Les objets nouveaux ou changés sont lus par
+    `calendar-multiget` (20 par requête). L'unité est la **ressource**
+    CalDAV : un objet d'agenda (événement seul, ou série et ses
+    occurrences modifiées), qui correspond à `calendar_objects`.
+  - **Tout l'historique** (décision du mainteneur) : aucune fenêtre de
+    dates, ni à la première synchronisation ni ensuite.
+  - **Écritures** conditionnelles comme le carnet : création
+    `If-None-Match: *` (ressource nommée par l'`UID`, s'il a une forme
+    sûre, sinon par un nom aléatoire), modification et suppression
+    `If-Match`. Une écriture refusée (droits, 403, 412 en boucle) est
+    comptée « laissée de côté » sans arrêter la synchronisation. L'objet
+    est réécrit en entier depuis le modèle, qui garde déjà les propriétés
+    et paramètres inconnus (ADR-018) ; `DTSTAMP` et `LAST-MODIFIED` sont
+    mis à jour, `SEQUENCE` augmentée selon les règles d'iTIP déjà dans le
+    domaine. Les marques propres au poste (lien vers le mail d'origine)
+    ne partent jamais.
+  - **Conflits : la dernière modification gagne** (décision du
+    mainteneur), règle pure du domaine, horloge en paramètre, comme le
+    carnet : date de modification locale (posée par la base à chaque
+    écriture d'un objet) contre `LAST-MODIFIED` de l'objet du serveur (le
+    plus récent de ses composants ; absent : modification constatée
+    maintenant ; dans le futur : ramené à maintenant ; égalité : le
+    serveur gagne). Un objet supprimé ici est daté ; une suppression sur
+    le serveur ne l'est pas : un objet modifié ici depuis la dernière
+    synchronisation est recréé sur le serveur.
+  - **Rapprochement par `UID`** : un objet du serveur dont l'`UID` existe
+    déjà, non relié, dans l'agenda local correspondant lui est relié
+    (rien n'est écrit s'ils sont égaux, sinon la plus récente gagne). Vaut
+    pour la première synchronisation (agenda principal déjà rempli) comme
+    pour une invitation reçue par mail que le serveur a aussi placée dans
+    l'agenda : pas de doublon.
+  - **Invitations** (RFC 6638) : tant que le serveur n'envoie pas les
+    invitations pour Norelly, Norelly garde l'envoi par mail (iMIP, déjà
+    livré) et écrit `SCHEDULE-AGENT=CLIENT` sur l'organisateur et les
+    participants des réunions qu'il enregistre sur le serveur, pour que
+    celui-ci n'envoie rien de son côté (pas de double invitation). La
+    tranche « invitations envoyées par le serveur » passera, pour un
+    agenda dont le serveur annonce `calendar-auto-schedule`, à l'envoi
+    par le serveur, sans iMIP. Google ne suit pas toujours
+    `SCHEDULE-AGENT` : son comportement est vérifié sur un vrai compte
+    avant d'ouvrir Google (tranche Google).
+  - **Contenu** : seuls les objets `VEVENT` sont repris ; un objet du
+    serveur que l'agenda ne peut pas reprendre (`VTODO`, `VJOURNAL`,
+    invalide, trop gros, refusé par les bornes de l'ADR-018) est
+    **laissé de côté**, compté, revu quand il change, jamais supprimé du
+    serveur.
+  - **Garde-fous** (repris de l'ADR-014) : aucune suppression locale si
+    la liste du serveur n'est pas sûre (réponse omise, liste vide) ou si
+    elle en emporterait plus de la moitié au-delà de 10 ; un objet n'est
+    repris ou écrit que sous le chemin de son agenda ; au plus 64 Mio
+    téléchargés par passage, la suite au passage suivant.
+  - **Bornes** : 25 000 objets par agenda, 100 agendas par compte, liste
+    de 16 Mio, objet de 1 Mio, réponse de découverte de 1 Mio, profondeur
+    XML de 32, délais de 10 s à la connexion et 120 s par requête.
+  - **Quand** : au démarrage, puis toutes les 15 minutes tant que
+    Norelly tourne, quelques secondes après une modification locale
+    (regroupées), et à la demande (« Synchroniser maintenant » dans le
+    menu du compte et dans l'agenda) ; une synchronisation à la fois par
+    compte. Les rappels restent ceux de l'ADR-018 (seulement quand Norelly
+    tourne).
+  - **Architecture** :
+    - domaine : un module `calendar::remote` (réglages validés, table des
+      fournisseurs et hôtes autorisés, adresses citées revalidées,
+      rapprochement et décision de synchronisation : à partir de l'état
+      local, de l'état du serveur et de l'état à la dernière
+      synchronisation, la liste des actions ; garde-fous ; bornes) ; port
+      `CalDavClient` (découverte, liste ou `sync-collection`, lecture
+      groupée, écritures conditionnelles), texte iCalendar brut, décodé
+      par `CalendarCodec` dans le cas d'usage ; port de stockage du suivi
+      (`CalendarSyncStore`) ;
+    - `webdav` : `CalDavClient` ; `sqlite` : `CalendarSyncStore` ;
+      `test-support` : faux client, suite de contrat jouée contre lui et
+      contre l'adaptateur branché sur un faux serveur CalDAV en HTTPS ;
+    - `application` : cas d'usage `SyncAccountCalendars` (un par compte,
+      hors de l'acteur IMAP du compte), relier, délier ; commandes et
+      menu du compte dans `app`.
+- **Conséquences** :
+  - une migration : réglages de l'agenda en ligne d'un compte (type,
+    adresse, identifiant ; jamais le secret), agendas distants reliés
+    (adresse, droit d'écriture, jeton de synchronisation, `getctag`),
+    ressources connues (adresse, ETag, état à la dernière
+    synchronisation), date de modification des objets et date de
+    suppression d'un objet relié posées par déclencheurs, comme le
+    carnet ; les objets d'avant la migration valent 0 : à la première
+    synchronisation, la version du serveur l'emporte ;
+  - nouveaux fichiers sensibles (revue de sécurité) : client CalDAV de
+    `webdav`, `calendar::remote` du domaine, migration ;
+  - tests : pas de serveur réel en conteneur (Radicale, Baïkal, Xandikos
+    sont sous GPL, comme pour l'ADR-014) ; faux serveur CalDAV dans
+    `test-support` pour les tests Rust et faux serveur Node.js pour l'e2e,
+    certificats d'une autorité de test ; le comportement de Google,
+    Fastmail et iCloud est vérifié à la main par le mainteneur avant la
+    livraison de chaque fournisseur ;
+  - Google demande la vérification de l'application (scope sensible) et
+    l'activation de l'API CalDAV dans le projet Google Cloud de Norelly ;
+  - l'ADR-014 garde son compte CardDAV indépendant : deux modèles de
+    rattachement coexistent jusqu'à une décision sur le carnet.
+- **Alternatives écartées** :
+  - compte CalDAV indépendant (comme le carnet) : demande à l'utilisateur
+    une adresse de serveur et un identifiant qu'il ne connaît pas, et ne
+    sait pas utiliser la connexion Google ou Microsoft déjà faite ;
+  - Microsoft par CalDAV : Outlook.com et Microsoft 365 ne le proposent
+    pas ;
+  - bibliothèque CalDAV : aucune en Rust à licence permissive et
+    maintenue qui suive la politique de transport de l'ADR-014 ; le
+    client WebDAV du carnet en fait déjà l'essentiel ;
+  - synchronisation d'une fenêtre de dates : contraire à la décision du
+    mainteneur, et une série commencée avant la fenêtre serait mal
+    reprise ;
+  - invitations toujours par le serveur : tous ne le proposent pas, et
+    les invitations par mail sont déjà livrées.

@@ -665,6 +665,10 @@ impl AppState {
             norelly_webdav::WebDavClient::new(&tls).map_err(|e| e.to_string()),
             norelly_sqlite::carddav::SqliteCardDavStore::new(db.clone()),
         );
+        // Un seul client CalDAV pour l'agenda en ligne et son partage :
+        // même configuration TLS, même réserve de connexions (ses copies
+        // partagent l'instance).
+        let caldav = norelly_webdav::WebDavClient::new(&tls).map_err(|e| e.to_string());
         Ok(Self {
             mail,
             carddav,
@@ -685,15 +689,13 @@ impl AppState {
                 FeedLinks(Arc::clone(&secrets)),
             ),
             online: OnlineCalendarServices::new(
-                norelly_webdav::WebDavClient::new(&tls).map_err(|e| e.to_string()),
+                caldav.clone(),
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 Arc::clone(&secrets),
                 online_srv,
                 SqliteAccountRepository::new(db.clone()),
             ),
-            sharing: SharingServices::new(
-                norelly_webdav::WebDavClient::new(&tls).map_err(|e| e.to_string()),
-            ),
+            sharing: SharingServices::new(caldav),
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),
             imports: ContactImports::default(),

@@ -12,12 +12,21 @@
 //   signalés, tous cochés ;
 // - « Relier » : l'événement du serveur arrive dans l'agenda du compte,
 //   l'agenda en lecture seule apparaît dans la liste ;
-// - un événement créé ici part sur le serveur avec « Synchroniser
-//   maintenant » sous la liste des agendas ;
+// - un événement de l'agenda en lecture seule s'ouvre en consultation ;
+//   « Nouvel événement » ne propose pas cet agenda ;
+// - un événement créé ici dans l'agenda du compte part sur le serveur
+//   avec « Synchroniser maintenant » (« Plus… » sous la liste des
+//   agendas) ;
 // - « Délier » : les événements restent ici, rien n'est supprimé sur le
 //   serveur.
 import { $, browser, expect } from "@wdio/globals";
-import { accountMenu, address, addTestAccount, resetToMail } from "./helpers.mjs";
+import {
+  accountMenu,
+  address,
+  addTestAccount,
+  calendarListAction,
+  resetToMail,
+} from "./helpers.mjs";
 
 const control = process.env.NORELLY_E2E_CARDDAV ?? "";
 const TITLE = `Agenda en ligne — ${address}`;
@@ -116,15 +125,39 @@ describe("agenda en ligne d'un compte", () => {
     await event("Rendez-vous e2e").waitForDisplayed({ timeout: 15000 });
   });
 
+  it("un événement de l'agenda en lecture seule se lit sans se modifier", async () => {
+    await button("Jour suivant").click();
+    await event("Férié en ligne e2e").waitForDisplayed({ timeout: 15000 });
+    await event("Férié en ligne e2e").click();
+    const details = $('//*[@role="dialog"][.//*[normalize-space()="Férié en ligne e2e"]]');
+    await details.waitForDisplayed();
+    await expect(details).toHaveText(
+      expect.stringContaining("Cet événement vient d'un agenda en ligne en lecture seule"),
+    );
+    await expect(details.$("button=Modifier")).not.toBeExisting();
+    await browser.keys("Escape");
+    await details.waitForDisplayed({ reverse: true });
+    await button("Jour précédent").click();
+  });
+
   it("envoie sur le serveur un événement créé ici", async () => {
     await button("Nouvel événement").click();
     const form = $(`//*[@role="dialog"][.//*[normalize-space()="Nouvel événement"]]`);
     await form.waitForDisplayed();
     await field("Titre").setValue("Créé ici e2e");
+    // L'agenda en lecture seule n'est pas proposé ; l'événement va dans
+    // l'agenda du compte, relié au serveur.
+    const calendar = form.$('//label[span[normalize-space()="Agenda"]]//select');
+    const names = [];
+    for (const option of await calendar.$$("option")) names.push(await option.getText());
+    expect(names).toContain(`Agenda (${address})`);
+    expect(names).not.toContain(`Jours fériés (${address})`);
+    await calendar.selectByVisibleText(`Agenda (${address})`);
+    await form.$(".modal-title").click();
     await form.$("button=Enregistrer").click();
     await form.waitForDisplayed({ reverse: true, timeout: 10000 });
 
-    await button("Synchroniser maintenant").click();
+    await calendarListAction("Synchroniser maintenant");
     await waitFor(
       async () => Object.values(await remoteObjects()).some((o) => o.includes("Créé ici e2e")),
       "l'événement créé ici sur le serveur",

@@ -15,11 +15,18 @@
 //
 // Il sert enfin l'agenda en ligne d'un compte (CalDAV, e2e/caldav.mjs) ;
 // GET /agenda-en-ligne sur le port de contrôle rend ses objets,
-// GET /agenda-en-ligne/partages les personnes invitées à ses agendas.
+// GET /agenda-en-ligne/partages les personnes invitées à ses agendas ;
+// POST /agenda-en-ligne/envoi-serveur/oui (ou /non) fait annoncer (ou
+// non) l'envoi des invitations par le serveur.
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import { handleCalDav, onlineCalendarObjects, onlineCalendarSharees } from "./caldav.mjs";
+import {
+  handleCalDav,
+  onlineCalendarObjects,
+  onlineCalendarSharees,
+  setServerScheduling,
+} from "./caldav.mjs";
 
 const user = "norelly";
 const password = process.env.NORELLY_E2E_PASSWORD ?? "";
@@ -202,6 +209,10 @@ http
   .createServer((req, res) => {
     if (req.method === "POST" && req.url === "/agendas/suivant") {
       feedVersion += 1;
+      return reply(res, 204);
+    }
+    if (req.method === "POST" && req.url?.startsWith("/agenda-en-ligne/envoi-serveur/")) {
+      setServerScheduling(req.url.endsWith("/oui"));
       return reply(res, 204);
     }
     if (req.url === "/agenda-en-ligne/partages") {

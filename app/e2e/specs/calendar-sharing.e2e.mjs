@@ -8,7 +8,8 @@
 // - « Partager… » : inviter une adresse avec « Peut modifier », la
 //   personne apparaît dans la liste et sur le serveur ; « Retirer » la
 //   fait disparaître des deux ;
-// - l'invitation reçue de Bob apparaît sous la liste des agendas ;
+// - l'invitation reçue de Bob apparaît sous la liste des agendas, avec
+//   son adresse ;
 //   « Accepter » ajoute « Famille » aux agendas du compte, et son
 //   événement arrive à la synchronisation suivante.
 import { $, browser, expect } from "@wdio/globals";
@@ -17,6 +18,7 @@ import { accountMenu, address, addTestAccount, openMenu, resetToMail } from "./h
 const control = process.env.NORELLY_E2E_CARDDAV ?? "";
 const ONLINE = `Agenda en ligne — ${address}`;
 const SHARE = "Partager « Agenda »";
+const INVITATION = "Bob (bob@norelly.test) vous invite à « Famille »";
 
 const button = (name) =>
   $(
@@ -120,10 +122,10 @@ describe("partage d'un agenda en ligne", () => {
   });
 
   it("accepte l'agenda que Bob partage : il s'ajoute aux agendas du compte", async () => {
-    await $("span=Bob vous invite à « Famille »").waitForDisplayed({ timeout: 20000 });
+    await $(`span=${INVITATION}`).waitForDisplayed({ timeout: 20000 });
     await button("Accepter l'invitation à « Famille »").click();
     await $("p*=« Famille » a été ajouté à vos agendas").waitForDisplayed({ timeout: 20000 });
-    await expect($("span=Bob vous invite à « Famille »")).not.toBeExisting();
+    await expect($(`span=${INVITATION}`)).not.toBeExisting();
     await $('nav input[aria-label="Afficher « Famille »"]').waitForDisplayed({ timeout: 15000 });
 
     await button("Jour").click();

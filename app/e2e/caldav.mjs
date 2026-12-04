@@ -20,6 +20,11 @@
 // acceptée (POST invite-reply sur le dossier des agendas), ajoute
 // famille/ (partagé avec l'utilisateur, un événement « Repas de famille
 // e2e » demain) et répond par son adresse (shared-as).
+//
+// Envoi des invitations par le serveur (RFC 6638), seulement après
+// setServerScheduling(true) (port de contrôle) : OPTIONS annonce
+// `calendar-auto-schedule` dans l'en-tête DAV, le principal cite ses
+// boîtes de réception et d'envoi (vides) et l'adresse du compte de test.
 
 const password = process.env.NORELLY_E2E_PASSWORD ?? "";
 const accepted = ["norelly@norelly.test", "norelly"].map(
@@ -28,6 +33,17 @@ const accepted = ["norelly@norelly.test", "norelly"].map(
 const principal = "/cal/principals/norelly/";
 const home = "/cal/calendars/norelly/";
 const notifications = "/cal/notifications/norelly/";
+const scheduleInbox = "/cal/inbox/norelly/";
+const scheduleOutbox = "/cal/outbox/norelly/";
+
+/** Le serveur annonce l'envoi des invitations (`calendar-auto-schedule`). */
+let serverScheduling = false;
+
+/** Active ou coupe l'envoi des invitations par le serveur (port de
+ * contrôle) ; coupé par défaut, comme pour les autres scénarios. */
+export function setServerScheduling(on) {
+  serverScheduling = on;
+}
 
 /** Collections : nom, couleur, composants acceptés, écriture permise. */
 const calendars = new Map([
@@ -200,9 +216,18 @@ export function handleCalDav(req, res, body, reply) {
             path,
             `<c:calendar-home-set><d:href>${home}</d:href></c:calendar-home-set>` +
               `<c:schedule-default-calendar-URL><d:href>${home}maison/</d:href></c:schedule-default-calendar-URL>` +
-              `<cs:notification-URL><d:href>${notifications}</d:href></cs:notification-URL>`,
+              `<cs:notification-URL><d:href>${notifications}</d:href></cs:notification-URL>` +
+              (serverScheduling
+                ? `<c:schedule-inbox-URL><d:href>${scheduleInbox}</d:href></c:schedule-inbox-URL>` +
+                  `<c:schedule-outbox-URL><d:href>${scheduleOutbox}</d:href></c:schedule-outbox-URL>` +
+                  "<c:calendar-user-address-set><d:href>mailto:norelly@norelly.test</d:href></c:calendar-user-address-set>"
+                : ""),
           ),
         );
+        return true;
+      }
+      if (serverScheduling && path === scheduleInbox) {
+        xml(ok(path, "<d:resourcetype><d:collection/><c:schedule-inbox/></d:resourcetype>"));
         return true;
       }
       if (path === notifications) {
@@ -337,6 +362,13 @@ export function handleCalDav(req, res, body, reply) {
         ctags.set(calendarPath, `ctag-${version}`);
         reply(res, 204);
       }
+      return true;
+    }
+    case "OPTIONS": {
+      const dav = serverScheduling
+        ? "1, 3, calendar-access, calendar-auto-schedule"
+        : "1, 3, calendar-access";
+      reply(res, 200, "", { DAV: dav, Allow: "OPTIONS, GET, PUT, DELETE, PROPFIND, REPORT, POST" });
       return true;
     }
     default:

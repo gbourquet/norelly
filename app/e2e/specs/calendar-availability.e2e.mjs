@@ -6,14 +6,15 @@
 //   ligne du compte de test non relié : disponibilités de l'invité
 //   inconnues) et les créneaux libres proposés ;
 // - un clic sur un créneau proposé règle l'heure de début de la réunion ;
-// - « Envoyer mes disponibilités… », sous la liste des agendas, ouvre un
+// - « Envoyer mes disponibilités… », dans « Plus… » sous la liste des
+//   agendas, ouvre un
 //   nouveau message « Mes disponibilités » prérempli de ses moments
 //   libres.
 //
 // Les créneaux sont cherchés sur les sept jours qui suivent le début de la
 // réunion (aujourd'hui) : ils contiennent toujours des jours ouvrés libres.
 import { $, browser, expect } from "@wdio/globals";
-import { addTestAccount, clickUncovered, resetToMail } from "./helpers.mjs";
+import { addTestAccount, calendarListAction, clickUncovered, resetToMail } from "./helpers.mjs";
 
 const GUEST = "invite.dispo@norelly.test";
 
@@ -75,7 +76,7 @@ describe("disponibilités d'une réunion", () => {
   });
 
   it("« Envoyer mes disponibilités… » ouvre un message prérempli", async () => {
-    await clickUncovered(button("Envoyer mes disponibilités…"));
+    await calendarListAction("Envoyer mes disponibilités…");
     const compose = $('[role="dialog"]');
     await compose.waitForDisplayed({ timeout: 20000 });
     await expect(compose.$("#compose-subject")).toHaveValue("Mes disponibilités");

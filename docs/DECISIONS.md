@@ -1666,14 +1666,18 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     (« Envoyer le mot de passe à ce serveur », « Ne pas envoyer »).
     L'hôte confirmé est celui que Rust a gardé dans la découverte en
     cours : les commandes de confirmation et de refus reçoivent l'hôte
-    montré seulement pour le comparer à celui-ci (refus sans rien envoyer
-    s'il diffère : rejeu, réponse hors séquence), jamais comme adresse.
+    montré et l'identifiant opaque de l'étape qui l'a montré, seulement
+    pour les comparer à ceux-ci (refus sans rien envoyer ni retirer s'ils
+    diffèrent : rejeu, réponse hors séquence ou d'une recherche
+    précédente), jamais comme adresse.
     « Ne pas envoyer » écarte cette origine pour toute la découverte et
     continue avec l'adresse suivante (commande
     `skip_online_calendar_host`) ; la découverte n'échoue que s'il ne
     reste rien. Une seule étape à la fois par compte, et une étape lente
     d'une découverte remplacée ou oubliée n'est jamais remise par-dessus
-    (numéro de découverte). Sans confirmation, aucune requête
+    (numéro de découverte) ; son exploration s'arrête avant la requête
+    suivante, et la liaison n'oublie que la découverte qu'elle relie.
+    Sans confirmation, aucune requête
     authentifiée vers cet hôte. Un mot de passe d'application saisi part
     sans question vers le serveur saisi (ou proposé) et vers une cible
     SRV de même origine (hôte et port) que lui.

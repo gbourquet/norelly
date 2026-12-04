@@ -474,13 +474,23 @@ fn search_dto(step: &DiscoveryStep) -> OnlineCalendarSearchDto {
     match step {
         DiscoveryStep::Calendars(proposed) => OnlineCalendarSearchDto {
             confirm_host: None,
+            confirm_step: None,
             calendars: proposed.iter().map(choice_dto).collect(),
         },
-        DiscoveryStep::ConfirmHost(host) => OnlineCalendarSearchDto {
+        DiscoveryStep::ConfirmHost { host, step } => OnlineCalendarSearchDto {
             confirm_host: Some(host.clone()),
+            confirm_step: Some(step.to_string()),
             calendars: Vec::new(),
         },
     }
+}
+
+/// Identifiant d'étape rendu par l'interface (`confirm_step`). Illisible,
+/// il ne peut correspondre à aucune étape : refus sans effet, comme une
+/// réponse hors séquence.
+fn step_of(raw: &str) -> Result<u64, IpcError> {
+    raw.parse()
+        .map_err(|_| online_error(OnlineCalendarError::HostChanged))
 }
 
 /// Agendas du serveur `server` pour l'identifiant `username`, avec le mot
@@ -520,22 +530,26 @@ pub async fn find_online_calendars(
 }
 
 /// L'utilisateur confirme l'hôte `host` montré par la dernière recherche
-/// du compte : Rust envoie le mot de passe à l'hôte qu'il a gardé et la
-/// recherche continue. `host` n'est jamais une adresse : il est seulement
-/// comparé à l'hôte gardé, la confirmation refusée s'il diffère (rejeu,
-/// réponse hors séquence).
+/// du compte, à l'étape `step` (`confirm_step`) : Rust envoie le mot de
+/// passe à l'hôte qu'il a gardé et la recherche continue. `host` n'est
+/// jamais une adresse : il est seulement comparé à l'hôte gardé, la
+/// confirmation refusée sans effet s'il diffère ou si `step` n'est pas
+/// l'étape en attente (rejeu, réponse hors séquence ou d'une recherche
+/// précédente).
 #[tauri::command]
 #[specta::specta]
 pub async fn confirm_online_calendar_host(
     state: State<'_, AppState>,
     account: u32,
+    step: String,
     host: String,
 ) -> Result<OnlineCalendarSearchDto, IpcError> {
     let account = existing_account(&state, account).await?.id();
+    let pending = step_of(&step)?;
     let step = state
         .online
         .online
-        .confirm_host(account, &host, system_now())
+        .confirm_host(account, pending, &host, system_now())
         .await
         .map_err(online_error)?;
     Ok(search_dto(&step))
@@ -551,13 +565,15 @@ pub async fn confirm_online_calendar_host(
 pub async fn skip_online_calendar_host(
     state: State<'_, AppState>,
     account: u32,
+    step: String,
     host: String,
 ) -> Result<OnlineCalendarSearchDto, IpcError> {
     let account = existing_account(&state, account).await?.id();
+    let pending = step_of(&step)?;
     let step = state
         .online
         .online
-        .skip_host(account, &host, system_now())
+        .skip_host(account, pending, &host, system_now())
         .await
         .map_err(online_error)?;
     Ok(search_dto(&step))

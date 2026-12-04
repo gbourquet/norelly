@@ -2960,6 +2960,11 @@ pub struct OnlineCalendarSearchDto {
     /// Hôte à confirmer avant de lui envoyer le mot de passe (nom, suivi du
     /// port s'il n'est pas 443) ; `calendars` est alors vide.
     pub confirm_host: Option<String>,
+    /// Identifiant opaque de cette étape, à rendre avec la réponse de
+    /// l'utilisateur (`confirm_online_calendar_host`,
+    /// `skip_online_calendar_host`) : une réponse à une autre étape est
+    /// refusée sans effet.
+    pub confirm_step: Option<String>,
     pub calendars: Vec<OnlineCalendarChoiceDto>,
 }
 

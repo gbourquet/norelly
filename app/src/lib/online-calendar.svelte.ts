@@ -16,7 +16,7 @@ import type {
   OnlineCalendarSearchDto,
   OnlineCalendarStatus,
 } from "./ipc/api";
-import { errorText } from "./errors";
+import { errorText, IpcFailure } from "./errors";
 
 export type OnlineCalendarApi = Pick<
   Api,
@@ -48,6 +48,9 @@ export class OnlineCalendarState {
   /** Hôte qui demande le mot de passe et ne le recevra qu'une fois
    * confirmé ; `null` sans question en attente. */
   hostToConfirm = $state<string | null>(null);
+  /** Identifiant opaque de l'étape qui montre `hostToConfirm`, rendu tel
+   * quel avec la réponse. */
+  #stepToConfirm: string | null = null;
   /** Agendas trouvés ; `null` tant qu'aucune recherche n'a abouti. */
   choices = $state<OnlineCalendarChoiceDto[] | null>(null);
   /** Adresses des agendas cochés. */
@@ -76,6 +79,7 @@ export class OnlineCalendarState {
     this.password = "";
     this.oauth = false;
     this.hostToConfirm = null;
+    this.#stepToConfirm = null;
     this.choices = null;
     this.chosen = [];
     this.error = null;
@@ -96,6 +100,7 @@ export class OnlineCalendarState {
    * ne valent plus. */
   edited(): void {
     this.hostToConfirm = null;
+    this.#stepToConfirm = null;
     this.choices = null;
     this.chosen = [];
   }
@@ -133,30 +138,38 @@ export class OnlineCalendarState {
   /** L'utilisateur confirme l'hôte montré : Rust lui envoie le mot de
    * passe et la recherche continue. */
   async confirmHost(): Promise<void> {
-    await this.#answerHost((account, host) => this.#api.confirmOnlineCalendarHost(account, host));
+    await this.#answerHost((account, step, host) =>
+      this.#api.confirmOnlineCalendarHost(account, step, host),
+    );
   }
 
   /** L'utilisateur refuse l'hôte montré : le mot de passe ne lui part
    * pas, Rust l'écarte et essaie l'adresse suivante. */
   async declineHost(): Promise<void> {
-    await this.#answerHost((account, host) => this.#api.skipOnlineCalendarHost(account, host));
+    await this.#answerHost((account, step, host) =>
+      this.#api.skipOnlineCalendarHost(account, step, host),
+    );
   }
 
-  /** Réponse à l'hôte montré ; l'hôte accompagne la réponse pour que Rust
-   * le compare à celui qu'il a gardé (jamais une adresse). */
+  /** Réponse à l'hôte montré ; l'étape et l'hôte accompagnent la réponse
+   * pour que Rust les compare à ceux qu'il a gardés (jamais une adresse).
+   * Réponse refusée comme expirée : Rust a pu garder la recherche (étape
+   * ou hôte différent), elle est oubliée comme l'interface l'annonce. */
   async #answerHost(
-    answer: (account: number, host: string) => Promise<OnlineCalendarSearchDto>,
+    answer: (account: number, step: string, host: string) => Promise<OnlineCalendarSearchDto>,
   ): Promise<void> {
     const account = this.account;
     const host = this.hostToConfirm;
-    if (account === null || host === null || this.busy) return;
+    const step = this.#stepToConfirm;
+    if (account === null || host === null || step === null || this.busy) return;
     this.busy = true;
     this.error = null;
     try {
-      this.#found(await answer(account, host));
+      this.#found(await answer(account, step, host));
     } catch (e) {
       this.error = errorText(e);
       this.edited();
+      if (e instanceof IpcFailure && e.code === "online_calendar_search_expired") await this.#forget();
     } finally {
       this.busy = false;
     }
@@ -167,11 +180,13 @@ export class OnlineCalendarState {
   #found(found: OnlineCalendarSearchDto): void {
     if (found.confirm_host !== null) {
       this.hostToConfirm = found.confirm_host;
+      this.#stepToConfirm = found.confirm_step;
       this.choices = null;
       this.chosen = [];
       return;
     }
     this.hostToConfirm = null;
+    this.#stepToConfirm = null;
     this.choices = found.calendars;
     this.chosen = found.calendars.map((c) => c.url);
   }

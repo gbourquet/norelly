@@ -123,10 +123,11 @@ impl OnlineAccount {
 pub enum DiscoveryStep {
     /// Agendas trouvés, à choisir.
     Calendars(Vec<ProposedCalendar>),
-    /// Cet hôte demande le mot de passe ; il ne l'a pas reçu et ne le
-    /// recevra qu'une fois confirmé par l'utilisateur
-    /// ([`OnlineCalendars::confirm_host`]).
-    ConfirmHost(String),
+    /// L'hôte `host` demande le mot de passe ; il ne l'a pas reçu et ne
+    /// le recevra qu'une fois confirmé par l'utilisateur
+    /// ([`OnlineCalendars::confirm_host`]). `step` identifie cette étape :
+    /// la réponse de l'utilisateur doit le rendre tel quel.
+    ConfirmHost { host: String, step: u64 },
 }
 
 /// Échec de la découverte, de la liaison ou de la déliaison.
@@ -204,8 +205,9 @@ enum DiscoveryState {
     /// Une étape est en cours : ni confirmation, ni refus, ni liaison
     /// jusqu'à sa fin.
     Exploring,
-    /// Hôte à confirmer : la première des adresses restantes.
-    Pending(Exploration),
+    /// Hôte à confirmer : la première des adresses restantes ; `step`
+    /// identifie cette étape ([`DiscoveryStep::ConfirmHost`]).
+    Pending { exploration: Exploration, step: u64 },
     /// Agendas trouvés, en attente de liaison.
     Found {
         settings: RemoteCalendarSettings,
@@ -549,20 +551,24 @@ where
     }
 
     /// L'utilisateur confirme l'hôte `shown` que la découverte en cours du
-    /// compte lui a montré ([`DiscoveryStep::ConfirmHost`]) : cet hôte,
-    /// tel que Rust l'a gardé, reçoit le mot de passe et la découverte
-    /// continue. `shown` n'est jamais une adresse : il est seulement
-    /// comparé à l'hôte gardé, et la confirmation refusée
-    /// ([`OnlineCalendarError::HostChanged`]) s'il diffère. `NoDiscovery`
+    /// compte lui a montré à l'étape `step` ([`DiscoveryStep::ConfirmHost`]) :
+    /// cet hôte, tel que Rust l'a gardé, reçoit le mot de passe et la
+    /// découverte continue. `shown` n'est jamais une adresse : il est
+    /// seulement comparé à l'hôte gardé, et la confirmation refusée sans
+    /// effet ([`OnlineCalendarError::HostChanged`]) s'il diffère ou si
+    /// `step` n'est pas l'étape en attente (réponse en retard d'une
+    /// recherche précédente). `NoDiscovery`
     /// sans hôte à confirmer (découverte échue, oubliée, déjà aboutie ou
     /// dont une étape est en cours) : rien n'est envoyé ni retiré.
     pub async fn confirm_host(
         &self,
         account: AccountId,
+        step: u64,
         shown: &str,
         now: Instant,
     ) -> Result<DiscoveryStep, OnlineCalendarError> {
-        self.resume(account, shown, HostDecision::Send, now).await
+        self.resume(account, step, shown, HostDecision::Send, now)
+            .await
     }
 
     /// L'utilisateur refuse d'envoyer le mot de passe à l'hôte `shown`
@@ -572,10 +578,12 @@ where
     pub async fn skip_host(
         &self,
         account: AccountId,
+        step: u64,
         shown: &str,
         now: Instant,
     ) -> Result<DiscoveryStep, OnlineCalendarError> {
-        self.resume(account, shown, HostDecision::Skip, now).await
+        self.resume(account, step, shown, HostDecision::Skip, now)
+            .await
     }
 
     /// Reprend la découverte arrêtée devant un hôte à confirmer, selon la
@@ -583,6 +591,7 @@ where
     async fn resume(
         &self,
         account: AccountId,
+        step: u64,
         shown: &str,
         decision: HostDecision,
         now: Instant,
@@ -593,18 +602,23 @@ where
             let discovery = discoveries
                 .get_mut(&account)
                 .ok_or(OnlineCalendarError::NoDiscovery)?;
-            let mut exploration =
+            let (mut exploration, pending_step) =
                 match std::mem::replace(&mut discovery.state, DiscoveryState::Exploring) {
-                    DiscoveryState::Pending(exploration) => exploration,
+                    DiscoveryState::Pending { exploration, step } => (exploration, step),
                     other => {
                         discovery.state = other;
                         return Err(OnlineCalendarError::NoDiscovery);
                     }
                 };
             let front = exploration.remaining.front().map(|c| c.url.clone());
-            let Some(front) = front.filter(|url| confirmation_host(url) == shown) else {
+            let Some(front) =
+                front.filter(|url| step == pending_step && confirmation_host(url) == shown)
+            else {
                 let changed = !exploration.remaining.is_empty();
-                discovery.state = DiscoveryState::Pending(exploration);
+                discovery.state = DiscoveryState::Pending {
+                    exploration,
+                    step: pending_step,
+                };
                 return Err(if changed {
                     OnlineCalendarError::HostChanged
                 } else {
@@ -705,9 +719,13 @@ where
                     .front()
                     .map(|c| confirmation_host(&c.url))
                     .unwrap_or_default();
+                // Identifiant propre à cette étape : une réponse à une
+                // étape précédente, même sur le même hôte, n'y correspond
+                // pas.
+                let step = self.next_generation.fetch_add(1, Ordering::Relaxed);
                 (
-                    DiscoveryState::Pending(exploration),
-                    DiscoveryStep::ConfirmHost(host),
+                    DiscoveryState::Pending { exploration, step },
+                    DiscoveryStep::ConfirmHost { host, step },
                 )
             }
         };

@@ -775,16 +775,25 @@ export const api = {
   ): Promise<OnlineCalendarSearchDto> =>
     unwrap(commands.findOnlineCalendars(account, server, username, sameAsMail, password)),
 
-  /** Confirme l'hôte `host` montré par la dernière recherche : Rust envoie
-   * le mot de passe à l'hôte qu'il a gardé (refusé si `host` diffère) et
-   * la recherche continue. */
-  confirmOnlineCalendarHost: (account: number, host: string): Promise<OnlineCalendarSearchDto> =>
-    unwrap(commands.confirmOnlineCalendarHost(account, host)),
+  /** Confirme l'hôte `host` montré à l'étape `step` (`confirm_step`) de
+   * la dernière recherche : Rust envoie le mot de passe à l'hôte qu'il a
+   * gardé (refusé sans effet si l'étape ou l'hôte diffère) et la recherche
+   * continue. */
+  confirmOnlineCalendarHost: (
+    account: number,
+    step: string,
+    host: string,
+  ): Promise<OnlineCalendarSearchDto> =>
+    unwrap(commands.confirmOnlineCalendarHost(account, step, host)),
 
-  /** « Ne pas envoyer » : Rust écarte l'hôte `host` montré pour toute la
-   * recherche et essaie l'adresse suivante. */
-  skipOnlineCalendarHost: (account: number, host: string): Promise<OnlineCalendarSearchDto> =>
-    unwrap(commands.skipOnlineCalendarHost(account, host)),
+  /** « Ne pas envoyer » : Rust écarte l'hôte `host` montré à l'étape
+   * `step` pour toute la recherche et essaie l'adresse suivante. */
+  skipOnlineCalendarHost: (
+    account: number,
+    step: string,
+    host: string,
+  ): Promise<OnlineCalendarSearchDto> =>
+    unwrap(commands.skipOnlineCalendarHost(account, step, host)),
 
   /** Oublie la recherche en cours, mot de passe compris. */
   forgetOnlineCalendarSearch: (account: number): Promise<null> =>

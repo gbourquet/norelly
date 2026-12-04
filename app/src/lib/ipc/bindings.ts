@@ -651,12 +651,14 @@ export const commands = {
 	findOnlineCalendars: (account: number, server: string, username: string, sameAsMail: boolean, password: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("find_online_calendars", { account, server, username, sameAsMail, password })),
 	/**
 	 *  L'utilisateur confirme l'hôte `host` montré par la dernière recherche
-	 *  du compte : Rust envoie le mot de passe à l'hôte qu'il a gardé et la
-	 *  recherche continue. `host` n'est jamais une adresse : il est seulement
-	 *  comparé à l'hôte gardé, la confirmation refusée s'il diffère (rejeu,
-	 *  réponse hors séquence).
+	 *  du compte, à l'étape `step` (`confirm_step`) : Rust envoie le mot de
+	 *  passe à l'hôte qu'il a gardé et la recherche continue. `host` n'est
+	 *  jamais une adresse : il est seulement comparé à l'hôte gardé, la
+	 *  confirmation refusée sans effet s'il diffère ou si `step` n'est pas
+	 *  l'étape en attente (rejeu, réponse hors séquence ou d'une recherche
+	 *  précédente).
 	 */
-	confirmOnlineCalendarHost: (account: number, host: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("confirm_online_calendar_host", { account, host })),
+	confirmOnlineCalendarHost: (account: number, step: string, host: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("confirm_online_calendar_host", { account, step, host })),
 	/**
 	 *  L'utilisateur refuse d'envoyer le mot de passe à l'hôte `host` montré
 	 *  (« Ne pas envoyer ») : Rust écarte cet hôte pour toute la recherche et
@@ -664,7 +666,7 @@ export const commands = {
 	 *  ou échec si plus rien ne reste). Mêmes contrôles que
 	 *  [`confirm_online_calendar_host`].
 	 */
-	skipOnlineCalendarHost: (account: number, host: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("skip_online_calendar_host", { account, host })),
+	skipOnlineCalendarHost: (account: number, step: string, host: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("skip_online_calendar_host", { account, step, host })),
 	/**
 	 *  Oublie la recherche en cours du compte, mot de passe compris (fenêtre
 	 *  fermée).
@@ -3761,6 +3763,13 @@ export type OnlineCalendarSearchDto_Deserialize = {
 	 *  port s'il n'est pas 443) ; `calendars` est alors vide.
 	 */
 	confirm_host?: string | null,
+	/**
+	 *  Identifiant opaque de cette étape, à rendre avec la réponse de
+	 *  l'utilisateur (`confirm_online_calendar_host`,
+	 *  `skip_online_calendar_host`) : une réponse à une autre étape est
+	 *  refusée sans effet.
+	 */
+	confirm_step?: string | null,
 	calendars: OnlineCalendarChoiceDto_Deserialize[],
 };
 
@@ -3775,6 +3784,13 @@ export type OnlineCalendarSearchDto_Serialize = {
 	 *  port s'il n'est pas 443) ; `calendars` est alors vide.
 	 */
 	confirm_host: string | null,
+	/**
+	 *  Identifiant opaque de cette étape, à rendre avec la réponse de
+	 *  l'utilisateur (`confirm_online_calendar_host`,
+	 *  `skip_online_calendar_host`) : une réponse à une autre étape est
+	 *  refusée sans effet.
+	 */
+	confirm_step: string | null,
 	calendars: OnlineCalendarChoiceDto_Serialize[],
 };
 

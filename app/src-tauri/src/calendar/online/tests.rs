@@ -60,6 +60,28 @@ fn link_refusals_become_codes() {
 }
 
 #[test]
+fn the_host_to_confirm_carries_its_step() {
+    let dto = search_dto(&DiscoveryStep::ConfirmHost {
+        host: "dav.example.net".into(),
+        step: 7,
+    });
+    assert_eq!(dto.confirm_host.as_deref(), Some("dav.example.net"));
+    assert_eq!(dto.confirm_step.as_deref(), Some("7"));
+    assert!(dto.calendars.is_empty());
+    let found = search_dto(&DiscoveryStep::Calendars(Vec::new()));
+    assert_eq!(found.confirm_step, None);
+    // Identifiant rendu tel quel ; illisible : refusé sans effet.
+    assert_eq!(step_of("7").ok(), Some(7));
+    for unreadable in ["", "-1", "7a", " 7", "18446744073709551616"] {
+        assert_eq!(
+            step_of(unreadable).map_err(|e| e.code),
+            Err(ErrorCodeDto::OnlineCalendarSearchExpired),
+            "{unreadable}"
+        );
+    }
+}
+
+#[test]
 fn sync_outcomes_become_codes_and_reports() {
     assert_eq!(
         sync_error(CalendarSyncError::NotLinked).code,

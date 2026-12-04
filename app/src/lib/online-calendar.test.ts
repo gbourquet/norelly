@@ -55,14 +55,17 @@ function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
     onlineCalendarStatus: vi.fn(async () => status),
     findOnlineCalendars: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
       confirm_host: null,
+      confirm_step: null,
       calendars: choices,
     })),
     confirmOnlineCalendarHost: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
       confirm_host: null,
+      confirm_step: null,
       calendars: choices,
     })),
     skipOnlineCalendarHost: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
       confirm_host: null,
+      confirm_step: null,
       calendars: choices,
     })),
     forgetOnlineCalendarSearch: vi.fn(async () => null),
@@ -131,7 +134,11 @@ describe("agenda en ligne d'un compte", () => {
 
   it("un hôte qui demande le mot de passe est montré ; confirmé, ses agendas sont proposés", async () => {
     const api = fakeApi();
-    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "example.com", calendars: [] });
+    api.findOnlineCalendars.mockResolvedValueOnce({
+      confirm_host: "example.com",
+      confirm_step: "4",
+      calendars: [],
+    });
     const state = new OnlineCalendarState(api);
     await state.open(1);
     await state.search();
@@ -139,9 +146,9 @@ describe("agenda en ligne d'un compte", () => {
     expect(state.choices).toBeNull();
     expect(state.canSearch).toBe(false);
     await state.confirmHost();
-    // L'hôte montré accompagne la confirmation, seulement pour que Rust
-    // le compare à celui qu'il a gardé.
-    expect(api.confirmOnlineCalendarHost).toHaveBeenCalledWith(1, "example.com");
+    // L'étape et l'hôte montrés accompagnent la confirmation, seulement
+    // pour que Rust les compare à ceux qu'il a gardés.
+    expect(api.confirmOnlineCalendarHost).toHaveBeenCalledWith(1, "4", "example.com");
     expect(state.hostToConfirm).toBeNull();
     expect(state.choices).toEqual(choices);
     expect(state.chosen).toEqual(choices.map((c) => c.url));
@@ -149,22 +156,27 @@ describe("agenda en ligne d'un compte", () => {
 
   it("hôte refusé : la recherche continue avec l'adresse suivante, rien n'est envoyé", async () => {
     const api = fakeApi();
-    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "example.com", calendars: [] });
+    api.findOnlineCalendars.mockResolvedValueOnce({
+      confirm_host: "example.com",
+      confirm_step: "4",
+      calendars: [],
+    });
     api.skipOnlineCalendarHost.mockResolvedValueOnce({
       confirm_host: "dav.evil.net",
+      confirm_step: "5",
       calendars: [],
     });
     const state = new OnlineCalendarState(api);
     await state.open(1);
     await state.search();
     await state.declineHost();
-    expect(api.skipOnlineCalendarHost).toHaveBeenCalledWith(1, "example.com");
+    expect(api.skipOnlineCalendarHost).toHaveBeenCalledWith(1, "4", "example.com");
     expect(api.confirmOnlineCalendarHost).not.toHaveBeenCalled();
     expect(api.forgetOnlineCalendarSearch).not.toHaveBeenCalled();
     // Hôte suivant à confirmer.
     expect(state.hostToConfirm).toBe("dav.evil.net");
     await state.declineHost();
-    expect(api.skipOnlineCalendarHost).toHaveBeenLastCalledWith(1, "dav.evil.net");
+    expect(api.skipOnlineCalendarHost).toHaveBeenLastCalledWith(1, "5", "dav.evil.net");
     // Puis un serveur qui reçoit le mot de passe sans question.
     expect(state.hostToConfirm).toBeNull();
     expect(state.choices).toEqual(choices);
@@ -172,7 +184,11 @@ describe("agenda en ligne d'un compte", () => {
 
   it("hôte refusé sans autre adresse : l'échec est montré, une nouvelle recherche est possible", async () => {
     const api = fakeApi();
-    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "dav.evil.net", calendars: [] });
+    api.findOnlineCalendars.mockResolvedValueOnce({
+      confirm_host: "dav.evil.net",
+      confirm_step: "4",
+      calendars: [],
+    });
     api.skipOnlineCalendarHost.mockRejectedValueOnce({ code: "online_calendar_not_found" });
     const state = new OnlineCalendarState(api);
     await state.open(1);
@@ -184,9 +200,50 @@ describe("agenda en ligne d'un compte", () => {
     expect(state.canSearch).toBe(true);
   });
 
+  it("réponse refusée comme expirée : la recherche gardée par Rust est oubliée", async () => {
+    for (const answer of ["confirmHost", "declineHost"] as const) {
+      const api = fakeApi();
+      api.findOnlineCalendars.mockResolvedValueOnce({
+        confirm_host: "example.com",
+        confirm_step: "4",
+        calendars: [],
+      });
+      const expired = new IpcFailure("online_calendar_search_expired");
+      api.confirmOnlineCalendarHost.mockRejectedValueOnce(expired);
+      api.skipOnlineCalendarHost.mockRejectedValueOnce(expired);
+      const state = new OnlineCalendarState(api);
+      await state.open(1);
+      await state.search();
+      await state[answer]();
+      expect(state.error).not.toBeNull();
+      expect(state.hostToConfirm).toBeNull();
+      expect(api.forgetOnlineCalendarSearch).toHaveBeenCalledWith(1);
+    }
+  });
+
+  it("autre échec d'une réponse : rien à oublier, Rust a déjà fini la recherche", async () => {
+    const api = fakeApi();
+    api.findOnlineCalendars.mockResolvedValueOnce({
+      confirm_host: "example.com",
+      confirm_step: "4",
+      calendars: [],
+    });
+    api.confirmOnlineCalendarHost.mockRejectedValueOnce(new IpcFailure("online_calendar_unauthorized"));
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    await state.confirmHost();
+    expect(state.error).not.toBeNull();
+    expect(api.forgetOnlineCalendarSearch).not.toHaveBeenCalled();
+  });
+
   it("adresse modifiée : l'hôte à confirmer ne vaut plus", async () => {
     const api = fakeApi();
-    api.findOnlineCalendars.mockResolvedValueOnce({ confirm_host: "example.com", calendars: [] });
+    api.findOnlineCalendars.mockResolvedValueOnce({
+      confirm_host: "example.com",
+      confirm_step: "4",
+      calendars: [],
+    });
     const state = new OnlineCalendarState(api);
     await state.open(1);
     await state.search();

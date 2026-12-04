@@ -17,10 +17,10 @@ use std::sync::Arc;
 
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::CalendarId;
-use norelly_domain::calendar::object::CalendarObject;
-use norelly_domain::calendar::itip::{Method, received_object};
 use norelly_domain::calendar::itip::updates::standing;
+use norelly_domain::calendar::itip::{Method, received_object};
 use norelly_domain::calendar::mail_link::MailLink;
+use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::remote::scheduling::{InvitationRoute, invitation_route};
 use norelly_domain::calendar::reply::{
     RecordedResponse, ReplyComment, ReplyError, Response, answer, invited_as, reply_mail,

@@ -455,7 +455,12 @@ async fn acceptee_dans_un_agenda_dont_le_serveur_previent_aucun_mail() {
     let message = world.message(1).await;
     world
         .answer()
-        .accept(message, "Mis à jour : Revue de projet", "Nouvel horaire", NOW)
+        .accept(
+            message,
+            "Mis à jour : Revue de projet",
+            "Nouvel horaire",
+            NOW,
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     // La réunion déplacée est enregistrée : le serveur prévient les

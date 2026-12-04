@@ -467,7 +467,12 @@ async fn agenda_dont_le_serveur_envoie_les_invitations_aucun_mail() {
     assert!(queued.is_empty());
     let queued = w
         .delete_occurrences()
-        .execute_notifying((online, UID), &monday(2), EditScope::This, &w.notices(alice()))
+        .execute_notifying(
+            (online, UID),
+            &monday(2),
+            EditScope::This,
+            &w.notices(alice()),
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(queued.is_empty());

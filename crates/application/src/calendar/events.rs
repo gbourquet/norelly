@@ -283,10 +283,8 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
             self.zones,
         );
         let scheduling = self.store.calendar_scheduling(target).await?;
-        let prepared = notices.prepare_for(
-            update_notices(&current, &edited, None),
-            scheduling.as_ref(),
-        )?;
+        let prepared =
+            notices.prepare_for(update_notices(&current, &edited, None), scheduling.as_ref())?;
         self.store_edited(calendar, uid, target, &edited).await?;
         let queued = notices.queue(&prepared).await?;
         Ok((edited, queued))

@@ -26,6 +26,7 @@ pub mod online;
 pub mod proposal;
 pub mod reminders;
 pub mod reply;
+pub mod scheduling;
 pub mod search;
 pub mod sharing;
 pub mod subscriptions;

@@ -31,6 +31,19 @@ Pour revoir ce que vous avez déjà fait, cliquez sur **Afficher les tâches
 faites**, sous la liste : elles apparaissent barrées. Décochez une tâche
 pour la remettre à faire.
 
+## Découper une tâche en étapes
+
+Sous une tâche, cliquez sur **Ajouter une sous-tâche**, tapez l'étape
+puis appuyez sur **Entrée**. Ajoutez-en autant que nécessaire, puis
+cliquez sur **Fermer**.
+
+Les étapes s'affichent en retrait sous la tâche. Cochez-les une à une :
+la tâche montre où vous en êtes, par exemple « 2 sur 5 ».
+
+Si vous cochez la tâche alors que des étapes restent à faire, Norelly
+vous demande s'il faut **cocher aussi les sous-tâches** ou **cocher
+seulement la tâche**.
+
 ## Ajouter des notes ou une échéance
 
 Cliquez sur **Modifier** à droite de la tâche (ou sur son titre). Une
@@ -49,7 +62,9 @@ tâche.
 
 ## Supprimer une tâche
 
-Cliquez sur **Supprimer** à droite de la tâche.
+Cliquez sur **Supprimer** à droite de la tâche. Si elle a des
+sous-tâches, Norelly vous dit combien partent avec elle et vous demande
+de confirmer.
 
 ## Ranger vos tâches dans des listes
 

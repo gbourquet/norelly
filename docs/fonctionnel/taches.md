@@ -37,6 +37,24 @@ Les tâches restent sur cet ordinateur.
 - Les tâches s'affichent dans l'ordre où elles ont été ajoutées. Une
   longue liste se lit par morceaux : **Afficher plus** montre la suite.
 
+### Sous-tâches
+
+- Une grosse tâche se découpe en étapes : le bouton **Ajouter une
+  sous-tâche**, sous chaque tâche, ouvre un champ ; taper un titre puis
+  **Entrée** (ou **Ajouter**) ajoute l'étape sous la tâche. **Fermer**
+  referme le champ.
+- Les sous-tâches s'affichent en retrait sous leur tâche, chacune avec
+  sa case, **Modifier** et **Supprimer**. On les coche une à une.
+- Une tâche qui a des sous-tâches montre son avancement : « 2 sur 5 »
+  (sous-tâches faites sur leur nombre).
+- Cocher une tâche dont des sous-tâches sont encore à faire demande
+  confirmation : **Cocher aussi les sous-tâches**, **Cocher seulement la
+  tâche** ou **Annuler**.
+- Supprimer une tâche qui a des sous-tâches demande confirmation et dit
+  combien de sous-tâches partent avec elle.
+- Un seul niveau de sous-tâches est affiché : une sous-tâche ajoutée à
+  une sous-tâche rejoint la tâche du dessus.
+
 ### Ouvrir, modifier, supprimer une tâche
 
 - Chaque tâche a deux boutons visibles : **Modifier** et **Supprimer**.
@@ -50,7 +68,8 @@ Les tâches restent sur cet ordinateur.
   - **Enregistrer** garde les changements ; **Annuler** les abandonne.
 - Sous le titre d'une tâche, son échéance (« Échéance : 3 juin 2025 à
   18:00 ») et le début de ses notes.
-- **Supprimer** supprime la tâche aussitôt.
+- **Supprimer** supprime aussitôt une tâche sans sous-tâche ; avec des
+  sous-tâches, il demande confirmation (voir **Sous-tâches**).
 
 ### Ranger dans des listes
 
@@ -95,6 +114,11 @@ Les tâches restent sur cet ordinateur.
 - Une échéance avec heure est une heure de l'endroit où se trouve
   l'utilisateur ; une échéance sans heure est un jour, le même partout.
 - Une tâche modifiée garde son état (à faire ou faite).
+- Une sous-tâche reste dans la liste de sa tâche. Une tâche faite reste
+  affichée avec ses sous-tâches, faites ou non ; une sous-tâche faite
+  reste sous sa tâche, cochée, au lieu de passer dans les tâches faites.
+- Supprimer une tâche supprime toutes ses sous-tâches, y compris les
+  étapes plus profondes reçues d'un autre logiciel.
 - Les tâches s'échangent avec les autres agendas au format standard
   (iCalendar) : une tâche reçue garde ce que Norelly ne sait pas encore
   afficher (priorité, rappel…), qui est réécrit tel quel.
@@ -106,6 +130,16 @@ Les tâches restent sur cet ordinateur.
 - Titre vide dans la fenêtre **Tâche** : **Enregistrer** reste grisé ;
   date impossible : la fenêtre l'explique, rien n'est changé.
 - Tâche supprimée entre-temps : l'action est refusée avec un message.
+- Sous-tâches reçues d'un autre logiciel sur plusieurs niveaux : elles
+  sont gardées telles quelles et affichées à plat sous la tâche du
+  premier niveau.
+- Sous-tâche dont la tâche du dessus n'est pas dans la liste (supprimée,
+  pas encore reçue) : elle s'affiche comme une tâche ordinaire.
+- Tâches reçues qui se désignent l'une l'autre comme tâche du dessus
+  (fichier ou serveur incohérent) : la première ajoutée s'affiche comme
+  une tâche ordinaire, les autres sous elle ; rien n'est perdu.
+- Lien vers une tâche du dessus illisible, ou vers la tâche elle-même :
+  il est ignoré, la tâche est gardée.
 
 ## Messages affichés
 
@@ -117,6 +151,10 @@ Les tâches restent sur cet ordinateur.
 - « Valeur refusée : échéance de la tâche. »
 - « Le mail d'origine n'est plus disponible (supprimé ou déplacé hors de
   Norelly). »
+- « Marquer « Déménager » comme faite ? » — « 2 de ses sous-tâches sont
+  encore à faire. »
+- « Supprimer « Déménager » ? » — « Ses 3 sous-tâches seront supprimées
+  elles aussi. »
 
 ## Raccourcis
 
@@ -126,3 +164,4 @@ Les tâches restent sur cet ordinateur.
 | Nouvelle liste de tâches | palette de commandes |
 | Créer une tâche (depuis le mail ouvert ou visé) | palette de commandes |
 | Ajouter la tâche tapée | `Entrée` dans le champ **Ajouter une tâche** |
+| Ajouter la sous-tâche tapée | `Entrée` dans le champ de la sous-tâche |

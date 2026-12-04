@@ -31,6 +31,17 @@ To look back at what you have already done, click **Show completed
 tasks** under the list: they appear crossed out. Untick a task to put it
 back on the to-do list.
 
+## Breaking a task into steps
+
+Under a task, click **Add a subtask**, type the step, then press
+**Enter**. Add as many as you need, then click **Close**.
+
+The steps appear indented under the task. Tick them off one by one: the
+task shows how far along you are, for example “2 of 5”.
+
+If you tick the task while some steps are still to do, Norelly asks
+whether to **also check the subtasks** or **check only the task**.
+
 ## Adding notes or a due date
 
 Click **Edit** on the right of the task (or click its title). A window
@@ -47,7 +58,8 @@ Click **Save**. The due date appears under the task's title.
 
 ## Deleting a task
 
-Click **Delete** on the right of the task.
+Click **Delete** on the right of the task. If it has subtasks, Norelly
+tells you how many go with it and asks you to confirm.
 
 ## Sorting your tasks into lists
 

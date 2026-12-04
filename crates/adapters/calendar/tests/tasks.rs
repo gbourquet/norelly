@@ -87,6 +87,53 @@ fn etats_et_textes_nettoyes() {
 }
 
 #[test]
+fn lien_vers_le_mail_jamais_ecrit_ni_lu() {
+    use norelly_domain::account::AccountId;
+    use norelly_domain::calendar::mail_link::MailLink;
+    use norelly_domain::tasks::task::{Task, TaskInput};
+
+    // Écrit : le lien reste sur le poste.
+    let mut input = TaskInput::new("a@t");
+    input.title = "Relire".to_owned();
+    input.mail_link =
+        Some(MailLink::new(AccountId::new(3).unwrap(), "secret.42@example.org").unwrap());
+    let task = Task::from_stored(input).unwrap();
+    let written = String::from_utf8(
+        ICalendarCodec
+            .encode_task(&task, Instant::from_unix_seconds(0).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!written.contains("secret.42"), "{written}");
+    let listed = String::from_utf8(
+        ICalendarCodec
+            .encode_task_list(
+                &norelly_domain::tasks::list::TaskListName::new("Liste").unwrap(),
+                &[task],
+                Instant::from_unix_seconds(0).unwrap(),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!listed.contains("secret.42"), "{listed}");
+
+    // Lu : une propriété de lien venue d'un fichier est écartée, sans être
+    // gardée parmi les propriétés inconnues.
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nUID:b@t\r\nSUMMARY:Piège\r\n\
+             X-NORELLY-MAIL:3;abc@example.org\r\nEND:VTODO\r\n",
+        ))
+        .unwrap();
+    let [read] = decoded.tasks.tasks.as_slice() else {
+        panic!("une tâche : {decoded:?}");
+    };
+    assert_eq!(read.input().mail_link, None);
+    let extra = read.input().extra.as_str();
+    assert!(!extra.contains("X-NORELLY-MAIL"), "{extra}");
+}
+
+#[test]
 fn nombre_de_taches_borne() {
     let body: String = (0..=MAX_ICALENDAR_TASKS)
         .map(|i| format!("BEGIN:VTODO\r\nUID:{i}@t\r\nEND:VTODO\r\n"))

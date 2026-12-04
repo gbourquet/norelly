@@ -25,8 +25,8 @@ use norelly_domain::tasks::task::{
 
 use crate::JiffTimeZones;
 use crate::codec::{
-    CALENDAR_NAME_PROPERTY, nestable, new_calendar, restamp, set_last_modified, single_valued,
-    stamp_if_missing, text_of, write_subcomponents,
+    CALENDAR_NAME_PROPERTY, is_mail_link, nestable, new_calendar, restamp, set_last_modified,
+    single_valued, stamp_if_missing, text_of, write_subcomponents,
 };
 use crate::convert::{read_time, time_entry};
 
@@ -86,16 +86,18 @@ fn todo_single_valued(name: &ICalendarProperty) -> Option<ICalendarProperty> {
 }
 
 /// Propriété que le modèle de la tâche lit et réécrit lui-même : jamais
-/// reprise du texte opaque.
+/// reprise du texte opaque. Le lien vers un mail, propre au poste, n'est
+/// jamais lu d'un fichier ni écrit.
 fn todo_model_owned(name: &ICalendarProperty) -> bool {
-    matches!(
-        name,
-        ICalendarProperty::Uid
-            | ICalendarProperty::Summary
-            | ICalendarProperty::Description
-            | ICalendarProperty::Due
-            | ICalendarProperty::RecurrenceId
-    )
+    is_mail_link(name)
+        || matches!(
+            name,
+            ICalendarProperty::Uid
+                | ICalendarProperty::Summary
+                | ICalendarProperty::Description
+                | ICalendarProperty::Due
+                | ICalendarProperty::RecurrenceId
+        )
 }
 
 /// Lien de parenté (`RELATED-TO`, `RELTYPE=PARENT` ou sans `RELTYPE`,
@@ -173,6 +175,7 @@ fn read_task(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opti
             ICalendarProperty::Completed if completed_at(entry, resolver).is_some() => {
                 input.completed = completed_at(entry, resolver);
             }
+            name if is_mail_link(name) => {}
             _ => entry.write_to(&mut extra).ok()?,
         }
     }

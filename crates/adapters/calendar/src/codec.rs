@@ -46,7 +46,7 @@ const PRODUCT_ID: &str = "-//Norelly//Norelly//FR";
 const MAIL_LINK_PROPERTY: &str = "X-NORELLY-MAIL";
 
 /// `name` est [`MAIL_LINK_PROPERTY`].
-fn is_mail_link(name: &ICalendarProperty) -> bool {
+pub(crate) fn is_mail_link(name: &ICalendarProperty) -> bool {
     matches!(name, ICalendarProperty::Other(name) if name.eq_ignore_ascii_case(MAIL_LINK_PROPERTY))
 }
 

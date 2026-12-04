@@ -2751,7 +2751,7 @@ async fn trapped_online_calendar_cannot_alter_the_database()
     use std::sync::{Arc, Mutex, PoisonError};
 
     use norelly_application::calendar::online::{
-        OnlineCalendars, PasswordChoice, ServerSchedulingSupport,
+        DiscoveryStep, OnlineAccount, OnlineCalendars, PasswordChoice, ServerSchedulingSupport,
     };
     use norelly_application::calendar::sharing::{CalendarSharingUseCases, ReplyOutcome};
     use norelly_calendar::ICalendarCodec;
@@ -2889,17 +2889,29 @@ async fn trapped_online_calendar_cannot_alter_the_database()
 
     // Découverte et liaison de tous les agendas proposés.
     let fallback = CalendarName::new(PAYLOADS[2])?;
-    let proposed = online
+    let account = OnlineAccount {
+        id: l.account,
+        address: EmailAddress::parse(OWN)?,
+        oauth: false,
+    };
+    let step = online
         .discover(
-            l.account,
+            &account,
             &DavUrl::parse("https://dav.example.com/")?,
             &DavUsername::parse(OWN)?,
             PasswordChoice::Typed(Secret::new(PASSWORD.into())),
+            at(0),
         )
         .await?;
+    let DiscoveryStep::Calendars(proposed) = step else {
+        return Err(format!("agendas attendus : {step:?}").into());
+    };
     assert_eq!(proposed.len(), 2, "{proposed:?}");
     let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();
-    assert_eq!(online.link(l.account, &urls, &fallback).await?.len(), 2);
+    assert_eq!(
+        online.link(l.account, &urls, &fallback, at(0)).await?.len(),
+        2
+    );
 
     // Première synchronisation (liste complète), puis par changements,
     // puis jeton refusé : liste complète de nouveau.

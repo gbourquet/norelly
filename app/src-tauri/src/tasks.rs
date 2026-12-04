@@ -18,8 +18,12 @@ use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{TaskListSummary, TaskStoreError, TimeZones};
 use norelly_domain::tasks::edit::TaskDraft;
 use norelly_domain::tasks::list::{TaskListError, TaskListId, TaskListName};
-use norelly_domain::tasks::page::{StoredTask, TaskCursor, TaskFilter, TaskId, TaskPageSize};
+use norelly_domain::tasks::page::{
+    StoredTask, TaskCursor, TaskFilter, TaskId, TaskNow, TaskOrder, TaskPageSize, TaskSortKey,
+    TaskView,
+};
 use norelly_domain::tasks::task::{TaskError, TaskField};
+use norelly_calendar::JiffTimeZones;
 use norelly_sqlite::tasks::SqliteTaskStore;
 use tauri::State;
 
@@ -33,7 +37,7 @@ use crate::state::AppState;
 /// Tâches : stockage.
 #[derive(Debug)]
 pub struct TaskServices {
-    pub store: SqliteTaskStore,
+    pub store: SqliteTaskStore<JiffTimeZones>,
 }
 
 fn list_id(raw: u32) -> Result<TaskListId, IpcError> {
@@ -276,24 +280,32 @@ pub async fn list_tasks(
     zone: String,
 ) -> Result<TaskPageDto, IpcError> {
     let id = list_id(list)?;
+    // Ordre d'ajout : la clé de tri est constante, le curseur est
+    // l'identifiant de la dernière tâche lue.
     let after = after
-        .map(|raw| task_id(raw).map(TaskCursor::after))
+        .map(|raw| task_id(raw).map(|id| TaskCursor::after(TaskSortKey::default(), id)))
         .transpose()
         .map_err(|_| IpcError::invalid(FieldDto::Cursor))?;
     let zone = user_zone(&state, &zone)?;
-    let filter = if done {
-        TaskFilter::Done
-    } else {
-        TaskFilter::Open
+    let zones = &state.calendar.zones;
+    let now = TaskNow::new(Instant::saturating_from_unix_seconds(unix_now()), &zone, zones)
+        .map_err(|_| IpcError::invalid(FieldDto::TimeZone))?;
+    let view = TaskView {
+        filter: if done {
+            TaskFilter::Done
+        } else {
+            TaskFilter::Open
+        },
+        order: TaskOrder::Added,
+        now,
     };
     let size = TaskPageSize::new(usize::try_from(limit).unwrap_or(usize::MAX));
     let page = ReadTasks {
         query: &state.tasks.store,
     }
-    .page(id, filter, after, size)
+    .page(id, view, after, size)
     .await
     .map_err(IpcError::storage)?;
-    let zones = &state.calendar.zones;
     Ok(TaskPageDto {
         tasks: page
             .tasks

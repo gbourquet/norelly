@@ -704,7 +704,10 @@ impl AppState {
             ),
             sharing: SharingServices::new(caldav),
             tasks: TaskServices {
-                store: norelly_sqlite::tasks::SqliteTaskStore::new(db.clone()),
+                store: norelly_sqlite::tasks::SqliteTaskStore::new(
+                    db.clone(),
+                    norelly_calendar::JiffTimeZones,
+                ),
             },
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),

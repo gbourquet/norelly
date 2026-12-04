@@ -67,6 +67,10 @@ export class OnlineCalendarState {
       (this.sameAsMail || this.password !== ""),
   );
   readonly canLink = $derived(!this.busy && this.choices !== null && this.chosen.length > 0);
+  /** Numéro de l'ouverture en cours : une réponse arrivée après une
+   * ouverture suivante (autre compte, ou le même rouvert) ne touche ni
+   * l'affichage, ni `busy`, ni `status`. */
+  #opening = 0;
 
   constructor(api: OnlineCalendarApi) {
     this.#api = api;
@@ -74,6 +78,7 @@ export class OnlineCalendarState {
 
   /** Fenêtre ouverte pour `account` : état relu, formulaire prérempli. */
   async open(account: number): Promise<void> {
+    const opening = ++this.#opening;
     this.account = account;
     this.status = null;
     this.password = "";
@@ -85,14 +90,17 @@ export class OnlineCalendarState {
     this.error = null;
     this.busy = false;
     try {
-      this.status = await this.#api.onlineCalendarStatus(account);
+      const status = await this.#api.onlineCalendarStatus(account);
+      if (opening !== this.#opening) return;
+      this.status = status;
       const proposal = await this.#api.proposeOnlineCalendar(account);
+      if (opening !== this.#opening) return;
       this.server = proposal.server;
       this.username = proposal.username;
       this.oauth = proposal.oauth;
       this.sameAsMail = !proposal.oauth;
     } catch (e) {
-      this.error = errorText(e);
+      if (opening === this.#opening) this.error = errorText(e);
     }
   }
 
@@ -113,9 +121,10 @@ export class OnlineCalendarState {
   }
 
   /** Cherche les agendas du serveur ; tous sont cochés. Un résultat arrivé
-   * après l'ouverture de la fenêtre pour un autre compte est ignoré. */
+   * après une ouverture suivante de la fenêtre est ignoré. */
   async search(): Promise<void> {
     const account = this.account;
+    const opening = this.#opening;
     if (!this.canSearch || account === null) return;
     this.busy = true;
     this.error = null;
@@ -127,14 +136,14 @@ export class OnlineCalendarState {
         this.sameAsMail,
         this.sameAsMail ? "" : this.password,
       );
-      if (this.account === account) this.#found(found);
+      if (opening === this.#opening) this.#found(found);
     } catch (e) {
-      if (this.account === account) {
+      if (opening === this.#opening) {
         this.error = errorText(e);
         this.edited();
       }
     } finally {
-      if (this.account === account) this.busy = false;
+      if (opening === this.#opening) this.busy = false;
     }
   }
 
@@ -158,29 +167,30 @@ export class OnlineCalendarState {
    * pour que Rust les compare à ceux qu'il a gardés (jamais une adresse).
    * Réponse refusée comme expirée : Rust a pu garder la recherche (étape
    * ou hôte différent), elle est oubliée comme l'interface l'annonce. Une
-   * réponse arrivée après l'ouverture de la fenêtre pour un autre compte
-   * ne change rien à celle-ci. */
+   * réponse arrivée après une ouverture suivante de la fenêtre ne change
+   * rien à celle-ci ; la recherche oubliée reste celle du compte répondu. */
   async #answerHost(
     answer: (account: number, step: string, host: string) => Promise<OnlineCalendarSearchDto>,
   ): Promise<void> {
     const account = this.account;
     const host = this.hostToConfirm;
     const step = this.#stepToConfirm;
+    const opening = this.#opening;
     if (account === null || host === null || step === null || this.busy) return;
     this.busy = true;
     this.error = null;
     try {
       const found = await answer(account, step, host);
-      if (this.account === account) this.#found(found);
+      if (opening === this.#opening) this.#found(found);
     } catch (e) {
-      if (this.account === account) {
+      if (opening === this.#opening) {
         this.error = errorText(e);
         this.edited();
       }
       if (e instanceof IpcFailure && e.code === "online_calendar_search_expired")
         await this.#forget(account);
     } finally {
-      if (this.account === account) this.busy = false;
+      if (opening === this.#opening) this.busy = false;
     }
   }
 
@@ -211,29 +221,34 @@ export class OnlineCalendarState {
   }
 
   /** Relie les agendas cochés (Rust synchronise aussitôt) ; `fallbackName`
-   * nomme un agenda que le serveur ne nomme pas. Vrai si relié. */
+   * nomme un agenda que le serveur ne nomme pas. Vrai si relié et si la
+   * fenêtre n'a pas été rouverte entre-temps. */
   async link(fallbackName: string): Promise<boolean> {
     const account = this.account;
+    const opening = this.#opening;
     if (!this.canLink || account === null) return false;
     this.busy = true;
     this.error = null;
     try {
-      this.status = await this.#api.linkOnlineCalendars(account, this.chosen, fallbackName);
+      const status = await this.#api.linkOnlineCalendars(account, this.chosen, fallbackName);
+      if (opening !== this.#opening) return false;
+      this.status = status;
       this.password = "";
       this.edited();
       return true;
     } catch (e) {
-      this.error = errorText(e);
+      if (opening === this.#opening) this.error = errorText(e);
       return false;
     } finally {
-      this.busy = false;
+      if (opening === this.#opening) this.busy = false;
     }
   }
 
   /** Synchronise maintenant ; renvoie le bilan, sinon `null` (message
-   * affiché, état enregistré relu). */
+   * affiché, état enregistré relu ; ou fenêtre rouverte entre-temps). */
   async sync(): Promise<OnlineCalendarReportDto | null> {
     const account = this.account;
+    const opening = this.#opening;
     if (account === null || this.busy) return null;
     this.busy = true;
     this.error = null;
@@ -241,14 +256,19 @@ export class OnlineCalendarState {
     try {
       report = await this.#api.syncOnlineCalendar(account);
     } catch (e) {
+      if (opening !== this.#opening) return null;
       this.error = errorText(e);
     }
+    if (opening !== this.#opening) return null;
     try {
-      this.status = await this.#api.onlineCalendarStatus(account);
+      const status = await this.#api.onlineCalendarStatus(account);
+      if (opening !== this.#opening) return null;
+      this.status = status;
     } catch (e) {
+      if (opening !== this.#opening) return null;
       this.error ??= errorText(e);
     } finally {
-      this.busy = false;
+      if (opening === this.#opening) this.busy = false;
     }
     return report;
   }
@@ -256,9 +276,11 @@ export class OnlineCalendarState {
   /** Relit l'état (synchronisation faite en arrière-plan). */
   async refresh(): Promise<void> {
     const account = this.account;
+    const opening = this.#opening;
     if (account === null || this.busy) return;
     try {
-      this.status = await this.#api.onlineCalendarStatus(account);
+      const status = await this.#api.onlineCalendarStatus(account);
+      if (opening === this.#opening) this.status = status;
     } catch {
       // État gardé : la prochaine ouverture le relira.
     }
@@ -267,16 +289,19 @@ export class OnlineCalendarState {
   /** Délie l'agenda en ligne (les événements restent ici). */
   async unlink(): Promise<void> {
     const account = this.account;
+    const opening = this.#opening;
     if (account === null || this.busy) return;
     this.busy = true;
     this.error = null;
     try {
       await this.#api.unlinkOnlineCalendar(account);
-      this.status = await this.#api.onlineCalendarStatus(account);
+      if (opening !== this.#opening) return;
+      const status = await this.#api.onlineCalendarStatus(account);
+      if (opening === this.#opening) this.status = status;
     } catch (e) {
-      this.error = errorText(e);
+      if (opening === this.#opening) this.error = errorText(e);
     } finally {
-      this.busy = false;
+      if (opening === this.#opening) this.busy = false;
     }
   }
 

@@ -319,6 +319,131 @@ describe("agenda en ligne d'un compte", () => {
     }
   });
 
+  it("résultat d'une recherche arrivé après une réouverture du même compte (A → B → A) : ignoré", async () => {
+    for (const outcome of ["found", "failed"] as const) {
+      const api = fakeApi();
+      let settle: (found: OnlineCalendarSearchDto | Error) => void = () => {};
+      api.findOnlineCalendars.mockImplementationOnce(
+        () =>
+          new Promise<OnlineCalendarSearchDto>((resolve, reject) => {
+            settle = (v) => (v instanceof Error ? reject(v) : resolve(v));
+          }),
+      );
+      const state = new OnlineCalendarState(api);
+      await state.open(1);
+      const searching = state.search();
+      await state.open(2);
+      await state.open(1);
+      // La nouvelle fenêtre du compte 1 a sa propre recherche en cours.
+      api.findOnlineCalendars.mockImplementationOnce(() => new Promise(() => {}));
+      void state.search();
+      expect(state.busy).toBe(true);
+      settle(
+        outcome === "found"
+          ? { confirm_host: null, confirm_step: null, calendars: choices }
+          : new IpcFailure("online_calendar_unauthorized"),
+      );
+      await searching;
+      expect(state.account).toBe(1);
+      expect(state.choices).toBeNull();
+      expect(state.error).toBeNull();
+      expect(state.busy).toBe(true);
+    }
+  });
+
+  it("réponse à un hôte arrivée après une réouverture du même compte (A → B → A) : ignorée", async () => {
+    const api = fakeApi();
+    api.findOnlineCalendars.mockResolvedValue({
+      confirm_host: "example.com",
+      confirm_step: "4",
+      calendars: [],
+    });
+    let settle: (found: OnlineCalendarSearchDto) => void = () => {};
+    api.confirmOnlineCalendarHost.mockImplementationOnce(
+      () =>
+        new Promise<OnlineCalendarSearchDto>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    const answering = state.confirmHost();
+    await state.open(2);
+    await state.open(1);
+    await state.search();
+    expect(state.hostToConfirm).toBe("example.com");
+    settle({ confirm_host: null, confirm_step: null, calendars: choices });
+    await answering;
+    expect(state.hostToConfirm).toBe("example.com");
+    expect(state.choices).toBeNull();
+  });
+
+  it("liaison, synchronisation ou déliaison achevée après un changement de compte : la fenêtre n'en est pas touchée", async () => {
+    for (const action of ["link", "sync", "unlink"] as const) {
+      const api = fakeApi(linked);
+      let settle: (failure: Error | null) => void = () => {};
+      const pending = <T>(value: T) =>
+        new Promise<T>((resolve, reject) => {
+          settle = (failure) => (failure === null ? resolve(value) : reject(failure));
+        });
+      api.linkOnlineCalendars.mockImplementationOnce(() => pending(linked));
+      api.syncOnlineCalendar.mockImplementationOnce(() =>
+        pending({ pulled: 2, pushed: 1, skipped: 0 }),
+      );
+      api.unlinkOnlineCalendar.mockImplementationOnce(() => pending(null));
+      const state = new OnlineCalendarState(api);
+      await state.open(1);
+      await state.search();
+      const running =
+        action === "link"
+          ? state.link("Agenda")
+          : action === "sync"
+            ? state.sync()
+            : state.unlink();
+      // La fenêtre passe au compte 2 (non relié) pendant l'attente.
+      api.onlineCalendarStatus.mockResolvedValue({ ...none, account: 2 });
+      await state.open(2);
+      // Le compte 2 a sa propre opération en cours.
+      api.findOnlineCalendars.mockImplementationOnce(() => new Promise(() => {}));
+      void state.search();
+      expect(state.busy).toBe(true);
+      settle(new IpcFailure("online_calendar_unauthorized"));
+      const result = await running;
+      expect(state.account).toBe(2);
+      expect(state.status?.account).toBe(2);
+      expect(state.error).toBeNull();
+      expect(state.busy).toBe(true);
+      if (action === "link") expect(result).toBe(false);
+      if (action === "sync") expect(result).toBeNull();
+    }
+  });
+
+  it("succès d'une liaison achevée après un changement de compte : ni l'état ni la saisie du nouveau compte ne changent", async () => {
+    const api = fakeApi();
+    let settle: () => void = () => {};
+    api.linkOnlineCalendars.mockImplementationOnce(
+      () =>
+        new Promise<OnlineCalendarStatus>((resolve) => {
+          settle = () => resolve(linked);
+        }),
+    );
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    const linking = state.link("Agenda");
+    api.onlineCalendarStatus.mockResolvedValue({ ...none, account: 2 });
+    await state.open(2);
+    await state.search();
+    expect(state.choices).toEqual(choices);
+    settle();
+    expect(await linking).toBe(false);
+    expect(state.status?.account).toBe(2);
+    expect(state.linked).toBe(false);
+    expect(state.choices).toEqual(choices);
+    expect(state.busy).toBe(false);
+  });
+
   it("autre échec d'une réponse : rien à oublier, Rust a déjà fini la recherche", async () => {
     const api = fakeApi();
     api.findOnlineCalendars.mockResolvedValueOnce({

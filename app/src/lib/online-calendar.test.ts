@@ -221,6 +221,32 @@ describe("agenda en ligne d'un compte", () => {
     }
   });
 
+  it("réponse expirée arrivée après l'ouverture d'un autre compte : seul le compte répondu est oublié", async () => {
+    const api = fakeApi();
+    api.findOnlineCalendars.mockResolvedValueOnce({
+      confirm_host: "example.com",
+      confirm_step: "4",
+      calendars: [],
+    });
+    let reject: (e: unknown) => void = () => {};
+    api.confirmOnlineCalendarHost.mockImplementationOnce(
+      () =>
+        new Promise<OnlineCalendarSearchDto>((_, r) => {
+          reject = r;
+        }),
+    );
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    const answering = state.confirmHost();
+    // La fenêtre passe au compte 2 pendant l'attente de la réponse.
+    await state.open(2);
+    reject(new IpcFailure("online_calendar_search_expired"));
+    await answering;
+    expect(api.forgetOnlineCalendarSearch).toHaveBeenCalledWith(1);
+    expect(api.forgetOnlineCalendarSearch).not.toHaveBeenCalledWith(2);
+  });
+
   it("autre échec d'une réponse : rien à oublier, Rust a déjà fini la recherche", async () => {
     const api = fakeApi();
     api.findOnlineCalendars.mockResolvedValueOnce({

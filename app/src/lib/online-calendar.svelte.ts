@@ -170,7 +170,7 @@ export class OnlineCalendarState {
       this.error = errorText(e);
       this.edited();
       if (e instanceof IpcFailure && e.code === "online_calendar_search_expired")
-        await this.#forget();
+        await this.#forget(account);
     } finally {
       this.busy = false;
     }
@@ -192,10 +192,9 @@ export class OnlineCalendarState {
     this.chosen = found.calendars.map((c) => c.url);
   }
 
-  /** Rust oublie la recherche en cours (mot de passe compris). */
-  async #forget(): Promise<void> {
-    const account = this.account;
-    if (account === null) return;
+  /** Rust oublie la recherche en cours du compte `account` (mot de passe
+   * compris) : celui capturé avant l'attente, jamais relu ensuite. */
+  async #forget(account: number): Promise<void> {
     try {
       await this.#api.forgetOnlineCalendarSearch(account);
     } catch {
@@ -279,7 +278,7 @@ export class OnlineCalendarState {
     this.password = "";
     this.edited();
     this.error = null;
-    void this.#forget();
+    if (this.account !== null) void this.#forget(this.account);
   }
 }
 

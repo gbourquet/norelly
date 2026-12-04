@@ -41,11 +41,17 @@ pub struct WebDavClient {
     http: reqwest::Client,
 }
 
+/// En-têtes `DAV` lus au plus dans une réponse.
+const MAX_DAV_HEADERS: usize = 16;
+
 /// Réponse lue, corps borné.
 pub(crate) struct Answer {
     pub(crate) status: StatusCode,
     pub(crate) location: Option<String>,
     pub(crate) etag: Option<String>,
+    /// Valeurs de l'en-tête `DAV` (classes et fonctions annoncées), au
+    /// plus [`MAX_DAV_HEADERS`].
+    pub(crate) dav: Vec<String>,
     /// Le serveur demande des identifiants HTTP Basic (401 avec
     /// `WWW-Authenticate: Basic`).
     basic_challenge: bool,
@@ -233,6 +239,14 @@ impl WebDavClient {
         };
         let location = header("location");
         let etag = header("etag");
+        let dav = response
+            .headers()
+            .get_all("dav")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .take(MAX_DAV_HEADERS)
+            .map(str::to_owned)
+            .collect();
         let basic_challenge = status == StatusCode::UNAUTHORIZED
             && response
                 .headers()
@@ -261,6 +275,7 @@ impl WebDavClient {
             status,
             location,
             etag,
+            dav,
             basic_challenge,
             body,
         })

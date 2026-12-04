@@ -414,10 +414,40 @@ fn caldav_multistatus(responses: &str, token: Option<&str>) -> RawResponse {
     )
 }
 
+/// Boîtes d'agenda et adresses de l'utilisateur (RFC 6638), si données.
+fn scheduling_props(model: &CalDavModel) -> String {
+    let mut props = String::new();
+    if let Some(inbox) = &model.inbox {
+        props.push_str(&format!(
+            "<c:schedule-inbox-URL><d:href>{}</d:href></c:schedule-inbox-URL>",
+            escape(inbox)
+        ));
+    }
+    if let Some(outbox) = &model.outbox {
+        props.push_str(&format!(
+            "<c:schedule-outbox-URL><d:href>{}</d:href></c:schedule-outbox-URL>",
+            escape(outbox)
+        ));
+    }
+    if !model.addresses.is_empty() {
+        props.push_str("<c:calendar-user-address-set>");
+        for address in &model.addresses {
+            props.push_str(&format!("<d:href>{}</d:href>", escape(address)));
+        }
+        props.push_str("</c:calendar-user-address-set>");
+    }
+    props
+}
+
 /// Propriétés d'un agenda du modèle.
 fn calendar_props(model: &CalDavModel, path: &str, calendar: &ModelCalendar) -> String {
+    let kind = if calendar.schedule_inbox {
+        "<c:schedule-inbox/>"
+    } else {
+        "<c:calendar/>"
+    };
     let mut props = format!(
-        "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>\
+        "<d:resourcetype><d:collection/>{kind}</d:resourcetype>\
          <d:displayname>{}</d:displayname>",
         escape(&calendar.name)
     );
@@ -515,15 +545,24 @@ fn handle(request: &Request, shared: &Shared) -> RawResponse {
                 path,
                 &format!(
                     "<c:calendar-home-set><d:href>{home}</d:href></c:calendar-home-set>\
-                     <d:resourcetype><d:principal/></d:resourcetype>"
+                     <d:resourcetype><d:principal/></d:resourcetype>{}",
+                    scheduling_props(&model)
                 ),
             ),
             None,
         ),
+        "OPTIONS" => RawResponse {
+            status: 200,
+            headers: vec![("DAV".into(), model.dav_header())],
+            body: Vec::new(),
+        },
         "PROPFIND" if path == home => {
             let mut out = prop_response(&home, "<d:resourcetype><d:collection/></d:resourcetype>");
             if depth == "1" {
                 for (calendar_path, calendar) in &model.calendars {
+                    if calendar.schedule_inbox {
+                        continue;
+                    }
                     out.push_str(&prop_response(
                         calendar_path,
                         &calendar_props(&model, calendar_path, calendar),

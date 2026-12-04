@@ -34,6 +34,16 @@ xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:a=\"http://apple.com/ns/ical/\"
 <d:current-user-privilege-set/><d:supported-report-set/><cs:getctag/><d:sync-token/>\
 </d:prop></d:propfind>";
 
+/// Envoi des invitations par le serveur (RFC 6638) : boîtes de réception
+/// et d'envoi d'agenda, adresses de l'utilisateur.
+pub const SCHEDULING_PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
+<d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:prop>\
+<c:schedule-inbox-URL/><c:schedule-outbox-URL/><c:calendar-user-address-set/>\
+</d:prop></d:propfind>";
+
+/// Adresses lues au plus dans `calendar-user-address-set`.
+pub const MAX_USER_ADDRESSES: usize = 64;
+
 /// État d'un agenda : étiquette et jeton.
 pub const CALENDAR_STATE_PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <d:propfind xmlns:d=\"DAV:\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop>\
@@ -122,6 +132,12 @@ pub struct DavResponse {
     pub calendar_data: Option<String>,
     pub ctag: Option<String>,
     pub sync_token: Option<String>,
+    /// `schedule-inbox-URL` (RFC 6638).
+    pub schedule_inbox: Option<String>,
+    /// `schedule-outbox-URL` (RFC 6638).
+    pub schedule_outbox: Option<String>,
+    /// `calendar-user-address-set`, au plus [`MAX_USER_ADDRESSES`].
+    pub user_addresses: Vec<String>,
 }
 
 /// Lit un `207 Multi-Status` : au plus `max_responses` réponses
@@ -347,6 +363,17 @@ fn close(
             ("href", Some("addressbook-home-set")) => {
                 props.addressbook_home_set = Some(text.to_owned());
             }
+            ("href", Some("schedule-inbox-URL")) => {
+                props.schedule_inbox = Some(text.to_owned());
+            }
+            ("href", Some("schedule-outbox-URL")) => {
+                props.schedule_outbox = Some(text.to_owned());
+            }
+            ("href", Some("calendar-user-address-set")) => {
+                if props.user_addresses.len() < MAX_USER_ADDRESSES {
+                    props.user_addresses.push(text.to_owned());
+                }
+            }
             ("propstat", _) => {
                 if let (Some((props, status)), Some(r)) = (propstat.take(), response.as_mut())
                     && status.is_none_or(|s| (200..300).contains(&s))
@@ -379,6 +406,10 @@ fn merge(response: &mut DavResponse, props: DavResponse) {
     response.addressbook |= props.addressbook;
     response.calendar |= props.calendar;
     response.reports.extend(props.reports);
+    let room = MAX_USER_ADDRESSES.saturating_sub(response.user_addresses.len());
+    response
+        .user_addresses
+        .extend(props.user_addresses.into_iter().take(room));
     if props.components.is_some() {
         response.components = props.components;
     }
@@ -403,6 +434,8 @@ fn merge(response: &mut DavResponse, props: DavResponse) {
         (&mut response.calendar_data, props.calendar_data),
         (&mut response.ctag, props.ctag),
         (&mut response.sync_token, props.sync_token),
+        (&mut response.schedule_inbox, props.schedule_inbox),
+        (&mut response.schedule_outbox, props.schedule_outbox),
     ] {
         if value.is_some() {
             *target = value;
@@ -517,6 +550,30 @@ END:VCARD]]></card:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d
             parse_multistatus(many.as_bytes(), 2),
             Err(CardDavError::TooLarge)
         );
+    }
+
+    #[test]
+    fn scheduling_properties_are_read_and_bounded() {
+        let addresses = "<d:href>mailto:a@example.com</d:href>".repeat(MAX_USER_ADDRESSES + 5);
+        let xml = format!(
+            "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\
+<d:response><d:href>/p/u/</d:href><d:propstat><d:prop>\
+<c:schedule-inbox-URL><d:href>/cal/u/inbox/</d:href></c:schedule-inbox-URL>\
+<c:schedule-outbox-URL><d:href>/cal/u/outbox/</d:href></c:schedule-outbox-URL>\
+<c:calendar-user-address-set>{addresses}</c:calendar-user-address-set>\
+</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+        );
+        let responses = parse(&xml).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            responses[0].schedule_inbox.as_deref(),
+            Some("/cal/u/inbox/")
+        );
+        assert_eq!(
+            responses[0].schedule_outbox.as_deref(),
+            Some("/cal/u/outbox/")
+        );
+        assert_eq!(responses[0].user_addresses.len(), MAX_USER_ADDRESSES);
+        assert_eq!(responses[0].user_addresses[0], "mailto:a@example.com");
     }
 
     #[test]

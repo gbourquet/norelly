@@ -10,6 +10,7 @@
 //!   retenues ; écritures conditionnelles (`If-Match`,
 //!   `If-None-Match: *`).
 
+use norelly_domain::calendar::remote::scheduling::{SchedulingProperties, ServerScheduling};
 use norelly_domain::calendar::remote::{
     CTag, CalDavService, CollectionState, DavCredentials, DavUrl, ETag, Href,
     MAX_DISCOVERY_RESPONSE_BYTES, MAX_LISTING_BYTES, MAX_MULTIGET_BYTES, MAX_MULTIGET_HREFS,
@@ -222,6 +223,65 @@ impl WebDavClient {
 }
 
 impl CalDavClient for WebDavClient {
+    async fn scheduling(
+        &self,
+        start: &DavUrl,
+        origin: &SecretOrigin,
+        credentials: &DavCredentials,
+    ) -> Result<ServerScheduling, CalDavError> {
+        if !origin.allows(start) {
+            return Err(protocol("adresse hors de l'origine"));
+        }
+        let mut confirmed = false;
+        let (url, found) = self
+            .caldav_discover_at(start, origin, credentials, &mut confirmed)
+            .await?;
+        let principal = match &found.current_user_principal {
+            Some(cited) => origin
+                .cite(&url, cited)
+                .ok_or_else(|| protocol("principal hors du serveur"))?,
+            None => url,
+        };
+        let (responses, _) = self
+            .caldav_propfind(
+                &principal,
+                credentials,
+                Auth::OnChallenge(&mut confirmed),
+                "0",
+                xml::SCHEDULING_PROPFIND,
+                MAX_DISCOVERY_RESPONSE_BYTES,
+                1,
+            )
+            .await?;
+        let props = responses.into_iter().next().unwrap_or_default();
+        // Fonctions annoncées par l'en-tête `DAV` (RFC 6638 :
+        // `calendar-auto-schedule`) ; sans réponse lisible, rien d'annoncé.
+        let answer = self
+            .send_with(
+                "OPTIONS",
+                &principal,
+                credentials,
+                Auth::OnChallenge(&mut confirmed),
+                &[],
+                None,
+                MAX_DISCOVERY_RESPONSE_BYTES,
+            )
+            .await
+            .map_err(from_transport)?;
+        let dav = if answer.status.is_success() {
+            answer.dav
+        } else {
+            Vec::new()
+        };
+        let raw = SchedulingProperties {
+            dav,
+            inbox: props.schedule_inbox,
+            outbox: props.schedule_outbox,
+            addresses: props.user_addresses,
+        };
+        Ok(ServerScheduling::from_server(origin, &principal, &raw))
+    }
+
     async fn discover(
         &self,
         start: &DavUrl,

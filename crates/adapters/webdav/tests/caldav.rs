@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use norelly_domain::calendar::remote::{DavUrl, Href, SecretOrigin, SyncToken};
 use norelly_domain::ports::{CalDavClient, CalDavError};
 use norelly_test_support::caldav_server::{CalDavModel, FakeCalDavServer, RawResponse};
+use norelly_test_support::calendar_scheduling_contracts::caldav_scheduling_contract;
 use norelly_test_support::calendar_sync_contracts::{
     caldav_client_contract, credentials, sample_event,
 };
@@ -242,6 +243,62 @@ async fn read_only_calendars_refuse_writes() {
         )
         .await;
     assert_eq!(result, Err(CalDavError::Unauthorized));
+}
+
+#[tokio::test]
+async fn the_client_honours_the_scheduling_contract() {
+    let (_ca, server, client) = setup().await;
+    server
+        .model()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .enable_scheduling(USER, "alice@example.com");
+    let result = caldav_scheduling_contract(
+        &client,
+        &server.model(),
+        &url(&server.url()),
+        (USER, PASSWORD),
+        "alice@example.com",
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn scheduling_boxes_outside_the_server_are_ignored() {
+    let (_ca, server, client) = setup().await;
+    server
+        .model()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .enable_scheduling(USER, "alice@example.com");
+    server.override_response(
+        "PROPFIND",
+        "/dav/principals/alice/",
+        multistatus(
+            "<d:response><d:href>/dav/principals/alice/</d:href><d:propstat><d:prop>\
+             <c:schedule-inbox-URL><d:href>https://ailleurs.example/inbox/</d:href></c:schedule-inbox-URL>\
+             <c:schedule-outbox-URL><d:href>/dav/calendars/alice/outbox/</d:href></c:schedule-outbox-URL>\
+             <c:calendar-user-address-set><d:href>mailto:alice@example.com</d:href>\
+             <d:href>/dav/principals/alice/</d:href></c:calendar-user-address-set>\
+             </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
+        ),
+    );
+    let root = url(&server.url());
+    let found = client
+        .scheduling(
+            &root,
+            &SecretOrigin::of(&root),
+            &credentials(USER, PASSWORD),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(found.auto_schedule());
+    assert_eq!(found.inbox(), None);
+    assert_eq!(
+        found.outbox(),
+        Some(&at(&server, "/dav/calendars/alice/outbox/"))
+    );
 }
 
 #[tokio::test]

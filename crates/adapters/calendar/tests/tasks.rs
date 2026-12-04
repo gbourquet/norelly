@@ -95,3 +95,56 @@ fn nombre_de_taches_borne() {
     assert_eq!(decoded.tasks.tasks.len(), MAX_ICALENDAR_TASKS);
     assert_eq!(decoded.tasks.skipped, 1);
 }
+
+/// Tâches écrites par Thunderbird, Apple Rappels et Nextcloud Tâches :
+/// le modèle lit ce qu'il connaît, la version (`SEQUENCE`, `DTSTAMP`) et
+/// les propriétés propres à chaque client restent gardées pour l'import.
+#[test]
+fn taches_d_autres_clients_importables() {
+    use norelly_domain::calendar::event::EventTime;
+    use norelly_domain::tasks::import::task_revision;
+
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nCREATED:20250601T080000Z\r\nLAST-MODIFIED:20250601T090000Z\r\n\
+             DTSTAMP:20250601T090000Z\r\nUID:2b0f6c1e-tb@mozilla\r\n\
+             SUMMARY:Appeler le plombier\r\nSTATUS:NEEDS-ACTION\r\nPRIORITY:5\r\n\
+             DUE;TZID=Europe/Paris:20250605T180000\r\nPERCENT-COMPLETE:0\r\n\
+             X-MOZ-GENERATION:2\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:A1B2-apple\r\nDTSTAMP:20250604T100000Z\r\n\
+             SUMMARY:Acheter du lait\r\nDUE;VALUE=DATE:20250606\r\nSTATUS:COMPLETED\r\n\
+             COMPLETED:20250604T100000Z\r\nX-APPLE-SORT-ORDER:12\r\nSEQUENCE:3\r\n\
+             END:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:nc-123\r\nCREATED:20250601T080000Z\r\n\
+             DTSTAMP:20250602T080000Z\r\nSUMMARY:Préparer la réunion\r\n\
+             DESCRIPTION:Ordre du jour\\nBudget\r\nSTATUS:IN-PROCESS\r\n\
+             PERCENT-COMPLETE:40\r\nCATEGORIES:Travail\r\nX-OC-HIDESUBTASKS:0\r\n\
+             END:VTODO\r\n",
+        ))
+        .unwrap();
+    let [thunderbird, apple, nextcloud] = decoded.tasks.tasks.as_slice() else {
+        panic!("trois tâches : {decoded:?}");
+    };
+    assert_eq!(thunderbird.input().title, "Appeler le plombier");
+    assert!(matches!(
+        thunderbird.input().due,
+        Some(EventTime::Zoned { .. })
+    ));
+    let extra = thunderbird.input().extra.as_str();
+    assert!(extra.contains("X-MOZ-GENERATION:2"), "{extra}");
+    assert!(apple.is_done());
+    assert!(matches!(apple.input().due, Some(EventTime::Date(_))));
+    assert_eq!(task_revision(apple).sequence, 3);
+    assert!(task_revision(apple).stamp.is_some());
+    assert!(
+        apple
+            .input()
+            .extra
+            .as_str()
+            .contains("X-APPLE-SORT-ORDER:12")
+    );
+    assert_eq!(nextcloud.input().notes, "Ordre du jour\nBudget");
+    assert_eq!(nextcloud.input().status, Some(TaskStatus::InProcess));
+    let extra = nextcloud.input().extra.as_str();
+    assert!(extra.contains("CATEGORIES:Travail"), "{extra}");
+}

@@ -276,6 +276,14 @@ impl DavUrl {
     /// absolu ou relatif à cette adresse), sur la même origine seulement.
     #[must_use]
     pub fn join(&self, href: &str) -> Option<Self> {
+        self.join_with(href, |url| self.same_origin(url))
+    }
+
+    /// Ressource citée par le serveur, comme [`Self::join`] ; une adresse
+    /// complète est retenue si `accept` l'admet (même origine, ou hôte
+    /// autorisé d'un fournisseur), une adresse relative reste sur
+    /// l'origine de cette adresse.
+    pub(crate) fn join_with(&self, href: &str, accept: impl Fn(&Self) -> bool) -> Option<Self> {
         let href = href.trim();
         if href.is_empty() || href.starts_with("//") {
             return None;
@@ -291,7 +299,7 @@ impl DavUrl {
                 port,
                 path: canonical_path(if path.is_empty() { "/" } else { path }, true).ok()?,
             };
-            return self.same_origin(&url).then_some(url);
+            return accept(&url).then_some(url);
         }
         if href.contains(['?', '#']) {
             return None;

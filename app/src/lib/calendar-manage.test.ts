@@ -30,6 +30,7 @@ const cal = (
   visible: true,
   primary: false,
   owner,
+  read_only: false,
   ...extra,
 });
 
@@ -249,6 +250,7 @@ describe("gestion des agendas", () => {
   const subscribed = (id: number, extra: Partial<CalendarDto> = {}) =>
     cal(id, LOCAL, {
       name: "Fériés",
+      read_only: true,
       subscription: { host: "example.org", last_success: "2025-06-02T08:00:00", failure: null },
       ...extra,
     });
@@ -317,10 +319,14 @@ describe("gestion des agendas", () => {
     expect(api.deleteCalendar).not.toHaveBeenCalled();
   });
 
-  it("un agenda abonné ne reçoit pas de nouvel événement", () => {
-    const calendars = [subscribed(1), cal(2, LOCAL), cal(3, account(7))];
+  it("un agenda en lecture seule ne reçoit pas de nouvel événement", () => {
+    // Agenda en ligne sans droit d'écriture : marqué par Rust, comme un
+    // abonnement, sans en être un.
+    const shared = cal(4, account(7), { read_only: true });
+    const calendars = [subscribed(1), cal(2, LOCAL), cal(3, account(7)), shared];
     expect(isSubscribed(subscribed(1))).toBe(true);
     expect(isSubscribed(cal(2, LOCAL))).toBe(false);
+    expect(isSubscribed(shared)).toBe(false);
     expect(writableCalendars(calendars).map((c) => c.id)).toEqual([2, 3]);
   });
 

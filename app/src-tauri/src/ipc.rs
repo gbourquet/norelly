@@ -295,6 +295,60 @@ pub enum ErrorCodeDto {
     /// Proposition d'horaire déjà acceptée ou refusée, dépassée par une
     /// modification de la réunion, ou sur une réunion qui se répète.
     CounterNotPending,
+    /// Agenda en ligne : identifiant ou mot de passe refusé par le serveur.
+    OnlineCalendarUnauthorized,
+    /// Serveur de l'agenda en ligne injoignable (`detail` : erreur brute).
+    OnlineCalendarUnreachable,
+    /// Certificat du serveur de l'agenda en ligne refusé (`detail` : raison
+    /// brute).
+    OnlineCalendarCertificate,
+    /// Aucun agenda trouvé à cette adresse (ou agenda disparu).
+    OnlineCalendarNotFound,
+    /// Agenda en ligne trop grand (objets, taille des réponses).
+    OnlineCalendarTooLarge,
+    /// Réponse refusée du serveur de l'agenda en ligne (`detail` : erreur
+    /// brute).
+    OnlineCalendarServerError,
+    /// Le compte n'a pas d'agenda en ligne relié.
+    OnlineCalendarNotLinked,
+    /// Le compte a déjà un agenda en ligne relié.
+    OnlineCalendarAlreadyLinked,
+    /// Choix d'agendas sans recherche récente : la recherche est à refaire.
+    OnlineCalendarSearchExpired,
+    /// « Même mot de passe que pour le courrier » : le compte n'en a pas
+    /// (connexion par le fournisseur) ou le trousseau ne le rend pas.
+    OnlineCalendarMailPasswordUnavailable,
+    /// « Même mot de passe que pour le courrier » pour un compte connecté
+    /// par son fournisseur : il n'a pas de mot de passe de courrier, un
+    /// mot de passe d'application est à saisir.
+    OnlineCalendarMailPasswordOauth,
+
+    /// Partage : l'agenda n'est pas un agenda en ligne.
+    CalendarShareNotOnline,
+    /// Partage : agenda partagé avec l'utilisateur ou en lecture seule.
+    CalendarShareNotOwner,
+    /// Partage : le serveur de l'agenda ne le permet pas.
+    CalendarShareNotSupported,
+    /// Partage : inviter l'adresse du compte lui-même.
+    CalendarShareOwnAddress,
+    /// Partage : trop de personnes ont déjà accès à l'agenda.
+    CalendarShareTooMany,
+    /// Partage : personne ou invitation que le serveur ne liste plus.
+    CalendarShareUnknown,
+    /// Partage : mot de passe de l'agenda en ligne absent du trousseau.
+    CalendarShareNoPassword,
+    /// Partage : identifiants refusés par le serveur.
+    CalendarShareRefused,
+    /// Partage : changement refusé par le serveur alors que les
+    /// identifiants sont bons (souvent un agenda partagé avec
+    /// l'utilisateur, que seul son propriétaire peut partager).
+    CalendarShareForbidden,
+    /// Partage : serveur injoignable ou trop lent (`detail` : cause brute).
+    CalendarShareUnreachable,
+    /// Partage : certificat du serveur refusé (`detail` : cause brute).
+    CalendarShareCertificate,
+    /// Partage : réponse du serveur en erreur ou illisible.
+    CalendarShareServerError,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -365,6 +419,10 @@ pub enum FieldDto {
     CardDavServer,
     /// Carnet distant choisi (pas proposé par la recherche).
     CardDavBook,
+    /// Adresse du serveur de l'agenda en ligne.
+    OnlineCalendarServer,
+    /// Agendas en ligne choisis (aucun, ou pas proposés par la recherche).
+    OnlineCalendarChoice,
     /// Agenda (identifiant).
     Calendar,
     /// Nom d'un agenda.
@@ -2722,10 +2780,116 @@ pub struct CalendarDto {
     /// Agenda principal de son propriétaire, créé d'office.
     pub primary: bool,
     pub owner: CalendarOwnerDto,
+    /// Lecture seule, décidée en Rust : agenda abonné par lien, ou agenda
+    /// en ligne sans droit d'écriture. Ni destination d'un événement créé,
+    /// déplacé ou importé, ni modifiable ; ses événements s'ouvrent en
+    /// consultation.
+    pub read_only: bool,
     /// Abonnement d'un agenda publié par lien (lecture seule) ; absent
     /// pour un autre agenda.
     #[specta(optional)]
     pub subscription: Option<CalendarSubscriptionDto>,
+}
+
+/// Possibilité de partager un agenda : proposée, ou la raison qui
+/// l'empêche (expliquée à la place de l'action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarSharingStateDto {
+    Available,
+    /// Agenda qui n'est pas en ligne.
+    NotOnline,
+    /// Agenda partagé avec l'utilisateur, ou en lecture seule.
+    NotOwner,
+    /// Serveur qui ne permet pas le partage.
+    NotSupported,
+    /// Serveur injoignable pour le moment.
+    Unknown,
+}
+
+/// Possibilité de partager un agenda de la liste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarSharingDto {
+    pub calendar_id: u32,
+    pub state: CalendarSharingStateDto,
+}
+
+/// Droit donné à une personne invitée à un agenda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareAccessDto {
+    Read,
+    ReadWrite,
+}
+
+/// Réponse d'une personne invitée à un agenda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareStatusDto {
+    Accepted,
+    Pending,
+    Declined,
+    /// Adresse inconnue du serveur.
+    Invalid,
+}
+
+/// Personne qui a accès à un agenda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ShareeDto {
+    /// Désignation du serveur, renvoyée pour retirer le partage.
+    pub id: String,
+    /// Adresse mail, si la personne est désignée par elle.
+    pub address: Option<String>,
+    /// Nom donné par le serveur ; vide s'il n'en donne pas.
+    pub name: String,
+    pub access: ShareAccessDto,
+    pub status: ShareStatusDto,
+}
+
+/// Personnes qui ont accès à un agenda, relues sur le serveur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarSharesDto {
+    pub sharees: Vec<ShareeDto>,
+    /// Personnes que le serveur liste mais qui ne sont pas présentées.
+    pub omitted: u32,
+}
+
+/// Invitation reçue à un agenda partagé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ShareInvitationDto {
+    /// Compte qui a reçu l'invitation.
+    pub account_id: u32,
+    /// Identifiant de l'invitation, renvoyé pour y répondre.
+    pub uid: String,
+    /// Nom de l'agenda ; vide s'il n'en a pas.
+    pub calendar_name: String,
+    /// Nom du propriétaire ; vide s'il n'en a pas.
+    pub owner_name: String,
+    pub owner_address: Option<String>,
+    /// Nom que Rust donnera à l'agenda accepté si ni le serveur ni
+    /// l'invitation ne le nomment (l'invitant, nom suivi de l'adresse,
+    /// raccourci au besoin) ; à montrer à la place de `calendar_name` vide.
+    pub fallback_name: String,
+    pub access: ShareAccessDto,
+}
+
+/// Effet d'une réponse à une invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareReplyOutcomeDto {
+    Declined,
+    /// Agenda ajouté au compte (`calendar_id`).
+    Linked,
+    /// Acceptée ; l'agenda sera proposé en reliant de nouveau l'agenda en
+    /// ligne du compte.
+    AcceptedNotLinked,
+}
+
+/// Réponse à une invitation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ShareReplyDto {
+    pub outcome: ShareReplyOutcomeDto,
+    pub calendar_id: Option<u32>,
 }
 
 /// Cause du dernier échec du rafraîchissement d'un agenda abonné.
@@ -2765,6 +2929,110 @@ pub struct CalendarSubscriptionDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
 pub struct CalendarSubscriptionEventDto {
     pub calendars: Vec<u32>,
+}
+
+/// Proposition pour relier l'agenda en ligne d'un compte : adresse du
+/// serveur et identifiant déduits du compte, modifiables.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarProposalDto {
+    pub server: String,
+    pub username: String,
+    /// Le compte se connecte par son fournisseur (OAuth) : il n'a pas de
+    /// mot de passe de courrier à reprendre.
+    pub oauth: bool,
+}
+
+/// Agenda proposé par le serveur.
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct OnlineCalendarChoiceDto {
+    /// Adresse de l'agenda, rendue telle quelle pour le relier.
+    pub url: String,
+    /// Nom donné par le serveur (nettoyé ; vide s'il n'en donne pas).
+    pub name: String,
+    pub color: Option<LabelColorDto>,
+    /// Modifiable ici ; sinon relié en lecture seule.
+    pub writable: bool,
+    /// Agenda par défaut du serveur, relié à l'agenda principal du compte.
+    pub default: bool,
+}
+
+/// Étape de la recherche des agendas en ligne : agendas trouvés, ou hôte
+/// qui demande le mot de passe et ne le recevra qu'une fois confirmé
+/// (`confirm_online_calendar_host`).
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct OnlineCalendarSearchDto {
+    /// Hôte à confirmer avant de lui envoyer le mot de passe (nom, suivi du
+    /// port s'il n'est pas 443) ; `calendars` est alors vide.
+    pub confirm_host: Option<String>,
+    /// Identifiant opaque de cette étape, à rendre avec la réponse de
+    /// l'utilisateur (`confirm_online_calendar_host`,
+    /// `skip_online_calendar_host`) : une réponse à une autre étape est
+    /// refusée sans effet.
+    pub confirm_step: Option<String>,
+    pub calendars: Vec<OnlineCalendarChoiceDto>,
+}
+
+/// Bilan d'une synchronisation de l'agenda en ligne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarReportDto {
+    /// Événements créés, modifiés ou supprimés dans Norelly.
+    pub pulled: u32,
+    /// Événements créés, modifiés ou supprimés sur le serveur.
+    pub pushed: u32,
+    /// Événements laissés de côté ou remis à la prochaine fois.
+    pub skipped: u32,
+}
+
+/// Raison de l'échec de la dernière synchronisation de l'agenda en ligne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OnlineCalendarFailureDto {
+    Unauthorized,
+    Network,
+    Certificate,
+    NotFound,
+    TooLarge,
+    Server,
+    Storage,
+    Keyring,
+}
+
+/// Dernière synchronisation de l'agenda en ligne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarSyncDto {
+    /// Date (secondes Unix).
+    pub at: u32,
+    pub report: Option<OnlineCalendarReportDto>,
+    pub failure: Option<OnlineCalendarFailureDto>,
+}
+
+/// Agenda en ligne relié d'un compte (sans mot de passe).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarLinkDto {
+    pub server: String,
+    pub username: String,
+    /// Agendas reliés (identifiants des agendas de Norelly).
+    pub calendars: Vec<u32>,
+    /// Parmi eux, ceux en lecture seule.
+    pub read_only: Vec<u32>,
+}
+
+/// État de l'agenda en ligne d'un compte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarStatusDto {
+    pub account: u32,
+    /// Absent : aucun agenda en ligne relié.
+    pub link: Option<OnlineCalendarLinkDto>,
+    pub last_sync: Option<OnlineCalendarSyncDto>,
+    /// Une synchronisation, une liaison ou une déliaison est en cours.
+    pub syncing: bool,
+}
+
+/// Agenda en ligne d'un compte synchronisé en arrière-plan : la liste des
+/// agendas, la période affichée et l'état du compte sont à relire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
+pub struct OnlineCalendarEventDto {
+    pub account: u32,
 }
 
 /// Bilan d'un import d'agenda : objets (événements et séries) ajoutés,
@@ -3249,6 +3517,16 @@ pub enum EventTimesDto {
     },
 }
 
+/// Voie d'envoi des invitations d'une réunion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum InvitationRouteDto {
+    /// Par mail, depuis le compte qui organise.
+    Mail,
+    /// Par le serveur de l'agenda en ligne, à l'enregistrement.
+    Server,
+}
+
 /// Disponibilité pendant un événement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -3546,4 +3824,56 @@ pub enum ReminderNotificationDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
 pub struct ReminderEventDto {
     pub notifications: Vec<ReminderNotificationDto>,
+}
+
+/// Disponibilités demandées pour une réunion : jours examinés à partir de
+/// `first` dans le fuseau `zone`, durée en minutes, compte qui organise,
+/// participants, `UID` de la réunion modifiée. Tout est revalidé par le
+/// domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct AvailabilityRequestDto {
+    pub first: CivilDateDto,
+    pub days: u32,
+    pub zone: String,
+    pub minutes: u32,
+    pub account: Option<u32>,
+    pub attendees: Vec<String>,
+    pub exclude: Option<String>,
+}
+
+/// Période, en heures locales (`AAAA-MM-JJTHH:MM:SS`) du fuseau demandé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TimeSlotDto {
+    pub start: String,
+    pub end: String,
+}
+
+/// Disponibilités d'un participant : ses périodes occupées, ou `None`
+/// quand elles sont inconnues.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AttendeeAvailabilityDto {
+    pub address: String,
+    pub busy: Option<Vec<TimeSlotDto>>,
+}
+
+/// D'où viennent les disponibilités des participants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AvailabilitySourceDto {
+    NoAttendee,
+    NotLinked,
+    NotSupported,
+    Unavailable,
+    Server,
+}
+
+/// Disponibilités d'une réunion et créneaux proposés.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AvailabilityDto {
+    pub own: Vec<TimeSlotDto>,
+    pub own_incomplete: bool,
+    pub attendees: Vec<AttendeeAvailabilityDto>,
+    pub source: AvailabilitySourceDto,
+    pub free: Vec<TimeSlotDto>,
+    pub suggestions: Vec<TimeSlotDto>,
 }

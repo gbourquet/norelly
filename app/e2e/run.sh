@@ -20,7 +20,8 @@
 #   GNOME Keyring.
 # - Produit les captures d'écran de la documentation utilisateur
 #   (e2e/captures), recopiées dans docs/utilisateur/<langue>/captures.
-# - Démarre un faux serveur CardDAV (carddav.norelly.test, e2e/carddav.mjs)
+# - Démarre un faux serveur CardDAV (carddav.norelly.test, e2e/carddav.mjs,
+#   qui sert aussi l'agenda en ligne, e2e/caldav.mjs)
 #   dont le certificat est signé par une seconde autorité de test, limitée
 #   à ce nom et générée pour l'occasion ; elle rejoint la première dans
 #   SSL_CERT_FILE. La synchronisation du carnet n'admet aucune exception de
@@ -157,6 +158,7 @@ docker run -d --name "$run_id-canary" --network "$network" --network-alias canar
 docker run -d --name "$run_id-carddav" --network "$network" --network-alias carddav.norelly.test \
   -e NORELLY_E2E_PASSWORD="$password" \
   -v "$root/app/e2e/carddav.mjs:/carddav.mjs:ro" \
+  -v "$root/app/e2e/caldav.mjs:/caldav.mjs:ro" \
   -v "$workdir/carddav.crt:/certs/tls.crt:ro" \
   -v "$workdir/carddav.key:/certs/tls.key:ro" \
   "$image" node /carddav.mjs >/dev/null

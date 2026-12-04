@@ -193,7 +193,7 @@ impl World {
         .await
     }
 
-    async fn remove(&self, message: MessageId) -> Result<(), InvitationActionFailure> {
+    async fn remove(&self, message: MessageId) -> Result<CalendarId, InvitationActionFailure> {
         RemoveCancelledEvent {
             invitations: &self.mail,
             accounts: &self.accounts,
@@ -588,7 +588,7 @@ async fn mise_a_jour_d_un_autre_expediteur_ou_plus_ancienne_ignoree() {
 #[tokio::test]
 async fn annulation_appliquee_puis_retrait_propose() {
     let world = World::real().await;
-    world.calendar(true).await;
+    let primary = world.calendar(true).await;
     let request = world.record(1, Method::Request, SAMPLE_INVITATION).await;
     world.apply().await;
     let cancelled = world.record(3, Method::Cancel, &cancel()).await;
@@ -608,7 +608,7 @@ async fn annulation_appliquee_puis_retrait_propose() {
         world.remove(request).await,
         Err(InvitationActionFailure::NotProposed)
     ));
-    assert!(world.remove(cancelled).await.is_ok());
+    assert_eq!(world.remove(cancelled).await.ok(), Some(primary));
     assert_eq!(world.entry().await, None);
     // Déjà retiré : plus proposé.
     assert!(matches!(
@@ -1110,6 +1110,15 @@ impl CalendarCodec for CountingCodec {
         stamp: Instant,
     ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
         self.inner.encode_itip(method, object, stamp)
+    }
+
+    fn encode_resource(
+        &self,
+        object: &CalendarObject,
+        stamp: Instant,
+        agent: norelly_domain::calendar::remote::ScheduleAgent,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_resource(object, stamp, agent)
     }
 }
 

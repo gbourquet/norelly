@@ -30,7 +30,9 @@ use norelly_sqlite::{Database, SqliteAccountRepository, SqliteCertificateExcepti
 use norelly_tls::TlsClientFactory;
 
 use crate::calendar::CalendarServices;
+use crate::calendar::online::OnlineCalendarServices;
 use crate::calendar::reminders::ReminderServices;
+use crate::calendar::sharing::SharingServices;
 use crate::calendar::subscriptions::SubscriptionServices;
 use crate::carddav::CardDavServices;
 use crate::contact_import::PendingImport;
@@ -491,6 +493,11 @@ pub struct AppState {
     pub reminders: ReminderServices,
     /// Agendas abonnés par lien et leur rafraîchissement.
     pub subscriptions: SubscriptionServices,
+    /// Agenda en ligne des comptes, synchronisé par CalDAV (ADR-019).
+    pub online: OnlineCalendarServices,
+
+    /// Partage des agendas en ligne.
+    pub sharing: SharingServices,
     pub local_data: FsAccountDataStore,
     pub test: AppTestConnection,
     pub discover: AppDiscoverSettings,
@@ -614,6 +621,11 @@ impl AppState {
             Ok(r) => AppSrvResolver::System(Box::new(r)),
             Err(e) => AppSrvResolver::Unavailable(e),
         };
+        // Enregistrement SRV `_caldavs._tcp` de l'agenda en ligne.
+        let online_srv = match HickorySrvResolver::from_system() {
+            Ok(r) => AppSrvResolver::System(Box::new(r)),
+            Err(e) => AppSrvResolver::Unavailable(e),
+        };
         let secrets = Arc::new(AppSecretStore::with_reopen(
             keyring,
             KEYRING_REOPEN_DELAY,
@@ -653,6 +665,10 @@ impl AppState {
             norelly_webdav::WebDavClient::new(&tls).map_err(|e| e.to_string()),
             norelly_sqlite::carddav::SqliteCardDavStore::new(db.clone()),
         );
+        // Un seul client CalDAV pour l'agenda en ligne et son partage :
+        // même configuration TLS, même réserve de connexions (ses copies
+        // partagent l'instance).
+        let caldav = norelly_webdav::WebDavClient::new(&tls).map_err(|e| e.to_string());
         Ok(Self {
             mail,
             carddav,
@@ -672,6 +688,14 @@ impl AppState {
                 .map_err(|e| e.to_string()),
                 FeedLinks(Arc::clone(&secrets)),
             ),
+            online: OnlineCalendarServices::new(
+                caldav.clone(),
+                norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
+                Arc::clone(&secrets),
+                online_srv,
+                SqliteAccountRepository::new(db.clone()),
+            ),
+            sharing: SharingServices::new(caldav),
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),
             imports: ContactImports::default(),
@@ -687,6 +711,17 @@ impl AppState {
             unconfirmed_hosts: Mutex::new(Vec::new()),
             undoable_ops: Mutex::new(VecDeque::new()),
         })
+    }
+
+    /// Des événements des agendas `calendars` ont été écrits ici : les
+    /// rappels sont recalculés et le compte de chacun de ces agendas, s'il
+    /// est relié à un agenda en ligne, synchronisé peu après (les autres
+    /// comptes ne le sont pas).
+    pub fn calendar_changed(&self, calendars: &[norelly_domain::calendar::agenda::CalendarId]) {
+        self.reminders.changed();
+        for calendar in calendars {
+            self.online.local_change(*calendar);
+        }
     }
 
     /// Fichier des mots de passe (repli sans trousseau).

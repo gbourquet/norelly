@@ -7,22 +7,29 @@
 //! l'événement y est ajouté s'il n'y est pas ; Refuser : il en est
 //! retiré), la garde avec le message et, sauf réponse silencieuse, met
 //! le message de réponse à l'organisateur dans la file d'envoi du compte
-//! qui a reçu l'invitation.
+//! qui a reçu l'invitation ; sauf si l'événement est rangé dans un
+//! agenda dont le serveur transmet lui-même la réponse
+//! (`norelly_domain::calendar::remote::scheduling::invitation_route`).
 //! Les règles sont dans `norelly_domain::calendar::reply`.
 
 use std::fmt;
 use std::sync::Arc;
 
 use norelly_domain::address::EmailAddress;
-use norelly_domain::calendar::itip::received_object;
+use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::itip::updates::standing;
+use norelly_domain::calendar::itip::{Method, received_object};
 use norelly_domain::calendar::mail_link::MailLink;
+use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::remote::scheduling::{InvitationRoute, invitation_route};
 use norelly_domain::calendar::reply::{
-    RecordedResponse, ReplyComment, ReplyError, Response, answer, reply_mail, respondable,
+    RecordedResponse, ReplyComment, ReplyError, Response, answer, invited_as, reply_mail,
+    respondable,
 };
 use norelly_domain::ports::{
     CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, InvitationResponseStore,
-    InvitationStore, ItipComposer, MessageId, OutboxId, OutboxStore, StoreError,
+    InvitationStore, ItipComposer, MessageId, OutboxId, OutboxStore, ServerSchedulingStore,
+    StoreError,
 };
 
 use super::imip::{ItipSendFailure, SendItip};
@@ -92,7 +99,7 @@ impl<I, S, C, M, O> fmt::Debug for RespondToInvitation<'_, I, S, C, M, O> {
 impl<I, S, C, M, O> RespondToInvitation<'_, I, S, C, M, O>
 where
     I: InvitationStore + InvitationResponseStore,
-    S: CalendarStore + CalendarQuery,
+    S: CalendarStore + CalendarQuery + ServerSchedulingStore,
     C: CalendarCodec,
     M: ItipComposer,
     O: OutboxStore,
@@ -141,7 +148,13 @@ where
             }
         };
         let answered = answer(&object, response).map_err(|_| RespondFailure::Unavailable)?;
+        let primary = match calendar {
+            Some(_) => None,
+            None => primary_calendar(self.calendars, item.account).await?,
+        };
+        let by_server = self.by_server(calendar.or(primary), &answered).await?;
         let prepared = match reply {
+            Some(_) if by_server => None,
             Some(texts) => {
                 let mail = reply_mail(
                     &answered,
@@ -163,7 +176,7 @@ where
             (Response::Decline, None) => {}
             (_, Some(calendar)) => self.calendars.replace_object(calendar, &answered).await?,
             (_, None) => {
-                let Some(primary) = primary_calendar(self.calendars, item.account).await? else {
+                let Some(primary) = primary else {
                     return Err(RespondFailure::NoPrimary);
                 };
                 self.calendars.create_object(primary, &answered).await?;
@@ -181,6 +194,20 @@ where
             None => None,
         };
         Ok(Responded { queued })
+    }
+
+    /// Le serveur de l'agenda `calendar` transmet lui-même la réponse
+    /// enregistrée dans `answered` : rien ne part par mail.
+    async fn by_server(
+        &self,
+        calendar: Option<CalendarId>,
+        answered: &CalendarObject,
+    ) -> Result<bool, StoreError> {
+        let (Some(calendar), Some(own)) = (calendar, invited_as(answered)) else {
+            return Ok(false);
+        };
+        let scheduling = self.calendars.calendar_scheduling(calendar).await?;
+        Ok(invitation_route(Method::Reply, own, scheduling.as_ref()) == InvitationRoute::Server)
     }
 }
 

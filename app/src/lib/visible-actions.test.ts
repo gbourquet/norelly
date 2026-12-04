@@ -420,12 +420,21 @@ describe("agenda", () => {
     expect(search.label?.()).toBe("Rechercher dans l'agenda");
   });
 
-  it("liste des agendas : des boutons visibles pour créer, importer, s'abonner", () => {
-    const actions = calendarListActions();
-    expect(ids(actions)).toEqual(["calendar.new", "calendar.import", "calendar.subscribe"]);
-    expect(actions[0]?.label?.()).toBe("Nouvel agenda");
-    expect(actions[1]?.label?.()).toBe("Importer un agenda…");
-    expect(actions[2]?.label?.()).toBe("S'abonner à un agenda…");
+  it("liste des agendas : des boutons visibles pour créer, importer, s'abonner, envoyer ses disponibilités", () => {
+    // Deux boutons sous la liste ; les actions rares dans « Plus… », sans
+    // en retirer aucune.
+    const { primary, more } = calendarListActions();
+    expect(ids(primary)).toEqual(["calendar.new", "calendar.subscribe"]);
+    expect(ids(more)).toEqual([
+      "calendar.import",
+      "calendar.sync-online",
+      "calendar.send-availability",
+    ]);
+    expect(primary[0]?.label?.()).toBe("Nouvel agenda");
+    expect(primary[1]?.label?.()).toBe("S'abonner à un agenda…");
+    expect(more[0]?.label?.()).toBe("Importer un agenda…");
+    expect(more[1]?.label?.()).toBe("Synchroniser maintenant");
+    expect(more[2]?.label?.()).toBe("Envoyer mes disponibilités…");
   });
 
   it("précédent et suivant disent ce qu'ils font selon la vue", () => {

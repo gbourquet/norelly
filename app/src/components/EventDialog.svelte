@@ -3,7 +3,8 @@
   // début et fin avec leur fuseau, répétition (choix simple ou
   // personnalisée ; une règle reçue d'ailleurs est gardée), lieu, lien de
   // visio, description, occupé ou libre, participants d'une réunion et
-  // compte qui envoie les invitations. Création ou modification ; Rust
+  // compte qui envoie les invitations, disponibilités des participants et
+  // créneaux proposés. Création ou modification ; Rust
   // revalide tout.
   import { m } from "../lib/paraglide/messages.js";
   import Modal from "./Modal.svelte";
@@ -18,6 +19,8 @@
   } from "../lib/repeat";
   import EventReminders from "./EventReminders.svelte";
   import RecipientInput from "./RecipientInput.svelte";
+  import MeetingAvailabilityPanel from "./MeetingAvailabilityPanel.svelte";
+  import type { MeetingAvailability } from "../lib/meeting-availability.svelte";
 
   interface Props {
     editor: EventEditorState;
@@ -27,9 +30,12 @@
     zone: string;
     /** Langue des libellés de la répétition. */
     locale: string;
+    /** Disponibilités des participants et créneaux proposés ; absent, le
+     * dialogue ne les propose pas. */
+    availability?: MeetingAvailability;
   }
 
-  let { editor, calendars, accounts, zone, locale }: Props = $props();
+  let { editor, calendars, accounts, zone, locale, availability }: Props = $props();
 
   const SIMPLE_PRESETS = ["daily", "weekly", "monthly", "yearly"] as const;
 
@@ -41,6 +47,13 @@
 
   $effect(() => {
     if (editor.mode === "edit") otherEndZone = form.endZone !== "" && form.endZone !== form.zone;
+  });
+
+  // Qui envoie les invitations : relu quand l'agenda, le compte ou la
+  // présence d'invités change.
+  $effect(() => {
+    void [editor.mode, form.calendar, editor.sender, form.attendees.length > 0];
+    void editor.refreshInvitationRoute();
   });
 
   function calendarLabel(calendar: CalendarDto): string {
@@ -119,7 +132,14 @@
               {/each}
             </select>
           </label>
-          <p class="note">{m.event_invitations_note()}</p>
+          <p class="note">
+            {editor.invitationsByServer
+              ? m.event_invitations_note_server()
+              : m.event_invitations_note()}
+          </p>
+          {#if availability !== undefined}
+            <MeetingAvailabilityPanel {editor} {availability} {locale} />
+          {/if}
         {/if}
       </div>
     {:else if editor.organizerName !== null}

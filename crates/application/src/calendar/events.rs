@@ -7,6 +7,11 @@
 //! `norelly_domain::calendar::series` ; l'`UID` d'un nouvel événement ou
 //! d'une nouvelle série est tiré par l'appelant (le domaine ne tire pas
 //! d'aléa).
+//!
+//! Les invitations d'une réunion partent par mail, sauf pour un agenda
+//! dont le serveur les envoie lui-même : la voie est décidée par le
+//! domaine (`norelly_domain::calendar::remote::scheduling`) d'après ce que
+//! le serveur de l'agenda annonce ([`ServerSchedulingStore`]).
 
 use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::edit::{
@@ -14,15 +19,17 @@ use norelly_domain::calendar::edit::{
 };
 use norelly_domain::calendar::event::{Event, EventTime};
 use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::remote::{RemoteCalendarLink, is_read_only as is_remote_read_only};
 use norelly_domain::calendar::series::{
     EditScope, OccurrenceChoice, SeriesChange, check_target, delete_occurrence, edit_occurrence,
     shown_occurrence,
 };
-use norelly_domain::calendar::subscription::is_read_only;
+use norelly_domain::calendar::subscription::{Subscription, is_read_only as is_subscribed};
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::ports::{
     CalendarCodec, CalendarQuery, CalendarStore, CalendarStoreError, CalendarSubscriptionStore,
-    ItipComposer, OutboxId, OutboxStore, RecurrenceExpander, StoreError, TimeZones,
+    CalendarSyncStore, ItipComposer, OutboxId, OutboxStore, RecurrenceExpander,
+    ServerSchedulingStore, StoreError, TimeZones,
 };
 
 use norelly_domain::calendar::notices::{
@@ -55,16 +62,49 @@ impl From<StoreError> for EventFailure {
     }
 }
 
-/// Aucun des agendas `calendars` n'est abonné (en lecture seule) ;
-/// sinon `ReadOnlyCalendar`, avant toute écriture.
-async fn check_writable<S: CalendarSubscriptionStore>(
+/// Agendas en lecture seule : abonnés par lien, ou reliés à un agenda
+/// du serveur sans droit d'écriture (ADR-019). Leurs événements se lisent
+/// mais ne se créent, ne se modifient et ne se déplacent pas ici.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReadOnlyCalendars {
+    subscriptions: Vec<Subscription>,
+    links: Vec<RemoteCalendarLink>,
+}
+
+impl ReadOnlyCalendars {
+    /// Abonnements et agendas reliés de tous les comptes, lus du stockage.
+    pub async fn load<S: CalendarSubscriptionStore + CalendarSyncStore>(
+        store: &S,
+    ) -> Result<Self, StoreError> {
+        let subscriptions = store.subscriptions().await?;
+        let mut links = Vec::new();
+        for account in store.linked_accounts().await? {
+            links.extend(store.remote_calendars(account).await?);
+        }
+        Ok(Self {
+            subscriptions,
+            links,
+        })
+    }
+
+    /// L'agenda `calendar` est en lecture seule.
+    #[must_use]
+    pub fn contains(&self, calendar: CalendarId) -> bool {
+        is_subscribed(calendar, &self.subscriptions) || is_remote_read_only(calendar, &self.links)
+    }
+}
+
+/// Aucun des agendas `calendars` n'est en lecture seule
+/// ([`ReadOnlyCalendars`]) ; sinon `ReadOnlyCalendar`, avant toute
+/// écriture.
+async fn check_writable<S: CalendarSubscriptionStore + CalendarSyncStore>(
     store: &S,
     calendars: &[CalendarId],
 ) -> Result<(), EventFailure> {
-    let subscriptions = store.subscriptions().await?;
+    let read_only = ReadOnlyCalendars::load(store).await?;
     if calendars
         .iter()
-        .any(|calendar| is_read_only(*calendar, &subscriptions))
+        .any(|calendar| read_only.contains(*calendar))
     {
         return Err(CalendarStoreError::ReadOnlyCalendar.into());
     }
@@ -73,13 +113,13 @@ async fn check_writable<S: CalendarSubscriptionStore>(
 
 /// L'événement `object` de l'agenda `calendar` se modifie : événement ou
 /// série (pas une occurrence modifiée reçue sans sa série), d'un agenda
-/// qui n'est pas abonné.
-async fn editable_in<Q: CalendarSubscriptionStore>(
+/// qui n'est pas en lecture seule.
+async fn editable_in<Q: CalendarSubscriptionStore + CalendarSyncStore>(
     query: &Q,
     calendar: CalendarId,
     object: &CalendarObject,
 ) -> Result<bool, EventFailure> {
-    Ok(editable_event(object).is_ok() && !is_read_only(calendar, &query.subscriptions().await?))
+    Ok(editable_event(object).is_ok() && !ReadOnlyCalendars::load(query).await?.contains(calendar))
 }
 
 /// Un événement lu, et s'il se modifie (événement ou série) ou non
@@ -123,12 +163,14 @@ impl<S: CalendarStore, Z: TimeZones> CreateEvent<'_, S, Z> {
         invitations: &MeetingInvitations<'_, C, M, O>,
     ) -> Result<(CalendarObject, Option<OutboxId>), EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
     {
         let object = new_event(uid, draft, self.zones)?;
-        let prepared = invitations.prepare(None, &object)?;
+        let scheduling = self.store.calendar_scheduling(calendar).await?;
+        let prepared = invitations.prepare_for(None, &object, scheduling.as_ref())?;
         self.store.create_object(calendar, &object).await?;
         let queued = match &prepared {
             Some(prepared) => Some(invitations.queue(prepared).await?),
@@ -144,7 +186,7 @@ pub struct ReadEvent<'a, Q> {
     pub query: &'a Q,
 }
 
-impl<Q: CalendarQuery + CalendarSubscriptionStore> ReadEvent<'_, Q> {
+impl<Q: CalendarQuery + CalendarSubscriptionStore + CalendarSyncStore> ReadEvent<'_, Q> {
     pub async fn execute(
         &self,
         calendar: CalendarId,
@@ -168,7 +210,7 @@ pub struct UpdateEvent<'a, S, Z> {
     pub zones: &'a Z,
 }
 
-impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
+impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore + CalendarSyncStore, Z: TimeZones>
     UpdateEvent<'_, S, Z>
 {
     /// Remplace l'événement `uid` de l'agenda `calendar` d'après le
@@ -222,6 +264,7 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
         invitations: &MeetingInvitations<'_, C, M, O>,
     ) -> Result<(CalendarObject, Option<OutboxId>), EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -232,7 +275,8 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
             .await?
             .ok_or(EventFailure::NotFound)?;
         let edited = edited_event(&current, draft, self.zones)?;
-        let prepared = invitations.prepare(Some(&current), &edited)?;
+        let scheduling = self.store.calendar_scheduling(target).await?;
+        let prepared = invitations.prepare_for(Some(&current), &edited, scheduling.as_ref())?;
         self.store_edited(calendar, uid, target, &edited).await?;
         let queued = match &prepared {
             Some(prepared) => Some(invitations.queue(prepared).await?),
@@ -242,7 +286,7 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
     }
 }
 
-impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
+impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore + CalendarSyncStore, Z: TimeZones>
     UpdateEvent<'_, S, Z>
 {
     /// Comme [`Self::execute`], en prévenant les participants de la
@@ -257,6 +301,7 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
         notices: &AttendeeNotices<'_, C, M, O>,
     ) -> Result<(CalendarObject, Vec<OutboxId>), EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -271,7 +316,9 @@ impl<S: CalendarStore + CalendarQuery + CalendarSubscriptionStore, Z: TimeZones>
             &edited_event(&current, draft, self.zones)?,
             self.zones,
         );
-        let prepared = notices.prepare(update_notices(&current, &edited, None))?;
+        let scheduling = self.store.calendar_scheduling(target).await?;
+        let prepared =
+            notices.prepare_for(update_notices(&current, &edited, None), scheduling.as_ref())?;
         self.store_edited(calendar, uid, target, &edited).await?;
         let queued = notices.queue(&prepared).await?;
         Ok((edited, queued))
@@ -314,6 +361,7 @@ impl<S: CalendarStore + CalendarQuery> DeleteEvent<'_, S> {
         notices: &AttendeeNotices<'_, C, M, O>,
     ) -> Result<Vec<OutboxId>, EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -324,7 +372,11 @@ impl<S: CalendarStore + CalendarQuery> DeleteEvent<'_, S> {
             .await?
             .ok_or(EventFailure::NotFound)?;
         editable_event(&current)?;
-        let prepared = notices.prepare(deletion_notices(&current, Deletion::Whole))?;
+        let scheduling = self.store.calendar_scheduling(calendar).await?;
+        let prepared = notices.prepare_for(
+            deletion_notices(&current, Deletion::Whole),
+            scheduling.as_ref(),
+        )?;
         self.delete(calendar, uid).await?;
         Ok(notices.queue(&prepared).await?)
     }
@@ -348,8 +400,11 @@ pub struct ReadOccurrence<'a, Q, Z, X> {
     pub expander: &'a X,
 }
 
-impl<Q: CalendarQuery + CalendarSubscriptionStore, Z: TimeZones, X: RecurrenceExpander>
-    ReadOccurrence<'_, Q, Z, X>
+impl<
+    Q: CalendarQuery + CalendarSubscriptionStore + CalendarSyncStore,
+    Z: TimeZones,
+    X: RecurrenceExpander,
+> ReadOccurrence<'_, Q, Z, X>
 {
     pub async fn execute(
         &self,
@@ -428,6 +483,7 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         notices: &AttendeeNotices<'_, C, M, O>,
     ) -> Result<(SeriesChange, Vec<OutboxId>), EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -436,11 +492,11 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         let key = request.key;
         let (current, change) = self.change(calendar, uid, request).await?;
         let change = rescheduled_change(&current, key, change, self.zones);
-        let prepared = notices.prepare(update_notices(
-            &current,
-            &change.object,
-            change.split.as_ref(),
-        ))?;
+        let scheduling = self.store.calendar_scheduling(target).await?;
+        let prepared = notices.prepare_for(
+            update_notices(&current, &change.object, change.split.as_ref()),
+            scheduling.as_ref(),
+        )?;
         self.store_change(calendar, uid, target, &change).await?;
         let queued = notices.queue(&prepared).await?;
         Ok((change, queued))
@@ -563,6 +619,7 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
         notices: &AttendeeNotices<'_, C, M, O>,
     ) -> Result<Vec<OutboxId>, EventFailure>
     where
+        S: ServerSchedulingStore,
         C: CalendarCodec,
         M: ItipComposer,
         O: OutboxStore,
@@ -592,7 +649,8 @@ impl<S: CalendarStore + CalendarQuery, Z: TimeZones, X: RecurrenceExpander>
             }
             (Some(rest), _) => deletion_notices(&current, Deletion::Following { rest }),
         };
-        let prepared = notices.prepare(planned)?;
+        let scheduling = self.store.calendar_scheduling(calendar).await?;
+        let prepared = notices.prepare_for(planned, scheduling.as_ref())?;
         self.store_rest(calendar, uid, rest.as_ref()).await?;
         Ok(notices.queue(&prepared).await?)
     }

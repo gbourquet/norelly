@@ -1,5 +1,6 @@
 // Import d'un agenda de bout en bout, à la souris :
-// - « Importer un agenda… », sous la liste des agendas, ouvre le sélecteur
+// - « Importer un agenda… », dans « Plus… » sous la liste des agendas,
+//   ouvre le sélecteur
 //   du système ; un export de Google Agenda donne un aperçu chiffré pour
 //   l'agenda proposé, puis pour un nouvel agenda nommé d'après le fichier ;
 // - l'import crée l'agenda « google » et ses événements ;
@@ -13,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { $, expect } from "@wdio/globals";
 import {
+  calendarListAction,
   chooseOption,
   importDestination,
   openMenu,
@@ -30,10 +32,10 @@ const dialog = (title) => $(`//*[@role="dialog"][.//*[normalize-space()="${title
 
 const pickTitle = "Choisir l'agenda à importer";
 
-/** « Importer un agenda… » sous la liste, fichier choisi ; renvoie la
- * fenêtre d'aperçu. */
+/** « Importer un agenda… » dans « Plus… » sous la liste, fichier
+ * choisi ; renvoie la fenêtre d'aperçu. */
 async function importFile(name) {
-  await $('section[aria-labelledby="calendar-list-title"]').$("button*=Importer un agenda").click();
+  await calendarListAction("Importer un agenda…");
   await pickFile(pickTitle, path.join(data, name));
   const preview = dialog("Importer un agenda");
   await preview.waitForDisplayed({ timeout: 20000 });

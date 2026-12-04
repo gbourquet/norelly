@@ -56,6 +56,10 @@ et nombres suivent la langue choisie.
   vie privée illisible (masquer l'expéditeur et le sujet, ne jamais marquer
   comme lu) s'applique.
 - Échec d'installation d'une mise à jour : message d'erreur.
+- Norelly relancé alors qu'il est déjà ouvert : aucune seconde fenêtre ;
+  celle qui est ouverte revient au premier plan, même réduite. Le
+  redémarrage qui suit l'installation d'une mise à jour, lui, ouvre bien
+  Norelly.
 
 ## Messages affichés
 

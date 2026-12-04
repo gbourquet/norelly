@@ -872,7 +872,7 @@ Décisions : ADR-018 ; flux de l'import d'un carnet (ADR-012).
 | Écriture par lot (`CalendarStore::import_objects`) : tout ou rien dans une transaction (`UnknownCalendar`, `DuplicateUid`, `UnknownObject`) ; lecture par `UID` dans tous les agendas (`CalendarQuery::entries_with_uids` : identifiants et `UID` lus d'abord, contenu des seuls objets cherchés) ; suite `calendar_import_contract` jouée contre le faux et SQLite | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/calendar.rs`, `crates/test-support/src/calendar_store_contracts.rs` |
 | Cas d'usage, quel que soit l'origine des octets et le décodeur (entrée `DecodedCalendar`) : source (`CalendarImportOrigin` : fichier ou pièce jointe, traduite en `ImportSource`) ; aperçu chiffré pour chaque agenda et pour un nouvel agenda (`PreviewCalendarImport` : objets lus une fois, rangés par agenda, comptés sans copie, titres des objets modifiés) ; import (`ApplyCalendarImport`) dans un agenda existant ou un nouvel agenda (`CreateCalendar` : nom libre, compte existant), plan recalculé contre l'agenda relu, relu et recalculé si l'agenda change avant l'écriture (`plan_outdated`, au plus `MAX_CALENDAR_IMPORT_ATTEMPTS`), nouvel agenda retiré si l'import échoue | `crates/application/src/calendar/import.rs` |
 | Commandes IPC `preview_calendar_import` (sélecteur natif, fichier ordinaire lu en Rust, `MAX_ICALENDAR_BYTES` vérifié avant lecture et lecture bornée, `read_bounded_file` commun avec l'import d'un carnet ; décodage hors des fils asynchrones ; aperçu chiffré et jeton ; nom de fichier nettoyé), `apply_calendar_import` (destination revalidée par le domaine avant de consommer le jeton : `CalendarId::new`, `CalendarName::new`, `LabelColor::parse`, `AccountId::new` ; jeton à usage unique, rendu après un échec ; rappels replanifiés), `discard_calendar_import` ; `preview_decoded` pour toute autre source d'octets, source gardée avec le jeton jusqu'à l'import ; titres des objets modifiés nettoyés (`server_text`, `CalendarImportTargetDto.updated_titles`) ; créneau d'aperçu générique (`PendingImport<T>`) partagé avec l'import d'un carnet ; codes `calendar_import_too_large`, `calendar_import_too_many_events`, `calendar_import_unknown_format`, `calendar_import_read_failed`, `calendar_import_expired`, `calendar_import_no_events`, `calendar_import_not_an_agenda`, `calendar_import_conflict` | `app/src-tauri/src/calendar/import.rs`, `app/src-tauri/src/contact_import.rs`, `app/src-tauri/src/ipc.rs` |
-| Interface : bouton « Importer un agenda… » sous la liste des agendas, commande `calendar.import` ; aperçu (fichier, nombre d'événements, agenda de destination ou nouvel agenda nommé d'après le fichier, ajoutés, mis à jour, laissés de côté, illisibles, titres des événements modifiés dans l'agenda choisi), import impossible sans rien à écrire ou sans nom, erreur gardée pour réessayer | `app/src/lib/calendar-import.svelte.ts`, `CalendarImportDialog.svelte`, `visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` |
+| Interface : « Importer un agenda… » dans « Plus… » sous la liste des agendas (`calendarListActions().more`), commande `calendar.import` ; aperçu (fichier, nombre d'événements, agenda de destination ou nouvel agenda nommé d'après le fichier, ajoutés, mis à jour, laissés de côté, illisibles, titres des événements modifiés dans l'agenda choisi), import impossible sans rien à écrire ou sans nom, erreur gardée pour réessayer | `app/src/lib/calendar-import.svelte.ts`, `CalendarImportDialog.svelte`, `visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` |
 
 ### Clés des messages
 
@@ -1277,6 +1277,7 @@ réunion organisée par le compte.
 | Règle | Où |
 |---|---|
 | Modèle iTIP : méthode (`Method`), réponse (`PartStat`, inconnue → `NEEDS-ACTION`), rôle (`AttendeeRole`, inconnu → `REQ-PARTICIPANT`), statut (`EventStatus`), organisateur et participants désignés par une adresse validée, nom d'une ligne borné, paramètres inconnus opaques bornés ; au plus `MAX_ATTENDEES` participants dans le modèle ; marque locale d'invitation reçue (`ReceivedInvitation`, adresse de l'utilisateur parmi les participants, jamais écrite en iCalendar) ; état d'invitation (`Event::invitation_state`, `is_pending_invitation`) | `crates/domain/src/calendar/itip.rs`, `event.rs` (`check_participants`, `received`) |
+| Nom d'un organisateur ou d'un participant à afficher (`shown_participant_name`) : nettoyé par la règle commune d'un nom de personne reçu (`received_person_name`, partagée avec l'invitant et les personnes qui ont accès d'un agenda partagé : invisibles et mise en forme retirés sauf un liant entre deux caractères visibles (`clean_single_line`) et les sélecteurs de variante, contrôles remplacés par une espace, blancs réduits ; vide s'il ne garde rien de visible : ni lettre, ni chiffre, ni symbole, seulement blancs, invisibles ou marques combinantes seules, `sender::is_combining`) ; vide aussi s'il imite une adresse (`imitates_address`) ou s'il contient un domaine (`names_a_domain`) ; appliqué à la fiche d'un événement, à la carte d'une invitation et à l'auteur d'une proposition d'horaire | `crates/domain/src/calendar/itip.rs`, `app/src-tauri/src/calendar/events.rs`, `invitations.rs` (`organizer_dto`, `attendee_dto`) |
 | Utilisateur parmi les participants (`own_attendee`, adresses sans casse), organisateur vérifié d'après l'expéditeur et `SenderAuth` (`check_organizer` : `Forged`, `Mismatch`, `Unverified`, `Authenticated`) | `crates/domain/src/calendar/itip.rs` |
 | Message iTIP : une méthode et un seul objet (`ItipMessage`), texte d'origine borné (`RawInvitation`, `MAX_INVITATION_BYTES`) ; effet sur l'agenda (`effect_of` : `REQUEST` d'un événement absent → ajouté marqué reçu et lié au mail, sans les rappels de l'expéditeur (`mark`, `Event::without_reminders`, `OpaqueProperties::without_alarms`), seulement si `added_on_receipt` (organisateur non douteux, boîte ni indésirables, ni corbeille, ni envoyés : `Reception::mailbox`) et sauf version plus ancienne déjà reçue ; jamais rien pour `REQUEST`, `CANCEL`, `DECLINECOUNTER` d'une réunion organisée par le compte (`organized_by_own`) ; mise à jour et annulation : voir plus bas ; sinon rien) ; conflit (`conflicts`, `Slot::overlaps` : autre `UID`, occupé, ni annulé ni refusé) ; marques locales retirées avant partage (`without_local_marks`) | `crates/domain/src/calendar/itip.rs` |
 | `METHOD` lu au décodage (`DecodedCalendar::method`) et écrit (`CalendarCodec::encode_itip`) ; `ORGANIZER`, `ATTENDEE`, `STATUS` dans le modèle, paramètres inconnus gardés dans une propriété relue dans un VEVENT d'emballage ; organisateur ou participant sans adresse électronique, statut inconnu, participants au-delà de la borne gardés opaques | `crates/adapters/calendar/src/itip.rs`, `codec.rs`, `convert.rs` |
@@ -1420,6 +1421,33 @@ Vérifications : `crates/domain/src/calendar/counter/tests.rs`,
 « proposition d'un autre horaire reçue » de
 `app/e2e/specs/invitations.e2e.mjs`.
 
+### Agenda en ligne qui envoie lui-même les invitations
+
+ADR-019 (« Invitations (RFC 6638) »).
+
+| Règle | Où |
+|---|---|
+| Envoi annoncé par le serveur (`ServerScheduling` : `calendar-auto-schedule` lu dans l'en-tête `DAV`, `schedule-inbox-URL` et `schedule-outbox-URL` citées revalidées par `SecretOrigin::cite`, adresses `mailto:` de `calendar-user-address-set`, au plus `MAX_SCHEDULING_ADDRESSES`) ; le serveur envoie pour une adresse (`sends_for` : annonce, boîte d'envoi, adresse du compte) | `crates/domain/src/calendar/remote/scheduling.rs` |
+| Voie d'un message iTIP (`invitation_route` : `REQUEST`, `CANCEL`, `REPLY` par le serveur s'il envoie pour l'expéditeur, sinon par mail ; `COUNTER`, `DECLINECOUNTER` toujours par mail) ; agent écrit sur une réunion enregistrée (`schedule_agent_for` : `ScheduleAgent::Server`, aucun paramètre `SCHEDULE-AGENT`, sinon `CLIENT`) | `crates/domain/src/calendar/remote/scheduling.rs`, `remote.rs` (`ScheduleAgent`), `crates/adapters/calendar/src/codec.rs` (`set_schedule_agent`) |
+| Envoi mémorisé avec les réglages du compte (port `ServerSchedulingStore`, table `caldav_scheduling`, oubliée en déliant ; `calendar_scheduling` : agenda relié en écriture seulement) ; lu par `CalDavClient::scheduling` (`PROPFIND` du principal : `schedule-inbox-URL`, `schedule-outbox-URL`, `calendar-user-address-set`, au plus `MAX_USER_ADDRESSES` ; `OPTIONS` : en-tête `DAV`, au plus `MAX_DAV_HEADERS` valeurs) ; boîte de réception jamais proposée comme agenda | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/calendar/scheduling.rs`, migration 38, `crates/adapters/webdav/src/caldav.rs` (`scheduling`), `xml.rs` (`SCHEDULING_PROPFIND`), `client.rs` (`Answer::dav`) |
+| Synchronisation de l'agenda en ligne : envoi relu à chaque passage (sans réponse : le dernier mémorisé), réunions écrites avec l'agent du compte (`schedule_agent_for`) seulement si elles ont été modifiées ici après la liaison de leur agenda (`push_agent`, date de liaison `linked_at` posée par la base, migration 39), sinon `CLIENT` : une réunion déjà là à la liaison n'est jamais renvoyée par le serveur ; boîte de réception traitée après les agendas, échec sans effet sur la synchronisation et journalisé sans détail ; adresses du compte et traducteur fournis au point d'assemblage (`ServerSchedulingSupport`) | `crates/application/src/calendar/online.rs` (`with_server_scheduling`, `refresh_scheduling`), `crates/domain/src/calendar/remote.rs` (`push_agent`), `crates/adapters/sqlite/migrations/0039_date_de_liaison.sql`, `app/src-tauri/src/calendar/online.rs` (`server_scheduling`), `state.rs` |
+| Cas d'usage des réunions : la voie consultée avant tout mail (`MeetingInvitations::prepare_for`, `AttendeeNotices::prepare_for`, `CreateEvent`, `UpdateEvent`, `DeleteEvent`, `UpdateOccurrence`, `DeleteOccurrence`, `RespondToInvitation`, `AnswerCounter::accept`) | `crates/application/src/calendar/events.rs`, `imip.rs`, `notices.rs`, `reply.rs`, `counter.rs` |
+| Boîte de réception d'agenda (`ProcessServerInbox`) : lue seulement si le serveur envoie et que la boîte est sur l'origine du compte, au plus `MAX_MULTIGET_HREFS` messages par passage, lus hors du runtime en temps borné, appliqués par le même chemin que le courrier (`apply_itip` ; expéditeur présumé `inbox_sender`, sans attestation) ; seuls les messages appliqués sont supprimés (`If-Match`), les autres laissés sur le serveur et sautés tant que leur ETag ne change pas (`SeenInboxMessages`, en mémoire par compte, oubliée en déliant ; les messages vus ne prennent pas la place des nouveaux) ; envoi relu et mémorisé (`RefreshServerScheduling`) | `crates/domain/src/calendar/remote/scheduling.rs` (`SeenInboxMessages`), `crates/application/src/calendar/scheduling.rs`, `online.rs` (`inbox_seen`), `invitations.rs` (`apply_itip`, `Delivery`) |
+| Commande `invitation_route` (agenda et compte revalidés, `InvitationRouteDto`) ; note du dialogue « Votre agenda en ligne enverra l'invitation… » relue quand l'agenda, le compte ou la présence d'invités change, réponse périmée ignorée | `app/src-tauri/src/calendar/scheduling.rs`, `app/src/lib/event-editor.svelte.ts` (`refreshInvitationRoute`), `EventDialog.svelte` |
+
+Clés des messages : `event_invitations_note_server`.
+
+Vérifications : `crates/domain/src/calendar/remote/scheduling/tests.rs`,
+`crates/adapters/calendar/tests/resource.rs`,
+`server_scheduling_store_contract` et `caldav_scheduling_contract`
+(faux, SQLite et client HTTPS : `crates/adapters/webdav/tests/caldav.rs`),
+`crates/application/src/calendar/scheduling/tests.rs`,
+`crates/application/src/calendar/online/tests.rs`,
+tests `*aucun_mail` de `crates/application/src/calendar/events/`,
+`reply/tests.rs`, `counter/tests.rs`, `event-editor-meeting.test.ts`,
+scénario `app/e2e/specs/online-calendar-scheduling.e2e.mjs` (faux serveur
+qui annonce `calendar-auto-schedule`, note de la fenêtre d'une réunion).
+
 ## Agenda : import d'un fichier vCalendar 1.0 (.vcs)
 
 Fiche : [agenda.md](../fonctionnel/agenda.md) (« Importer un ancien
@@ -1520,6 +1548,124 @@ publique : `only_public_addresses_are_kept`,
 `visible-actions.test.ts`, cible de fuzz `feed_url`, scénario
 `app/e2e/specs/calendar-subscription.e2e.mjs`.
 
+## Agenda en ligne d'un compte (CalDAV)
+
+Fiche : [agenda.md](../fonctionnel/agenda.md) (« Agenda en ligne d'un
+compte »). Décision : ADR-019 ; transport comme CardDAV (ADR-002,
+ADR-014).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Adresse et identifiant proposés d'après l'adresse du compte (fournisseur connu, sinon son domaine) | `crates/domain/src/calendar/remote.rs` (`link_proposal`, `Provider::for_domain`) |
+| Découverte : table des fournisseurs, puis cible SRV `_caldavs._tcp` (`srv_server`), enfin adresse bien connue et racine du serveur saisi (`discovery_candidates`, `CandidateSource`) ; aucune recherche SRV depuis le serveur d'un fournisseur connu (`srv_lookup_wanted`) ; refus `401` ou `403` (`CalDavError::Unauthorized`) d'une adresse essayée avec le secret : arrêt, aucun autre hôte essayé, même reçu avant tout envoi du secret (`403` direct, `401` sans défi Basic) ; `404`, `5xx` ou réponse sans agenda : adresse suivante ; hôte à confirmer sondé sans identifiants qui refuse ainsi : adresse suivante (`OnlineCalendars::explore`, `status_error`) ; mot de passe envoyé seulement après un défi `401` Basic ; toute adresse suivie (citée, redirection, `MAX_DAV_REDIRECTS` au plus) admise par l'origine du secret (`SecretOrigin::allows`, `SecretOrigin::cite`) | `remote.rs`, `crates/domain/src/discovery.rs` (`SrvService::Caldavs`), `crates/adapters/webdav/src/caldav.rs` |
+| Hôte à confirmer avant l'envoi du secret : cible SRV qui n'est ni l'origine saisie (hôte et port, `DavUrl::same_origin`) ni un hôte du fournisseur connu du domaine, ou mot de passe du courrier vers un hôte qui n'est ni le serveur ni un hôte autorisé du fournisseur du domaine (`requires_host_confirmation`) ; sondé sans identifiants (`CalDavClient::probe`), montré (`confirmation_host`) ; confirmé ou écarté (« Ne pas envoyer » : origine écartée pour toute la découverte, adresse suivante essayée) avec l'hôte montré et l'identifiant de l'étape (`DiscoveryStep::ConfirmHost { step }`, `confirm_step`), seulement comparés à ceux gardés en Rust (`OnlineCalendarError::HostChanged` s'ils diffèrent, rien d'envoyé ni retiré ; l'interface oublie alors la recherche, `forgetOnlineCalendarSearch`) ; une étape à la fois (`DiscoveryState::Exploring`), numéro de recherche (`generation`) : une étape lente d'une recherche remplacée ou oubliée n'est jamais remise, son exploration s'arrête avant toute nouvelle requête (`is_current`), la liaison n'oublie que la découverte qu'elle relie et, sous le verrou de synchronisation du compte, refuse un compte déjà relié avant tout accès au trousseau (`AlreadyLinked` : le secret en service n'est jamais remplacé) ; liaison en échec : mot de passe effacé du trousseau, sauf si le compte se trouve relié avec exactement les réglages de cette liaison (enregistrée avant l'erreur : erreur rendue, mot de passe gardé), le mot de passe du courrier est lu au trousseau après l'inscription de la découverte dans l'état `DiscoveryState::ReadingSecret` (refusé par la confirmation et la liaison ; un oubli, une purge ou une nouvelle recherche pendant la lecture l'emportent, le secret lu est oublié ; lecture en échec : découverte retirée), une confirmation rejouée ne retire pas les agendas trouvés ; découverte gardée `DISCOVERY_TTL_SECONDS` au plus (`discovery_expired`, horloge en paramètre), purgée pour tous les comptes à chaque découverte et à chaque réveil du planificateur (`purge_expired_discoveries`), oubliée à la fermeture de la fenêtre ; délai de purge : sans fermeture de la fenêtre ni nouvelle découverte, le secret d'une découverte échue reste en mémoire jusqu'au réveil suivant du planificateur, soit environ `DISCOVERY_TTL_SECONDS` + `MAX_CALENDAR_SYNC_SLEEP` (10 + 5 min), davantage si une synchronisation longue retarde ce réveil ; une découverte échue n'est plus reprise (confirmation, refus, liaison : `discovery_expired` vérifié à chaque appel) | `remote.rs`, `crates/adapters/webdav/src/caldav.rs` (`probe`), `client.rs` (`send_anonymous`), `crates/application/src/calendar/online.rs` (`OnlineCalendars::discover`, `confirm_host`, `skip_host`, `forget_discovery`, `purge_expired_discoveries`, `run_calendar_sync_scheduler`, `DiscoveryStep`) |
+| « Même mot de passe que le courrier » refusé pour un compte OAuth (`OnlineCalendarError::MailPasswordOAuth`, code `online_calendar_mail_password_oauth`) : la clé du courrier y garde le jeton de rafraîchissement ; case masquée dans la fenêtre | `online.rs` (`OnlineAccount`), `app/src-tauri/src/calendar/online.rs`, `OnlineCalendarDialog.svelte` |
+| Agendas proposés : collections d'événements seulement (`accepts_events`, listes de tâches écartées), lecture seule sans `write-content` (`writable`), nom nettoyé et couleur relue (`clean_calendar_name`, `parse_calendar_color`), agenda par défaut (`schedule-default-calendar-URL`) relié à l'agenda principal du compte (`proposed_calendars`, `plan_links`) ; choix revalidé parmi la dernière découverte gardée en Rust (`chosen_calendars`, `LinkChoiceError`) | `remote.rs`, `crates/application/src/calendar/online.rs` |
+| Synchronisation : la dernière modification gagne (`last_modified`, révision et date posées par déclencheur), rien ne disparaît sans suppression d'un côté, écritures conditionnelles (`If-Match`, `If-None-Match: *`), jeton `sync-collection` refusé : liste complète ; état de la collection retenu seulement après une synchronisation achevée (un agenda en lecture seule n'attend aucune écriture : ses objets d'ici restent ici, `guard_actions`) ; objets du serveur lus hors du runtime async en au plus `OBJECT_READ_TIMEOUT`, au-delà laissés de côté (`read_off_runtime`, `ReadTimedOut`) ; au plus `MAX_READ_TIMEOUTS_PER_SYNC` lectures trop longues par synchronisation d'un compte, les objets restants remis au passage suivant, jamais supprimés ; marques propres au poste jamais reprises du serveur (`pulled_object`, `CalendarObject::with_local_marks_of`) ; adresses d'agenda relues en base revalidées contre l'origine des réglages avant tout envoi du secret, sinon signalées et sautées (`allowed`) ; bornes `MAX_REMOTE_OBJECTS`, `MAX_OBJECT_BYTES`, `MAX_MULTIGET_HREFS` | `remote.rs`, `crates/domain/src/calendar/object.rs`, `crates/application/src/calendar/online.rs`, `crates/application/src/calendar.rs` (`read_off_runtime`), `crates/adapters/webdav/src/caldav.rs`, `crates/adapters/sqlite/src/calendar/remote.rs` |
+| Mot de passe au trousseau seulement (`SecretKey::for_caldav`, `caldav:<compte>:password`), recopié depuis celui du courrier en Rust (`PasswordChoice::SameAsMail`), effacé à la déliaison et à la suppression du compte | `crates/domain/src/ports.rs`, `online.rs`, `crates/application/src/accounts.rs` |
+| Liaison en erreur : le mot de passe rangé n'est gardé que si la relecture des réglages prouve que cette liaison est enregistrée ; relecture elle-même en échec, il est effacé (la liaison, si elle était enregistrée, reste sans mot de passe : la synchronisation échoue jusqu'à ce que l'agenda soit délié puis relié) | `online.rs` (`link`), tests `a_link_recorded_before_an_error_keeps_its_password`, `a_link_not_recorded_forgets_its_password`, `a_failed_link_whose_settings_cannot_be_reread_forgets_its_password`, `a_recorded_link_whose_settings_cannot_be_reread_is_left_without_password` |
+| Ports `CalDavClient` et `CalendarSyncStore` ; tables `caldav_accounts`, `caldav_calendars`, `caldav_resources` (migration 37) ; agenda en lecture seule refusé à l'écriture | `ports.rs`, `crates/adapters/sqlite/migrations/0037_agenda_en_ligne.sql`, `crates/adapters/sqlite/src/calendar.rs` (`is_read_only`) |
+| Agenda en ligne sans droit d'écriture en lecture seule (`remote::is_read_only`), comme un agenda abonné, dans les cas d'usage (`ReadOnlyCalendars` : `check_writable`, `editable_in`) et dans `CalendarDto.read_only` décidé en Rust ; interface : jamais destination d'un nouvel événement, d'un déplacement ou d'un import (`writableCalendars`), cadenas dans la liste, fiche en consultation expliquée | `crates/domain/src/calendar/remote.rs`, `crates/application/src/calendar/events.rs`, `app/src-tauri/src/calendar.rs` (`list_calendars`), `ipc.rs`, `calendar-manage.svelte.ts`, `CalendarList.svelte`, `EventDetailsDialog.svelte` |
+| Un seul client WebDAV (même configuration TLS) pour l'agenda en ligne et son partage, créé au point d'assemblage | `app/src-tauri/src/state.rs` |
+| Planification : au lancement, toutes les `SYNC_INTERVAL_SECONDS`, `LOCAL_CHANGE_DELAY_SECONDS` après une modification locale (rapprochées regroupées), seulement pour le compte de l'agenda modifié (`LocalChanges`, par agenda) ; une synchronisation à la fois par compte | `online.rs` (`OnlineCalendars::due_accounts`, `OnlineCalendars::sync`, `OnlineCalendars::is_syncing`, `CalendarSyncControl`, `run_calendar_sync_scheduler`), `app/src-tauri/src/state.rs` (`AppState::calendar_changed`) |
+| Commandes `propose_online_calendar`, `find_online_calendars`, `confirm_online_calendar_host` et `skip_online_calendar_host` (hôte montré en paramètre, seulement comparé ; `OnlineCalendarSearchDto` : hôte à confirmer ou agendas), `forget_online_calendar_search`, `link_online_calendars`, `online_calendar_status`, `sync_online_calendar`, `unlink_online_calendar` (entrées revalidées, erreurs en codes `online_calendar_*`) ; `OnlineCalendarEventDto` après une synchronisation de fond | `app/src-tauri/src/calendar/online.rs`, `ipc.rs`, `lib.rs` |
+| « Agenda en ligne… » dans le menu « ⋯ » d'un compte (`account.online-calendar`), « Synchroniser maintenant » dans « Plus… » sous la liste des agendas (`calendar.sync-online`) ; fenêtre : adresse, identifiant, même mot de passe coché (absent pour un compte OAuth), hôte à confirmer (« Envoyer le mot de passe à ce serveur », « Ne pas envoyer » qui continue la recherche), choix des agendas, état, Délier ; recherche oubliée à la fermeture | `app/src/components/Sidebar.svelte`, `app/src/lib/visible-actions.ts` (`calendarListActions`), `app/src/lib/online-calendar.svelte.ts`, `app/src/components/OnlineCalendarDialog.svelte`, `app/src/lib/app.svelte.ts`, `App.svelte` |
+
+Clés des messages : `online_calendar_*`, `err_online_calendar_*`,
+`field_online_calendar_*`, `cmd_account_online_calendar*`,
+`cmd_calendar_sync_online*`, `calendar_sync_online`,
+`sidebar_online_calendar`, `calendar_online_read_only*`.
+
+Vérifications : `crates/domain/src/calendar/remote/tests.rs`,
+`caldav_client_contract` (faux client et client HTTPS contre le faux
+serveur CalDAV, `crates/adapters/webdav/tests/caldav.rs`, dont la sonde
+sans identifiants), `calendar_sync_store_contract` (faux et SQLite,
+`sqlite_calendar_sync_store_passes_contract`),
+`crates/application/src/calendar/online/tests.rs`,
+`crates/application/src/accounts/tests.rs` (secret effacé avec le
+compte), `crates/application/tests/hostile_message_sql.rs`
+(`trapped_online_calendar_cannot_alter_the_database` : adresses, ETag,
+`getctag`, jetons, `UID`, noms, boîte de réception d'agenda,
+`calendar-user-address-set` et agenda partagé accepté piégés, dans
+`caldav_accounts`, `caldav_calendars`, `caldav_resources`,
+`caldav_scheduling`), `app/src-tauri/src/calendar/online/tests.rs`,
+`online-calendar.test.ts`, `visible-actions.test.ts`, `errors.test.ts`,
+`ReadOnlyCalendars` (`events/tests.rs`), `CalendarList.test.ts`,
+`EventDetailsDialog.test.ts`, `calendar-manage.test.ts`,
+scénario `app/e2e/specs/online-calendar.e2e.mjs`.
+
+## Agenda : partager un agenda en ligne
+
+Fiche : [partage-agenda.md](../fonctionnel/partage-agenda.md). Décision :
+ADR-019 (agenda en ligne du compte, même politique de transport).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Partage proposé seulement pour un agenda en ligne de l'utilisateur, ni partagé avec lui ni en lecture seule, sur un serveur qui le permet ; sinon la raison (`SharingUnavailable`) ; agenda d'un autre principal reconnu partagé avec l'utilisateur (`owned_by_someone_else` : `DAV:owner` comparé à `current-user-principal`, même origine, chemins décodés) | `crates/domain/src/calendar/remote/sharing.rs` (`sharing_available`, `server_sharing`, `owned_by_someone_else`), `crates/adapters/webdav/src/sharing.rs`, `sharing_xml.rs` (`SHARES_PROPFIND`) |
+| Personne invitée : adresse revalidée, jamais l'adresse du compte, au plus `MAX_SHAREES` personnes ; personne à retirer cherchée dans la liste relue sur le serveur ; nom d'une personne qui a accès relu comme celui de l'invitant (`inviter_name`) | `sharing.rs` (`invite`, `removal`, `ShareeId`, `bounded_sharees`) |
+| Invitations reçues : nom de l'invitant nettoyé par `received_person_name` (vide sans rien de visible) et écarté s'il imite une adresse, ou s'il nomme un domaine sans adresse connue (`inviter_name`, règles `imitates_address` et `names_a_domain` de `sender.rs`), adresse toujours affichée à côté du nom ; nom de l'agenda de l'invitation écarté s'il imite une adresse, nom de domaine admis (`invited_calendar_name`) ; agenda cité admis par l'origine du secret (`SecretOrigin::cite`), en attente seulement, sans doublon, au plus `MAX_SHARE_INVITATIONS` ; agenda accepté désigné par le serveur, sinon l'unique agenda nouveau ; agenda sans nom nommé par Rust d'après l'invitant (`shared_calendar_name` : « nom (adresse) », nom raccourci en gardant l'adresse entière, adresse seule trop longue réduite à son domaine sans partie locale tronquée (`shorten_address` : « …@domaine »), domaine ou hôte trop long privé de ses premiers labels entiers (`keep_labels`), sinon l'hôte ; au plus `MAX_CALENDAR_NAME_CHARS`), montré avant l'acceptation (`ShareInvitationDto::fallback_name`), jamais fourni par l'interface | `sharing.rs` (`read_invitation`, `pending_invitations`, `accepted_calendar`, `shared_calendar_name`) |
+| Ports `CalendarSharing` (personnes, changement, boîte des invitations, réponse) et `CalendarShareStore` (agenda accepté relié au compte) | `crates/domain/src/ports.rs` |
+| Requêtes et lecture XML (CalendarServer et ownCloud) : DTD refusée, profondeur et nombre d'éléments bornés, notifications sous la boîte et sur la même origine, `MAX_NOTIFICATION_BYTES` chacune ; principal et dossier des agendas vérifiés avant tout envoi du mot de passe | `crates/adapters/webdav/src/sharing.rs`, `sharing_xml.rs` |
+| Agenda accepté inséré avec son lien dans une transaction (`AlreadyLinked`, `NotLinked`) | `crates/adapters/sqlite/src/calendar/sharing.rs` |
+| Cas d'usage : état du partage de chaque agenda, personnes, inviter, retirer, invitations, réponse (identifiants repris du trousseau, nouvelle découverte après acceptation) ; adresse de l'agenda relue en base revalidée contre l'origine des réglages du compte, sinon l'agenda vaut non relié | `crates/application/src/calendar/sharing.rs` |
+| Commandes `calendar_sharing_support`, `calendar_shares`, `share_calendar`, `unshare_calendar`, `calendar_share_invitations`, `reply_calendar_share` (entrées revalidées, erreurs en codes `calendar_share_*` ; changement refusé par le serveur : `SharingError::Refused`, code `calendar_share_forbidden`, distinct d'un mot de passe refusé) ; synchronisation demandée après une acceptation | `app/src-tauri/src/calendar/sharing.rs`, `lib.rs`, `state.rs`, `ipc.rs` |
+| « Partager… » dans le menu « ⋯ » de l'agenda, ou la raison à sa place ; fenêtre de partage (libellé de « Retirer » : nom et adresse quand l'adresse est connue, `calendar_share_remove_named_label`) ; invitations reçues sous la liste des agendas (Accepter, Refuser) | `app/src/lib/calendar-sharing.svelte.ts`, `CalendarList.svelte`, `CalendarShareDialog.svelte`, `App.svelte`, `app.svelte.ts` |
+
+Clés des messages : `calendar_share*`, `err_calendar_share_*`.
+
+Vérifications : `crates/domain/src/calendar/remote/sharing/tests.rs`,
+`calendar_sharing_contract` (faux et client HTTPS contre le faux serveur
+CalDAV, `crates/adapters/webdav/tests/caldav_sharing.rs`),
+`calendar_share_store_contract` (faux et SQLite,
+`sqlite_calendar_share_store_passes_contract`),
+`crates/adapters/webdav/src/sharing_xml.rs` (tests),
+`crates/application/src/calendar/sharing/tests.rs`,
+`app/src-tauri/src/calendar/sharing/tests.rs`,
+`calendar-sharing.test.ts`, `CalendarList.test.ts`, `errors.test.ts`,
+scénario `app/e2e/specs/calendar-sharing.e2e.mjs`.
+
+## Agenda : disponibilités et proposition de créneaux
+
+Fiche : [disponibilites.md](../fonctionnel/disponibilites.md).
+Décisions : ADR-018 (agenda), ADR-019 (agenda en ligne, transport).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Ce qui occupe : événement occupé (`TRANSP:OPAQUE`), ni annulé ni refusé par l'utilisateur ; occurrences des séries et occurrences modifiées selon leur propre événement ; la réunion modifiée (`UID` exclu) n'occupe pas son créneau ; périodes triées et fusionnées | `crates/domain/src/calendar/availability.rs` (`blocks_time`, `busy_periods`, `merge_busy`) |
+| Jours examinés : de 1 à `MAX_AVAILABILITY_DAYS`, de minuit à minuit dans le fuseau de l'utilisateur ; heures de travail par défaut du lundi au vendredi, de 9 h à 18 h ; durée de la réunion de `MIN_MEETING_MINUTES` à `MAX_MEETING_MINUTES` | `availability.rs` (`AvailabilityWindow`, `WorkingHours`, `MeetingLength`) |
+| Moments libres : hors des périodes occupées, pendant les heures de travail, jamais avant l'instant courant (reçu en paramètre), début sur le pas `SLOT_STEP_SECONDS` compté depuis le début de la journée de travail, au moins la durée de la réunion, au plus `MAX_FREE_SLOTS` ; créneaux proposés : le début de chaque moment libre assez long, au plus `MAX_SUGGESTIONS` | `availability.rs` (`free_slots`, `suggest_slots`) |
+| Requête des disponibilités (RFC 6638) : `VFREEBUSY` iTIP `REQUEST`, identifiant de requête revalidé, participants dédoublonnés sans l'organisateur, au plus `MAX_FREEBUSY_ATTENDEES`, lignes pliées à 75 octets | `crates/domain/src/calendar/freebusy.rs` (`FreeBusyRequest`) |
+| Réponses du serveur hostiles : destinataire `mailto:` revalidé, statut `2.x` seulement, `FREEBUSY` en UTC seulement (hors `FBTYPE=FREE`), période ou durée illisible refusée, au plus `MAX_FREEBUSY_DATA_BYTES` et `MAX_BUSY_PERIODS` par participant ; réponse refusée ou absente : disponibilités inconnues, jamais libres ; occupation commune des disponibilités connues | `freebusy.rs` (`read_answers`, `parse_free_busy`, `combined_busy`) |
+| Port `FreeBusyClient` : requête postée sur la boîte d'envoi annoncée pour l'envoi des invitations (`ServerScheduling::outbox`, citée revalidée par l'origine du secret), réponse `schedule-response` bornée (`MAX_SCHEDULE_RESPONSE_BYTES`, `MAX_FREEBUSY_ATTENDEES` destinataires, DTD refusée) et rendue brute au domaine | `crates/domain/src/ports.rs`, `crates/adapters/webdav/src/freebusy.rs`, `crates/adapters/webdav/src/xml.rs` (`parse_schedule_response`) |
+| Cas d'usage : disponibilités de l'utilisateur lues dans l'agenda local (occurrences des séries, budget du passage), puis celles des participants par le serveur du compte qui organise ; non relié, sans boîte d'envoi ou sans réponse : participants inconnus et cause rendue (`AttendeeSource`), la lecture n'échoue pas ; accès au serveur : mot de passe du trousseau, boîte d'envoi mémorisée sinon relue (`RefreshServerScheduling`), son absence retenue jusqu'à la synchronisation suivante du compte, boîte relue en base revalidée contre l'origine des réglages | `crates/application/src/calendar/availability.rs` (`ReadAvailability`), `crates/application/src/calendar/online.rs` (`OnlineCalendars::remote_access`) |
+| Commande `calendar_availability` : fuseau, jours, durée, compte, participants (au plus `MAX_FREEBUSY_ATTENDEES`, `too_many_recipients`) et `UID` exclu revalidés ; identifiant de requête aléatoire ; heures rendues en heures locales du fuseau demandé | `app/src-tauri/src/calendar/availability.rs`, `ipc.rs` (`AvailabilityRequestDto`, `AvailabilityDto`) |
+| Bandeau par personne (de 8 h à 19 h, jour de la réunion), avis sur la provenance, créneaux proposés cliquables qui règlent l'horaire au fuseau de l'utilisateur ; relu quand les participants, l'horaire ou le compte changent ; réponse périmée ignorée | `app/src/lib/meeting-availability.svelte.ts` (`MeetingAvailability`, `busyBlocks`, `sourceNotice`), `app/src/lib/event-editor.svelte.ts` (`setSlot`), `MeetingAvailabilityPanel.svelte`, `EventDialog.svelte` |
+| « Envoyer mes disponibilités… » dans « Plus… » sous la liste des agendas (commande `calendar.send-availability`) : moments libres de la semaine, texte écrit par l'interface dans sa langue (un jour par ligne, fuseau), échappé dans un nouveau message avant la signature | `app/src/lib/visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` (`sendAvailability`), `meeting-availability.svelte.ts` (`availabilityMail`), `app/src/lib/compose.svelte.ts` (`prefill`) |
+
+Clés des messages : `availability_*`, `calendar_send_availability`,
+`cmd_calendar_send_availability*`.
+
+Vérifications : `crates/domain/src/calendar/availability/tests.rs`,
+`crates/domain/src/calendar/freebusy/tests.rs`,
+`free_busy_client_contract` (faux client,
+`crates/test-support/src/freebusy_contracts.rs`, et client HTTPS contre
+le faux serveur CalDAV, `crates/adapters/webdav/tests/freebusy.rs`),
+`crates/adapters/webdav/src/xml.rs` (`a_schedule_response_is_read`),
+`crates/application/src/calendar/availability/tests.rs`,
+`crates/application/src/calendar/online/tests.rs`
+(`the_remote_access_serves_the_free_busy_query`),
+`app/src-tauri/src/calendar/availability/tests.rs`,
+`meeting-availability.test.ts`, `event-editor-meeting.test.ts`,
+`compose.test.ts`, `app-availability.test.ts`,
+`MeetingAvailabilityPanel.test.ts`, `visible-actions.test.ts`,
+`docs.test.ts`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).
@@ -1557,6 +1703,8 @@ Fiche : [parametres.md](../fonctionnel/parametres.md).
 | Vérification au plus une fois par jour, sans identifiant envoyé ; mise à jour signée (minisign) vérifiée avant installation | `settings.rs` (`UPDATE_CHECK_INTERVAL_SECS`), `app/src-tauri/src/updates.rs` |
 | Jamais de préversion proposée à une version stable installée ; une préversion installée reçoit les versions plus récentes, stables ou non | `settings.rs` (`update_offer_allowed`, `a_stable_install_is_never_offered_a_prerelease`), `app/src-tauri/src/updates.rs` (`offer_accepted`, `only_newer_versions_allowed_by_the_domain_are_accepted`) |
 | Module de mise à jour compilé seulement avec la fonctionnalité `updater` (NSIS) | ADR-006, `app/src-tauri/Cargo.toml` |
+| Une seule instance : verrou du répertoire de données pris avant la base ; un second lancement envoie une ligne fixe et se termine, l'instance ramène sa fenêtre (rien d'autre n'est lu) ; sans réponse, verrou réessayé quelques secondes (relance après mise à jour) | `app/src-tauri/src/single_instance.rs` (`claim`, `answer`, `is_show_request`), `app/src-tauri/src/lib.rs` (`run`), ADR-006 (complément du 2026-12-04) |
+| Instance unique, cas limites : verrou impossible (montage sans verrous, droits) journalisé (`instance_lock_failed`) sans fenêtre ni base ; second lancement sans réponse journalisé (`instance_no_answer`) ; écoute jamais arrêtée par une erreur passagère (nouvel essai après 100 ms, erreur journalisée une fois puis au plus une fois par minute) ; Linux : le second lancement essaie la socket de son `XDG_RUNTIME_DIR` puis celle du répertoire de données, une socket impossible à créer dans le premier l'est dans le second | `single_instance.rs` (`log_startup`, `retry`, `RepeatedError`, `Endpoint::with_runtime_dir`, `bind`), tests `single_instance/tests.rs` (canal nommé : `mod windows`, joué en CI Windows) ; harnais e2e : `app/e2e/wdio.conf.mjs` attend la fin de l'application avant le scénario suivant |
 | Seuil de rapatriement entre 64 Kio et 64 Mio ; valeur illisible ou hors bornes remplacée par la valeur par défaut | `settings.rs`, port `SettingsStore` |
 | Langue : choix de la locale parmi les préférences du système, anglais en repli ; dates, heures, tailles par `Intl` avec la locale active | `app/src/lib/i18n.ts`, ADR-011 |
 

@@ -22,6 +22,7 @@
   import SquarePenIcon from "@lucide/svelte/icons/square-pen";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import RefreshIcon from "@lucide/svelte/icons/refresh-cw";
+  import CalendarSyncIcon from "@lucide/svelte/icons/calendar-sync";
   import OutboxIcon from "@lucide/svelte/icons/send-horizontal";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
@@ -143,6 +144,12 @@
     { command: "compose.outbox", icon: OutboxIcon, section: 0 },
     { command: "account.new-folder", icon: FolderPlusIcon, section: 1 },
     { command: "account.archive-folder", icon: ArchiveIcon, section: 1 },
+    {
+      command: "account.online-calendar",
+      icon: CalendarSyncIcon,
+      label: m.sidebar_online_calendar,
+      section: 1,
+    },
     { command: "account.remove", icon: TrashIcon, label: m.sidebar_remove, section: 2 },
   ];
 

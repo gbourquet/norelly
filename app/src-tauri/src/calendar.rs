@@ -19,6 +19,7 @@
 //! (ADR-011).
 
 pub mod attachment;
+pub mod availability;
 pub mod events;
 pub mod export;
 pub mod from_mail;
@@ -28,8 +29,11 @@ pub mod invitation_reply;
 pub mod invitations;
 pub mod notices;
 pub mod occurrences;
+pub mod online;
 pub mod reminders;
+pub mod scheduling;
 pub mod search;
+pub mod sharing;
 pub mod subscriptions;
 
 use std::sync::Arc;
@@ -37,6 +41,7 @@ use std::sync::Arc;
 use norelly_application::calendar::attachment::{
     CALENDAR_ATTACHMENT_READ_TIMEOUT, CalendarAttachmentReader,
 };
+use norelly_application::calendar::events::ReadOnlyCalendars;
 use norelly_application::calendar::{
     CalendarFailure, CreateCalendar, EnsurePrimaryCalendars, ManageCalendar, Period,
     PlanningFailure, PrimaryCalendarNames, ReadPeriod, ReadPlanning,
@@ -133,6 +138,7 @@ pub(crate) fn calendar_dto(stored: &StoredCalendar) -> Result<CalendarDto, IpcEr
                 account: id32(account.get())?,
             },
         },
+        read_only: false,
         subscription: None,
     })
 }
@@ -239,6 +245,9 @@ fn period_dto(
 pub async fn list_calendars(state: State<'_, AppState>) -> Result<Vec<CalendarDto>, IpcError> {
     let store = &state.calendar.store;
     let subscriptions = store.subscriptions().await.map_err(IpcError::storage)?;
+    let read_only = ReadOnlyCalendars::load(store)
+        .await
+        .map_err(IpcError::storage)?;
     store
         .calendars()
         .await
@@ -246,6 +255,7 @@ pub async fn list_calendars(state: State<'_, AppState>) -> Result<Vec<CalendarDt
         .iter()
         .map(|summary| {
             let mut dto = calendar_dto(&summary.stored)?;
+            dto.read_only = read_only.contains(summary.stored.id);
             dto.subscription = subscriptions
                 .iter()
                 .find(|s| s.calendar == summary.stored.id)
@@ -429,7 +439,7 @@ pub async fn set_calendar_visible(
     .await
     .map_err(change_error)?;
     // Un agenda masqué ne sonne plus.
-    state.reminders.changed();
+    state.calendar_changed(&[id]);
     Ok(())
 }
 
@@ -462,7 +472,7 @@ pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32,
     .await
     .map_err(change_error)?;
     state.subscriptions.forget_links_later();
-    state.reminders.changed();
+    state.calendar_changed(&[id]);
     count(n)
 }
 

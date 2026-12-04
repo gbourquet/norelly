@@ -22,6 +22,7 @@ import type {
   CalendarEventDto,
   EventDraftDto,
   EventTimeDto,
+  InvitationRouteDto,
   MailLinkDto,
   MeetingDto,
   RecipientDto,
@@ -129,6 +130,10 @@ export interface MeetingOptions {
   defaultSender: (calendar: number | null) => number | null;
   /** Langue de l'invitation (celle de l'interface). */
   locale: () => string;
+  /** Voie d'envoi des invitations d'une réunion de l'agenda `calendar`
+   * organisée par le compte `account`, décidée par Rust ; absente : par
+   * mail. */
+  invitationRoute?: (calendar: number, account: number) => Promise<InvitationRouteDto>;
 }
 
 /** Durée par défaut d'un nouvel événement, en minutes. */
@@ -364,6 +369,11 @@ export class EventEditorState {
   #openedRepeat = "";
   /** Numéro de la dernière demande de suggestions d'invités. */
   #attendeeQuery = 0;
+  /** Le serveur de l'agenda choisi envoie les invitations du compte qui
+   * invite (le dialogue l'indique à la place de l'envoi par mail). */
+  invitationsByServer = $state(false);
+  /** Numéro de la dernière demande de voie d'envoi. */
+  #routeQuery = 0;
 
   constructor(api: EventEditorApi, options: EventEditorOptions) {
     this.#api = api;
@@ -433,6 +443,33 @@ export class EventEditorState {
     this.form.attendees.push({ name: read.name, address: read.address });
     this.attendeeSuggestions = [];
     return true;
+  }
+
+  /** Relit la voie d'envoi des invitations pour l'agenda et le compte
+   * choisis, quand il y a des invités ; sans réponse : par mail. Une
+   * réponse périmée (choix changé entre-temps) est ignorée. */
+  async refreshInvitationRoute(): Promise<void> {
+    const ticket = ++this.#routeQuery;
+    const route = this.#options.meeting?.invitationRoute;
+    const calendar = this.form.calendar;
+    const account = this.sender;
+    if (
+      route === undefined ||
+      !this.canInvite ||
+      this.form.attendees.length === 0 ||
+      calendar === null ||
+      account === null
+    ) {
+      this.invitationsByServer = false;
+      return;
+    }
+    let byServer = false;
+    try {
+      byServer = (await route(calendar, account)) === "server";
+    } catch {
+      // Voie inconnue : la note de l'envoi par mail reste.
+    }
+    if (ticket === this.#routeQuery) this.invitationsByServer = byServer;
   }
 
   removeAttendee(index: number): void {
@@ -573,6 +610,21 @@ export class EventEditorState {
     const end = shifted(date, minutes + duration);
     form.endDate = end.date;
     form.endTime = end.time;
+  }
+
+  /** Règle la réunion sur le créneau `slot` (heures murales du fuseau de
+   * l'utilisateur, `AAAA-MM-JJTHH:MM:SS`), choisi parmi les créneaux
+   * libres proposés. */
+  setSlot(slot: { start: string; end: string }): void {
+    const form = this.form;
+    const zone = this.#options.zone();
+    form.allDay = false;
+    form.startDate = slot.start.slice(0, 10);
+    form.startTime = slot.start.slice(11, 16);
+    form.endDate = slot.end.slice(0, 10);
+    form.endTime = slot.end.slice(11, 16);
+    form.zone = zone;
+    form.endZone = zone;
   }
 
   /** Ajoute le premier rappel proposé pas encore pris (au plus dix). */

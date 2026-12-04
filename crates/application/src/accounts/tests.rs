@@ -565,6 +565,14 @@ async fn remove_deletes_secrets_account_and_local_data() {
         panic!("ajout");
     };
     assert_eq!(w.keyring.len(), 4);
+    // Mot de passe de l'agenda en ligne du compte.
+    w.keyring
+        .set(
+            &SecretKey::for_caldav(account.id()),
+            &Secret::new("x".into()),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
 
     assert_eq!(w.remove(account.id()).await, Ok(()));
     assert_eq!(w.keyring.len(), 2, "secrets de l'autre compte touchés");

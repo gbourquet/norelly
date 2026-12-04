@@ -10,13 +10,17 @@
 //! tentatives, copie dans Envoyés).
 //!
 //! [`MeetingInvitations`] envoie l'invitation aux participants ajoutés
-//! par l'enregistrement d'une réunion ([`invited_attendees`]).
+//! par l'enregistrement d'une réunion ([`invited_attendees`]), sauf si le
+//! serveur de son agenda l'envoie lui-même ([`invitation_route`]).
 
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::codec::CalendarCodecError;
 use norelly_domain::calendar::imip::{ItipMail, ItipMailError, invited_attendees};
 use norelly_domain::calendar::itip::Method;
 use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::remote::scheduling::{
+    InvitationRoute, ServerScheduling, invitation_route,
+};
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::compose::draft::Recipient;
 use norelly_domain::ports::{
@@ -127,6 +131,23 @@ impl<C: CalendarCodec, M: ItipComposer, O: OutboxStore> MeetingInvitations<'_, C
         before: Option<&CalendarObject>,
         after: &CalendarObject,
     ) -> Result<Option<PreparedInvitation>, ItipSendFailure> {
+        self.prepare_for(before, after, None)
+    }
+
+    /// Comme [`Self::prepare`], pour une réunion rangée dans un agenda
+    /// dont le serveur annonce `scheduling` : `None` aussi quand il envoie
+    /// lui-même l'invitation ([`invitation_route`]).
+    pub fn prepare_for(
+        &self,
+        before: Option<&CalendarObject>,
+        after: &CalendarObject,
+        scheduling: Option<&ServerScheduling>,
+    ) -> Result<Option<PreparedInvitation>, ItipSendFailure> {
+        if invitation_route(Method::Request, self.from.address(), scheduling)
+            == InvitationRoute::Server
+        {
+            return Ok(None);
+        }
         let to = invited_attendees(before, after);
         if to.is_empty() {
             return Ok(None);

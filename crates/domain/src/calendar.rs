@@ -16,15 +16,21 @@
 //!   l'organisateur, acceptée ou refusée ;
 //! - [`proposal`] : proposer un autre horaire à l'organisateur, refus reçu ;
 //! - [`expansion`] : occurrences d'une série sur une période, bornées ;
+//! - [`freebusy`] : disponibilités des participants demandées au serveur
+//!   d'agenda (requête `VFREEBUSY`, réponses) ;
 //! - [`codec`] : bornes de la lecture et de l'écriture iCalendar ;
 //! - [`import`] : plan d'import d'un agenda (ajoutés, mis à jour, ignorés) ;
 //! - [`export`] : export d'un agenda dans un fichier, événement envoyé par mail ;
 //! - [`attachment`] : fichier d'agenda joint à un mail, à ajouter à l'agenda ;
+//! - [`availability`] : disponibilités, moments libres et créneaux proposés
+//!   pour une réunion ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
 //! - [`planning`] : prochaines occurrences, lues par pages (curseur) ;
 //! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur) ;
 //! - [`search`] : recherche d'événements (requête, ordre, pages) ;
 //! - [`reminder`] : rappels d'un événement, échéances, manqués, report ;
+//! - [`remote`] : agenda en ligne d'un compte mail (CalDAV : réglages,
+//!   découverte, choix des agendas, plan de synchronisation) ;
 //! - [`subscription`] : abonnement à un agenda publié par lien (lien du
 //!   flux, validateurs, échéances, lecture seule).
 //!
@@ -36,6 +42,7 @@
 
 pub mod agenda;
 pub mod attachment;
+pub mod availability;
 pub mod codec;
 pub mod cost;
 pub mod counter;
@@ -43,6 +50,7 @@ pub mod edit;
 pub mod event;
 pub mod expansion;
 pub mod export;
+pub mod freebusy;
 pub mod imip;
 pub mod import;
 pub mod itip;
@@ -54,6 +62,7 @@ pub mod planning;
 pub mod proposal;
 pub mod recurrence;
 pub mod reminder;
+pub mod remote;
 pub mod repeat;
 pub mod reply;
 pub mod search;

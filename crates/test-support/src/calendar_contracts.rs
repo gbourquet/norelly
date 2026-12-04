@@ -1008,6 +1008,8 @@ pub struct FakeCalendarCodec {
     exported: Exported,
     /// Horodatages des messages iTIP écrits, dans l'ordre.
     stamps: Arc<Mutex<Vec<Instant>>>,
+    /// Agents d'envoi des ressources écrites pour un serveur, dans l'ordre.
+    agents: Arc<Mutex<Vec<norelly_domain::calendar::remote::ScheduleAgent>>>,
 }
 
 impl FakeCalendarCodec {
@@ -1018,7 +1020,17 @@ impl FakeCalendarCodec {
             decoded,
             exported: Arc::default(),
             stamps: Arc::default(),
+            agents: Arc::default(),
         }
+    }
+
+    /// Agents d'envoi des ressources écrites pour un serveur, dans l'ordre.
+    #[must_use]
+    pub fn agents(&self) -> Vec<norelly_domain::calendar::remote::ScheduleAgent> {
+        self.agents
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Horodatages des messages iTIP écrits, dans l'ordre.
@@ -1089,6 +1101,23 @@ impl CalendarCodec for FakeCalendarCodec {
             .unwrap_or_else(PoisonError::into_inner)
             .push(stamp);
         Ok(self.export(Some(method), std::slice::from_ref(object)))
+    }
+
+    fn encode_resource(
+        &self,
+        object: &CalendarObject,
+        stamp: Instant,
+        agent: norelly_domain::calendar::remote::ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.agents
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(agent);
+        self.stamps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(stamp);
+        Ok(self.export(None, std::slice::from_ref(object)))
     }
 }
 

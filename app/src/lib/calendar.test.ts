@@ -17,6 +17,7 @@ const calendar = (id: number, color = "#3366cc"): CalendarDto => ({
   visible: true,
   primary: id === 1,
   owner: { kind: "this_computer" },
+  read_only: false,
 });
 
 const occurrence = (

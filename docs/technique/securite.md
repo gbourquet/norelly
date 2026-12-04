@@ -508,6 +508,70 @@ reçus de l'interface ; types MIME recalculés.
 
 ### Application Tauri
 
+- **Instance unique** (ADR-006, complément du 2026-12-04) : un fichier
+  verrou du répertoire de données (`norelly.lock`), pris avant
+  l'ouverture de la base et tenu toute la vie du processus, empêche deux
+  processus d'ouvrir la même base, c'est-à-dire le même répertoire de
+  données (`single_instance.rs`). Il ne protège rien au-delà : deux
+  répertoires de données différents (autre `XDG_DATA_HOME`, par exemple)
+  ont chacun leur instance, mais partagent le trousseau du système, dont
+  le service est une constante (`crates/adapters/keyring`) ; ce
+  comportement est antérieur à l'instance unique.
+  Verrou impossible à prendre pour une autre raison qu'une instance
+  déjà lancée (droits, montage réseau ou FUSE sans verrous : `ENOLCK`,
+  `EOPNOTSUPP`) : Norelly ne démarre pas, sans fenêtre ni base ouverte,
+  et l'écrit dans son journal (code `instance_lock_failed`, cause
+  brute) ; aucun texte natif n'est affiché, Rust n'en produit pas
+  (ADR-011). Second lancement resté sans réponse (environ 7 s) : il se
+  termine en journalisant `instance_no_answer`.
+  Le canal local qui ramène la fenêtre est une **surface d'entrée** :
+  - Linux : socket Unix 0600, dans `XDG_RUNTIME_DIR` seulement s'il est
+    un répertoire absolu, réel (pas un lien), à l'utilisateur et sans
+    droit pour les autres ; sinon (ou si la socket ne peut pas y être
+    créée, par exemple un chemin de plus de 107 octets, longueur maximale
+    d'une adresse de socket) dans le répertoire de données (0700). Le second lancement essaie les deux emplacements, celui de
+    son `XDG_RUNTIME_DIR` (mêmes contrôles) puis celui du répertoire de
+    données, et s'arrête au premier accusé : une instance lancée sans
+    `XDG_RUNTIME_DIR` (ou avec un autre) est donc jointe par un lancement
+    qui en a un. L'inverse (instance dans `XDG_RUNTIME_DIR`, lancement
+    sans lui) ne l'est pas : la fenêtre ne revient pas, le verrou protège
+    toujours la base. Une socket restée d'un plantage est remplacée (le
+    verrou est tenu). Les droits 0600 sont posés juste après la création
+    de la socket : l'intervalle n'est pas exploitable, le répertoire
+    parent étant déjà en 0700 (les poser avant demanderait de changer le
+    masque de création du processus, donc un appel `unsafe`).
+  - Windows : canal nommé `\\.\pipe\norelly-<empreinte>` (FNV-1a du
+    répertoire de données), clients distants refusés, première instance
+    exigée ; le second lancement s'y connecte avec le niveau
+    d'usurpation « identification » (défaut de `tokio`). La liste
+    d'accès est celle par défaut des canaux nommés (contrôle total au
+    créateur, à SYSTEM et aux administrateurs, **lecture** pour tous) :
+    une liste réservée à l'utilisateur exigerait un appel `unsafe` ou une
+    dépendance nouvelle. Risque restant accepté : un autre utilisateur de
+    la machine peut ouvrir le canal en lecture (il n'en reçoit rien :
+    seul l'accusé d'un octet part, après une demande écrite qu'il ne peut
+    pas envoyer), ou créer ce nom avant Norelly. Il peut aussi **occuper**
+    le canal en l'ouvrant en lecture, en boucle (deux connexions
+    suffisent, les connexions étant traitées une à une) : même effet que
+    le squattage du nom, la fenêtre n'est pas ramenée et la relance par
+    l'utilisateur se termine sans rien afficher. Dans tous ces cas, le
+    verrou protège toujours la base, ni le trousseau ni l'instance ne
+    sont touchés, et le second lancement n'envoie que la ligne fixe.
+    Une instance suivante du canal impossible à créer n'arrête pas
+    l'écoute : nouvel essai toutes les 100 ms, erreur journalisée une
+    fois puis au plus une fois par minute.
+    Passage au premier plan **non garanti** : Windows peut refuser
+    `SetForegroundWindow` à un processus qui n'a pas reçu la dernière
+    action de l'utilisateur ; la fenêtre est restaurée et affichée, mais
+    peut seulement clignoter dans la barre des tâches. Le garantir
+    demanderait `AllowSetForegroundWindow` dans le second lancement, donc
+    un appel `unsafe` ou une dépendance nouvelle.
+  - Une seule demande reconnue, la ligne fixe `NORELLY SHOW 1` : au plus
+    64 octets lus, en 500 ms, une connexion à la fois ; tout le reste est
+    ignoré. Aucun argument, chemin ni donnée n'est lu, interprété ou
+    journalisé. Un processus de l'utilisateur ne peut donc que ramener la
+    fenêtre ; un flot de connexions est traité en série, sans
+    consommation de ressources sans limite.
 - Liste de contrôle d'accès : les commandes ne sont accordées qu'à la
   fenêtre `main`, depuis l'origine de l'application (`ipc-commands.rs`,
   `permissions/main-window.toml`, test `acl_tests`).
@@ -931,6 +995,14 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   jeton) ; fichier d'agenda joint : `crates/domain/src/calendar/attachment.rs`,
   `crates/application/src/calendar/attachment.rs` (lecture bornée,
   sérialisée, gardée), `app/src-tauri/src/calendar/attachment.rs` ;
+- agenda en ligne (CalDAV, ADR-019) : `crates/domain/src/calendar/remote.rs`
+  (origine du secret, adresses citées, plan de synchronisation),
+  `crates/adapters/webdav/src/caldav.rs` et `xml.rs`,
+  `crates/adapters/sqlite/src/calendar/remote.rs`,
+  `crates/adapters/sqlite/migrations/0037_agenda_en_ligne.sql`,
+  `crates/application/src/calendar/online.rs` (mot de passe du courrier
+  recopié au trousseau, agendas choisis parmi la dernière découverte),
+  `app/src-tauri/src/calendar/online.rs`, `app/e2e/caldav.mjs` ;
 - agendas abonnés par lien : `crates/domain/src/calendar/subscription.rs`
   (lien du flux, redirections, lecture seule),
   `crates/adapters/webdav/src/feed.rs` (requête HTTPS du flux),
@@ -938,6 +1010,19 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/application/src/calendar/subscriptions.rs`,
   `app/src-tauri/src/calendar/subscriptions.rs`,
   `fuzz/fuzz_targets/feed_url.rs` ;
+- partage d'un agenda en ligne : `crates/domain/src/calendar/remote/sharing.rs`
+  (personnes et invitations revalidées, adresses citées admises par
+  l'origine du secret), `crates/adapters/webdav/src/sharing.rs` et
+  `sharing_xml.rs` (requêtes et lecture XML hostile),
+  `crates/application/src/calendar/sharing.rs`,
+  `crates/adapters/sqlite/src/calendar/sharing.rs`,
+  `app/src-tauri/src/calendar/sharing.rs` ;
+- disponibilités des participants (RFC 6638) :
+  `crates/domain/src/calendar/freebusy.rs` (requête `VFREEBUSY`, réponses
+  du serveur hostiles bornées et revalidées),
+  `crates/adapters/webdav/src/freebusy.rs` et `xml.rs`
+  (`parse_schedule_response`), `crates/application/src/calendar/availability.rs`,
+  `app/src-tauri/src/calendar/availability.rs` ;
 - invitations par mail : `crates/adapters/render/src/calendar_part.rs`
   (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
   `app/src-tauri/src/calendar/invitation*.rs`,
@@ -950,6 +1035,8 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/domain/src/contact_import.rs`, `contact_export.rs`,
   `contact_photo.rs` ; `crates/adapters/blobs/src/photos.rs` (photos
   stockées) ; `app/src-tauri/tauri.conf.json` (CSP de la fenêtre) ;
+- instance unique : `app/src-tauri/src/single_instance.rs` (verrou,
+  canal local, surface d'entrée) ;
 - `app/src-tauri/src/protocols.rs`, `remote_images.rs`, `reading.rs`
   (pièces jointes), `contact_import.rs` (fichier importé),
   `contact_export.rs` (fichier exporté), `ipc.rs`,

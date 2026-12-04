@@ -238,6 +238,7 @@ describe("vue Agenda", () => {
         visible: false,
         primary: true,
         owner: { kind: "this_computer" },
+        read_only: false,
       },
       {
         id: 7,
@@ -246,6 +247,7 @@ describe("vue Agenda", () => {
         visible: true,
         primary: true,
         owner: { kind: "account", account: 1 },
+        read_only: false,
       },
     ];
     await run("calendar.new-event");

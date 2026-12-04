@@ -128,6 +128,8 @@ section (or to the list whose menu is open with a right-click).
 | New calendar | palette |
 | Import a calendar… | palette |
 | Subscribe to a calendar | palette |
+| Sync online calendars | palette |
+| Send my availability | palette |
 | Show the month | `3` |
 | Show the schedule | `4` |
 | New event | `Shift+C` |
@@ -173,6 +175,7 @@ the message's **More…** menu.
 | Sign in again to the selected account | palette |
 | Change the selected account's password… | palette |
 | Remove selected account… | palette |
+| Account's online calendar… | palette |
 
 "palette": no shortcut, open the palette (`Ctrl+K`) and type a few letters
 of the action's name.

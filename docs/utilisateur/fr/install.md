@@ -148,6 +148,10 @@ envoyée pour cela, et vous pourrez changer d'avis dans les **Paramètres**.
 Sous Linux, cette question n'est pas posée : les mises à jour passent par
 la Logithèque.
 
+Norelly ne s'ouvre qu'une fois : si vous le relancez alors qu'il est déjà
+ouvert, même réduit ou caché derrière d'autres fenêtres, c'est sa fenêtre
+qui revient au premier plan.
+
 Ensuite, Norelly est vide : il attend votre première adresse
 électronique. Cliquez sur **Ajouter un compte** et suivez la page
 suivante.

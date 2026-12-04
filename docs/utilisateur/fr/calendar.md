@@ -204,6 +204,38 @@ agenda. Une copie se trouve dans vos messages envoyés.
 
 Plus tard, si vous ajoutez un participant, lui seul reçoit l'invitation.
 
+Certains agendas en ligne (Fastmail, iCloud, Nextcloud…) envoient
+eux-mêmes les invitations. Pour une réunion rangée dans un tel agenda, la
+note sous le compte l'indique : **Votre agenda en ligne enverra
+l'invitation à chaque nouveau participant à l'enregistrement**. Norelly
+n'envoie alors aucun mail : chaque participant ne reçoit l'invitation
+qu'une fois. Il en va de même pour les mises à jour, les annulations et
+vos réponses aux invitations rangées dans cet agenda.
+
+### Trouver un moment où tout le monde est libre
+
+Après avoir ajouté les participants, cliquez sur **Trouver un créneau**.
+Norelly montre le jour de la réunion, de 8 h à 19 h : une ligne pour
+vous, une ligne par participant, les moments occupés en gris et l'horaire
+de la réunion encadré.
+
+En dessous, **Créneaux libres proposés** donne des moments de la semaine
+où tout le monde est libre, pendant les heures de travail (du lundi au
+vendredi, de 9 h à 18 h). Cliquez sur un créneau : la réunion s'y place.
+
+Vos disponibilités viennent de votre agenda. Celles des participants
+viennent du serveur de votre agenda en ligne, s'il est relié à ce compte
+et s'il les donne (souvent pour les collègues de la même entreprise).
+Sinon, la ligne d'un participant indique **inconnues** et Norelly propose
+des créneaux d'après les vôtres seulement ; un message dit pourquoi.
+
+### Envoyer vos disponibilités par mail
+
+Pour proposer des moments à quelqu'un, cliquez sur **Plus…** sous la
+liste des agendas, puis sur **Envoyer mes disponibilités…**. Un nouveau message s'ouvre
+avec, jour par jour, vos moments libres de la semaine. Modifiez-le si
+besoin, ajoutez le destinataire et envoyez.
+
 ## Une proposition d'un autre horaire
 
 Vous organisez une réunion et un participant propose un autre horaire ?
@@ -408,7 +440,8 @@ Deux agendas du même endroit ne peuvent pas porter le même nom.
 Vous quittez Gmail, Outlook, Apple Calendrier ou Thunderbird ? Exportez
 votre agenda depuis ce logiciel (un fichier `.ics`), puis :
 
-1. Cliquez sur **Importer un agenda…**, sous la liste des agendas.
+1. Sous la liste des agendas, cliquez sur **Plus…**, puis sur
+   **Importer un agenda…**.
 2. Choisissez le fichier.
 3. Dans **Importer dans**, choisissez l'un de vos agendas, ou **Un nouvel
    agenda…** (donnez-lui un nom et une couleur).
@@ -509,6 +542,89 @@ l'affiche jamais. Si l'icône d'alerte indique que le lien est introuvable
 dans le trousseau, désabonnez-vous puis abonnez-vous de nouveau avec le
 même lien. Les rappels prévus par le site ne sont pas repris : un agenda
 abonné ne vous envoie pas de notification.
+
+### Retrouver l'agenda de votre compte sur vos autres appareils
+
+Si votre fournisseur de messagerie offre un agenda en ligne (celui de
+votre téléphone ou de son site), Norelly peut le tenir à jour avec
+l'agenda de votre compte, dans les deux sens.
+
+1. Dans la liste des comptes, cliquez sur **⋯** à côté du compte, puis
+   sur **Agenda en ligne…**.
+2. L'adresse du serveur et l'identifiant sont déjà remplis. Changez
+   l'adresse si votre fournisseur en donne une autre. Laissez cochée
+   **Utiliser le même mot de passe que pour le courrier**, ou décochez-la
+   pour saisir un mot de passe d'application. Si votre compte se
+   connecte par votre fournisseur (Google, Microsoft…), cette case
+   n'apparaît pas : saisissez un mot de passe d'application.
+3. Cliquez sur **Rechercher les agendas** : vos agendas en ligne
+   s'affichent, tous cochés. Décochez ceux que vous ne voulez pas.
+4. Cliquez sur **Relier**.
+
+Avant d'envoyer votre mot de passe à un serveur qui n'est pas un serveur
+connu de votre fournisseur, Norelly vous montre son nom et attend votre
+accord. Cliquez sur **Envoyer le mot de passe à ce serveur** si vous le
+reconnaissez (celui indiqué par votre fournisseur ou votre entreprise),
+sinon sur **Ne pas envoyer** : rien ne lui est envoyé, et Norelly essaie
+l'adresse suivante. Si aucune ne convient, saisissez l'adresse donnée par
+votre fournisseur et recherchez de nouveau.
+
+Si vous fermez la fenêtre ou attendez plusieurs minutes avant de cliquer
+sur **Relier**, recherchez de nouveau les agendas.
+
+L'agenda principal du serveur devient l'agenda du compte ; les autres
+apparaissent sous le compte. Ceux marqués **lecture seule** ne se
+modifient que sur le serveur : un cadenas les signale dans la liste, leurs
+rendez-vous s'ouvrent en consultation, et ils ne sont pas proposés pour
+un nouveau rendez-vous ni pour un import.
+
+Norelly synchronise ensuite tout seul : au lancement, toutes les quinze
+minutes et quelques secondes après chaque modification. Pour le faire
+tout de suite, cliquez sur **Plus…** sous la liste des agendas, puis sur
+**Synchroniser maintenant**. Si un rendez-vous a été modifié des deux côtés, la modification
+la plus récente l'emporte. Sans connexion, vos modifications attendent la
+prochaine synchronisation.
+
+Pour arrêter, rouvrez **Agenda en ligne…** et cliquez sur **Délier** :
+vos rendez-vous restent dans Norelly, rien n'est supprimé sur le serveur
+et le mot de passe est oublié.
+
+### Partager un agenda
+
+Vous pouvez partager un agenda en ligne (l'agenda d'un compte relié à
+son agenda en ligne, chez Fastmail, iCloud, Nextcloud…) avec une autre
+personne, pour qu'elle le consulte ou le modifie.
+
+1. Dans la liste des agendas, ouvrez le menu **⋯** de l'agenda.
+2. Cliquez sur **Partager…**.
+3. Saisissez l'adresse mail de la personne et choisissez **Peut
+   consulter** ou **Peut modifier**.
+4. Cliquez sur **Inviter**.
+
+Le serveur de l'agenda prévient la personne. La fenêtre liste toutes les
+personnes qui ont accès, avec leur droit et leur réponse (en attente,
+acceptée, refusée). Pour retirer un accès, cliquez sur **Retirer** en
+face de la personne. Pour changer son droit, invitez-la de nouveau avec
+l'autre droit.
+
+Si **Partager…** n'apparaît pas, le menu en donne la raison à sa place :
+l'agenda n'est pas en ligne, il vous a été partagé par quelqu'un d'autre
+(seul son propriétaire peut le partager), son serveur ne permet pas le
+partage, ou le serveur ne répond pas pour le moment. Si le serveur
+refuse quand même l'invitation, un message l'explique : souvent, l'agenda
+vous a été partagé et seul son propriétaire peut le partager.
+
+### Un agenda partagé avec vous
+
+Quand quelqu'un vous partage un agenda, l'invitation apparaît sous la
+liste des agendas, dans **Invitations à un agenda**, avec le nom et
+l'adresse mail de la personne qui vous invite (un nom qui ressemble à une
+adresse n'est pas affiché : vérifiez l'adresse). Cliquez sur
+**Accepter** pour l'ajouter à vos agendas, ou sur **Refuser**.
+
+Une fois accepté, l'agenda apparaît sous le compte, et ses rendez-vous
+arrivent à la synchronisation suivante. S'il vous est partagé en lecture
+seule, vous pouvez le consulter mais pas le modifier.
 
 ## Importer un ancien fichier d'agenda (.vcs)
 

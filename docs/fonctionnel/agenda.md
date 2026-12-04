@@ -79,8 +79,8 @@ toutes, comme dans Gmail ou Outlook.
 
 ### Importer un agenda
 
-- Un bouton **Importer un agenda…**, sous la liste des agendas (et la même
-  action dans la palette de commandes), ouvre le sélecteur de fichiers du
+- **Importer un agenda…**, dans **Plus…** sous la liste des agendas (et
+  la même action dans la palette de commandes), ouvre le sélecteur de fichiers du
   système : on y choisit un fichier d'agenda exporté de Google Agenda,
   d'Outlook, d'Apple Calendrier, de Thunderbird ou de tout autre logiciel
   qui écrit des fichiers `.ics`.
@@ -194,6 +194,80 @@ sites publient leur agenda sous forme de lien (`webcal://…` ou
   l'explique et ne propose ni de les modifier, ni de les supprimer, ni de
   les déplacer à la souris ; un nouvel événement ne peut pas y être
   rangé (il n'est pas proposé dans la liste des agendas).
+
+### Agenda en ligne d'un compte
+
+Beaucoup de fournisseurs de messagerie offrent aussi un agenda en ligne,
+celui que montrent le téléphone et le site du fournisseur. Norelly peut
+le tenir à jour avec l'agenda du compte, dans les deux sens.
+
+- Le menu **⋯** d'un compte propose **Agenda en ligne…**. La fenêtre
+  propose l'adresse du serveur, déduite de l'adresse du compte, et
+  l'identifiant du compte ; les deux se modifient. La case **Utiliser le
+  même mot de passe que pour le courrier** est cochée : le mot de passe
+  n'est pas redemandé ni montré. Décochée, un mot de passe se saisit ;
+  il est gardé dans le trousseau du système, jamais ailleurs. Un compte
+  connecté par son fournisseur (sans mot de passe de courrier) n'a pas
+  cette case : un mot de passe d'application se saisit toujours.
+- **Rechercher les agendas** trouve les agendas du compte sur le serveur
+  (nom du serveur seul, ou l'adresse complète donnée par le
+  fournisseur) et les liste, tous cochés : couleur et nom du serveur,
+  l'agenda principal et ceux en lecture seule signalés. Les listes de
+  tâches ne sont pas proposées. Un refus (mot de passe, serveur
+  injoignable, certificat non valable, aucun agenda) est expliqué ;
+  rien n'est relié.
+- Les serveurs connus des grands fournisseurs sont essayés d'abord, puis
+  le serveur annoncé par le domaine, puis le serveur saisi (ou proposé).
+  Le serveur proposé pour un grand fournisseur n'est jamais remplacé par
+  un serveur annoncé. Un serveur qui refuse l'accès (mot de passe
+  refusé ou accès interdit, même avant de demander le mot de passe)
+  arrête la recherche : le mot de passe n'est pas essayé ailleurs. Un serveur qui pourrait ne pas
+  être celui du fournisseur ne reçoit pas le mot de passe sans
+  question : un serveur annoncé par le domaine qui n'est ni le serveur
+  saisi ni un serveur connu du fournisseur, ou, quand le mot de passe du
+  courrier est repris, tout serveur qui n'est pas un serveur connu du
+  fournisseur. La fenêtre montre alors le nom du serveur qui demande le
+  mot de passe, avec deux boutons : **Envoyer le mot de passe à ce
+  serveur** poursuit la recherche avec lui, **Ne pas envoyer** l'écarte
+  sans rien lui envoyer et la recherche continue avec l'adresse suivante
+  (ce serveur n'est plus contacté pendant cette recherche). S'il ne reste
+  aucune adresse, l'échec est expliqué et l'adresse du serveur peut être
+  corrigée.
+- La recherche n'est gardée que quelques minutes, et oubliée, mot de
+  passe compris, dès que la fenêtre se ferme : il faut alors la refaire
+  pour relier les agendas.
+- **Relier** : l'agenda principal du serveur devient l'agenda du compte
+  dans Norelly ; chaque autre agenda coché devient un agenda du compte,
+  avec son nom et sa couleur. Une première synchronisation suit aussitôt :
+  les événements du serveur arrivent, ceux de l'agenda du compte partent
+  sur le serveur. Quand le serveur envoie lui-même les invitations, il
+  ne le fait jamais pour les réunions déjà présentes avant de relier :
+  leurs participants ne reçoivent pas une seconde invitation.
+- Un agenda que le serveur ne laisse pas modifier est en lecture seule
+  ici aussi, comme un agenda abonné : un cadenas le signale dans la liste,
+  ses événements s'ouvrent en consultation (la fiche explique pourquoi),
+  et il n'est proposé ni pour un nouvel événement, ni pour déplacer un
+  événement, ni pour un import. Les événements qu'il contenait déjà ici
+  y restent, sans être envoyés ; ceux du serveur continuent d'arriver.
+- La synchronisation se fait toute seule : au lancement, régulièrement
+  pendant que Norelly est ouvert, et quelques secondes après une
+  modification (plusieurs modifications rapprochées partent ensemble) ;
+  seul le compte de l'agenda modifié est alors synchronisé.
+  **Synchroniser maintenant**, dans la fenêtre et dans **Plus…** sous
+  la liste des agendas, la lance tout de suite. Une seule synchronisation à la fois
+  par compte.
+- Un événement du serveur illisible ou trop long à lire est laissé de
+  côté, sans bloquer les autres ; il est relu quand il change.
+- Un événement modifié des deux côtés garde la modification la plus
+  récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
+  Sans connexion, les modifications faites ici attendent la prochaine
+  synchronisation.
+- La fenêtre montre ensuite le serveur, le nombre d'agendas reliés, la
+  dernière synchronisation (événements reçus et envoyés) ou la cause de
+  son échec.
+- **Délier** garde les agendas et les événements ici, ne supprime rien
+  sur le serveur et oublie le mot de passe. Supprimer le compte délie
+  aussi son agenda en ligne.
 
 ### Semaine et jour
 
@@ -621,5 +695,5 @@ utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
 - Tâches.
-- Synchronisation avec un serveur d'agenda ; s'abonner à un agenda
-  publié qui demande un identifiant et un mot de passe.
+- S'abonner à un agenda publié qui demande un identifiant et un mot
+  de passe.

@@ -24,6 +24,7 @@ const cal = (id: number, name: string, owner: CalendarOwnerDto): CalendarDto => 
   visible: true,
   primary: false,
   owner,
+  read_only: false,
 });
 
 const calendars = [

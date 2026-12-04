@@ -139,6 +139,10 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_calendar_color();
     case "calendar_feed_url":
       return m.field_calendar_feed_url();
+    case "online_calendar_server":
+      return m.field_online_calendar_server();
+    case "online_calendar_choice":
+      return m.field_online_calendar_choice();
     case "period":
       return m.field_period();
     case "time_zone":
@@ -344,6 +348,28 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_carddav_not_configured();
     case "card_dav_sync_busy":
       return m.err_carddav_sync_busy();
+    case "online_calendar_unauthorized":
+      return m.err_online_calendar_unauthorized();
+    case "online_calendar_unreachable":
+      return m.err_online_calendar_unreachable();
+    case "online_calendar_certificate":
+      return m.err_online_calendar_certificate();
+    case "online_calendar_not_found":
+      return m.err_online_calendar_not_found();
+    case "online_calendar_too_large":
+      return m.err_online_calendar_too_large();
+    case "online_calendar_server_error":
+      return m.err_online_calendar_server_error();
+    case "online_calendar_not_linked":
+      return m.err_online_calendar_not_linked();
+    case "online_calendar_already_linked":
+      return m.err_online_calendar_already_linked();
+    case "online_calendar_search_expired":
+      return m.err_online_calendar_search_expired();
+    case "online_calendar_mail_password_unavailable":
+      return m.err_online_calendar_mail_password_unavailable();
+    case "online_calendar_mail_password_oauth":
+      return m.err_online_calendar_mail_password_oauth();
     case "calendar_exists":
       return m.err_calendar_exists();
     case "calendar_primary":
@@ -398,6 +424,30 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_calendar_feed_invalid();
     case "counter_not_pending":
       return m.err_counter_not_pending();
+    case "calendar_share_not_online":
+      return m.err_calendar_share_not_online();
+    case "calendar_share_not_owner":
+      return m.err_calendar_share_not_owner();
+    case "calendar_share_not_supported":
+      return m.err_calendar_share_not_supported();
+    case "calendar_share_own_address":
+      return m.err_calendar_share_own_address();
+    case "calendar_share_too_many":
+      return m.err_calendar_share_too_many();
+    case "calendar_share_unknown":
+      return m.err_calendar_share_unknown();
+    case "calendar_share_no_password":
+      return m.err_calendar_share_no_password();
+    case "calendar_share_refused":
+      return m.err_calendar_share_refused();
+    case "calendar_share_forbidden":
+      return m.err_calendar_share_forbidden();
+    case "calendar_share_unreachable":
+      return m.err_calendar_share_unreachable();
+    case "calendar_share_certificate":
+      return m.err_calendar_share_certificate();
+    case "calendar_share_server_error":
+      return m.err_calendar_share_server_error();
     case "internal":
       return m.err_internal();
   }

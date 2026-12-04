@@ -22,6 +22,7 @@ import { ContactDuplicatesState } from "./contact-duplicates.svelte";
 import { ContactImportState } from "./contact-import.svelte";
 import { CalendarImportState } from "./calendar-import.svelte";
 import { CardDavState } from "./carddav.svelte";
+import { OnlineCalendarState, syncAllOnline } from "./online-calendar.svelte";
 import {
   AddToListState,
   ContactListFormState,
@@ -32,11 +33,18 @@ import { SearchState } from "./search.svelte";
 import { CalendarState } from "./calendar.svelte";
 import { CalendarSearchState } from "./calendar-search.svelte";
 import { CalendarManager, writableCalendars } from "./calendar-manage.svelte";
+import { CalendarSharing } from "./calendar-sharing.svelte";
 import { EventEditorState } from "./event-editor.svelte";
 import { defaultSender } from "./meeting";
 import { RemindersState } from "./reminders.svelte";
 import { EventDrag } from "./event-drag.svelte";
-import { systemTimeZone } from "./calendar-format";
+import { systemClock, systemTimeZone } from "./calendar-format";
+import { civilDate, parseIsoDate } from "./calendar-dates";
+import {
+  AVAILABILITY_DAYS,
+  MeetingAvailability,
+  availabilityMail,
+} from "./meeting-availability.svelte";
 import { SettingsState, markSeenDelayMs } from "./settings.svelte";
 import { LabelMenuState, LabelSettingsState, LabelsState, labelQuery } from "./labels.svelte";
 import type {
@@ -64,6 +72,9 @@ import { activeLocale } from "./i18n";
 /** Mots-clés de recherche d'un message « a b c ». */
 const words = (s: string): string[] => s.split(" ").filter(Boolean);
 
+/** Durée minimale d'un moment libre écrit dans « Mes disponibilités ». */
+const AVAILABILITY_MAIL_MINUTES = 30;
+
 export type DialogName =
   | "palette"
   | "help"
@@ -90,6 +101,7 @@ export type DialogName =
   | "contact-export"
   | "contact-duplicates"
   | "carddav"
+  | "online-calendar"
   | "calendar-edit"
   | "calendar-delete"
   | "calendar-import";
@@ -364,6 +376,10 @@ class AppState {
     this.view = "calendar";
     this.contactTarget = null;
     search.close();
+    // Partage et invitations reçues : relus sans retarder l'affichage
+    // (le serveur de l'agenda en ligne peut être lent).
+    void calendarSharing.loadSupport();
+    void calendarSharing.loadInvitations();
     await calendar.open();
   }
 
@@ -547,6 +563,37 @@ class AppState {
     this.dialog = "compose";
   }
 
+  /** Nouveau message « Mes disponibilités » : les moments libres des
+   * prochains jours (heures de travail), lus par Rust dans l'agenda, du
+   * compte affiché (sinon le premier). Sans compte, un message
+   * l'explique. */
+  async sendAvailability(): Promise<void> {
+    const account = this.selectedAccountId ?? this.accounts[0]?.id ?? null;
+    if (account === null) {
+      mail.notice = { text: m.availability_no_account(), undoable: false };
+      return;
+    }
+    const zone = systemTimeZone();
+    try {
+      const result = await api.calendarAvailability({
+        first: parseIsoDate(civilDate(systemClock())),
+        days: AVAILABILITY_DAYS,
+        zone,
+        minutes: AVAILABILITY_MAIL_MINUTES,
+        account,
+        attendees: [],
+        exclude: null,
+      });
+      const text = availabilityMail(result.free, activeLocale(), zone);
+      this.composeKind = "new";
+      await compose.open(account, "new", null);
+      compose.prefill(text.subject, text.text);
+      this.dialog = "compose";
+    } catch (e) {
+      mail.notice = { text: errorText(e), undoable: false };
+    }
+  }
+
   /** Reprend un brouillon du dossier « Brouillons » écrit ailleurs. */
   async resumeRemoteDraft(account: number, message: number): Promise<void> {
     try {
@@ -633,6 +680,8 @@ export const calendarSearch = new CalendarSearchState(api);
 
 /** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
 export const calendarManager = new CalendarManager(api, calendar);
+/** Partage des agendas en ligne et invitations reçues. */
+export const calendarSharing = new CalendarSharing(api, calendar);
 /** Import d'un agenda : aperçu d'un fichier, agenda de destination,
  * confirmation. */
 export const calendarImport = new CalendarImportState(api);
@@ -643,7 +692,8 @@ export const calendarImport = new CalendarImportState(api);
 export const eventEditor = new EventEditorState(api, {
   zone: systemTimeZone,
   defaultCalendar: () => {
-    // Jamais un agenda abonné : il est en lecture seule.
+    // Jamais un agenda en lecture seule (abonné, ou en ligne sans droit
+    // d'écriture).
     const writable = writableCalendars(calendar.calendars);
     return (writable.find((c) => c.visible) ?? writable[0])?.id ?? null;
   },
@@ -657,6 +707,7 @@ export const eventEditor = new EventEditorState(api, {
     api,
     defaultSender: (id) => defaultSender(id, calendar.calendars, app.accounts),
     locale: () => activeLocale(),
+    invitationRoute: (id, account) => api.invitationRoute(id, account),
   },
   // « Envoyer par mail » : proposé dès qu'un compte peut envoyer.
   mail: {
@@ -664,6 +715,10 @@ export const eventEditor = new EventEditorState(api, {
     send: (id, uid) => app.mailEvent(id, uid),
   },
 });
+
+/** Disponibilités des participants et créneaux proposés, dans le
+ * dialogue d'une réunion. */
+export const meetingAvailability = new MeetingAvailability(api, systemTimeZone);
 
 /** Déplacer et redimensionner un événement à la souris dans les vues jour
  * et semaine ; même question de portée que le dialogue, grille relue
@@ -766,6 +821,8 @@ export const contactExport = new ContactExportState(api);
 export const contactDuplicates = new ContactDuplicatesState(api);
 /** Synchronisation du carnet avec un serveur CardDAV. */
 export const carddav = new CardDavState(api);
+/** Agenda en ligne d'un compte (CalDAV). */
+export const onlineCalendar = new OnlineCalendarState(api);
 
 /** Listes de diffusion (section « Listes » de la vue Contacts). */
 export const lists = new ContactListsState(api);
@@ -1230,7 +1287,7 @@ export function registerAppCommands(): () => void {
       run: async () => {
         await app.showCalendar();
         try {
-          // Jamais vers un agenda abonné : il est en lecture seule.
+          // Jamais vers un agenda en lecture seule.
           const shown = await calendarImport.choose(
             m.calendar_import_pick_title(),
             m.calendar_import_pick_filter(),
@@ -1251,6 +1308,40 @@ export function registerAppCommands(): () => void {
         await app.showCalendar();
         app.openCalendarSubscribe();
       },
+    }),
+    registry.register({
+      id: "calendar.sync-online",
+      title: m.cmd_calendar_sync_online(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_sync_online_keywords()),
+      run: async () => {
+        try {
+          const report = await syncAllOnline(
+            api,
+            app.accounts.map((a) => a.id),
+          );
+          mail.notice = {
+            text:
+              report === null
+                ? m.online_calendar_none_linked()
+                : m.online_calendar_notice({ pulled: report.pulled, pushed: report.pushed }),
+            undoable: false,
+          };
+          if (report !== null && report.pulled > 0) {
+            void calendar.loadCalendars();
+            void calendar.load();
+          }
+        } catch (e) {
+          mail.notice = { text: errorText(e), undoable: false };
+        }
+      },
+    }),
+    registry.register({
+      id: "calendar.send-availability",
+      title: m.cmd_calendar_send_availability(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_send_availability_keywords()),
+      run: () => app.sendAvailability(),
     }),
     registry.register({
       id: "calendar.today",
@@ -1688,6 +1779,19 @@ export function registerAppCommands(): () => void {
       keywords: words(m.cmd_account_remove_keywords()),
       when: (ctx) => ctx.selectedAccount !== null,
       run: () => app.open("remove-account"),
+    }),
+    registry.register({
+      id: "account.online-calendar",
+      title: m.cmd_account_online_calendar(),
+      group: m.group_accounts(),
+      keywords: words(m.cmd_account_online_calendar_keywords()),
+      when: (ctx) => ctx.selectedAccount !== null,
+      run: async (ctx) => {
+        const account = ctx.selectedAccount;
+        if (account === null) return;
+        app.open("online-calendar");
+        await onlineCalendar.open(account.id);
+      },
     }),
   ];
   return () => offs.forEach((off) => off());

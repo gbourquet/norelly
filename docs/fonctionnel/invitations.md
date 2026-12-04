@@ -117,6 +117,8 @@ organisateur sans l'être. Norelly le signale clairement.
   restent personnels : ils ne sont pas envoyés.
 - En modifiant la réunion sans prévenir les participants, un participant
   ajouté reçoit à son tour l'invitation ; les autres ne reçoivent rien.
+- **Trouver un créneau** montre quand chacun est occupé et propose des
+  créneaux libres (voir [disponibilites.md](disponibilites.md)).
 - Sans compte mail, on ne peut pas inviter : la fenêtre le dit.
 - Une réunion reçue d'un autre organisateur montre ses participants en
   lecture seule, avec la mention de son organisateur.
@@ -313,10 +315,50 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
   vérification de l'expéditeur que pour l'invitation) et qu'il porte sur
   la version de la réunion connue de l'agenda.
 
+### Agenda en ligne qui envoie lui-même les invitations
+
+Certains agendas en ligne (Fastmail, iCloud, Nextcloud…) envoient
+eux-mêmes les invitations des réunions qu'on y enregistre. Pour un agenda
+relié à un tel service, chaque invitation, mise à jour, annulation ou
+réponse ne part **qu'une seule fois** : par le service en ligne, et non
+plus par mail depuis Norelly.
+
+- Norelly le reconnaît seul, à chaque synchronisation de l'agenda en
+  ligne, et seulement pour l'adresse du compte que le service connaît.
+  Sinon (agenda sur cet ordinateur, service qui ne le fait pas, autre
+  adresse), les messages partent par mail, comme ailleurs.
+- Dans le dialogue d'une réunion, dès qu'il y a des participants, la note
+  sous le compte dit qui enverra les invitations : « Votre agenda en
+  ligne enverra l'invitation à chaque nouveau participant à
+  l'enregistrement » au lieu de l'envoi par mail.
+- Organiser, modifier, déplacer ou supprimer la réunion, accepter
+  l'horaire proposé par un participant : la réunion est enregistrée, le
+  service prévient les participants.
+- Répondre à une invitation rangée dans cet agenda : la réponse est
+  enregistrée dans l'agenda et le service la transmet à l'organisateur.
+- Proposer un autre horaire, et refuser une proposition, passent toujours
+  par mail : les services en ligne ne les transmettent pas.
+- Les invitations et réponses que le service reçoit pour l'utilisateur
+  sont traitées comme celles reçues par mail (même vérification de
+  l'organisateur, même entrée « en attente » dans l'agenda). Seules
+  celles qui ont changé l'agenda sont retirées de sa boîte de réception
+  d'agenda ; les autres (organisateur douteux, message illisible, déjà
+  connu) y restent pour les autres appareils de l'utilisateur, et Norelly
+  ne les relit que si elles changent. Une invitation reçue à la fois par
+  mail et par le service n'apparaît qu'une fois.
+
 ## Cas limites
 
 - Un message sans date lisible (fuseau inconnu, répétition refusée) montre
   la carte avec « Date illisible », sans conflit.
+- Le nom d'un organisateur, d'un participant ou de qui propose un autre
+  horaire n'est pas affiché s'il imite une adresse mail ou contient un nom
+  de domaine : son adresse réelle s'affiche à sa place, sur la carte comme
+  dans l'agenda. Les caractères invisibles qui pourraient maquiller un nom
+  sont retirés ; ceux qu'exigent certaines écritures et les émojis
+  composés sont gardés. Un nom qui, une fois nettoyé, n'a plus rien de
+  lisible (seulement des blancs, des signes invisibles ou des accents
+  isolés) n'est pas affiché non plus : l'adresse le remplace.
 - Une invitation trop volumineuse, illisible ou qui décrit plusieurs
   réunions à la fois est traitée comme un mail ordinaire.
 - Un compte sans agenda principal garde ses invitations en attente : elles
@@ -339,3 +381,6 @@ horaire, on peut l'accepter ou la refuser sans réécrire l'invitation.
 - Traiter une proposition sur une réunion qui se répète (elle est
   seulement affichée).
 - Inviter depuis une seule date d'un rendez-vous répété.
+- Répondre sans prévenir l'organisateur, pour une invitation rangée dans
+  un agenda en ligne qui envoie lui-même les réponses : le service la lui
+  transmet.

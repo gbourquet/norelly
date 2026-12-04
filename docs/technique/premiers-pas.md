@@ -46,6 +46,11 @@ adresse Gmail passe par le mot de passe d'application (ADR-013). Pour essayer sa
 Mailpit en local comme le font les e2e, ou utilisez un compte de test
 dédié (jamais un compte personnel dans les tests).
 
+Le lancement de développement utilise le même dossier de données que la
+version installée, donc la même instance unique (ADR-006) : si Norelly
+installé est ouvert, `pnpm -C app tauri dev` ramène sa fenêtre et se
+termine aussitôt. Fermez d'abord la version installée.
+
 Les outils de développement de la vue s'ouvrent par le clic droit
 « Inspecter l'élément » : le raccourci Ctrl+Maj+I que Tauri ajoute en
 développement passe par une commande du noyau que la fenêtre n'a pas le

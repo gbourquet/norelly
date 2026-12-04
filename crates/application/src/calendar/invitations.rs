@@ -46,11 +46,13 @@ use norelly_domain::calendar::object::{CalendarObject, SPAN_MARGIN_DAYS};
 use norelly_domain::calendar::reply::{RecordedResponse, own_response, proposal_after_response};
 use norelly_domain::calendar::time::{SECONDS_PER_DAY, TimeZoneId};
 use norelly_domain::fetch_policy::MimePart;
+use norelly_domain::mailbox::{Correspondent, MailboxRole};
 use norelly_domain::ports::{
     AccountRepository, CalendarCodec, CalendarEntry, CalendarPartExtractor, CalendarQuery,
     CalendarStore, CalendarStoreError, CounterDecisionStore, FetchedBody, InvitationResponseStore,
     InvitationStore, MessageId, MessageInvitation, RecurrenceExpander, StoreError,
 };
+use norelly_domain::sender_auth::SenderAuth;
 
 use super::counter::{CounterFailure, load_counter};
 use super::{CalendarFailure, ReadPeriod, off_runtime};
@@ -232,39 +234,23 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
             .await?;
         for item in pending {
             if let Some(message) = decode_off_runtime(&self.codec, &item.invitation).await? {
-                if message.method() == Method::Reply {
-                    // Réunion organisée par le compte, où qu'elle soit
-                    // rangée.
-                    let existing = organized_object(self.calendars, account, message.uid()).await?;
-                    if let Some(entry) = existing
-                        && let Some(updated) =
-                            replied(&entry.object, &message, own, &item.from, item.sender_auth)
-                    {
-                        match self
-                            .calendars
-                            .replace_object(entry.calendar, &updated)
-                            .await
-                        {
-                            Ok(()) => added += 1,
-                            // Retiré de l'agenda entre-temps.
-                            Err(CalendarStoreError::UnknownObject) => {}
-                            Err(e) => return Err(e.into()),
-                        }
-                    }
-                    self.invitations
-                        .mark_invitation_applied(item.message)
-                        .await?;
-                    continue;
-                }
-                let existing = self
-                    .calendars
-                    .account_object(account, message.uid())
-                    .await?;
                 let link = item
                     .message_id
                     .as_deref()
                     .and_then(|id| MailLink::new(account, id).ok());
-                let earlier = if existing.is_none() {
+                let delivery = Delivery {
+                    from: &item.from,
+                    auth: item.sender_auth,
+                    link: link.as_ref(),
+                    mailbox: item.mailbox_role,
+                };
+                let earlier = if message.method() != Method::Reply
+                    && self
+                        .calendars
+                        .account_object(account, message.uid())
+                        .await?
+                        .is_none()
+                {
                     history(
                         self.invitations,
                         &self.codec,
@@ -276,37 +262,13 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
                 } else {
                     Vec::new()
                 };
-                let effect = effect_of(
-                    &message,
-                    existing.as_ref().map(|e| &e.object),
-                    &Reception {
-                        own,
-                        link: link.as_ref(),
-                        mailbox: item.mailbox_role,
-                        organizer: organizer_check(&message, &item),
-                        history: &earlier,
-                    },
-                );
-                match (effect, existing) {
-                    (InvitationEffect::Add(object), _) => {
-                        let Some(primary) = self.primary(account).await? else {
-                            return Ok(added);
-                        };
-                        match self.calendars.create_object(primary, &object).await {
-                            Ok(()) => added += 1,
-                            Err(CalendarStoreError::DuplicateUid) => {}
-                            Err(e) => return Err(e.into()),
-                        }
-                    }
-                    (InvitationEffect::Replace(object), Some(entry)) => {
-                        match self.calendars.replace_object(entry.calendar, &object).await {
-                            Ok(()) => added += 1,
-                            // Retiré de l'agenda entre-temps.
-                            Err(CalendarStoreError::UnknownObject) => {}
-                            Err(e) => return Err(e.into()),
-                        }
-                    }
-                    _ => {}
+                match apply_itip(self.calendars, account, own, &message, &delivery, &earlier)
+                    .await?
+                {
+                    Applied::Changed => added += 1,
+                    Applied::Unchanged => {}
+                    // Sans agenda principal, l'invitation reste à appliquer.
+                    Applied::NoPrimary => return Ok(added),
                 }
             }
             self.invitations
@@ -315,9 +277,103 @@ impl<I: InvitationStore, S: CalendarStore + CalendarQuery> ApplyReceivedInvitati
         }
         Ok(added)
     }
+}
 
-    async fn primary(&self, account: AccountId) -> Result<Option<CalendarId>, StoreError> {
-        primary_calendar(self.calendars, account).await
+/// Conditions de réception d'un message iTIP : expéditeurs et leur
+/// authentification, mail d'origine, rôle de la boîte où il est rangé.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Delivery<'a> {
+    pub from: &'a [Correspondent],
+    pub auth: SenderAuth,
+    pub link: Option<&'a MailLink>,
+    pub mailbox: MailboxRole,
+}
+
+/// Effet d'un message iTIP appliqué à l'agenda du compte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Applied {
+    /// Un événement a été ajouté ou modifié.
+    Changed,
+    /// Rien à faire.
+    Unchanged,
+    /// L'événement serait ajouté, mais le compte n'a pas d'agenda
+    /// principal : le message reste à appliquer.
+    NoPrimary,
+}
+
+/// Applique le message iTIP `message` reçu par le compte `account`,
+/// d'adresses `own`, dans les conditions `delivery` (`history` : autres
+/// versions reçues de l'événement) : une réponse d'un participant met à
+/// jour la réunion que le compte organise ([`replied`]) ; une invitation,
+/// une mise à jour ou une annulation, l'agenda du compte ([`effect_of`]).
+/// Même chemin pour une invitation reçue par mail et pour un message
+/// déposé par le serveur de l'agenda en ligne.
+pub(super) async fn apply_itip<S: CalendarStore + CalendarQuery>(
+    calendars: &S,
+    account: AccountId,
+    own: &[EmailAddress],
+    message: &ItipMessage,
+    delivery: &Delivery<'_>,
+    history: &[ItipMessage],
+) -> Result<Applied, CalendarFailure> {
+    if message.method() == Method::Reply {
+        // Réunion organisée par le compte, où qu'elle soit rangée.
+        let existing = organized_object(calendars, account, message.uid()).await?;
+        if let Some(entry) = existing
+            && let Some(updated) =
+                replied(&entry.object, message, own, delivery.from, delivery.auth)
+        {
+            return replace(calendars, entry.calendar, &updated).await;
+        }
+        return Ok(Applied::Unchanged);
+    }
+    let existing = calendars.account_object(account, message.uid()).await?;
+    let organizer = check_organizer(
+        message
+            .main_event()
+            .and_then(|e| e.input().organizer.as_ref()),
+        delivery.from,
+        delivery.auth,
+    );
+    let effect = effect_of(
+        message,
+        existing.as_ref().map(|e| &e.object),
+        &Reception {
+            own,
+            link: delivery.link,
+            mailbox: delivery.mailbox,
+            organizer,
+            history,
+        },
+    );
+    match (effect, existing) {
+        (InvitationEffect::Add(object), _) => {
+            let Some(primary) = primary_calendar(calendars, account).await? else {
+                return Ok(Applied::NoPrimary);
+            };
+            match calendars.create_object(primary, &object).await {
+                Ok(()) => Ok(Applied::Changed),
+                Err(CalendarStoreError::DuplicateUid) => Ok(Applied::Unchanged),
+                Err(e) => Err(e.into()),
+            }
+        }
+        (InvitationEffect::Replace(object), Some(entry)) => {
+            replace(calendars, entry.calendar, &object).await
+        }
+        _ => Ok(Applied::Unchanged),
+    }
+}
+
+/// Remplace l'objet de `calendar` ; retiré de l'agenda entre-temps : rien.
+async fn replace<S: CalendarStore>(
+    calendars: &S,
+    calendar: CalendarId,
+    object: &CalendarObject,
+) -> Result<Applied, CalendarFailure> {
+    match calendars.replace_object(calendar, object).await {
+        Ok(()) => Ok(Applied::Changed),
+        Err(CalendarStoreError::UnknownObject) => Ok(Applied::Unchanged),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -788,8 +844,9 @@ where
     A: AccountRepository,
     S: CalendarStore + CalendarQuery,
 {
-    /// Retire ce qu'annule l'invitation du message `message`.
-    pub async fn execute(&self, message: MessageId) -> Result<(), InvitationActionFailure> {
+    /// Retire ce qu'annule l'invitation du message `message` ; renvoie
+    /// l'agenda modifié.
+    pub async fn execute(&self, message: MessageId) -> Result<CalendarId, InvitationActionFailure> {
         let found = situation(
             self.invitations,
             self.accounts,
@@ -815,7 +872,7 @@ where
             Removal::Replace(rest) => self.calendars.replace_object(entry.calendar, &rest).await?,
             Removal::Nothing => return Err(InvitationActionFailure::NotProposed),
         }
-        Ok(())
+        Ok(entry.calendar)
     }
 }
 

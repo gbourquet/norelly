@@ -80,8 +80,8 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     L'activer demanderait un flux de décompression dans notre pilote d'E/S
     (avec une borne contre les bombes de décompression).
 
-  Défauts trouvés et contournés (à valider par le mainteneur, à signaler
-  en amont) :
+  Défauts trouvés et contournés (contournements validés par le mainteneur
+  le 2026-12-04, à signaler en amont) :
   - `imap-next` journalise en TRACE chaque fragment envoyé, **mot de passe
     compris** (`src/fragment.rs`, sans garde `debug_assertions`). Le niveau
     TRACE est supprimé à la compilation pour tout le binaire
@@ -343,6 +343,80 @@ est majoritairement écrit par Claude et relu par le mainteneur.
   agent, ce que le mainteneur refuse. Le Flatpak, qui n'existait que pour
   Flathub, est retiré du dépôt avec ses scripts, ses contrôles et ses
   dérogations (accès au Secret Service, accès aux fichiers).
+- **Complément (2026-12-04, décision du mainteneur)** : une seule
+  instance de Norelly par utilisateur.
+  - **Origine** : la revue de sécurité de l'agenda en ligne (ADR-019) a
+    relevé que deux instances sur la même base et le même trousseau
+    peuvent relier en même temps le même compte (le verrou de la liaison
+    ne vaut que dans un processus), et laisser le compte relié sans mot de
+    passe. Plus généralement, deux processus sur la même base sont une
+    source de courses.
+  - **Verrou** : au démarrage, avant l'ouverture de la base, Norelly
+    verrouille exclusivement le fichier `norelly.lock` de son répertoire
+    de données (`std::fs::File::try_lock`), et le tient toute la vie du
+    processus. Le système le libère à la fin du processus, même après un
+    plantage : aucun fichier « pid » à nettoyer. C'est la garantie : deux
+    processus n'ouvrent jamais la même base.
+  - **Canal local** : l'instance qui tient le verrou écoute sur un point
+    propre à l'utilisateur et à son répertoire de données : socket Unix
+    0600 dans `XDG_RUNTIME_DIR` s'il est privé (répertoire de
+    l'utilisateur, 0700), sinon dans le répertoire de données (0700) ;
+    canal nommé local sous Windows (clients distants refusés). Un second
+    lancement qui ne peut pas prendre le verrou y envoie une **ligne fixe**
+    (`NORELLY SHOW 1`) et se termine sans ouvrir de fenêtre ni la base.
+    L'instance lit au plus 64 octets en 500 ms, une connexion à la fois,
+    ignore tout ce qui n'est pas exactement cette ligne, et ne fait
+    qu'une chose : restaurer, afficher et donner le focus à sa fenêtre,
+    puis renvoyer un accusé d'un octet. **Aucun argument**, chemin ni
+    donnée du second lancement n'est transmis, interprété ni journalisé.
+  - **Instance en train de se fermer** : sans accusé dans les 2 s (pas de
+    point local, instance figée ou sans fenêtre), le second lancement
+    réessaie le verrou pendant 5 s au plus, puis se termine. Cela couvre
+    la relance par l'installateur après une mise à jour et les
+    scénarios e2e lancés à la suite.
+  - **Plugin officiel écarté** : `tauri-plugin-single-instance` tire
+    zbus 5 sous Linux (avis RUSTSEC-2026-0370 à 0372), exclu par
+    l'ADR-015. Mécanisme maison, sans dépendance nouvelle (`std`,
+    `tokio`), sans commande IPC ni permission.
+  - **Réexamen** : passer au plugin officiel quand il dépendra de zbus 6
+    (ou d'aucun zbus non maintenu) et sera accepté par `cargo deny` sans
+    exception.
+  - **Précisions factuelles** (mise en œuvre, sans changer la décision) :
+    - le verrou dépend du répertoire de données, pas du trousseau : la
+      « même base » de l'origine est celle d'un même répertoire de
+      données ; deux répertoires différents (autre `XDG_DATA_HOME`) ont
+      chacun leur base et leur instance, mais partagent le trousseau du
+      système, dont le service est une constante (comportement
+      antérieur, hors de ce complément) ;
+    - verrou impossible pour une autre raison qu'une instance lancée
+      (montage réseau ou FUSE sans verrous, droits) : Norelly ne démarre
+      pas et l'écrit dans son journal (code `instance_lock_failed`), sans
+      fenêtre ni base ouverte ; le détail journalisé est le chemin du
+      verrou (ou du répertoire de données) de ce processus et la cause
+      système, jamais une donnée reçue par le canal local ; un second
+      lancement n'écrit dans le journal qu'en ajout, sans jamais le faire
+      tourner ni le vider : seule l'instance principale le fait
+      tourner ; un second lancement resté sans réponse
+      journalise `instance_no_answer` avant de se terminer ; en ajout
+      seul, rien n'est écrit (ni `instance_lock_failed` ni
+      `instance_no_answer`) si le journal a déjà atteint sa borne ;
+    - Linux : le second lancement essaie la socket de son
+      `XDG_RUNTIME_DIR` puis celle du répertoire de données ; toute
+      erreur à un emplacement fait passer au suivant : une socket
+      impossible à créer dans `XDG_RUNTIME_DIR` (chemin trop long,
+      droits) ou à rendre privée (échec du passage en 0600, la socket
+      créée étant alors retirée) est créée dans le répertoire de
+      données ;
+    - Windows : un autre utilisateur peut aussi occuper le canal en
+      l'ouvrant en lecture, même effet que le squattage du nom : la
+      fenêtre n'est pas ramenée ; le passage au premier plan n'est pas
+      garanti (`AllowSetForegroundWindow` exigerait `unsafe`) ; une
+      instance suivante du canal impossible à créer n'arrête pas
+      l'écoute (nouvel essai après 100 ms) ;
+    - une instance qui répond encore gagne : un lancement qui reçoit son
+      accusé se termine aussitôt, même si elle était sur le point de se
+      fermer (le harnais e2e attend donc la fin de l'application de la
+      session précédente avant d'en lancer une autre).
 
 ## ADR-007 : stratégie de tests
 
@@ -762,7 +836,7 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     d'un document de message ; l'export n'écrit que des JPEG relus, dans
     un budget de 10 Mio de photos (au-delà, les contacts suivants sont
     exportés sans photo).
-    **Export** (choix de l'agent, à valider) : les vCard 4.0 et 3.0
+    **Export** (choix de l'agent, validé par le mainteneur le 2026-12-04) : les vCard 4.0 et 3.0
     écrivent la photo réencodée, intégrée (`data:image/jpeg;base64` en
     4.0, `ENCODING=b;TYPE=JPEG` en 3.0) ; CSV et LDIF ne l'écrivent pas.
     Synchronisation CardDAV (ADR-014) : une `PHOTO` reçue du serveur est
@@ -871,13 +945,13 @@ est majoritairement écrit par Claude et relu par le mainteneur.
 
 ## ADR-014 : synchronisation CardDAV du carnet (adaptateur `webdav`)
 
-- **Statut** : Proposée (2026-11-18), **à valider par le mainteneur**.
-  Décisions du mainteneur avant le code : mot de passe d'application en
-  HTTP Basic sur TLS, gardé dans le trousseau (OAuth reporté) ; conflits
-  tranchés par la dernière modification. Le reste (configuration du
-  compte, choix du carnet, bornes) a été fixé par l'agent sur délégation
-  du mainteneur, pour l'utilisateur grand public, et attend sa
-  validation.
+- **Statut** : Acceptée (2026-12-04). Décisions du mainteneur avant le
+  code : mot de passe d'application en HTTP Basic sur TLS, gardé dans le
+  trousseau (OAuth reporté) ; conflits tranchés par la dernière
+  modification. Le reste (configuration du compte, choix du carnet,
+  bornes), fixé par l'agent sur délégation du mainteneur pour
+  l'utilisateur grand public, a été validé par le mainteneur le
+  2026-12-04.
 - **Contexte** : le carnet est local (ADR-012), calqué sur vCard pour
   qu'une synchronisation CardDAV s'ajoute sans reprise du schéma.
   L'utilisateur veut retrouver ses contacts sur ses autres appareils
@@ -1001,9 +1075,9 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     synchronisation ;
   - un serveur dont le carnet est sur un autre hôte que l'adresse saisie
     (iCloud renvoie vers `pNN-contacts.icloud.com`) n'est pas suivi : la
-    règle de même origine l'écarte. L'accepter demande de décider quels
-    hôtes cités par le serveur reçoivent le mot de passe : **à trancher
-    par le mainteneur** ;
+    règle de même origine l'écarte. La règle qui permettra de l'accepter
+    est tranchée par l'ADR-019 (hôtes autorisés déclarés fournisseur par
+    fournisseur) ; elle n'est pas encore appliquée au carnet ;
   - Google Contacts exige OAuth : hors de ce lot ;
   - tests : suite de contrat du client jouée contre un faux client et
     contre l'adaptateur réel branché sur un faux serveur CardDAV en HTTPS
@@ -1404,3 +1478,309 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     `check-domain-deps.sh` refusée par le mainteneur ;
   - base des fuseaux du système : absente ou différente sous Windows,
     résultats différents d'un poste à l'autre.
+
+## ADR-019 : synchronisation de l'agenda par CalDAV (agenda en ligne d'un compte mail)
+
+- **Statut** : Acceptée (2026-12-04), validée par le mainteneur avant le
+  code, avec les deux points qu'elle laissait ouverts (mot de passe du
+  courrier réutilisable, hôtes autorisés d'iCloud). Décisions du mainteneur du 2026-11-30 : agenda en ligne
+  relié au compte mail et réglé depuis son menu (Google par sa connexion
+  OAuth, Microsoft par Graph, les autres par une adresse CalDAV découverte
+  et un mot de passe d'application) ; la dernière modification gagne ;
+  tout l'historique est synchronisé, suivi par ETag et par `sync-token`
+  quand le serveur le propose. Le reste (rattachement des agendas,
+  découverte, invitations, fréquence, bornes), proposé par l'agent, a
+  été validé par le mainteneur le 2026-12-04.
+- **Contexte** : l'agenda est local (ADR-018) : chaque compte mail a un
+  agenda principal et peut en avoir d'autres, un agenda « Sur cet
+  ordinateur » existe hors compte. L'utilisateur veut retrouver ses
+  rendez-vous sur son téléphone et sur le web (Google Agenda, Fastmail,
+  iCloud, Nextcloud, Synology…), dans les deux sens. L'ADR-014 a posé un
+  client WebDAV pour le carnet, mais avec **un seul** carnet distant et un
+  compte CardDAV **indépendant** des comptes mail ; un agenda en ligne a
+  d'autres besoins : plusieurs agendas par compte, agendas en lecture
+  seule, invitations que le serveur peut envoyer lui-même (RFC 6638), et
+  un utilisateur qui pense « mon agenda Gmail », pas « un serveur
+  CalDAV ».
+- **Options** :
+  - rattachement : compte CalDAV indépendant (comme le carnet) ; agenda en
+    ligne porté par le compte mail ;
+  - transport : CalDAV partout ; CalDAV et Microsoft Graph ;
+  - adresse : saisie par l'utilisateur ; découverte depuis l'adresse mail
+    (`/.well-known/caldav`, enregistrement SRV `_caldavs._tcp`, table des
+    fournisseurs) ;
+  - suivi des changements : ETag seul (ADR-014) ; `sync-token`
+    (RFC 6578) ; `getctag` ;
+  - invitations : toujours par mail (iMIP, epic invitations) ; par le
+    serveur (RFC 6638) quand il le propose.
+- **Décision** :
+  - **Agenda en ligne porté par le compte mail** (décision du
+    mainteneur) : « Relier l'agenda en ligne » dans le menu « ⋯ » du
+    compte. Réglages (type, adresse, identifiant) enregistrés sur le
+    compte, secret au trousseau ; un compte relie **un** service d'agenda
+    en ligne, qui peut offrir **plusieurs** agendas. C'est un **écart
+    assumé à l'ADR-014** : le carnet reste un compte CardDAV indépendant,
+    inchangé ici. Rattacher plus tard le carnet au compte mail de la même
+    façon serait possible (mêmes réglages, même découverte), mais fera
+    l'objet d'une décision à part.
+  - **Trois façons de se relier, un seul modèle** :
+    - **Google** : CalDAV (`apidata.googleusercontent.com`) avec la
+      connexion OAuth du compte (ADR-013), scope
+      `https://www.googleapis.com/auth/calendar` demandé en plus du scope
+      de messagerie (autorisation incrémentale, nouveau consentement de
+      l'utilisateur). Origine fixée dans la configuration du fournisseur,
+      sans découverte ; jeton présenté à cette seule origine. Proposé
+      seulement après la vérification de l'application par Google (scope
+      sensible).
+    - **Microsoft 365 et Outlook.com** : Microsoft Graph (pas de CalDAV),
+      avec la connexion OAuth du compte. Le transport et la traduction
+      Graph ↔ modèle iCalendar feront l'objet d'un complément à cet ADR
+      avec leur ticket ; le rattachement, le suivi, les conflits et les
+      garde-fous ci-dessous s'appliquent tels quels.
+    - **Les autres** : CalDAV, HTTP Basic sur HTTPS, mot de passe
+      d'application au trousseau (clé `caldav:<compte>:password`). Le
+      formulaire propose « Utiliser le même mot de passe que pour le
+      courrier » (coché d'office) : Rust recopie alors le secret IMAP,
+      l'interface ne le voit jamais (validé par le mainteneur).
+  - **Découverte depuis l'adresse mail** (autres fournisseurs) :
+    l'utilisateur n'a rien à saisir dans le cas courant. Sont essayés dans
+    l'ordre : enregistrement SRV `_caldavs._tcp.<domaine>` (par le port
+    `SrvResolver` de l'autodécouverte, appelé par le cas d'usage : aucun
+    adaptateur n'en appelle un autre), `https://<domaine>/.well-known/caldav`
+    (RFC 6764), puis une table de fournisseurs connus dans le domaine
+    (`fastmail.com` → `caldav.fastmail.com`, `icloud.com`, `me.com`,
+    `mac.com` → `caldav.icloud.com`…). Sans résultat, l'adresse du
+    serveur est demandée, comme pour le carnet. La découverte suit
+    `current-user-principal`, `calendar-home-set` et liste les agendas
+    (`resourcetype` `calendar`, `displayname`, couleur Apple
+    `calendar-color`, `supported-calendar-component-set`,
+    `current-user-privilege-set`). Identifiant proposé : l'adresse mail.
+  - **Choix des agendas** : la liste des agendas du serveur est présentée
+    avec des cases, **toutes cochées** ; les agendas qui n'acceptent pas
+    d'événements (`VTODO` seuls : tâches, epic Tâches) ne sont pas
+    proposés. L'agenda par défaut du serveur
+    (`schedule-default-calendar-URL`, sinon le premier) est relié à
+    l'agenda **principal** du compte ; chaque autre agenda coché devient
+    un agenda du compte (nom et couleur du serveur, modifiables ici sans
+    les renvoyer). Les autres agendas locaux du compte restent locaux. Un
+    agenda sans droit d'écriture (`write-content` absent) est en
+    **lecture seule** dans Norelly, comme un abonnement. Un agenda relié
+    est l'un de ceux que la dernière découverte a proposés pour ce compte
+    (mémoire en Rust), jamais une adresse fournie par l'interface.
+  - **Délier** l'agenda en ligne garde les événements ici (les agendas
+    redeviennent locaux au compte) et ne supprime rien sur le serveur ;
+    supprimer le compte supprime ses agendas locaux (ADR-018), rien sur le
+    serveur. Le secret est effacé du trousseau dans les deux cas.
+  - **Transport** : extension de l'adaptateur **`crates/adapters/webdav`**
+    (client CalDAV à côté du client CardDAV, XML et HTTP communs),
+    **aucune dépendance nouvelle**. Même politique qu'ADR-014 : HTTPS
+    seulement, vérification de la plateforme sans exception, ni cookies ni
+    `Referer`, User-Agent neutre, identifiants jamais dans l'adresse,
+    secret envoyé seulement à l'**origine** de l'adresse découverte et
+    après un 401 (Basic) ; toute adresse citée par le serveur revalidée
+    par le domaine ; redirections suivies en découverte seulement, même
+    origine, 3 au plus ; DTD refusée.
+  - **Origine d'iCloud** (validée par le mainteneur ; question laissée
+    ouverte par l'ADR-014) : iCloud renvoie les agendas sur
+    `pNN-caldav.icloud.com`. La table des fournisseurs du domaine déclare,
+    pour un fournisseur, les hôtes autorisés à recevoir le secret (pour
+    iCloud : `caldav.icloud.com` et `p<chiffres>-caldav.icloud.com`) ;
+    aucune autre exception, jamais une règle générale de « même
+    domaine ».
+  - **Suivi des changements** : par agenda, `sync-collection` (RFC 6578)
+    quand le serveur l'annonce (`supported-report-set`), avec son jeton ;
+    jeton refusé (`valid-sync-token`) : retour à la liste complète. Sinon
+    `getctag` (extension répandue) pour savoir sans liste qu'un agenda n'a
+    pas changé, puis la liste `PROPFIND` (profondeur 1, `getetag`) comme
+    le carnet. Les objets nouveaux ou changés sont lus par
+    `calendar-multiget` (20 par requête). L'unité est la **ressource**
+    CalDAV : un objet d'agenda (événement seul, ou série et ses
+    occurrences modifiées), qui correspond à `calendar_objects`.
+  - **Tout l'historique** (décision du mainteneur) : aucune fenêtre de
+    dates, ni à la première synchronisation ni ensuite.
+  - **Écritures** conditionnelles comme le carnet : création
+    `If-None-Match: *` (ressource nommée par l'`UID`, s'il a une forme
+    sûre, sinon par un nom aléatoire), modification et suppression
+    `If-Match`. Une écriture refusée (droits, 403, 412 en boucle) est
+    comptée « laissée de côté » sans arrêter la synchronisation. L'objet
+    est réécrit en entier depuis le modèle, qui garde déjà les propriétés
+    et paramètres inconnus (ADR-018) ; `DTSTAMP` et `LAST-MODIFIED` sont
+    mis à jour, `SEQUENCE` augmentée selon les règles d'iTIP déjà dans le
+    domaine. Les marques propres au poste (lien vers le mail d'origine)
+    ne partent jamais.
+  - **Conflits : la dernière modification gagne** (décision du
+    mainteneur), règle pure du domaine, horloge en paramètre, comme le
+    carnet : date de modification locale (posée par la base à chaque
+    écriture d'un objet) contre `LAST-MODIFIED` de l'objet du serveur (le
+    plus récent de ses composants ; absent : modification constatée
+    maintenant ; dans le futur : ramené à maintenant ; égalité : le
+    serveur gagne). Un objet supprimé ici est daté ; une suppression sur
+    le serveur ne l'est pas : un objet modifié ici depuis la dernière
+    synchronisation est recréé sur le serveur.
+  - **Rapprochement par `UID`** : un objet du serveur dont l'`UID` existe
+    déjà, non relié, dans l'agenda local correspondant lui est relié
+    (rien n'est écrit s'ils sont égaux, sinon la plus récente gagne). Vaut
+    pour la première synchronisation (agenda principal déjà rempli) comme
+    pour une invitation reçue par mail que le serveur a aussi placée dans
+    l'agenda : pas de doublon.
+  - **Invitations** (RFC 6638) : tant que le serveur n'envoie pas les
+    invitations pour Norelly, Norelly garde l'envoi par mail (iMIP, déjà
+    livré) et écrit `SCHEDULE-AGENT=CLIENT` sur l'organisateur et les
+    participants des réunions qu'il enregistre sur le serveur, pour que
+    celui-ci n'envoie rien de son côté (pas de double invitation). La
+    tranche « invitations envoyées par le serveur » passera, pour un
+    agenda dont le serveur annonce `calendar-auto-schedule`, à l'envoi
+    par le serveur, sans iMIP. Google ne suit pas toujours
+    `SCHEDULE-AGENT` : son comportement est vérifié sur un vrai compte
+    avant d'ouvrir Google (tranche Google).
+  - **Boîte de réception d'agenda** (complément du 2026-12-04, décision
+    du mainteneur) : seuls les messages effectivement appliqués à
+    l'agenda sont supprimés du serveur ; les autres (refusés, illisibles,
+    sans effet) y restent pour les autres clients de l'utilisateur et sont
+    sautés, par adresse et ETag retenues en mémoire, tant qu'ils ne
+    changent pas.
+  - **Contenu** : seuls les objets `VEVENT` sont repris ; un objet du
+    serveur que l'agenda ne peut pas reprendre (`VTODO`, `VJOURNAL`,
+    invalide, trop gros, refusé par les bornes de l'ADR-018) est
+    **laissé de côté**, compté, revu quand il change, jamais supprimé du
+    serveur.
+  - **Garde-fous** (repris de l'ADR-014) : aucune suppression locale si
+    la liste du serveur n'est pas sûre (réponse omise, liste vide) ou si
+    elle en emporterait plus de la moitié au-delà de 10 ; un objet n'est
+    repris ou écrit que sous le chemin de son agenda ; au plus 64 Mio
+    téléchargés par passage, la suite au passage suivant.
+  - **Bornes** : 25 000 objets par agenda, 100 agendas par compte, liste
+    de 16 Mio, objet de 1 Mio, réponse de découverte de 1 Mio, profondeur
+    XML de 32, délais de 10 s à la connexion et 120 s par requête.
+  - **Quand** : au démarrage, puis toutes les 15 minutes tant que
+    Norelly tourne, quelques secondes après une modification locale
+    (regroupées), et à la demande (« Synchroniser maintenant » dans le
+    menu du compte et dans l'agenda) ; une synchronisation à la fois par
+    compte. Les rappels restent ceux de l'ADR-018 (seulement quand Norelly
+    tourne).
+  - **Architecture** :
+    - domaine : un module `calendar::remote` (réglages validés, table des
+      fournisseurs et hôtes autorisés, adresses citées revalidées,
+      rapprochement et décision de synchronisation : à partir de l'état
+      local, de l'état du serveur et de l'état à la dernière
+      synchronisation, la liste des actions ; garde-fous ; bornes) ; port
+      `CalDavClient` (découverte, liste ou `sync-collection`, lecture
+      groupée, écritures conditionnelles), texte iCalendar brut, décodé
+      par `CalendarCodec` dans le cas d'usage ; port de stockage du suivi
+      (`CalendarSyncStore`) ;
+    - `webdav` : `CalDavClient` ; `sqlite` : `CalendarSyncStore` ;
+      `test-support` : faux client, suite de contrat jouée contre lui et
+      contre l'adaptateur branché sur un faux serveur CalDAV en HTTPS ;
+    - `application` : cas d'usage `SyncAccountCalendars` (un par compte,
+      hors de l'acteur IMAP du compte), relier, délier ; commandes et
+      menu du compte dans `app`.
+- **Conséquences** :
+  - une migration : réglages de l'agenda en ligne d'un compte (type,
+    adresse, identifiant ; jamais le secret), agendas distants reliés
+    (adresse, droit d'écriture, jeton de synchronisation, `getctag`),
+    ressources connues (adresse, ETag, état à la dernière
+    synchronisation), date de modification des objets et date de
+    suppression d'un objet relié posées par déclencheurs, comme le
+    carnet ; les objets d'avant la migration valent 0 : à la première
+    synchronisation, la version du serveur l'emporte ;
+  - nouveaux fichiers sensibles (revue de sécurité) : client CalDAV de
+    `webdav`, `calendar::remote` du domaine, migration ;
+  - tests : pas de serveur réel en conteneur (Radicale, Baïkal, Xandikos
+    sont sous GPL, comme pour l'ADR-014) ; faux serveur CalDAV dans
+    `test-support` pour les tests Rust et faux serveur Node.js pour l'e2e,
+    certificats d'une autorité de test ; le comportement de Google,
+    Fastmail et iCloud est vérifié à la main par le mainteneur avant la
+    livraison de chaque fournisseur ;
+  - Google demande la vérification de l'application (scope sensible) et
+    l'activation de l'API CalDAV dans le projet Google Cloud de Norelly ;
+  - l'ADR-014 garde son compte CardDAV indépendant : deux modèles de
+    rattachement coexistent jusqu'à une décision sur le carnet.
+- **Alternatives écartées** :
+  - compte CalDAV indépendant (comme le carnet) : demande à l'utilisateur
+    une adresse de serveur et un identifiant qu'il ne connaît pas, et ne
+    sait pas utiliser la connexion Google ou Microsoft déjà faite ;
+  - Microsoft par CalDAV : Outlook.com et Microsoft 365 ne le proposent
+    pas ;
+  - bibliothèque CalDAV : aucune en Rust à licence permissive et
+    maintenue qui suive la politique de transport de l'ADR-014 ; le
+    client WebDAV du carnet en fait déjà l'essentiel ;
+  - synchronisation d'une fenêtre de dates : contraire à la décision du
+    mainteneur, et une série commencée avant la fenêtre serait mal
+    reprise ;
+  - invitations toujours par le serveur : tous ne le proposent pas, et
+    les invitations par mail sont déjà livrées.
+- **Complément (2026-12-04, décisions du mainteneur après la revue de
+  sécurité)** : l'hôte qui reçoit le secret pendant la découverte.
+  - **Ordre de découverte** : la table des fournisseurs connus passe
+    **avant** l'enregistrement SRV ; viennent ensuite la cible SRV
+    (adresse bien connue, puis racine), puis l'adresse bien connue et la
+    racine du serveur saisi (ou proposé). Aucun enregistrement SRV n'est
+    cherché quand le serveur saisi est celui d'un fournisseur connu
+    (`srv_lookup_wanted`) : le serveur proposé par le formulaire n'est
+    jamais détourné par un DNS non authentifié. Un refus `401` ou `403`
+    d'une adresse essayée avec le secret arrête la découverte, même reçu
+    avant tout envoi du secret (`403` direct, ou `401` sans défi Basic,
+    le secret ne partant qu'après un défi `401` Basic) : le secret ne
+    part pas vers un second hôte. Seul ce refus l'arrête : une adresse
+    absente (`404`), une erreur du serveur (`5xx`) ou une réponse sans
+    agenda laissent essayer l'adresse suivante, qui reste soumise à
+    `requires_host_confirmation`. Un hôte à confirmer, sondé sans
+    identifiants, qui refuse ainsi (`403`, ou `401` sans défi Basic)
+    n'a rien reçu ni demandé en Basic : l'adresse suivante est essayée.
+    Remplace l'ordre « SRV, adresse bien connue,
+    fournisseurs » de la décision ci-dessus.
+  - **Hôte à confirmer** (un seul mécanisme, règle pure du domaine
+    `requires_host_confirmation`) : le secret ne part sans question que
+    vers un hôte sûr. Une cible SRV qui n'est ni l'origine saisie (même
+    hôte et même port) ni un hôte du fournisseur connu du domaine n'est
+    retenue qu'après une
+    confirmation explicite, même dans le domaine de l'adresse mail (qui
+    peut héberger les sous-domaines de ses utilisateurs) et même avec un
+    mot de passe d'application saisi, le DNS n'étant pas authentifié ;
+    quand le mot de passe du courrier est réutilisé, il n'est envoyé sans
+    question qu'au serveur et aux hôtes autorisés du fournisseur connu du
+    domaine (pas à l'hébergeur web du domaine, ni à une cible SRV du
+    domaine). Ailleurs, la découverte sonde l'adresse **sans
+    identifiants** (port `CalDavClient::probe`) ; si elle répond comme un
+    serveur d'agenda (défi `401` Basic ou réponse `207`), la découverte
+    s'arrête sur l'état « confirmation requise (hôte) » **avant tout
+    envoi du secret**, et l'interface montre cet hôte avec deux boutons
+    (« Envoyer le mot de passe à ce serveur », « Ne pas envoyer »).
+    L'hôte confirmé est celui que Rust a gardé dans la découverte en
+    cours : les commandes de confirmation et de refus reçoivent l'hôte
+    montré et l'identifiant opaque de l'étape qui l'a montré, seulement
+    pour les comparer à ceux-ci (refus sans rien envoyer ni retirer s'ils
+    diffèrent : rejeu, réponse hors séquence ou d'une recherche
+    précédente), jamais comme adresse.
+    « Ne pas envoyer » écarte cette origine pour toute la découverte et
+    continue avec l'adresse suivante (commande
+    `skip_online_calendar_host`) ; la découverte n'échoue que s'il ne
+    reste rien. Une seule étape à la fois par compte, et une étape lente
+    d'une découverte remplacée ou oubliée n'est jamais remise par-dessus
+    (numéro de découverte) ; son exploration s'arrête avant la requête
+    suivante, et la liaison n'oublie que la découverte qu'elle relie.
+    Sans confirmation, aucune requête
+    authentifiée vers cet hôte. Un mot de passe d'application saisi part
+    sans question vers le serveur saisi (ou proposé) et vers une cible
+    SRV de même origine (hôte et port) que lui.
+  - **Compte OAuth** : « même mot de passe que le courrier » est refusé
+    par le cas d'usage (code `online_calendar_mail_password_oauth`) et la
+    case n'est pas proposée : la clé du courrier d'un compte OAuth garde
+    son jeton de rafraîchissement, qui ne part jamais vers un serveur
+    d'agenda.
+  - **Échéance** : la découverte en cours (mot de passe compris) est
+    gardée en mémoire 10 minutes au plus après sa dernière étape
+    (`DISCOVERY_TTL_SECONDS`, horloge reçue en paramètre), purgée pour
+    tous les comptes à chaque découverte et à chaque réveil du
+    planificateur de synchronisation (une fenêtre restée ouverte ne garde
+    pas le secret au-delà : sans fermeture de la fenêtre ni nouvelle
+    découverte, le secret d'une découverte échue reste en mémoire jusqu'au
+    réveil suivant du planificateur, soit environ 10 + 5 minutes,
+    davantage si une synchronisation longue retarde ce réveil), et oubliée
+    dès la fermeture de la fenêtre (commande
+    `forget_online_calendar_search`) ou quand plus aucune adresse ne
+    reste à essayer.
+  - **Lectures trop longues** : au plus `MAX_READ_TIMEOUTS_PER_SYNC`
+    objets du serveur abandonnés faute de temps par synchronisation d'un
+    compte (une lecture abandonnée ne s'interrompt pas) ; au-delà, les
+    objets restants sont remis au passage suivant, jamais supprimés.

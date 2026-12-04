@@ -455,6 +455,70 @@ fn conflit_avec_un_evenement_qui_occupe_le_creneau() {
 }
 
 #[test]
+fn nom_affiche_d_un_participant_qui_imite_une_adresse_ecarte() {
+    // Nom reçu (`CN`) qui ferait passer `pirate@x` pour Alice.
+    assert_eq!(shown_participant_name("Alice <alice@entreprise.fr>"), "");
+    assert_eq!(shown_participant_name("alice@entreprise.fr"), "");
+    // Contrôle bidirectionnel : retiré, le nom visible reste.
+    assert_eq!(
+        shown_participant_name("Alice \u{202E}nitraM"),
+        "Alice nitraM"
+    );
+    // Retiré, il laisse un nom de domaine : écarté aussi.
+    assert_eq!(shown_participant_name("Alice \u{202E}rf.esirpertne"), "");
+    assert_eq!(shown_participant_name("\u{202E}\u{200B}"), "");
+    assert_eq!(shown_participant_name(" Alice Martin "), "Alice Martin");
+}
+
+#[test]
+fn nom_affiche_d_un_participant_qui_nomme_un_domaine_ecarte() {
+    // Affiché seul (carte, fiche, dialogue), ce nom ferait passer
+    // `pirate@x.example` pour la banque : l'adresse s'affiche à sa place.
+    assert_eq!(shown_participant_name("Service securite.banque.fr"), "");
+    assert_eq!(shown_participant_name("Paypal\u{22C5}com"), "");
+    // Initiales et abréviations ne sont pas des domaines.
+    assert_eq!(shown_participant_name("Dr. Martin"), "Dr. Martin");
+    assert_eq!(shown_participant_name("J.R.R. Tolkien"), "J.R.R. Tolkien");
+}
+
+#[test]
+fn nom_affiche_d_un_participant_garde_ses_liants_et_ses_variantes() {
+    // Antiliant persan et émoji composé : intacts.
+    let persian = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
+    assert_eq!(shown_participant_name(persian), persian);
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    assert_eq!(shown_participant_name(family), family);
+    assert_eq!(
+        shown_participant_name("Anne \u{2764}\u{FE0F}"),
+        "Anne \u{2764}\u{FE0F}"
+    );
+    // Liant isolé, invisibles et sélecteur seul : retirés ; un nom qui ne
+    // garde rien de visible est vide.
+    assert_eq!(shown_participant_name("\u{200D}Anne\u{3164}"), "Anne");
+    assert_eq!(shown_participant_name(" \u{FE0F}\u{200D}"), "");
+    // Caractère de contrôle : une espace, pas une soudure des mots.
+    assert_eq!(shown_participant_name("Anne\u{0007}Martin"), "Anne Martin");
+}
+
+#[test]
+fn nom_affiche_d_un_participant_liant_ou_selecteur_ne_masque_ni_adresse_ni_domaine() {
+    assert_eq!(shown_participant_name("alice\u{200D}@entreprise.fr"), "");
+    assert_eq!(shown_participant_name("banque\u{200D}.fr"), "");
+    assert_eq!(shown_participant_name("Banque.f\u{FE0F}r"), "");
+    assert_eq!(shown_participant_name("support a\u{200D}t banque.fr"), "");
+}
+
+#[test]
+fn nom_affiche_d_un_participant_fait_de_marques_combinantes_seules_vide() {
+    assert_eq!(shown_participant_name("\u{0301}"), "");
+    assert_eq!(shown_participant_name(" \u{0301}\u{0308} "), "");
+    // Marques attachées à une lettre : le nom reste intact.
+    assert_eq!(shown_participant_name("Zoë"), "Zoë");
+    assert_eq!(shown_participant_name("Zoe\u{0308}"), "Zoe\u{0308}");
+    assert_eq!(shown_participant_name("Hồ Chí Minh"), "Hồ Chí Minh");
+}
+
+#[test]
 fn nom_de_participant_sans_guillemet_ni_circonflexe() {
     assert_eq!(
         participant_name("  Bob\";PARTSTAT=ACCEPTED:mailto:evil@example.com "),

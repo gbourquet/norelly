@@ -398,6 +398,12 @@ export const commands = {
 	 */
 	readCalendarPeriod: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarPeriodDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_period", { first, end, zone })),
 	/**
+	 *  Disponibilités d'une réunion : celles de l'utilisateur, celles des
+	 *  participants si le serveur du compte qui organise les donne, moments
+	 *  libres pour tous et créneaux proposés.
+	 */
+	calendarAvailability: (request: AvailabilityRequestDto_Deserialize) => typedError<AvailabilityDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("calendar_availability", { request })),
+	/**
 	 *  Nouvel agenda de `owner` (cet ordinateur ou un compte), affiché ; nom
 	 *  et couleur `#rrggbb` revalidés par le domaine, nom libre chez ce
 	 *  propriétaire.
@@ -494,6 +500,12 @@ export const commands = {
 	 *  l'annulation.
 	 */
 	deleteCalendarEvent: (calendar: number, uid: string, notice: AttendeeNoticeDto | null) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar_event", { calendar, uid, notice })),
+	/**
+	 *  Voie d'envoi des invitations d'une réunion de l'agenda `calendar`
+	 *  organisée par le compte `account` : par mail, ou par le serveur de
+	 *  l'agenda en ligne s'il les envoie lui-même.
+	 */
+	invitationRoute: (calendar: number, account: number) => typedError<InvitationRouteDto, IpcError_Serialize>(__TAURI_INVOKE("invitation_route", { calendar, account })),
 	/**
 	 *  Préremplit le dialogue d'un nouvel événement d'après le message
 	 *  `message` : titre (sujet sans préfixes), description (citation du
@@ -624,6 +636,85 @@ export const commands = {
 	 *  ensuite, sans attendre.
 	 */
 	unsubscribeCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("unsubscribe_calendar", { id })),
+	/**
+	 *  Adresse du serveur et identifiant proposés pour le compte : déduits de
+	 *  son adresse (fournisseur connu, sinon son domaine).
+	 */
+	proposeOnlineCalendar: (account: number) => typedError<OnlineCalendarProposalDto, IpcError_Serialize>(__TAURI_INVOKE("propose_online_calendar", { account })),
+	/**
+	 *  Agendas du serveur `server` pour l'identifiant `username`, avec le mot
+	 *  de passe du courrier (`same_as_mail`, refusé pour un compte connecté
+	 *  par son fournisseur) ou `password`. La recherche peut s'arrêter sur un
+	 *  hôte à confirmer avant de lui envoyer le mot de passe. Elle est gardée
+	 *  pour la liaison quelques minutes au plus.
+	 */
+	findOnlineCalendars: (account: number, server: string, username: string, sameAsMail: boolean, password: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("find_online_calendars", { account, server, username, sameAsMail, password })),
+	/**
+	 *  L'utilisateur confirme l'hôte `host` montré par la dernière recherche
+	 *  du compte, à l'étape `step` (`confirm_step`) : Rust envoie le mot de
+	 *  passe à l'hôte qu'il a gardé et la recherche continue. `host` n'est
+	 *  jamais une adresse : il est seulement comparé à l'hôte gardé, la
+	 *  confirmation refusée sans effet s'il diffère ou si `step` n'est pas
+	 *  l'étape en attente (rejeu, réponse hors séquence ou d'une recherche
+	 *  précédente).
+	 */
+	confirmOnlineCalendarHost: (account: number, step: string, host: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("confirm_online_calendar_host", { account, step, host })),
+	/**
+	 *  L'utilisateur refuse d'envoyer le mot de passe à l'hôte `host` montré
+	 *  (« Ne pas envoyer ») : Rust écarte cet hôte pour toute la recherche et
+	 *  essaie l'adresse suivante (hôte suivant à confirmer, agendas trouvés,
+	 *  ou échec si plus rien ne reste). Mêmes contrôles que
+	 *  [`confirm_online_calendar_host`].
+	 */
+	skipOnlineCalendarHost: (account: number, step: string, host: string) => typedError<OnlineCalendarSearchDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("skip_online_calendar_host", { account, step, host })),
+	/**
+	 *  Oublie la recherche en cours du compte, mot de passe compris (fenêtre
+	 *  fermée).
+	 */
+	forgetOnlineCalendarSearch: (account: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("forget_online_calendar_search", { account })),
+	/**
+	 *  Relie les agendas `calendars` (adresses proposées par la dernière
+	 *  recherche) ; `fallback_name` nomme un agenda que le serveur ne nomme
+	 *  pas. Une première synchronisation suit aussitôt.
+	 */
+	linkOnlineCalendars: (account: number, calendars: string[], fallbackName: string) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("link_online_calendars", { account, calendars, fallbackName })),
+	/**  État de l'agenda en ligne du compte. */
+	onlineCalendarStatus: (account: number) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("online_calendar_status", { account })),
+	/**
+	 *  Synchronise maintenant (après une synchronisation en cours du même
+	 *  compte).
+	 */
+	syncOnlineCalendar: (account: number) => typedError<OnlineCalendarReportDto, IpcError_Serialize>(__TAURI_INVOKE("sync_online_calendar", { account })),
+	/**
+	 *  Délie l'agenda en ligne : agendas et événements gardés ici, rien de
+	 *  supprimé sur le serveur, mot de passe effacé du trousseau.
+	 */
+	unlinkOnlineCalendar: (account: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("unlink_online_calendar", { account })),
+	/**
+	 *  Possibilité de partager chaque agenda (un agenda en ligne est vérifié
+	 *  auprès de son serveur).
+	 */
+	calendarSharingSupport: () => typedError<CalendarSharingDto[], IpcError_Serialize>(__TAURI_INVOKE("calendar_sharing_support")),
+	/**  Personnes qui ont accès à l'agenda `calendar_id`. */
+	calendarShares: (calendarId: number) => typedError<CalendarSharesDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("calendar_shares", { calendarId })),
+	/**
+	 *  Invite `address` à l'agenda avec le droit `access` (ou change son
+	 *  droit) ; personnes qui ont accès ensuite.
+	 */
+	shareCalendar: (calendarId: number, address: string, access: ShareAccessDto) => typedError<CalendarSharesDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("share_calendar", { calendarId, address, access })),
+	/**
+	 *  Retire le partage de la personne `sharee` (désignation reçue de
+	 *  [`calendar_shares`]) ; personnes qui ont accès ensuite.
+	 */
+	unshareCalendar: (calendarId: number, sharee: string) => typedError<CalendarSharesDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("unshare_calendar", { calendarId, sharee })),
+	/**  Invitations à un agenda partagé, en attente, de tous les comptes. */
+	calendarShareInvitations: () => typedError<ShareInvitationDto_Serialize[], IpcError_Serialize>(__TAURI_INVOKE("calendar_share_invitations")),
+	/**
+	 *  Accepte ou refuse l'invitation `uid` du compte `account_id` ;
+	 *  acceptée, l'agenda est ajouté au compte (nommé par Rust d'après
+	 *  l'invitant si ni le serveur ni l'invitation ne le nomment).
+	 */
+	replyCalendarShare: (accountId: number, uid: string, accept: boolean) => typedError<ShareReplyDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("reply_calendar_share", { accountId, uid, accept })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -637,6 +728,7 @@ export const commands = {
 export const events = {
 	calendarSubscriptionEventDto: makeEvent<CalendarSubscriptionEventDto, CalendarSubscriptionEventDto>("calendar-subscription-event-dto"),
 	composeEventDto: makeEvent<ComposeEventDto, ComposeEventDto>("compose-event-dto"),
+	onlineCalendarEventDto: makeEvent<OnlineCalendarEventDto, OnlineCalendarEventDto>("online-calendar-event-dto"),
 	reminderEventDto: makeEvent<ReminderEventDto, ReminderEventDto>("reminder-event-dto"),
 	syncEventDto: makeEvent<SyncEventDto_Serialize, SyncEventDto_Deserialize>("sync-event-dto"),
 	updateEventDto: makeEvent<UpdateEventDto, UpdateEventDto>("update-event-dto"),
@@ -885,6 +977,30 @@ export type AttachmentDto_Serialize = {
 	calendar: boolean,
 };
 
+/**
+ *  Disponibilités d'un participant : ses périodes occupées, ou `None`
+ *  quand elles sont inconnues.
+ */
+export type AttendeeAvailabilityDto = AttendeeAvailabilityDto_Serialize | AttendeeAvailabilityDto_Deserialize;
+
+/**
+ *  Disponibilités d'un participant : ses périodes occupées, ou `None`
+ *  quand elles sont inconnues.
+ */
+export type AttendeeAvailabilityDto_Deserialize = {
+	address: string,
+	busy?: TimeSlotDto[] | null,
+};
+
+/**
+ *  Disponibilités d'un participant : ses périodes occupées, ou `None`
+ *  quand elles sont inconnues.
+ */
+export type AttendeeAvailabilityDto_Serialize = {
+	address: string,
+	busy: TimeSlotDto[] | null,
+};
+
 /**  Participant d'une réunion. */
 export type AttendeeDto = {
 	/**  Nom affiché ; vide : l'adresse seule. */
@@ -913,6 +1029,72 @@ export type AttendeeResponseDto = "needs_action" | "accepted" | "declined" | "te
 
 /**  Rôle d'un participant. */
 export type AttendeeRoleDto = "chair" | "required" | "optional" | "non_participant";
+
+/**  Disponibilités d'une réunion et créneaux proposés. */
+export type AvailabilityDto = AvailabilityDto_Serialize | AvailabilityDto_Deserialize;
+
+/**  Disponibilités d'une réunion et créneaux proposés. */
+export type AvailabilityDto_Deserialize = {
+	own: TimeSlotDto[],
+	own_incomplete: boolean,
+	attendees: AttendeeAvailabilityDto_Deserialize[],
+	source: AvailabilitySourceDto,
+	free: TimeSlotDto[],
+	suggestions: TimeSlotDto[],
+};
+
+/**  Disponibilités d'une réunion et créneaux proposés. */
+export type AvailabilityDto_Serialize = {
+	own: TimeSlotDto[],
+	own_incomplete: boolean,
+	attendees: AttendeeAvailabilityDto_Serialize[],
+	source: AvailabilitySourceDto,
+	free: TimeSlotDto[],
+	suggestions: TimeSlotDto[],
+};
+
+/**
+ *  Disponibilités demandées pour une réunion : jours examinés à partir de
+ *  `first` dans le fuseau `zone`, durée en minutes, compte qui organise,
+ *  participants, `UID` de la réunion modifiée. Tout est revalidé par le
+ *  domaine.
+ */
+export type AvailabilityRequestDto = AvailabilityRequestDto_Serialize | AvailabilityRequestDto_Deserialize;
+
+/**
+ *  Disponibilités demandées pour une réunion : jours examinés à partir de
+ *  `first` dans le fuseau `zone`, durée en minutes, compte qui organise,
+ *  participants, `UID` de la réunion modifiée. Tout est revalidé par le
+ *  domaine.
+ */
+export type AvailabilityRequestDto_Deserialize = {
+	first: CivilDateDto,
+	days: number,
+	zone: string,
+	minutes: number,
+	account?: number | null,
+	attendees: string[],
+	exclude?: string | null,
+};
+
+/**
+ *  Disponibilités demandées pour une réunion : jours examinés à partir de
+ *  `first` dans le fuseau `zone`, durée en minutes, compte qui organise,
+ *  participants, `UID` de la réunion modifiée. Tout est revalidé par le
+ *  domaine.
+ */
+export type AvailabilityRequestDto_Serialize = {
+	first: CivilDateDto,
+	days: number,
+	zone: string,
+	minutes: number,
+	account: number | null,
+	attendees: string[],
+	exclude: string | null,
+};
+
+/**  D'où viennent les disponibilités des participants. */
+export type AvailabilitySourceDto = "no_attendee" | "not_linked" | "not_supported" | "unavailable" | "server";
 
 export type BodyModeDto = "html" | "text" | "empty";
 
@@ -965,6 +1147,13 @@ export type CalendarDto_Deserialize = {
 	primary: boolean,
 	owner: CalendarOwnerDto,
 	/**
+	 *  Lecture seule, décidée en Rust : agenda abonné par lien, ou agenda
+	 *  en ligne sans droit d'écriture. Ni destination d'un événement créé,
+	 *  déplacé ou importé, ni modifiable ; ses événements s'ouvrent en
+	 *  consultation.
+	 */
+	read_only: boolean,
+	/**
 	 *  Abonnement d'un agenda publié par lien (lecture seule) ; absent
 	 *  pour un autre agenda.
 	 */
@@ -985,6 +1174,13 @@ export type CalendarDto_Serialize = {
 	/**  Agenda principal de son propriétaire, créé d'office. */
 	primary: boolean,
 	owner: CalendarOwnerDto,
+	/**
+	 *  Lecture seule, décidée en Rust : agenda abonné par lien, ou agenda
+	 *  en ligne sans droit d'écriture. Ni destination d'un événement créé,
+	 *  déplacé ou importé, ni modifiable ; ses événements s'ouvrent en
+	 *  consultation.
+	 */
+	read_only: boolean,
 	/**
 	 *  Abonnement d'un agenda publié par lien (lecture seule) ; absent
 	 *  pour un autre agenda.
@@ -1291,6 +1487,43 @@ export type CalendarPlanningDto_Serialize = {
 	failed: CalendarObjectRefDto[],
 	next: string | null,
 };
+
+/**  Personnes qui ont accès à un agenda, relues sur le serveur. */
+export type CalendarSharesDto = CalendarSharesDto_Serialize | CalendarSharesDto_Deserialize;
+
+/**  Personnes qui ont accès à un agenda, relues sur le serveur. */
+export type CalendarSharesDto_Deserialize = {
+	sharees: ShareeDto_Deserialize[],
+	/**  Personnes que le serveur liste mais qui ne sont pas présentées. */
+	omitted: number,
+};
+
+/**  Personnes qui ont accès à un agenda, relues sur le serveur. */
+export type CalendarSharesDto_Serialize = {
+	sharees: ShareeDto_Serialize[],
+	/**  Personnes que le serveur liste mais qui ne sont pas présentées. */
+	omitted: number,
+};
+
+/**  Possibilité de partager un agenda de la liste. */
+export type CalendarSharingDto = {
+	calendar_id: number,
+	state: CalendarSharingStateDto,
+};
+
+/**
+ *  Possibilité de partager un agenda : proposée, ou la raison qui
+ *  l'empêche (expliquée à la place de l'action).
+ */
+export type CalendarSharingStateDto = "available" | 
+/**  Agenda qui n'est pas en ligne. */
+"not_online" | 
+/**  Agenda partagé avec l'utilisateur, ou en lecture seule. */
+"not_owner" | 
+/**  Serveur qui ne permet pas le partage. */
+"not_supported" | 
+/**  Serveur injoignable pour le moment. */
+"unknown";
 
 /**
  *  Abonnement d'un agenda publié par lien. L'adresse complète du flux
@@ -2561,6 +2794,69 @@ export type ErrorCodeDto =
  *  modification de la réunion, ou sur une réunion qui se répète.
  */
 "counter_not_pending" | 
+/**  Agenda en ligne : identifiant ou mot de passe refusé par le serveur. */
+"online_calendar_unauthorized" | 
+/**  Serveur de l'agenda en ligne injoignable (`detail` : erreur brute). */
+"online_calendar_unreachable" | 
+/**
+ *  Certificat du serveur de l'agenda en ligne refusé (`detail` : raison
+ *  brute).
+ */
+"online_calendar_certificate" | 
+/**  Aucun agenda trouvé à cette adresse (ou agenda disparu). */
+"online_calendar_not_found" | 
+/**  Agenda en ligne trop grand (objets, taille des réponses). */
+"online_calendar_too_large" | 
+/**
+ *  Réponse refusée du serveur de l'agenda en ligne (`detail` : erreur
+ *  brute).
+ */
+"online_calendar_server_error" | 
+/**  Le compte n'a pas d'agenda en ligne relié. */
+"online_calendar_not_linked" | 
+/**  Le compte a déjà un agenda en ligne relié. */
+"online_calendar_already_linked" | 
+/**  Choix d'agendas sans recherche récente : la recherche est à refaire. */
+"online_calendar_search_expired" | 
+/**
+ *  « Même mot de passe que pour le courrier » : le compte n'en a pas
+ *  (connexion par le fournisseur) ou le trousseau ne le rend pas.
+ */
+"online_calendar_mail_password_unavailable" | 
+/**
+ *  « Même mot de passe que pour le courrier » pour un compte connecté
+ *  par son fournisseur : il n'a pas de mot de passe de courrier, un
+ *  mot de passe d'application est à saisir.
+ */
+"online_calendar_mail_password_oauth" | 
+/**  Partage : l'agenda n'est pas un agenda en ligne. */
+"calendar_share_not_online" | 
+/**  Partage : agenda partagé avec l'utilisateur ou en lecture seule. */
+"calendar_share_not_owner" | 
+/**  Partage : le serveur de l'agenda ne le permet pas. */
+"calendar_share_not_supported" | 
+/**  Partage : inviter l'adresse du compte lui-même. */
+"calendar_share_own_address" | 
+/**  Partage : trop de personnes ont déjà accès à l'agenda. */
+"calendar_share_too_many" | 
+/**  Partage : personne ou invitation que le serveur ne liste plus. */
+"calendar_share_unknown" | 
+/**  Partage : mot de passe de l'agenda en ligne absent du trousseau. */
+"calendar_share_no_password" | 
+/**  Partage : identifiants refusés par le serveur. */
+"calendar_share_refused" | 
+/**
+ *  Partage : changement refusé par le serveur alors que les
+ *  identifiants sont bons (souvent un agenda partagé avec
+ *  l'utilisateur, que seul son propriétaire peut partager).
+ */
+"calendar_share_forbidden" | 
+/**  Partage : serveur injoignable ou trop lent (`detail` : cause brute). */
+"calendar_share_unreachable" | 
+/**  Partage : certificat du serveur refusé (`detail` : cause brute). */
+"calendar_share_certificate" | 
+/**  Partage : réponse du serveur en erreur ou illisible. */
+"calendar_share_server_error" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -2778,6 +3074,10 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 "card_dav_server" | 
 /**  Carnet distant choisi (pas proposé par la recherche). */
 "card_dav_book" | 
+/**  Adresse du serveur de l'agenda en ligne. */
+"online_calendar_server" | 
+/**  Agendas en ligne choisis (aucun, ou pas proposés par la recherche). */
+"online_calendar_choice" | 
 /**  Agenda (identifiant). */
 "calendar" | 
 /**  Nom d'un agenda. */
@@ -3139,6 +3439,13 @@ export type InvitationReviewDto_Serialize = {
 	changes: InvitationChangeDto_Serialize[],
 };
 
+/**  Voie d'envoi des invitations d'une réunion. */
+export type InvitationRouteDto = 
+/**  Par mail, depuis le compte qui organise. */
+"mail" | 
+/**  Par le serveur de l'agenda en ligne, à l'enregistrement. */
+"server";
+
 /**  L'invitation comparée à l'agenda. */
 export type InvitationStandingDto = 
 /**  L'événement n'est pas dans l'agenda. */
@@ -3362,6 +3669,171 @@ export type OAuthSignInStepDto =
 export type OccurrenceScopeDto = {
 	occurrence: EventTimeDto,
 	scope: EditScopeDto,
+};
+
+/**  Agenda proposé par le serveur. */
+export type OnlineCalendarChoiceDto = OnlineCalendarChoiceDto_Serialize | OnlineCalendarChoiceDto_Deserialize;
+
+/**  Agenda proposé par le serveur. */
+export type OnlineCalendarChoiceDto_Deserialize = {
+	/**  Adresse de l'agenda, rendue telle quelle pour le relier. */
+	url: string,
+	/**  Nom donné par le serveur (nettoyé ; vide s'il n'en donne pas). */
+	name: string,
+	color?: LabelColorDto | null,
+	/**  Modifiable ici ; sinon relié en lecture seule. */
+	writable: boolean,
+	/**  Agenda par défaut du serveur, relié à l'agenda principal du compte. */
+	default: boolean,
+};
+
+/**  Agenda proposé par le serveur. */
+export type OnlineCalendarChoiceDto_Serialize = {
+	/**  Adresse de l'agenda, rendue telle quelle pour le relier. */
+	url: string,
+	/**  Nom donné par le serveur (nettoyé ; vide s'il n'en donne pas). */
+	name: string,
+	color: LabelColorDto | null,
+	/**  Modifiable ici ; sinon relié en lecture seule. */
+	writable: boolean,
+	/**  Agenda par défaut du serveur, relié à l'agenda principal du compte. */
+	default: boolean,
+};
+
+/**
+ *  Agenda en ligne d'un compte synchronisé en arrière-plan : la liste des
+ *  agendas, la période affichée et l'état du compte sont à relire.
+ */
+export type OnlineCalendarEventDto = {
+	account: number,
+};
+
+/**  Raison de l'échec de la dernière synchronisation de l'agenda en ligne. */
+export type OnlineCalendarFailureDto = "unauthorized" | "network" | "certificate" | "not_found" | "too_large" | "server" | "storage" | "keyring";
+
+/**  Agenda en ligne relié d'un compte (sans mot de passe). */
+export type OnlineCalendarLinkDto = {
+	server: string,
+	username: string,
+	/**  Agendas reliés (identifiants des agendas de Norelly). */
+	calendars: number[],
+	/**  Parmi eux, ceux en lecture seule. */
+	read_only: number[],
+};
+
+/**
+ *  Proposition pour relier l'agenda en ligne d'un compte : adresse du
+ *  serveur et identifiant déduits du compte, modifiables.
+ */
+export type OnlineCalendarProposalDto = {
+	server: string,
+	username: string,
+	/**
+	 *  Le compte se connecte par son fournisseur (OAuth) : il n'a pas de
+	 *  mot de passe de courrier à reprendre.
+	 */
+	oauth: boolean,
+};
+
+/**  Bilan d'une synchronisation de l'agenda en ligne. */
+export type OnlineCalendarReportDto = {
+	/**  Événements créés, modifiés ou supprimés dans Norelly. */
+	pulled: number,
+	/**  Événements créés, modifiés ou supprimés sur le serveur. */
+	pushed: number,
+	/**  Événements laissés de côté ou remis à la prochaine fois. */
+	skipped: number,
+};
+
+/**
+ *  Étape de la recherche des agendas en ligne : agendas trouvés, ou hôte
+ *  qui demande le mot de passe et ne le recevra qu'une fois confirmé
+ *  (`confirm_online_calendar_host`).
+ */
+export type OnlineCalendarSearchDto = OnlineCalendarSearchDto_Serialize | OnlineCalendarSearchDto_Deserialize;
+
+/**
+ *  Étape de la recherche des agendas en ligne : agendas trouvés, ou hôte
+ *  qui demande le mot de passe et ne le recevra qu'une fois confirmé
+ *  (`confirm_online_calendar_host`).
+ */
+export type OnlineCalendarSearchDto_Deserialize = {
+	/**
+	 *  Hôte à confirmer avant de lui envoyer le mot de passe (nom, suivi du
+	 *  port s'il n'est pas 443) ; `calendars` est alors vide.
+	 */
+	confirm_host?: string | null,
+	/**
+	 *  Identifiant opaque de cette étape, à rendre avec la réponse de
+	 *  l'utilisateur (`confirm_online_calendar_host`,
+	 *  `skip_online_calendar_host`) : une réponse à une autre étape est
+	 *  refusée sans effet.
+	 */
+	confirm_step?: string | null,
+	calendars: OnlineCalendarChoiceDto_Deserialize[],
+};
+
+/**
+ *  Étape de la recherche des agendas en ligne : agendas trouvés, ou hôte
+ *  qui demande le mot de passe et ne le recevra qu'une fois confirmé
+ *  (`confirm_online_calendar_host`).
+ */
+export type OnlineCalendarSearchDto_Serialize = {
+	/**
+	 *  Hôte à confirmer avant de lui envoyer le mot de passe (nom, suivi du
+	 *  port s'il n'est pas 443) ; `calendars` est alors vide.
+	 */
+	confirm_host: string | null,
+	/**
+	 *  Identifiant opaque de cette étape, à rendre avec la réponse de
+	 *  l'utilisateur (`confirm_online_calendar_host`,
+	 *  `skip_online_calendar_host`) : une réponse à une autre étape est
+	 *  refusée sans effet.
+	 */
+	confirm_step: string | null,
+	calendars: OnlineCalendarChoiceDto_Serialize[],
+};
+
+/**  État de l'agenda en ligne d'un compte. */
+export type OnlineCalendarStatusDto = OnlineCalendarStatusDto_Serialize | OnlineCalendarStatusDto_Deserialize;
+
+/**  État de l'agenda en ligne d'un compte. */
+export type OnlineCalendarStatusDto_Deserialize = {
+	account: number,
+	/**  Absent : aucun agenda en ligne relié. */
+	link?: OnlineCalendarLinkDto | null,
+	last_sync?: OnlineCalendarSyncDto_Deserialize | null,
+	/**  Une synchronisation, une liaison ou une déliaison est en cours. */
+	syncing: boolean,
+};
+
+/**  État de l'agenda en ligne d'un compte. */
+export type OnlineCalendarStatusDto_Serialize = {
+	account: number,
+	/**  Absent : aucun agenda en ligne relié. */
+	link: OnlineCalendarLinkDto | null,
+	last_sync: OnlineCalendarSyncDto_Serialize | null,
+	/**  Une synchronisation, une liaison ou une déliaison est en cours. */
+	syncing: boolean,
+};
+
+/**  Dernière synchronisation de l'agenda en ligne. */
+export type OnlineCalendarSyncDto = OnlineCalendarSyncDto_Serialize | OnlineCalendarSyncDto_Deserialize;
+
+/**  Dernière synchronisation de l'agenda en ligne. */
+export type OnlineCalendarSyncDto_Deserialize = {
+	/**  Date (secondes Unix). */
+	at: number,
+	report?: OnlineCalendarReportDto | null,
+	failure?: OnlineCalendarFailureDto | null,
+};
+
+/**  Dernière synchronisation de l'agenda en ligne. */
+export type OnlineCalendarSyncDto_Serialize = {
+	/**  Date (secondes Unix). */
+	at: number,
+	report: OnlineCalendarReportDto | null,
+	failure: OnlineCalendarFailureDto | null,
 };
 
 /**
@@ -3771,6 +4243,109 @@ export type SettingsDto_Serialize = {
 	default_reminder_minutes: number | null,
 };
 
+/**  Droit donné à une personne invitée à un agenda. */
+export type ShareAccessDto = "read" | "read_write";
+
+/**  Invitation reçue à un agenda partagé. */
+export type ShareInvitationDto = ShareInvitationDto_Serialize | ShareInvitationDto_Deserialize;
+
+/**  Invitation reçue à un agenda partagé. */
+export type ShareInvitationDto_Deserialize = {
+	/**  Compte qui a reçu l'invitation. */
+	account_id: number,
+	/**  Identifiant de l'invitation, renvoyé pour y répondre. */
+	uid: string,
+	/**  Nom de l'agenda ; vide s'il n'en a pas. */
+	calendar_name: string,
+	/**  Nom du propriétaire ; vide s'il n'en a pas. */
+	owner_name: string,
+	owner_address?: string | null,
+	/**
+	 *  Nom que Rust donnera à l'agenda accepté si ni le serveur ni
+	 *  l'invitation ne le nomment (l'invitant, nom suivi de l'adresse,
+	 *  raccourci au besoin) ; à montrer à la place de `calendar_name` vide.
+	 */
+	fallback_name: string,
+	access: ShareAccessDto,
+};
+
+/**  Invitation reçue à un agenda partagé. */
+export type ShareInvitationDto_Serialize = {
+	/**  Compte qui a reçu l'invitation. */
+	account_id: number,
+	/**  Identifiant de l'invitation, renvoyé pour y répondre. */
+	uid: string,
+	/**  Nom de l'agenda ; vide s'il n'en a pas. */
+	calendar_name: string,
+	/**  Nom du propriétaire ; vide s'il n'en a pas. */
+	owner_name: string,
+	owner_address: string | null,
+	/**
+	 *  Nom que Rust donnera à l'agenda accepté si ni le serveur ni
+	 *  l'invitation ne le nomment (l'invitant, nom suivi de l'adresse,
+	 *  raccourci au besoin) ; à montrer à la place de `calendar_name` vide.
+	 */
+	fallback_name: string,
+	access: ShareAccessDto,
+};
+
+/**  Réponse à une invitation. */
+export type ShareReplyDto = ShareReplyDto_Serialize | ShareReplyDto_Deserialize;
+
+/**  Réponse à une invitation. */
+export type ShareReplyDto_Deserialize = {
+	outcome: ShareReplyOutcomeDto,
+	calendar_id?: number | null,
+};
+
+/**  Réponse à une invitation. */
+export type ShareReplyDto_Serialize = {
+	outcome: ShareReplyOutcomeDto,
+	calendar_id: number | null,
+};
+
+/**  Effet d'une réponse à une invitation. */
+export type ShareReplyOutcomeDto = "declined" | 
+/**  Agenda ajouté au compte (`calendar_id`). */
+"linked" | 
+/**
+ *  Acceptée ; l'agenda sera proposé en reliant de nouveau l'agenda en
+ *  ligne du compte.
+ */
+"accepted_not_linked";
+
+/**  Réponse d'une personne invitée à un agenda. */
+export type ShareStatusDto = "accepted" | "pending" | "declined" | 
+/**  Adresse inconnue du serveur. */
+"invalid";
+
+/**  Personne qui a accès à un agenda. */
+export type ShareeDto = ShareeDto_Serialize | ShareeDto_Deserialize;
+
+/**  Personne qui a accès à un agenda. */
+export type ShareeDto_Deserialize = {
+	/**  Désignation du serveur, renvoyée pour retirer le partage. */
+	id: string,
+	/**  Adresse mail, si la personne est désignée par elle. */
+	address?: string | null,
+	/**  Nom donné par le serveur ; vide s'il n'en donne pas. */
+	name: string,
+	access: ShareAccessDto,
+	status: ShareStatusDto,
+};
+
+/**  Personne qui a accès à un agenda. */
+export type ShareeDto_Serialize = {
+	/**  Désignation du serveur, renvoyée pour retirer le partage. */
+	id: string,
+	/**  Adresse mail, si la personne est désignée par elle. */
+	address: string | null,
+	/**  Nom donné par le serveur ; vide s'il n'en donne pas. */
+	name: string,
+	access: ShareAccessDto,
+	status: ShareStatusDto,
+};
+
 /**
  *  Répétition simple : toutes les `interval` périodes, les jours
  *  `weekdays` d'une semaine (vide : le jour du début), jusqu'à `end`.
@@ -3837,6 +4412,12 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
  *  de l'agenda se relit.
  */
 { kind: "calendar_changed"; account: number };
+
+/**  Période, en heures locales (`AAAA-MM-JJTHH:MM:SS`) du fuseau demandé. */
+export type TimeSlotDto = {
+	start: string,
+	end: string,
+};
 
 /**  Disponibilité pendant un événement. */
 export type TransparencyDto = 

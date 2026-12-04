@@ -223,6 +223,49 @@ async fn the_card_of_an_invitation_is_read_in_the_user_time_zone() {
     assert_eq!(new_york.start.as_deref(), Some("2025-06-02T04:00:00"));
 }
 
+/// Un nom d'organisateur ou de participant reçu qui imite une adresse,
+/// ou qui nomme un domaine, n'arrive jamais à la carte : elle affiche
+/// l'adresse réelle.
+#[tokio::test]
+async fn received_names_imitating_an_address_are_not_shown_on_the_card() {
+    let t = test_app().await;
+    let forged = SAMPLE_INVITATION
+        .replace(
+            "ORGANIZER;CN=Alice Martin:mailto:alice@example.com",
+            "ORGANIZER;CN=\"Banque <service@banque.fr>\":mailto:pirate@x.example",
+        )
+        .replace(
+            "ATTENDEE;ROLE=OPT-PARTICIPANT",
+            "ATTENDEE;CN=\"Alice <alice@entreprise.fr>\":mailto:pirate@x.example\r\n\
+             ATTENDEE;CN=Service securite.banque.fr:mailto:pirate2@x.example\r\n\
+             ATTENDEE;CN=Alice \u{202E}rf.esirpertne:mailto:pirate3@x.example\r\n\
+             ATTENDEE;CN=Bob;ROLE=OPT-PARTICIPANT",
+        );
+    record(&t, Method::Request, &forged).await;
+    let card = message_invitation(t.state(), first(&t), "Europe/Paris".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("carte"));
+    let organizer = card.organizer.unwrap_or_else(|| panic!("organisateur"));
+    assert_eq!(
+        (organizer.name.as_str(), organizer.address.as_str()),
+        ("", "pirate@x.example")
+    );
+    assert_eq!(
+        card.attendees
+            .iter()
+            .map(|a| (a.name.as_str(), a.address.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("Alice Martin", "alice@example.com"),
+            ("", "pirate@x.example"),
+            ("", "pirate2@x.example"),
+            ("", "pirate3@x.example"),
+            ("Bob", "bob@example.org"),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_message_without_invitation_has_no_card() {
     let t = test_app().await;
@@ -267,6 +310,36 @@ async fn counter(t: &TestApp) {
         .replace("T110000", "T150000")
         .replace("SUMMARY:", "COMMENT:Plutôt l'après-midi\r\nSUMMARY:");
     record(t, Method::Counter, &proposal).await;
+}
+
+/// Le nom de qui propose un autre horaire est relu comme celui d'un
+/// participant : imitant une adresse, il n'est pas montré.
+#[tokio::test]
+async fn the_name_of_a_proposer_imitating_an_address_is_not_shown() {
+    let t = test_app().await;
+    let with_e1 = SAMPLE_INVITATION.replace(
+        "END:VEVENT",
+        "ATTENDEE;CN=\"Bob <bob@example.org>\";PARTSTAT=ACCEPTED:mailto:e1@example.com\r\n\
+         END:VEVENT",
+    );
+    own_meeting(&t, &with_e1).await;
+    let proposal = with_e1
+        .replace("METHOD:REQUEST", "METHOD:COUNTER")
+        .replace("T100000", "T140000")
+        .replace("T110000", "T150000");
+    record(&t, Method::Counter, &proposal).await;
+    let card = message_invitation(t.state(), first(&t), "Europe/Paris".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|| panic!("carte"));
+    let proposer = card
+        .counter
+        .unwrap_or_else(|| panic!("proposition"))
+        .proposer;
+    assert_eq!(
+        (proposer.name.as_str(), proposer.address.as_str()),
+        ("", "e1@example.com")
+    );
 }
 
 #[tokio::test]

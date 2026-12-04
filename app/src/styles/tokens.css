@@ -195,7 +195,7 @@ select {
 .btn-danger {
   border-color: var(--color-danger);
   background: var(--color-danger);
-  color: #ffffff;
+  color: var(--color-text-on-accent);
 }
 
 .btn-ghost {

@@ -18,6 +18,17 @@ const calendars: CalendarDto[] = [
     visible: true,
     primary: true,
     owner: { kind: "this_computer" },
+    read_only: false,
+  },
+  {
+    id: 3,
+    name: "Fériés",
+    color: { background: "#2e8540", text: "#ffffff" },
+    visible: true,
+    primary: false,
+    owner: { kind: "account", account: 1 },
+    // Agenda en ligne sans droit d'écriture, marqué par Rust.
+    read_only: true,
   },
 ];
 
@@ -246,6 +257,15 @@ describe("fiche d'un événement", () => {
     const { dialog } = await open({ ...meeting, editable: false });
     expect(within(dialog).getByRole("status")).toHaveTextContent(
       "Cet événement vient d'une série reçue sans elle",
+    );
+    expect(screen.queryByRole("button", { name: "Modifier" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Supprimer" })).toBeNull();
+  });
+
+  it("un événement d'un agenda en ligne en lecture seule s'ouvre en consultation", async () => {
+    const { dialog } = await open({ ...meeting, calendar: 3, editable: false });
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Cet événement vient d'un agenda en ligne en lecture seule",
     );
     expect(screen.queryByRole("button", { name: "Modifier" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Supprimer" })).toBeNull();

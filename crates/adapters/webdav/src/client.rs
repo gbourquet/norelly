@@ -41,22 +41,28 @@ pub struct WebDavClient {
     http: reqwest::Client,
 }
 
+/// En-têtes `DAV` lus au plus dans une réponse.
+const MAX_DAV_HEADERS: usize = 16;
+
 /// Réponse lue, corps borné.
-struct Answer {
-    status: StatusCode,
-    location: Option<String>,
-    etag: Option<String>,
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) location: Option<String>,
+    pub(crate) etag: Option<String>,
+    /// Valeurs de l'en-tête `DAV` (classes et fonctions annoncées), au
+    /// plus [`MAX_DAV_HEADERS`].
+    pub(crate) dav: Vec<String>,
     /// Le serveur demande des identifiants HTTP Basic (401 avec
     /// `WWW-Authenticate: Basic`).
-    basic_challenge: bool,
-    body: Vec<u8>,
+    pub(crate) basic_challenge: bool,
+    pub(crate) body: Vec<u8>,
 }
 
 /// Envoi des identifiants : toujours (carnet relié, origine confirmée),
 /// ou seulement une fois que le serveur les a demandés (découverte : un
 /// nom de domaine saisi peut désigner un site web qui n'est pas le serveur
 /// de contacts ; il ne reçoit jamais le mot de passe).
-enum Auth<'a> {
+pub(crate) enum Auth<'a> {
     Always,
     OnChallenge(&'a mut bool),
 }
@@ -105,7 +111,7 @@ fn transport_error(error: reqwest::Error) -> CardDavError {
 /// Valeur d'`If-Match` pour `etag`. `If-Match` compare fortement : une
 /// ETag faible (`W/"…"`, donnée par certains serveurs ou mandataires) ne
 /// correspondrait jamais, sa partie opaque est envoyée.
-fn if_match(etag: &ETag) -> &str {
+pub(crate) fn if_match(etag: &ETag) -> &str {
     let raw = etag.as_str();
     raw.strip_prefix("W/").unwrap_or(raw)
 }
@@ -144,7 +150,7 @@ impl WebDavClient {
     /// Envoie une requête vers `url` (validée par le domaine), avec ou sans
     /// identifiants selon `auth`, et lit au plus `max_bytes` octets de
     /// réponse (`TooLarge` au-delà).
-    async fn send(
+    pub(crate) async fn send(
         &self,
         verb: &str,
         url: &DavUrl,
@@ -166,7 +172,7 @@ impl WebDavClient {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn send_with(
+    pub(crate) async fn send_with(
         &self,
         verb: &str,
         url: &DavUrl,
@@ -198,6 +204,20 @@ impl WebDavClient {
                     .await
             }
         }
+    }
+
+    /// Envoie une requête vers `url` sans aucun identifiant, même si le
+    /// serveur en demande.
+    pub(crate) async fn send_anonymous(
+        &self,
+        verb: &str,
+        url: &DavUrl,
+        headers: &[(&str, &str)],
+        body: Option<String>,
+        max_bytes: usize,
+    ) -> Result<Answer, CardDavError> {
+        self.send_once(verb, url, None, headers, body, max_bytes)
+            .await
     }
 
     async fn send_once(
@@ -233,6 +253,14 @@ impl WebDavClient {
         };
         let location = header("location");
         let etag = header("etag");
+        let dav = response
+            .headers()
+            .get_all("dav")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .take(MAX_DAV_HEADERS)
+            .map(str::to_owned)
+            .collect();
         let basic_challenge = status == StatusCode::UNAUTHORIZED
             && response
                 .headers()
@@ -261,6 +289,7 @@ impl WebDavClient {
             status,
             location,
             etag,
+            dav,
             basic_challenge,
             body,
         })

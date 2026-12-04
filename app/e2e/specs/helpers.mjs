@@ -83,6 +83,15 @@ export async function openContextMenu(target) {
   }, element);
 }
 
+/** « Plus… » sous la liste des agendas, puis l'entrée `entry` (importer,
+ * synchroniser maintenant, envoyer ses disponibilités). */
+export async function calendarListAction(entry) {
+  await openMenu($('section[aria-labelledby="calendar-list-title"]').$("button=Plus…"));
+  const item = $(`//*[@role="menuitem"][.//span[normalize-space()="${entry}"]]`);
+  await item.waitForDisplayed({ timeout: 10000 });
+  await item.click();
+}
+
 /** Ouvre le menu « ⋯ » d'un compte et choisit une entrée ; `menu` : nom
  * du bouton du menu (français par défaut, celui des scénarios). */
 export async function accountMenu(account, entry, menu = `Actions du compte ${account}`) {

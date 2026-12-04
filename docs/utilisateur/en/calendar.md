@@ -194,6 +194,35 @@ sent messages.
 
 Later, if you add a guest, only that guest receives the invitation.
 
+Some online calendars (Fastmail, iCloud, Nextcloud…) send invitations
+themselves. For a meeting in such a calendar, the note under the account
+says so: **Your online calendar will send each new guest an invitation
+when you save**. Norelly then sends no email, so each guest receives the
+invitation only once. The same goes for updates, cancellations and your
+replies to invitations filed in that calendar.
+
+### Finding a time when everyone is free
+
+After adding the guests, click **Find a time**. Norelly shows the day of
+the meeting, from 8 AM to 7 PM: one row for you, one row per guest, busy
+times in grey and the meeting's time outlined.
+
+Below, **Suggested free times** lists times in the week when everyone is
+free, during working hours (Monday to Friday, 9 AM to 6 PM). Click a
+time: the meeting moves there.
+
+Your availability comes from your calendar. Your guests' comes from your
+online calendar's server, if it is connected to this account and shares
+it (often for colleagues in the same company). Otherwise, a guest's row
+says **unknown** and Norelly suggests times based on yours only; a
+message tells you why.
+
+### Sending your availability by email
+
+To offer times to someone, click **More…** below the list of calendars,
+then **Send my availability…**. A new message opens with your free times in the week, day
+by day. Change it if needed, add the recipient and send it.
+
 ## A proposal of a new time
 
 You organise a meeting and a participant proposes another time? When you
@@ -392,7 +421,8 @@ Two calendars in the same place cannot have the same name.
 Leaving Gmail, Outlook, Apple Calendar or Thunderbird? Export your
 calendar from that program (an `.ics` file), then:
 
-1. Click **Import a calendar…**, below the list of calendars.
+1. Below the list of calendars, click **More…**, then **Import a
+   calendar…**.
 2. Choose the file.
 3. In **Import into**, choose one of your calendars, or **A new
    calendar…** (give it a name and a colour).
@@ -484,6 +514,85 @@ If the warning icon says the link cannot be found in the keyring,
 unsubscribe, then subscribe again with the same link. Reminders set by
 the site are not kept: a subscribed calendar never sends you
 notifications.
+
+### Finding your account's calendar on your other devices
+
+If your mail provider offers an online calendar (the one on your phone
+or on its website), Norelly can keep it up to date with your account's
+calendar, both ways.
+
+1. In the list of accounts, click **⋯** next to the account, then
+   **Online calendar…**.
+2. The server address and username are already filled in. Change the
+   address if your provider gives another one. Leave **Use the same
+   password as for mail** checked, or uncheck it to type an app password.
+   If your account signs in through your provider (Google, Microsoft…),
+   this box is not shown: type an app password.
+3. Click **Find calendars**: your online calendars are listed, all
+   checked. Uncheck the ones you do not want.
+4. Click **Link**.
+
+Before sending your password to a server that is not one known for your
+provider, Norelly shows you its name and waits for your approval. Click
+**Send the password to this server** if you recognise it (the one given
+by your provider or your company), otherwise **Don't send**: nothing is
+sent to it, and Norelly tries the next address. If none is right, type
+the address given by your provider and search again.
+
+If you close the window or wait several minutes before clicking
+**Link**, find the calendars again.
+
+The server's main calendar becomes the account's calendar; the others
+appear under the account. Those marked **read-only** can only be changed
+on the server: a padlock marks them in the list, their appointments open
+for viewing only, and they are not offered for a new appointment or an
+import.
+
+Norelly then syncs on its own: at startup, every fifteen minutes and a
+few seconds after each change. To sync right away, click **More…**
+under the list of calendars, then **Sync now**. If an appointment was changed on both
+sides, the most recent change wins. Without a connection, your changes
+wait for the next sync.
+
+To stop, open **Online calendar…** again and click **Unlink**: your
+appointments stay in Norelly, nothing is deleted on the server and the
+password is forgotten.
+
+### Sharing a calendar
+
+You can share an online calendar (the calendar of an account linked to
+its online calendar, at Fastmail, iCloud, Nextcloud…) with someone else,
+so that they can view or change it.
+
+1. In the list of calendars, open the calendar's **⋯** menu.
+2. Click **Share…**.
+3. Enter the person's email address and choose **Can view** or **Can
+   edit**.
+4. Click **Invite**.
+
+The calendar's server lets the person know. The window lists everyone
+who has access, with their right and their answer (pending, accepted,
+declined). To remove someone's access, click **Remove** next to them. To
+change their right, invite them again with the other right.
+
+If **Share…** does not appear, the menu gives the reason in its place:
+the calendar is not online, someone else shared it with you (only its
+owner can share it), its server does not allow sharing, or the server is
+not answering for the moment. If the server still refuses the
+invitation, a message explains it: often, the calendar was shared with
+you and only its owner can share it.
+
+### A calendar shared with you
+
+When someone shares a calendar with you, the invitation appears under
+the list of calendars, in **Calendar invitations**, with the name and
+email address of the person inviting you (a name that looks like an
+address is not shown: check the address). Click **Accept** to add it to
+your calendars, or **Decline**.
+
+Once accepted, the calendar appears under the account, and its
+appointments arrive with the next synchronisation. If it is shared with
+you read-only, you can view it but not change it.
 
 ## Importing an old calendar file (.vcs)
 

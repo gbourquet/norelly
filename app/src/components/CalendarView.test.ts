@@ -26,6 +26,7 @@ const calendarDto = (id: number, background: string): CalendarDto => ({
   visible: true,
   primary: id === 1,
   owner: { kind: "this_computer" },
+  read_only: false,
 });
 
 const occurrence = (

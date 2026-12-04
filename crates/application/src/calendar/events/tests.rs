@@ -563,3 +563,82 @@ async fn a_subscribed_calendar_is_read_only() {
     );
     assert!(read(&store, work, "a@").await.is_ok());
 }
+
+/// Agenda principal d'un compte, relié à un agenda du serveur sans droit
+/// d'écriture, après y avoir enregistré l'événement `uid`.
+async fn remote_read_only(store: &InMemoryCalendarStore, uid: &str) -> CalendarId {
+    use norelly_domain::account::AccountId;
+    use norelly_domain::calendar::remote::{
+        DavUrl, DavUsername, LinkTarget, PlannedLink, RemoteCalendar, RemoteCalendarSettings,
+        RemoteService,
+    };
+    use norelly_domain::ports::CalendarSyncStore;
+    let account = AccountId::new(1).unwrap_or_else(|e| panic!("{e}"));
+    let id = store
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Agenda").unwrap_or_else(|e| panic!("{e}")),
+                color: LabelColor::new(0x33, 0x66, 0xcc),
+                visible: true,
+                owner: CalendarOwner::Account(account),
+            },
+            true,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    create(store, id, uid, draft("Point", 10, 11))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let url = |raw: &str| DavUrl::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+    store
+        .link(
+            account,
+            &RemoteCalendarSettings::new(
+                RemoteService::CalDav,
+                url("https://dav.example.com/"),
+                DavUsername::parse("moi@example.com").unwrap_or_else(|e| panic!("{e}")),
+            ),
+            &[PlannedLink {
+                remote: RemoteCalendar {
+                    url: url("https://dav.example.com/cal/lecture/"),
+                    name: "Lecture".into(),
+                    color: None,
+                    events: true,
+                    writable: false,
+                    supports_sync: true,
+                },
+                target: LinkTarget::Primary,
+            }],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    id
+}
+
+#[tokio::test]
+async fn an_online_calendar_without_write_right_is_read_only() {
+    let store = InMemoryCalendarStore::default();
+    let work = calendar(&store, "Travail").await;
+    let shared = remote_read_only(&store, "lu@").await;
+
+    // Lu, mais pas modifiable, comme un agenda abonné.
+    let view = read(&store, shared, "lu@")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!view.editable);
+
+    // Ni sorti vers un autre agenda, ni reçu : refusé avant toute
+    // écriture.
+    assert_eq!(
+        update(&store, (shared, "lu@"), work, draft("Autre", 10, 11)).await,
+        Err(EventFailure::Store(CalendarStoreError::ReadOnlyCalendar))
+    );
+    create(&store, work, "a@", draft("Point", 10, 11))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        update(&store, (work, "a@"), shared, draft("Point", 10, 11)).await,
+        Err(EventFailure::Store(CalendarStoreError::ReadOnlyCalendar))
+    );
+}

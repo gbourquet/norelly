@@ -54,10 +54,11 @@ export function isSubscribed(calendar: CalendarDto): boolean {
   return calendar.subscription != null;
 }
 
-/** Agendas où un événement peut être créé ou déplacé : pas les agendas
- * abonnés (Rust le refuse aussi). */
+/** Agendas où un événement peut être créé, déplacé ou importé : pas
+ * ceux que Rust marque en lecture seule (abonnés, ou en ligne sans droit
+ * d'écriture), qu'il refuse aussi. */
 export function writableCalendars(calendars: CalendarDto[]): CalendarDto[] {
-  return calendars.filter((c) => !isSubscribed(c));
+  return calendars.filter((c) => !c.read_only);
 }
 
 /** Texte de la cause du dernier échec d'un abonnement (mêmes textes que

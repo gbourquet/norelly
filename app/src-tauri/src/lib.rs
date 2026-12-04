@@ -25,6 +25,7 @@ pub mod reading;
 pub mod remote_images;
 pub mod search;
 pub mod settings;
+pub mod single_instance;
 pub mod state;
 #[cfg(test)]
 mod test_app;
@@ -129,6 +130,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::list_calendars,
             calendar::ensure_primary_calendars,
             calendar::read_calendar_period,
+            calendar::availability::calendar_availability,
             calendar::create_calendar,
             calendar::rename_calendar,
             calendar::set_calendar_color,
@@ -146,6 +148,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::events::get_calendar_event,
             calendar::events::update_calendar_event,
             calendar::events::delete_calendar_event,
+            calendar::scheduling::invitation_route,
             calendar::from_mail::prepare_event_from_message,
             calendar::from_mail::find_linked_mail,
             calendar::invitations::message_invitation,
@@ -168,6 +171,21 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::subscriptions::subscribe_calendar,
             calendar::subscriptions::refresh_calendar_subscription,
             calendar::subscriptions::unsubscribe_calendar,
+            calendar::online::propose_online_calendar,
+            calendar::online::find_online_calendars,
+            calendar::online::confirm_online_calendar_host,
+            calendar::online::skip_online_calendar_host,
+            calendar::online::forget_online_calendar_search,
+            calendar::online::link_online_calendars,
+            calendar::online::online_calendar_status,
+            calendar::online::sync_online_calendar,
+            calendar::online::unlink_online_calendar,
+            calendar::sharing::calendar_sharing_support,
+            calendar::sharing::calendar_shares,
+            calendar::sharing::share_calendar,
+            calendar::sharing::unshare_calendar,
+            calendar::sharing::calendar_share_invitations,
+            calendar::sharing::reply_calendar_share,
             updates::update_status,
             updates::install_update,
         ])
@@ -176,7 +194,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::ComposeEventDto,
             ipc::UpdateEventDto,
             ipc::ReminderEventDto,
-            ipc::CalendarSubscriptionEventDto
+            ipc::CalendarSubscriptionEventDto,
+            ipc::OnlineCalendarEventDto
         ])
         // Borne du domaine reprise telle quelle par l'interface (cases
         // cochées du carnet) : Rust reste seul juge.
@@ -228,12 +247,20 @@ pub fn run() {
     // l'interface, le module n'est appelé que depuis Rust (`updates`).
     #[cfg(feature = "updater")]
     let app = app.plugin(tauri_plugin_updater::Builder::new().build());
-    app.manage(updates::Updates::default())
+    let app = app
+        .manage(updates::Updates::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
             let data_dir = app.path().app_data_dir()?;
             logs::init(&data_dir);
+            // Relance de Norelly : la fenêtre revient au premier plan.
+            if let Some(endpoint) = app.try_state::<single_instance::Endpoint>() {
+                let handle = app.handle().clone();
+                single_instance::listen(endpoint.inner().clone(), move || {
+                    bring_main_window_back(&handle)
+                });
+            }
             let cache_dir = app.path().app_cache_dir()?;
             let state = state::AppState::open(&data_dir, &cache_dir)?;
             app.manage(state);
@@ -274,6 +301,18 @@ pub fn run() {
                     let event = calendar::subscriptions::event_dto(&updated);
                     let _ = tauri_specta::Event::emit(&event, &handle);
                 });
+            // Synchronisation de l'agenda en ligne des comptes reliés.
+            let handle = app.handle().clone();
+            app.state::<state::AppState>()
+                .online
+                .start(move |account, result| {
+                    if result.is_ok_and(|report| report.pulled > 0) {
+                        handle.state::<state::AppState>().reminders.changed();
+                    }
+                    if let Some(event) = calendar::online::event_dto(account) {
+                        let _ = tauri_specta::Event::emit(&event, &handle);
+                    }
+                });
             // Ménage des photos de contact qu'aucun contact ne porte plus.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -306,8 +345,54 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("échec du démarrage de Norelly");
+    // Instance unique (ADR-006) : verrou pris avant l'ouverture de la base
+    // (`setup`) et avant la création de la fenêtre (au lancement de la
+    // boucle d'événements). Un second lancement ramène la fenêtre de
+    // l'instance déjà lancée et se termine sans rien ouvrir. Un échec est
+    // écrit dans le journal (seul témoin : ni fenêtre ni base à ce stade).
+    let data_dir = match app.path().app_data_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("Norelly : démarrage impossible ({e})");
+            std::process::exit(1);
+        }
+    };
+    match single_instance::start(&data_dir) {
+        Ok(single_instance::Launch::Primary { lock, endpoint }) => {
+            app.manage(lock);
+            app.manage(endpoint);
+        }
+        Ok(single_instance::Launch::Secondary { answered }) => {
+            if !answered {
+                single_instance::log_startup(&data_dir, &single_instance::StartupNotice::NoAnswer);
+            }
+            return;
+        }
+        Err(e) => {
+            single_instance::log_startup(
+                &data_dir,
+                &single_instance::StartupNotice::LockFailed(e.clone()),
+            );
+            eprintln!("Norelly : démarrage impossible ({e})");
+            std::process::exit(1);
+        }
+    }
+    app.run(|_, _| {});
+}
+
+/// Restaure, affiche et donne le focus à la fenêtre principale. `false`
+/// si elle n'existe pas (pas encore créée, ou application en train de se
+/// fermer).
+fn bring_main_window_back<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> bool {
+    let Some(window) = handle.get_webview_window("main") else {
+        return false;
+    };
+    let _ = window.unminimize();
+    let shown = window.show().is_ok();
+    let _ = window.set_focus();
+    shown
 }
 
 #[cfg(test)]

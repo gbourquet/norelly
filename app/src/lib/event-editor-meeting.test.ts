@@ -7,6 +7,7 @@ import { EventEditorState, type EventEditorApi } from "./event-editor.svelte";
 import type {
   CalendarEventDto,
   EventDraftDto,
+  InvitationRouteDto,
   MeetingDto,
   RecipientDto,
   RecipientSuggestion,
@@ -81,13 +82,18 @@ function setup(read: CalendarEventDto = event, sender: number | null = 7) {
     ]),
   };
   const defaultSender = vi.fn<(calendar: number | null) => number | null>(() => sender);
+  // Le serveur de l'agenda 3 envoie les invitations du compte 7.
+  const invitationRoute = vi.fn(
+    async (calendar: number, account: number): Promise<InvitationRouteDto> =>
+      calendar === 3 && account === 7 ? "server" : "mail",
+  );
   const editor = new EventEditorState(api, {
     zone: () => "Europe/Paris",
     defaultCalendar: () => 2,
     onSaved: async () => undefined,
-    meeting: { api: people, defaultSender, locale: () => "fr" },
+    meeting: { api: people, defaultSender, locale: () => "fr", invitationRoute },
   });
-  return { api, people, editor, defaultSender };
+  return { api, people, editor, defaultSender, invitationRoute };
 }
 
 beforeEach(() => {
@@ -201,5 +207,55 @@ describe("enregistrement", () => {
     expect(editor.organizerName).toBe("Carol");
     expect(await editor.save()).toBe(true);
     expect(api.updateCalendarEvent.mock.calls[0]).toHaveLength(4);
+  });
+});
+
+describe("envoi des invitations", () => {
+  it("indique quand le serveur de l'agenda envoie les invitations", async () => {
+    const { editor, invitationRoute } = setup();
+    editor.newEvent("2026-12-07", 9 * 60);
+    await editor.addAttendee("bob@example.org");
+    await editor.refreshInvitationRoute();
+    expect(editor.invitationsByServer).toBe(false);
+    editor.form.calendar = 3;
+    await editor.refreshInvitationRoute();
+    expect(invitationRoute).toHaveBeenLastCalledWith(3, 7);
+    expect(editor.invitationsByServer).toBe(true);
+    // Un autre compte envoie par mail.
+    editor.form.sender = 5;
+    await editor.refreshInvitationRoute();
+    expect(editor.invitationsByServer).toBe(false);
+  });
+
+  it("sans invité, ou réponse indisponible : par mail", async () => {
+    const { editor, invitationRoute } = setup();
+    editor.newEvent("2026-12-07", 9 * 60);
+    editor.form.calendar = 3;
+    await editor.refreshInvitationRoute();
+    expect(invitationRoute).not.toHaveBeenCalled();
+    expect(editor.invitationsByServer).toBe(false);
+    await editor.addAttendee("bob@example.org");
+    invitationRoute.mockRejectedValueOnce(new Error("hors service"));
+    await editor.refreshInvitationRoute();
+    expect(editor.invitationsByServer).toBe(false);
+  });
+});
+
+describe("créneau proposé", () => {
+  it("règle le début et la fin de la réunion, au fuseau de l'utilisateur", () => {
+    const { editor } = setup();
+    editor.newEvent("2026-12-07", 9 * 60);
+    editor.form.zone = "America/New_York";
+    editor.form.endZone = "America/New_York";
+    editor.setSlot({ start: "2026-12-08T14:30:00", end: "2026-12-08T15:30:00" });
+    expect(editor.form).toMatchObject({
+      allDay: false,
+      startDate: "2026-12-08",
+      startTime: "14:30",
+      endDate: "2026-12-08",
+      endTime: "15:30",
+      zone: "Europe/Paris",
+      endZone: "Europe/Paris",
+    });
   });
 });

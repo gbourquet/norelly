@@ -27,6 +27,7 @@ use norelly_domain::calendar::itip::main_event;
 use norelly_domain::calendar::itip::updates::{EventChange, InvitationReview, Proposal, Standing};
 use norelly_domain::calendar::itip::{
     Attendee, AttendeeRole, EventStatus, Method, Organizer, OrganizerCheck, PartStat, same_address,
+    shown_participant_name,
 };
 use norelly_domain::calendar::proposal::{ProposalError, counter_times};
 use norelly_domain::calendar::reply;
@@ -161,7 +162,7 @@ async fn answer_counter(
     let answered = if accept {
         answer.accept(message, subject, text, now).await
     } else {
-        answer.decline(message, subject, text, now).await
+        answer.decline(message, subject, text, now).await.map(Some)
     };
     answered.map_err(counter_failure)?;
     if let Some(item) = state
@@ -266,12 +267,15 @@ fn is_self(
     own.is_some_and(|own| same_address(address, own))
 }
 
+/// Organisateur, et participant ([`attendee_dto`]) : nom reçu relu par le
+/// domaine (`shown_participant_name`), vide s'il pourrait faire passer
+/// l'adresse pour une autre ; l'interface affiche alors l'adresse.
 fn organizer_dto(
     organizer: &Organizer,
     own: Option<&norelly_domain::address::EmailAddress>,
 ) -> ParticipantDto {
     ParticipantDto {
-        name: organizer.name.clone(),
+        name: shown_participant_name(&organizer.name),
         address: organizer.address.to_string(),
         role: AttendeeRoleDto::Chair,
         partstat: PartStatDto::Accepted,
@@ -284,7 +288,7 @@ fn attendee_dto(
     own: Option<&norelly_domain::address::EmailAddress>,
 ) -> ParticipantDto {
     ParticipantDto {
-        name: attendee.name.clone(),
+        name: shown_participant_name(&attendee.name),
         address: attendee.address.to_string(),
         role: role_dto(attendee.role),
         partstat: partstat_dto(attendee.partstat),

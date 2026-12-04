@@ -113,6 +113,26 @@ import {
   type CalendarFeedFailureDto,
   type CalendarSubscriptionDto,
   type CalendarSubscriptionEventDto,
+  type OnlineCalendarChoiceDto_Serialize,
+  type OnlineCalendarEventDto,
+  type OnlineCalendarFailureDto,
+  type OnlineCalendarProposalDto,
+  type OnlineCalendarReportDto,
+  type OnlineCalendarSearchDto_Serialize,
+  type OnlineCalendarStatusDto_Serialize,
+  type AvailabilityDto_Serialize,
+  type AvailabilityRequestDto_Deserialize,
+  type AvailabilitySourceDto,
+  type TimeSlotDto,
+  type CalendarSharesDto_Serialize,
+  type CalendarSharingDto,
+  type CalendarSharingStateDto,
+  type ShareAccessDto,
+  type ShareInvitationDto_Serialize,
+  type ShareReplyDto_Serialize,
+  type ShareStatusDto,
+  type ShareeDto_Serialize,
+  type InvitationRouteDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -184,6 +204,7 @@ export type {
   LanguageDto,
   UpdateCheckDto,
   UpdateEventDto,
+  InvitationRouteDto,
 } from "./bindings";
 export type AddAccountInput = AddAccountInput_Deserialize;
 export type AddOAuthAccountInput = AddOAuthAccountInput_Deserialize;
@@ -230,6 +251,15 @@ export type {
   PrimaryCalendarNamesDto,
 };
 export type { CalendarExportOutcomeDto };
+export type { CalendarSharingDto, CalendarSharingStateDto, ShareAccessDto, ShareStatusDto };
+/** Personnes qui ont accès à un agenda (textes bruts, affichés
+ * échappés). */
+export type CalendarSharesDto = CalendarSharesDto_Serialize;
+export type ShareeDto = ShareeDto_Serialize;
+/** Invitation reçue à un agenda partagé (textes bruts, affichés
+ * échappés). */
+export type ShareInvitationDto = ShareInvitationDto_Serialize;
+export type ShareReplyDto = ShareReplyDto_Serialize;
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
@@ -261,6 +291,23 @@ export type {
   ReminderNotificationDto,
 };
 export type { CalendarFeedFailureDto, CalendarSubscriptionDto, CalendarSubscriptionEventDto };
+export type {
+  OnlineCalendarEventDto,
+  OnlineCalendarFailureDto,
+  OnlineCalendarProposalDto,
+  OnlineCalendarReportDto,
+};
+/** Agenda trouvé sur le serveur, proposé à la liaison. */
+export type OnlineCalendarChoiceDto = OnlineCalendarChoiceDto_Serialize;
+/** Étape de la recherche des agendas : hôte à confirmer, ou agendas trouvés. */
+export type OnlineCalendarSearchDto = OnlineCalendarSearchDto_Serialize;
+/** Agenda en ligne d'un compte : liaison et dernière synchronisation. */
+export type OnlineCalendarStatus = OnlineCalendarStatusDto_Serialize;
+export type { AvailabilitySourceDto, TimeSlotDto };
+/** Disponibilités d'une réunion et créneaux proposés. */
+export type AvailabilityDto = AvailabilityDto_Serialize;
+/** Disponibilités demandées (revalidées par Rust). */
+export type AvailabilityRequestDto = AvailabilityRequestDto_Deserialize;
 
 export { IpcFailure } from "../errors";
 
@@ -711,6 +758,101 @@ export const api = {
    * renvoie leur nombre. */
   unsubscribeCalendar: (id: number): Promise<number> => unwrap(commands.unsubscribeCalendar(id)),
 
+  /** Adresse du serveur et identifiant de l'agenda en ligne, déduits du
+   * compte. */
+  proposeOnlineCalendar: (account: number): Promise<OnlineCalendarProposalDto> =>
+    unwrap(commands.proposeOnlineCalendar(account)),
+
+  /** Agendas du serveur, ou hôte à confirmer avant de lui envoyer le mot
+   * de passe ; `sameAsMail` : Rust reprend le mot de passe du courrier au
+   * trousseau (`password` est alors ignoré). */
+  findOnlineCalendars: (
+    account: number,
+    server: string,
+    username: string,
+    sameAsMail: boolean,
+    password: string,
+  ): Promise<OnlineCalendarSearchDto> =>
+    unwrap(commands.findOnlineCalendars(account, server, username, sameAsMail, password)),
+
+  /** Confirme l'hôte `host` montré à l'étape `step` (`confirm_step`) de
+   * la dernière recherche : Rust envoie le mot de passe à l'hôte qu'il a
+   * gardé (refusé sans effet si l'étape ou l'hôte diffère) et la recherche
+   * continue. */
+  confirmOnlineCalendarHost: (
+    account: number,
+    step: string,
+    host: string,
+  ): Promise<OnlineCalendarSearchDto> =>
+    unwrap(commands.confirmOnlineCalendarHost(account, step, host)),
+
+  /** « Ne pas envoyer » : Rust écarte l'hôte `host` montré à l'étape
+   * `step` pour toute la recherche et essaie l'adresse suivante. */
+  skipOnlineCalendarHost: (
+    account: number,
+    step: string,
+    host: string,
+  ): Promise<OnlineCalendarSearchDto> =>
+    unwrap(commands.skipOnlineCalendarHost(account, step, host)),
+
+  /** Oublie la recherche en cours, mot de passe compris. */
+  forgetOnlineCalendarSearch: (account: number): Promise<null> =>
+    unwrap(commands.forgetOnlineCalendarSearch(account)),
+
+  /** Relie les agendas choisis parmi ceux de la dernière recherche. */
+  linkOnlineCalendars: (
+    account: number,
+    calendars: string[],
+    fallbackName: string,
+  ): Promise<OnlineCalendarStatus> =>
+    unwrap(commands.linkOnlineCalendars(account, calendars, fallbackName)),
+
+  onlineCalendarStatus: (account: number): Promise<OnlineCalendarStatus> =>
+    unwrap(commands.onlineCalendarStatus(account)),
+
+  /** Synchronise maintenant l'agenda en ligne du compte. */
+  syncOnlineCalendar: (account: number): Promise<OnlineCalendarReportDto> =>
+    unwrap(commands.syncOnlineCalendar(account)),
+
+  /** Délie l'agenda en ligne : les événements restent ici. */
+  /** Disponibilités d'une réunion : les vôtres, celles des participants si
+   * le serveur du compte qui organise les donne, créneaux proposés. */
+  calendarAvailability: (request: AvailabilityRequestDto): Promise<AvailabilityDto> =>
+    unwrap(commands.calendarAvailability(request)),
+
+  unlinkOnlineCalendar: (account: number): Promise<null> =>
+    unwrap(commands.unlinkOnlineCalendar(account)),
+
+  /** Possibilité de partager chaque agenda (Rust interroge le serveur de
+   * chaque agenda en ligne). */
+  calendarSharingSupport: (): Promise<CalendarSharingDto[]> =>
+    unwrap(commands.calendarSharingSupport()),
+
+  /** Personnes qui ont accès à l'agenda `id`, relues sur le serveur. */
+  calendarShares: (id: number): Promise<CalendarSharesDto> => unwrap(commands.calendarShares(id)),
+
+  /** Invite `address` à l'agenda `id` avec le droit `access` (Rust
+   * revalide l'adresse) ; personnes qui ont accès ensuite. */
+  shareCalendar: (
+    id: number,
+    address: string,
+    access: ShareAccessDto,
+  ): Promise<CalendarSharesDto> => unwrap(commands.shareCalendar(id, address, access)),
+
+  /** Retire l'accès de `sharee` (désignation reçue de `calendarShares`). */
+  unshareCalendar: (id: number, sharee: string): Promise<CalendarSharesDto> =>
+    unwrap(commands.unshareCalendar(id, sharee)),
+
+  /** Invitations reçues à un agenda partagé, de tous les comptes. */
+  calendarShareInvitations: (): Promise<ShareInvitationDto[]> =>
+    unwrap(commands.calendarShareInvitations()),
+
+  /** Accepte ou refuse l'invitation `uid` du compte `account` ; acceptée,
+   * l'agenda est ajouté au compte (nommé par Rust d'après l'invitant s'il
+   * n'a pas de nom). */
+  replyCalendarShare: (account: number, uid: string, accept: boolean): Promise<ShareReplyDto> =>
+    unwrap(commands.replyCalendarShare(account, uid, accept)),
+
   /** Une page du planning : au plus `limit` occurrences à partir du jour
    * `from`, ou après le curseur `after` rendu par la page précédente,
    * dans le fuseau IANA `zone` de l'utilisateur. */
@@ -793,6 +935,12 @@ export const api = {
     notice: AttendeeNoticeDto | null = null,
   ): Promise<void> =>
     unwrap(commands.deleteCalendarEvent(calendar, uid, notice)).then(() => undefined),
+
+  /** Voie d'envoi des invitations d'une réunion de l'agenda `calendar`
+   * organisée par le compte `account`, décidée en Rust : par mail, ou par
+   * le serveur de l'agenda en ligne s'il les envoie lui-même. */
+  invitationRoute: (calendar: number, account: number): Promise<InvitationRouteDto> =>
+    unwrap(commands.invitationRoute(calendar, account)),
 
   /** Préremplissage d'un événement créé depuis le message `message` :
    * titre, citation (précédée de `attribution`, dans la langue de
@@ -910,6 +1058,11 @@ export const api = {
   onCalendarSubscriptionEvent: async (
     listener: (event: CalendarSubscriptionEventDto) => void,
   ): Promise<() => void> => events.calendarSubscriptionEventDto.listen((e) => listener(e.payload)),
+
+  /** Agenda en ligne synchronisé en arrière-plan ; renvoie le retrait. */
+  onOnlineCalendarEvent: async (
+    listener: (event: OnlineCalendarEventDto) => void,
+  ): Promise<() => void> => events.onlineCalendarEventDto.listen((e) => listener(e.payload)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

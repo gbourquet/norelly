@@ -69,6 +69,12 @@ describe("traduction des erreurs IPC", () => {
     );
   });
 
+  it("un partage refusé par le serveur n'accuse pas le mot de passe", () => {
+    expect(errorText(new IpcFailure("calendar_share_forbidden"))).toBe(
+      "Le serveur refuse de partager cet agenda. S'il vous a été partagé, seul son propriétaire peut le partager.",
+    );
+  });
+
   it("explique les refus de l'agenda", () => {
     expect(errorText(new IpcFailure("invalid_input", "time_zone"))).toBe(
       "Valeur refusée : fuseau horaire.",
@@ -254,6 +260,29 @@ describe("traduction des erreurs IPC", () => {
       calendar_feed_server_error: true,
       calendar_feed_invalid: true,
       counter_not_pending: true,
+      online_calendar_unauthorized: true,
+      online_calendar_unreachable: true,
+      online_calendar_certificate: true,
+      online_calendar_not_found: true,
+      online_calendar_too_large: true,
+      online_calendar_server_error: true,
+      online_calendar_not_linked: true,
+      online_calendar_already_linked: true,
+      online_calendar_search_expired: true,
+      online_calendar_mail_password_unavailable: true,
+      online_calendar_mail_password_oauth: true,
+      calendar_share_not_online: true,
+      calendar_share_not_owner: true,
+      calendar_share_not_supported: true,
+      calendar_share_own_address: true,
+      calendar_share_too_many: true,
+      calendar_share_unknown: true,
+      calendar_share_no_password: true,
+      calendar_share_refused: true,
+      calendar_share_forbidden: true,
+      calendar_share_unreachable: true,
+      calendar_share_certificate: true,
+      calendar_share_server_error: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {
@@ -315,6 +344,8 @@ describe("traduction des erreurs IPC", () => {
       event_reminders: true,
       reminder: true,
       invitation_comment: true,
+      online_calendar_server: true,
+      online_calendar_choice: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

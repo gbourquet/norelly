@@ -11,6 +11,7 @@ function calendar(id: number, name: string, primary = false): CalendarDto {
     visible: true,
     primary,
     owner: { kind: "this_computer" },
+    read_only: false,
   };
 }
 

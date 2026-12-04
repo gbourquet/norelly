@@ -245,6 +245,8 @@ pub async fn subscribe_calendar(
     state.reminders.changed();
     services.control.changed();
     let mut dto = calendar_dto(&stored)?;
+    // Agenda abonné : en lecture seule.
+    dto.read_only = true;
     dto.subscription = subscriptions
         .store
         .subscriptions()

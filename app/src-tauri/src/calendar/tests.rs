@@ -573,3 +573,72 @@ async fn an_empty_planning_ends() {
     assert!(page.occurrences.is_empty());
     assert_eq!(page.next, None);
 }
+
+#[tokio::test]
+async fn read_only_calendars_are_marked_by_rust() {
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::calendar::remote::{
+        DavUrl, DavUsername, LinkTarget, PlannedLink, RemoteCalendar, RemoteCalendarSettings,
+        RemoteService,
+    };
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::CalendarSyncStore;
+    let t = test_app().await;
+    let local = this_computer(&t).await;
+    let url = |raw: &str| DavUrl::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+    let remote = |path: &str, name: &str, writable| RemoteCalendar {
+        url: url(&format!("https://dav.example.com{path}")),
+        name: name.into(),
+        color: None,
+        events: true,
+        writable,
+        supports_sync: true,
+    };
+    t.state()
+        .calendar
+        .store
+        .link(
+            t.account,
+            &RemoteCalendarSettings::new(
+                RemoteService::CalDav,
+                url("https://dav.example.com/"),
+                DavUsername::parse("moi@example.com").unwrap_or_else(|e| panic!("{e}")),
+            ),
+            &[
+                PlannedLink {
+                    remote: remote("/cal/maison/", "Maison", true),
+                    target: LinkTarget::Primary,
+                },
+                PlannedLink {
+                    remote: remote("/cal/feries/", "Fériés", false),
+                    target: LinkTarget::New(Calendar {
+                        name: CalendarName::new("Fériés").unwrap_or_else(|e| panic!("{e}")),
+                        color: LabelColor::new(0x33, 0x66, 0xcc),
+                        visible: true,
+                        owner: CalendarOwner::Account(t.account),
+                    }),
+                },
+            ],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let listed = list_calendars(t.state())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let read_only = |name: &str| {
+        listed
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| c.read_only)
+            .unwrap_or_else(|| panic!("{name} absent"))
+    };
+    assert!(!read_only("Agenda"), "agenda en ligne modifiable");
+    assert!(read_only("Fériés"), "agenda en ligne sans droit d'écriture");
+    assert!(
+        listed
+            .iter()
+            .filter(|c| i64::from(c.id) == local.get())
+            .all(|c| !c.read_only),
+        "agenda local"
+    );
+}

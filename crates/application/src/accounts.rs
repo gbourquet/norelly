@@ -871,14 +871,17 @@ where
     T: TokenCache,
 {
     async fn delete_secrets(&self, account: &Account) -> Result<(), RemoveAccountError> {
-        for protocol in [Protocol::Imap, Protocol::Smtp] {
-            tokio::time::timeout(
-                SECRET_STORE_TIMEOUT,
-                self.secrets.delete(&account.secret_key(protocol)),
-            )
-            .await
-            .map_err(|_| RemoveAccountError::SecretStore("délai dépassé".to_owned()))?
-            .map_err(|e| RemoveAccountError::SecretStore(e.to_string()))?;
+        // Courrier, puis agenda en ligne (ADR-019).
+        let keys = [
+            account.secret_key(Protocol::Imap),
+            account.secret_key(Protocol::Smtp),
+            norelly_domain::ports::SecretKey::for_caldav(account.id()),
+        ];
+        for key in &keys {
+            tokio::time::timeout(SECRET_STORE_TIMEOUT, self.secrets.delete(key))
+                .await
+                .map_err(|_| RemoveAccountError::SecretStore("délai dépassé".to_owned()))?
+                .map_err(|e| RemoveAccountError::SecretStore(e.to_string()))?;
         }
         Ok(())
     }

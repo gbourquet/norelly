@@ -161,6 +161,13 @@ impl SecretKey {
         Self(format!("calendar-feed-link:{}", link.get()))
     }
 
+    /// Clé du mot de passe de l'agenda en ligne d'un compte (ADR-019) :
+    /// `caldav:7:password`.
+    #[must_use]
+    pub fn for_caldav(id: AccountId) -> Self {
+        Self(format!("caldav:{}:password", id.get()))
+    }
+
     /// Clé libre : non vide, sans caractère de contrôle, 1024 octets au plus.
     pub fn parse(raw: &str) -> Result<Self, SecretKeyError> {
         if raw.is_empty() || raw.len() > 1024 || raw.chars().any(char::is_control) {
@@ -1974,6 +1981,24 @@ pub trait CalendarCodec: Send + Sync {
         object: &CalendarObject,
         stamp: Instant,
     ) -> Result<Vec<u8>, CalendarCodecError>;
+
+    /// Ressource d'un agenda en ligne (ADR-019) : un VCALENDAR sans
+    /// méthode portant `object` (déjà sans marque propre au poste,
+    /// [`crate::calendar::remote::server_copy`]), chaque événement
+    /// horodaté et daté de modification `stamp` (`DTSTAMP`,
+    /// `LAST-MODIFIED`, à la place de ceux qu'il portait), avec la
+    /// description de chaque fuseau utilisé. Avec
+    /// [`crate::calendar::remote::ScheduleAgent::Client`], l'organisateur
+    /// et les participants portent `SCHEDULE-AGENT=CLIENT` : le serveur
+    /// n'envoie aucune invitation. Propriétés et paramètres inconnus
+    /// réécrits ; relu par [`Self::decode`], il rend le même objet (à
+    /// l'horodatage et à ce paramètre près).
+    fn encode_resource(
+        &self,
+        object: &CalendarObject,
+        stamp: Instant,
+        agent: crate::calendar::remote::ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError>;
 }
 
 /// Écriture d'agenda refusée, sans effet.
@@ -3294,6 +3319,442 @@ pub trait CardDavStore: Send + Sync {
     ) -> impl Future<Output = Result<Option<CardDavSyncRecord>, StoreError>> + Send;
 }
 
+// ---------------------------------------------------------------------------
+// Agenda en ligne par CalDAV (ADR-019)
+// ---------------------------------------------------------------------------
+
+/// Échec d'un échange avec un serveur CalDAV. Ne contient jamais le mot
+/// de passe, ni le contenu d'un objet, ni une adresse.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CalDavError {
+    #[error("serveur injoignable : {0}")]
+    Network(String),
+    #[error("délai dépassé")]
+    Timeout,
+    /// Certificat refusé (vérification de la plateforme, sans exception).
+    #[error("certificat refusé : {0}")]
+    Certificate(String),
+    /// Identifiant ou mot de passe refusé, ou accès interdit (401, 403).
+    #[error("identifiants refusés")]
+    Unauthorized,
+    /// Ressource ou agenda introuvable (404, 410).
+    #[error("introuvable")]
+    NotFound,
+    /// Ressource changée depuis sa lecture, ou déjà présente (412).
+    #[error("ressource modifiée entre-temps")]
+    PreconditionFailed,
+    /// Jeton de synchronisation refusé (`valid-sync-token`) : la liste
+    /// complète est à relire.
+    #[error("jeton de synchronisation refusé")]
+    InvalidSyncToken,
+    /// Réponse au-delà des bornes (taille, nombre, profondeur).
+    #[error("réponse trop volumineuse")]
+    TooLarge,
+    /// Aucun agenda à cette adresse.
+    #[error("aucun agenda")]
+    NoCalendar,
+    /// Réponse illisible ou contraire au protocole.
+    #[error("réponse invalide : {0}")]
+    Protocol(String),
+    /// Erreur du serveur (statut HTTP).
+    #[error("erreur du serveur : HTTP {0}")]
+    Server(u16),
+}
+
+/// Client CalDAV (adaptateur `webdav`) : HTTPS seulement, HTTP Basic,
+/// vérification des certificats de la plateforme, ni cookies ni
+/// `Referer`. Le secret ne part qu'après un 401, à l'adresse visée, qui a
+/// été validée par le domaine ([`crate::calendar::remote::SecretOrigin`]).
+/// Toute adresse citée par le serveur est revalidée par le domaine : une
+/// ressource n'est retenue que sous le chemin de son agenda.
+pub trait CalDavClient: Send + Sync {
+    /// Service découvert depuis l'adresse `start` (`current-user-principal`,
+    /// `calendar-home-set`, agendas et leurs propriétés, au plus
+    /// [`crate::calendar::remote::MAX_REMOTE_CALENDARS`]) ; les adresses
+    /// citées sont retenues si `origin` les admet
+    /// ([`crate::calendar::remote::SecretOrigin::cite`]). Redirections
+    /// suivies sur la même origine, au plus
+    /// [`crate::calendar::remote::MAX_DAV_REDIRECTS`]. `NoCalendar` s'il
+    /// n'y a aucun agenda.
+    fn discover(
+        &self,
+        start: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<Output = Result<crate::calendar::remote::CalDavService, CalDavError>> + Send;
+
+    /// L'adresse `start` répond comme un serveur d'agenda, **sans
+    /// qu'aucun identifiant ne lui soit envoyé** : `PROPFIND` de découverte
+    /// (profondeur 0) qui demande des identifiants HTTP Basic (401) ou
+    /// aboutit (207). Redirections suivies si `origin` les admet, au plus
+    /// [`crate::calendar::remote::MAX_DAV_REDIRECTS`]. Sert à montrer à
+    /// l'utilisateur l'hôte qui demande le mot de passe avant de le lui
+    /// envoyer ([`crate::calendar::remote::requires_host_confirmation`]).
+    fn probe(
+        &self,
+        start: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+    ) -> impl Future<Output = Result<(), CalDavError>> + Send;
+
+    /// État de l'agenda (`getctag`, `sync-token`).
+    fn collection_state(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<Output = Result<crate::calendar::remote::CollectionState, CalDavError>> + Send;
+
+    /// Objets de l'agenda et leur ETag (`PROPFIND`, profondeur 1 ; au plus
+    /// [`crate::calendar::remote::MAX_REMOTE_OBJECTS`], sinon `TooLarge`) ;
+    /// une réponse illisible ou hors de l'agenda est omise et comptée.
+    fn list(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<Output = Result<crate::calendar::remote::ResourceListing, CalDavError>> + Send;
+
+    /// Changements de l'agenda depuis `token` (`sync-collection`,
+    /// RFC 6578) ; `InvalidSyncToken` si le serveur ne le reconnaît plus.
+    fn changes(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        token: &crate::calendar::remote::SyncToken,
+    ) -> impl Future<Output = Result<crate::calendar::remote::ResourceChanges, CalDavError>> + Send;
+
+    /// Objets `hrefs` de l'agenda (`calendar-multiget`, au plus
+    /// [`crate::calendar::remote::MAX_MULTIGET_HREFS`]) ; un objet absent
+    /// ou plus gros que [`crate::calendar::remote::MAX_OBJECT_BYTES`] est
+    /// omis.
+    fn fetch(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        hrefs: &[crate::calendar::remote::Href],
+    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::RemoteObjectData>, CalDavError>> + Send;
+
+    /// Crée l'objet `href` (`If-None-Match: *` ; `PreconditionFailed` s'il
+    /// existe) ; renvoie son ETag si le serveur la donne.
+    fn create(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        href: &crate::calendar::remote::Href,
+        body: &str,
+    ) -> impl Future<Output = Result<Option<crate::calendar::remote::ETag>, CalDavError>> + Send;
+
+    /// Remplace l'objet `href` s'il est toujours à la version `etag`
+    /// (`If-Match` ; sinon `PreconditionFailed`).
+    fn update(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        href: &crate::calendar::remote::Href,
+        etag: &crate::calendar::remote::ETag,
+        body: &str,
+    ) -> impl Future<Output = Result<Option<crate::calendar::remote::ETag>, CalDavError>> + Send;
+
+    /// Supprime l'objet `href` s'il est toujours à la version `etag`
+    /// (`If-Match`) ; un objet déjà absent est un succès.
+    fn delete(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        href: &crate::calendar::remote::Href,
+        etag: &crate::calendar::remote::ETag,
+    ) -> impl Future<Output = Result<(), CalDavError>> + Send;
+
+    /// Nom aléatoire d'une ressource créée ici.
+    fn new_resource_name(&self) -> crate::calendar::remote::ResourceName;
+
+    /// Envoi des invitations annoncé par le serveur (RFC 6638), lu au
+    /// principal trouvé depuis l'adresse `start` (`current-user-principal`)
+    /// : en-tête `DAV` (`calendar-auto-schedule`), `schedule-inbox-URL`,
+    /// `schedule-outbox-URL`, `calendar-user-address-set`. Les adresses
+    /// citées sont revalidées par le domaine
+    /// ([`crate::calendar::remote::scheduling::ServerScheduling::from_server`]).
+    /// La boîte de réception se lit et se vide par [`Self::list`],
+    /// [`Self::fetch`] et [`Self::delete`], comme un agenda.
+    fn scheduling(
+        &self,
+        start: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<
+        Output = Result<crate::calendar::remote::scheduling::ServerScheduling, CalDavError>,
+    > + Send;
+}
+
+/// Synchronisation enregistrée d'un compte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarSyncRecord {
+    /// Date de la fin de la synchronisation.
+    pub at: i64,
+    pub outcome:
+        Result<crate::calendar::remote::CalendarSyncReport, crate::calendar::remote::SyncFailure>,
+}
+
+/// Écriture du suivi refusée, sans effet.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CalendarSyncStoreError {
+    /// Le compte a déjà un agenda en ligne.
+    #[error("agenda en ligne déjà relié")]
+    AlreadyLinked,
+    #[error("compte inconnu")]
+    UnknownAccount,
+    /// L'agenda n'est pas relié à un agenda en ligne.
+    #[error("agenda non relié")]
+    NotLinked,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Suivi de l'agenda en ligne des comptes (adaptateur `sqlite`) : réglages
+/// (jamais le secret, qui est au trousseau), agendas reliés, ressources
+/// connues, dernière synchronisation. Un agenda relié en lecture seule
+/// refuse les écritures de [`CalendarStore`] (`ReadOnlyCalendar`) ; ses
+/// objets ne s'écrivent que par [`Self::pull`] et [`Self::remove_pulled`].
+/// Supprimer un agenda oublie son lien ; supprimer un compte, ses
+/// réglages. Un objet relié supprimé de l'agenda passe sa ressource à
+/// [`crate::calendar::remote::ResourceState::Deleted`], datée.
+pub trait CalendarSyncStore: Send + Sync {
+    /// Comptes reliés à un agenda en ligne.
+    fn linked_accounts(&self) -> impl Future<Output = Result<Vec<AccountId>, StoreError>> + Send;
+
+    /// Réglages de l'agenda en ligne du compte.
+    fn settings(
+        &self,
+        account: AccountId,
+    ) -> impl Future<
+        Output = Result<Option<crate::calendar::remote::RemoteCalendarSettings>, StoreError>,
+    > + Send;
+
+    /// Relie le compte, d'un seul tenant : réglages, puis chaque agenda de
+    /// `links` relié à l'agenda principal du compte (créé s'il manque) ou
+    /// à un nouvel agenda. `AlreadyLinked`, `UnknownAccount` : rien n'est
+    /// écrit.
+    fn link(
+        &self,
+        account: AccountId,
+        settings: &crate::calendar::remote::RemoteCalendarSettings,
+        links: &[crate::calendar::remote::PlannedLink],
+    ) -> impl Future<
+        Output = Result<Vec<crate::calendar::remote::RemoteCalendarLink>, CalendarSyncStoreError>,
+    > + Send;
+
+    /// Délie le compte : réglages, liens, ressources et dernière
+    /// synchronisation oubliés ; les agendas et leurs objets restent,
+    /// redevenus locaux (et modifiables). Sans effet si le compte n'est
+    /// pas relié.
+    fn unlink(&self, account: AccountId) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Agendas reliés du compte.
+    fn remote_calendars(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::RemoteCalendarLink>, StoreError>> + Send;
+
+    /// État de l'agenda du serveur à la fin d'une synchronisation réussie.
+    fn save_collection_state(
+        &self,
+        calendar: CalendarId,
+        state: &crate::calendar::remote::CollectionState,
+    ) -> impl Future<Output = Result<(), CalendarSyncStoreError>> + Send;
+
+    /// Ressources connues de l'agenda.
+    fn resources(
+        &self,
+        calendar: CalendarId,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::ResourceLink>, StoreError>> + Send;
+
+    /// Objets de l'agenda, avec leur révision et leur date de modification.
+    fn local_objects(
+        &self,
+        calendar: CalendarId,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::LocalObject>, StoreError>> + Send;
+
+    /// Enregistre l'objet du serveur `object`, lu à la ressource
+    /// `resource`, d'un seul tenant avec son lien (relié, à la révision
+    /// écrite) : à la place de l'objet de même `UID` s'il est toujours à
+    /// la révision `expected`, ou comme nouvel objet si `expected` est
+    /// `None` et qu'il n'y en a pas. `Ok(false)` sinon (modifié ou créé ici
+    /// entre-temps) : rien n'est écrit. Vaut aussi pour un agenda en
+    /// lecture seule.
+    fn pull(
+        &self,
+        calendar: CalendarId,
+        object: &CalendarObject,
+        expected: Option<i64>,
+        resource: &crate::calendar::remote::RemoteResource,
+    ) -> impl Future<Output = Result<bool, CalendarSyncStoreError>> + Send;
+
+    /// Supprime l'objet `uid`, s'il est toujours à la révision `expected`,
+    /// et oublie la ressource `href`, d'un seul tenant ; `Ok(false)` s'il
+    /// a changé entre-temps (rien n'est écrit).
+    fn remove_pulled(
+        &self,
+        calendar: CalendarId,
+        uid: &str,
+        expected: i64,
+        href: &crate::calendar::remote::Href,
+    ) -> impl Future<Output = Result<bool, CalendarSyncStoreError>> + Send;
+
+    /// Enregistre ou remplace une ressource connue.
+    fn save_resource(
+        &self,
+        calendar: CalendarId,
+        link: &crate::calendar::remote::ResourceLink,
+    ) -> impl Future<Output = Result<(), CalendarSyncStoreError>> + Send;
+
+    /// Oublie une ressource (sans effet si inconnue).
+    fn forget_resource(
+        &self,
+        calendar: CalendarId,
+        href: &crate::calendar::remote::Href,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Enregistre la fin d'une synchronisation du compte.
+    fn record_sync(
+        &self,
+        account: AccountId,
+        record: &CalendarSyncRecord,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Dernière synchronisation du compte.
+    fn last_sync(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = Result<Option<CalendarSyncRecord>, StoreError>> + Send;
+}
+
+// ---------------------------------------------------------------------------
+// Partage d'un agenda en ligne
+// ---------------------------------------------------------------------------
+
+/// Partage d'un agenda en ligne (adaptateur `webdav`, extension de partage
+/// de CalendarServer ou d'ownCloud), mêmes garanties de transport que
+/// [`CalDavClient`]. Toute adresse citée par le serveur est revalidée par
+/// le domaine ; une personne ou une invitation illisible est omise.
+pub trait CalendarSharing: Send + Sync {
+    /// Partage de l'agenda : extension annoncée, agenda partagé avec
+    /// l'utilisateur, personnes qui ont accès
+    /// ([`crate::calendar::remote::sharing::bounded_sharees`]).
+    fn shares(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<Output = Result<crate::calendar::remote::sharing::CalendarShares, CalDavError>> + Send;
+
+    /// Invite une personne, change son droit ou retire son partage, dans
+    /// la forme `dialect` annoncée par le serveur.
+    fn update_share(
+        &self,
+        calendar: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        dialect: crate::calendar::remote::sharing::ShareDialect,
+        change: &crate::calendar::remote::sharing::ShareChange,
+    ) -> impl Future<Output = Result<(), CalDavError>> + Send;
+
+    /// Invitations reçues par l'utilisateur dont le principal est
+    /// `principal` (`notification-URL`, notifications d'invitation, au
+    /// plus [`crate::calendar::remote::sharing::MAX_SHARE_INVITATIONS`],
+    /// chacune au plus
+    /// [`crate::calendar::remote::sharing::MAX_NOTIFICATION_BYTES`]) et
+    /// adresse où répondre (`calendar-home-set`) ; adresses retenues si
+    /// `origin` les admet. Toutes les invitations lues, quelle que soit
+    /// leur réponse.
+    fn inbox(
+        &self,
+        principal: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<Output = Result<crate::calendar::remote::sharing::ShareInbox, CalDavError>> + Send;
+
+    /// Accepte ou refuse l'invitation (`invite-reply` envoyé à `home`) ;
+    /// acceptée, l'adresse de l'agenda chez l'utilisateur (`shared-as`)
+    /// si le serveur la donne et que `origin` l'admet.
+    fn reply(
+        &self,
+        home: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+        credentials: &crate::calendar::remote::DavCredentials,
+        invitation: &crate::calendar::remote::sharing::ShareInvitation,
+        accept: bool,
+    ) -> impl Future<Output = Result<Option<crate::calendar::remote::DavUrl>, CalDavError>> + Send;
+}
+
+/// Agendas partagés avec l'utilisateur, reliés au compte après
+/// l'acceptation d'une invitation (adaptateur `sqlite`).
+pub trait CalendarShareStore: Send + Sync {
+    /// Relie à un compte déjà relié un agenda du serveur, en nouvel agenda
+    /// du compte (`LinkTarget::New`), d'un seul tenant. `NotLinked` si le
+    /// compte n'a pas d'agenda en ligne ; `AlreadyLinked` si cet agenda du
+    /// serveur l'est déjà, ou si la cible est l'agenda principal : rien
+    /// n'est écrit.
+    fn link_shared(
+        &self,
+        account: AccountId,
+        planned: &crate::calendar::remote::PlannedLink,
+    ) -> impl Future<
+        Output = Result<crate::calendar::remote::RemoteCalendarLink, CalendarSyncStoreError>,
+    > + Send;
+}
+
+/// Envoi des invitations par le serveur de l'agenda en ligne d'un compte
+/// (RFC 6638, adaptateur `sqlite`), mémorisé avec ses réglages : oublié
+/// quand le compte est délié ou supprimé.
+pub trait ServerSchedulingStore: Send + Sync {
+    /// Enregistre l'envoi annoncé par le serveur du compte, à la place du
+    /// précédent ; `NotLinked` si le compte n'est pas relié.
+    fn save_scheduling(
+        &self,
+        account: AccountId,
+        scheduling: &crate::calendar::remote::scheduling::ServerScheduling,
+    ) -> impl Future<Output = Result<(), CalendarSyncStoreError>> + Send;
+
+    /// Envoi annoncé par le serveur du compte, s'il est connu.
+    fn scheduling(
+        &self,
+        account: AccountId,
+    ) -> impl Future<
+        Output = Result<Option<crate::calendar::remote::scheduling::ServerScheduling>, StoreError>,
+    > + Send;
+
+    /// Envoi annoncé par le serveur de l'agenda `calendar`, s'il est relié
+    /// à un agenda en ligne en écriture et que l'envoi est connu ; `None`
+    /// pour un agenda local.
+    fn calendar_scheduling(
+        &self,
+        calendar: CalendarId,
+    ) -> impl Future<
+        Output = Result<Option<crate::calendar::remote::scheduling::ServerScheduling>, StoreError>,
+    > + Send;
+}
+
+// ---------------------------------------------------------------------------
+// Disponibilités des participants (RFC 6638)
+// ---------------------------------------------------------------------------
+
+/// Disponibilités demandées au serveur d'agenda en ligne du compte
+/// (adaptateur `webdav`) : même politique de transport que
+/// [`CalDavClient`] (HTTPS seulement, HTTP Basic, secret envoyé à la seule
+/// origine validée par le domaine). La boîte d'envoi est celle annoncée par
+/// le serveur pour l'envoi des invitations, déjà revalidée
+/// ([`crate::calendar::remote::scheduling::ServerScheduling::outbox`]).
+pub trait FreeBusyClient: Send + Sync {
+    /// Poste `request` sur la boîte d'envoi `outbox` (`POST`,
+    /// `text/calendar`) et rend la réponse de chaque destinataire
+    /// (`schedule-response`), brute : le domaine la revalide
+    /// ([`crate::calendar::freebusy::read_answers`]). Réponse de plus de
+    /// [`crate::calendar::freebusy::MAX_SCHEDULE_RESPONSE_BYTES`] :
+    /// `TooLarge` ; destinataires au-delà de ceux de la requête ignorés.
+    fn query(
+        &self,
+        outbox: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        request: &crate::calendar::freebusy::FreeBusyRequest,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::freebusy::FreeBusyAnswer>, CalDavError>> + Send;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3342,6 +3803,14 @@ mod tests {
             SecretKey::for_account(id, Protocol::Smtp).as_str(),
             "account:7:smtp"
         );
+    }
+
+    #[test]
+    fn secret_key_for_caldav() {
+        let Ok(id) = AccountId::new(7) else {
+            panic!("id");
+        };
+        assert_eq!(SecretKey::for_caldav(id).as_str(), "caldav:7:password");
     }
 
     #[test]

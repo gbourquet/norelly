@@ -32,7 +32,7 @@ use crate::state::AppState;
 
 /// Répétition saisie, revalidée par le domaine (date de fin ici, le reste
 /// par `SimpleRepeat::rule`).
-pub(super) fn repeat_of(dto: RepeatInputDto) -> Result<Repeat, IpcError> {
+pub(crate) fn repeat_of(dto: RepeatInputDto) -> Result<Repeat, IpcError> {
     Ok(match dto {
         RepeatInputDto::Never => Repeat::Never,
         RepeatInputDto::Keep => Repeat::Keep,
@@ -96,7 +96,7 @@ fn end_dto(end: RepeatEnd) -> RepeatEndDto {
 }
 
 /// Répétition présentée par le domaine.
-pub(super) fn repeat_dto(view: RepeatView) -> RepeatDto {
+pub(crate) fn repeat_dto(view: RepeatView) -> RepeatDto {
     match view {
         RepeatView::Never => RepeatDto::Never,
         RepeatView::Simple(repeat) => RepeatDto::Simple {

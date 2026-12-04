@@ -480,6 +480,8 @@ pub enum FieldDto {
     TaskDue,
     /// Rappels d'une tâche.
     TaskReminders,
+    /// Répétition d'une tâche.
+    TaskRepeat,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -4016,6 +4018,9 @@ pub struct TaskDto {
     pub mail: Option<MailLinkDto>,
     /// Rappels : décalage de l'échéance (`from_end`) ou instant fixé.
     pub reminders: Vec<ReminderDto>,
+    /// Répétition, appliquée à l'échéance : une tâche cochée avance à
+    /// l'échéance suivante.
+    pub repeat: RepeatDto,
     /// Niveau de priorité ; absent : aucune priorité.
     pub priority: Option<TaskPriorityDto>,
     /// « En cours ».
@@ -4077,6 +4082,8 @@ pub struct TaskDraftDto {
     /// Rappels saisis ; absent : ceux de la tâche sont gardés, liste vide :
     /// retirés.
     pub reminders: Option<Vec<ReminderDto>>,
+    /// Répétition saisie ; `Keep` garde celle de la tâche modifiée.
+    pub repeat: RepeatInputDto,
 }
 
 /// Page de tâches du premier niveau ; `next` : identifiant à repasser

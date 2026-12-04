@@ -781,7 +781,11 @@ export const commands = {
 	createTask: (list: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("create_task", { list, draft, zone })),
 	/**  Modifie le titre, les notes et l'échéance de la tâche `task`. */
 	updateTask: (task: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("update_task", { task, draft, zone })),
-	/**  Coche (`done`) ou décoche la tâche `task`. */
+	/**
+	 *  Coche (`done`) ou décoche la tâche `task`. Une tâche répétée cochée
+	 *  avance à son échéance suivante (calculée dans le fuseau IANA `zone`)
+	 *  et rendue telle, à faire ; l'occurrence faite est ajoutée à la liste.
+	 */
 	setTaskDone: (task: number, done: boolean, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_done", { task, done, zone })),
 	/**  Règle le niveau de priorité de la tâche `task` (`None` : aucune). */
 	setTaskPriority: (task: number, priority: TaskPriorityDto | null, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_priority", { task, priority, zone })),
@@ -3304,7 +3308,9 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Échéance d'une tâche. */
 "task_due" | 
 /**  Rappels d'une tâche. */
-"task_reminders";
+"task_reminders" | 
+/**  Répétition d'une tâche. */
+"task_repeat";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -4702,6 +4708,8 @@ export type TaskDraftDto_Deserialize = {
 	 *  retirés.
 	 */
 	reminders?: ReminderDto[] | null,
+	/**  Répétition saisie ; `Keep` garde celle de la tâche modifiée. */
+	repeat: RepeatInputDto,
 };
 
 /**
@@ -4720,6 +4728,8 @@ export type TaskDraftDto_Serialize = {
 	 *  retirés.
 	 */
 	reminders: ReminderDto[] | null,
+	/**  Répétition saisie ; `Keep` garde celle de la tâche modifiée. */
+	repeat: RepeatInputDto,
 };
 
 /**  Une tâche. Textes bruts, affichés échappés. */
@@ -4737,6 +4747,11 @@ export type TaskDto_Deserialize = {
 	mail?: MailLinkDto | null,
 	/**  Rappels : décalage de l'échéance (`from_end`) ou instant fixé. */
 	reminders: ReminderDto[],
+	/**
+	 *  Répétition, appliquée à l'échéance : une tâche cochée avance à
+	 *  l'échéance suivante.
+	 */
+	repeat: RepeatDto_Deserialize,
 	/**  Niveau de priorité ; absent : aucune priorité. */
 	priority?: TaskPriorityDto | null,
 	/**  « En cours ». */
@@ -4755,6 +4770,11 @@ export type TaskDto_Serialize = {
 	mail: MailLinkDto | null,
 	/**  Rappels : décalage de l'échéance (`from_end`) ou instant fixé. */
 	reminders: ReminderDto[],
+	/**
+	 *  Répétition, appliquée à l'échéance : une tâche cochée avance à
+	 *  l'échéance suivante.
+	 */
+	repeat: RepeatDto_Serialize,
 	/**  Niveau de priorité ; absent : aucune priorité. */
 	priority: TaskPriorityDto | null,
 	/**  « En cours ». */

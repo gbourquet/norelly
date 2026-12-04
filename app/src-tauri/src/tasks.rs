@@ -8,16 +8,17 @@
 //! `TaskListName::new`, `Date::new`, `Time::new`, `TimeZoneId::new`,
 //! `edit::new_task`) ; les refus deviennent des codes, aucun texte destiné
 //! à l'utilisateur (ADR-011). L'`UID` d'une nouvelle tâche est tiré ici,
-//! comme celui d'un événement ; l'instant d'une tâche cochée aussi.
+//! comme celui d'un événement ; l'instant d'une tâche cochée aussi, et
+//! l'`UID` de l'occurrence faite d'une tâche répétée cochée.
 
 use norelly_application::account_actor::unix_now;
 use norelly_application::tasks::{
-    EditTasks, EnsureDefaultTaskList, ManageTaskLists, ReadTasks, TaskFailure, TaskOutlinePage,
+    CompleteTask, EditTasks, EnsureDefaultTaskList, ManageTaskLists, ReadTasks, TaskFailure,
+    TaskOutlinePage,
 };
 use norelly_calendar::JiffTimeZones;
 use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::reminder::MAX_REMINDERS_PER_EVENT;
-use norelly_domain::calendar::repeat::Repeat;
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{TaskListSummary, TaskStoreError, TimeZones};
 use norelly_domain::tasks::edit::TaskDraft;
@@ -27,12 +28,14 @@ use norelly_domain::tasks::page::{
     TaskView,
 };
 use norelly_domain::tasks::priority::PriorityLevel;
+use norelly_domain::tasks::repeat::task_repeat_view;
 use norelly_domain::tasks::task::{TaskError, TaskField};
 use norelly_sqlite::tasks::SqliteTaskStore;
 use tauri::State;
 
 use crate::calendar::events::{new_uid, user_zone};
 use crate::calendar::from_mail::{link_dto, link_of};
+use crate::calendar::occurrences::{repeat_dto, repeat_of};
 use crate::calendar::reminders::{reminder_dto, reminder_of};
 use crate::ipc::{
     CivilDateDto, CivilDateTimeDto, ErrorCodeDto, FieldDto, IpcError, SubtaskDto, SubtaskGroupDto,
@@ -132,6 +135,7 @@ fn task_dto(
         priority: stored.task.priority_level().map(priority_dto),
         in_process: stored.task.is_in_process(),
         reminders: input.reminders.iter().map(reminder_dto).collect(),
+        repeat: repeat_dto(task_repeat_view(&stored.task, zones)),
     })
 }
 
@@ -271,6 +275,9 @@ pub(crate) fn failure(e: TaskFailure) -> IpcError {
             TaskError::UnknownTimeZone | TaskError::OutOfRange | TaskError::RuleWithoutDue,
         ) => IpcError::invalid(FieldDto::TaskDue),
         TaskFailure::Task(TaskError::Reminder) => IpcError::invalid(FieldDto::TaskReminders),
+        TaskFailure::Task(
+            TaskError::InvalidRepeat | TaskError::RuleNotAllDay | TaskError::UntilKindMismatch,
+        ) => IpcError::invalid(FieldDto::TaskRepeat),
         TaskFailure::Task(_) => IpcError::invalid(FieldDto::Task),
         TaskFailure::List(TaskListError::NameTaken) => IpcError {
             field: Some(FieldDto::TaskListName),
@@ -293,9 +300,9 @@ pub(crate) fn failure(e: TaskFailure) -> IpcError {
 
 /// Brouillon du domaine d'après la saisie (échéance et lien vers le mail
 /// d'origine revalidés ici, le reste par le domaine). Le lien n'est lu
-/// qu'à la création ; la répétition de la tâche modifiée est gardée (la
-/// fenêtre ne la propose pas), ses rappels aussi quand la saisie n'en
-/// porte pas. Au plus [`MAX_REMINDERS_PER_EVENT`] rappels, chacun revalidé.
+/// qu'à la création ; la répétition (date de fin revalidée ici) et les
+/// rappels de la tâche modifiée sont gardés quand la saisie n'en porte
+/// pas. Au plus [`MAX_REMINDERS_PER_EVENT`] rappels, chacun revalidé.
 fn draft_of(dto: TaskDraftDto, zone: &TimeZoneId) -> Result<TaskDraft, IpcError> {
     let invalid = || IpcError::invalid(FieldDto::TaskReminders);
     let reminders = match &dto.reminders {
@@ -312,7 +319,7 @@ fn draft_of(dto: TaskDraftDto, zone: &TimeZoneId) -> Result<TaskDraft, IpcError>
         notes: dto.notes,
         due: dto.due.map(|due| due_of(due, zone)).transpose()?,
         mail: dto.mail.as_ref().map(link_of).transpose()?,
-        repeat: Repeat::Keep,
+        repeat: repeat_of(dto.repeat).map_err(|_| IpcError::invalid(FieldDto::TaskRepeat))?,
         reminders,
     })
 }
@@ -616,7 +623,9 @@ pub async fn update_task(
     task_dto(&stored, &zone, zones)
 }
 
-/// Coche (`done`) ou décoche la tâche `task`.
+/// Coche (`done`) ou décoche la tâche `task`. Une tâche répétée cochée
+/// avance à son échéance suivante (calculée dans le fuseau IANA `zone`)
+/// et rendue telle, à faire ; l'occurrence faite est ajoutée à la liste.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_task_done(
@@ -628,13 +637,26 @@ pub async fn set_task_done(
     let id = task_id(task)?;
     let zone = user_zone(&state, &zone)?;
     let zones = &state.calendar.zones;
-    let stored = EditTasks {
-        store: &state.tasks.store,
-        zones,
-    }
-    .set_done(id, done, Instant::saturating_from_unix_seconds(unix_now()))
-    .await
-    .map_err(failure)?;
+    let now = Instant::saturating_from_unix_seconds(unix_now());
+    let stored = if done {
+        CompleteTask {
+            store: &state.tasks.store,
+            zones,
+            expander: &state.calendar.expander,
+        }
+        .execute(id, now, &new_uid()?, &zone)
+        .await
+        .map_err(failure)?
+        .task
+    } else {
+        EditTasks {
+            store: &state.tasks.store,
+            zones,
+        }
+        .set_done(id, false, now)
+        .await
+        .map_err(failure)?
+    };
     state.task_list_changed(&[stored.list]);
     task_dto(&stored, &zone, zones)
 }

@@ -1,5 +1,8 @@
 use super::*;
-use crate::ipc::{ErrorCodeDto, FieldDto, TaskFilterDto, TaskOrderDto, TaskPriorityDto};
+use crate::ipc::{
+    ErrorCodeDto, FieldDto, RepeatDto, RepeatEndDto, RepeatFrequencyDto, RepeatInputDto,
+    SimpleRepeatDto, TaskFilterDto, TaskOrderDto, TaskPriorityDto,
+};
 use crate::test_app::{TestApp, test_app};
 
 const ZONE: &str = "Europe/Paris";
@@ -22,6 +25,7 @@ fn draft(title: &str) -> TaskDraftDto {
         due: None,
         mail: None,
         reminders: None,
+        repeat: RepeatInputDto::Keep,
     }
 }
 
@@ -99,6 +103,7 @@ async fn notes_et_echeance_avec_ou_sans_heure() {
             due: Some(at),
             mail: None,
             reminders: None,
+            repeat: RepeatInputDto::Keep,
         },
         ZONE.into(),
     )
@@ -457,7 +462,7 @@ async fn une_liste_en_lecture_seule_refuse_les_modifications() {
 
 #[tokio::test]
 async fn tache_repetee_sans_echeance_refusee_sur_l_echeance() {
-    use norelly_domain::calendar::repeat::{RepeatEnd, RepeatFrequency, SimpleRepeat};
+    use norelly_domain::calendar::repeat::{Repeat, RepeatEnd, RepeatFrequency, SimpleRepeat};
 
     let t = test_app().await;
     let list = default_list(&t).await;
@@ -626,6 +631,24 @@ async fn view_titles(
     }
 }
 
+fn daily(end: RepeatEndDto) -> RepeatInputDto {
+    RepeatInputDto::Simple {
+        repeat: SimpleRepeatDto {
+            frequency: RepeatFrequencyDto::Daily,
+            interval: 1,
+            weekdays: Vec::new(),
+            end,
+        },
+    }
+}
+
+fn shown(input: RepeatInputDto) -> RepeatDto {
+    match input {
+        RepeatInputDto::Simple { repeat } => RepeatDto::Simple { repeat },
+        other => panic!("répétition simple attendue : {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn priorite_et_en_cours_reglables() {
     let t = test_app().await;
@@ -746,4 +769,90 @@ async fn vue_filtree_et_triee_par_pages() {
         "Pas/Un".into(),
     );
     assert_eq!(code(r.await).0, ErrorCodeDto::InvalidInput);
+}
+
+#[tokio::test]
+async fn tache_repetee_saisie_cochee_puis_arretee() {
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    let mut input = draft("Poubelles");
+    input.due = Some(TaskDueDto::Day {
+        date: day(2025, 6, 10),
+    });
+    input.repeat = daily(RepeatEndDto::After { count: 3 });
+    let task = ok(create_task(t.state(), list, input, ZONE.into()).await);
+    assert_eq!(task.repeat, shown(daily(RepeatEndDto::After { count: 3 })));
+
+    // Cochée : la tâche avance au lendemain (une fois de moins), et
+    // l'occurrence du 10 juin est faite, sans répétition.
+    let next = ok(set_task_done(t.state(), task.id, true, ZONE.into()).await);
+    assert!(!next.done);
+    assert_eq!(next.id, task.id);
+    assert_eq!(
+        next.due,
+        Some(TaskDueDto::Day {
+            date: day(2025, 6, 11)
+        })
+    );
+    assert_eq!(next.repeat, shown(daily(RepeatEndDto::After { count: 2 })));
+    assert_eq!(page(&t, list, false).await, vec![next.clone()]);
+    let done = page(&t, list, true).await;
+    assert_eq!(done.len(), 1);
+    assert_ne!(done[0].id, task.id);
+    assert_eq!((done[0].title.as_str(), done[0].done), ("Poubelles", true));
+    assert_eq!(done[0].due, task.due);
+    assert_eq!(done[0].repeat, RepeatDto::Never);
+
+    // Répétition gardée à la modification, puis arrêtée : cochée, la
+    // tâche reste faite.
+    let mut keep = draft("Poubelles jaunes");
+    keep.due = next.due;
+    let kept = ok(update_task(t.state(), task.id, keep.clone(), ZONE.into()).await);
+    assert_eq!(kept.repeat, next.repeat);
+    keep.repeat = RepeatInputDto::Never;
+    let stopped = ok(update_task(t.state(), task.id, keep, ZONE.into()).await);
+    assert_eq!(stopped.repeat, RepeatDto::Never);
+    assert!(ok(set_task_done(t.state(), task.id, true, ZONE.into()).await).done);
+    assert_eq!(page(&t, list, false).await, vec![]);
+    assert_eq!(page(&t, list, true).await.len(), 2);
+}
+
+#[tokio::test]
+async fn repetition_refusee_en_codes() {
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    // Sans échéance : la répétition part de l'échéance.
+    let mut no_due = draft("x");
+    no_due.repeat = daily(RepeatEndDto::Never);
+    assert_eq!(
+        code(create_task(t.state(), list, no_due, ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::TaskDue))
+    );
+    let due = Some(TaskDueDto::Day {
+        date: day(2025, 6, 10),
+    });
+    let mut bad_end = draft("x");
+    bad_end.due = due;
+    bad_end.repeat = daily(RepeatEndDto::OnDate {
+        date: day(2025, 2, 30),
+    });
+    assert_eq!(
+        code(create_task(t.state(), list, bad_end, ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::TaskRepeat))
+    );
+    let mut never = draft("x");
+    never.due = due;
+    never.repeat = RepeatInputDto::Simple {
+        repeat: SimpleRepeatDto {
+            frequency: RepeatFrequencyDto::Daily,
+            interval: 0,
+            weekdays: Vec::new(),
+            end: RepeatEndDto::Never,
+        },
+    };
+    assert_eq!(
+        code(create_task(t.state(), list, never, ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::TaskRepeat))
+    );
+    assert_eq!(page(&t, list, false).await, vec![]);
 }

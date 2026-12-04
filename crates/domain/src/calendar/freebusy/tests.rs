@@ -260,3 +260,23 @@ fn reponses_par_participant() {
         ]
     );
 }
+
+#[test]
+fn occupation_commune_de_la_reunion() {
+    let own = [slot(8 * HOUR, 9 * HOUR)];
+    let attendees = [
+        (
+            address("ana@exemple.fr"),
+            ParticipantBusy::Known(vec![slot(9 * HOUR, 10 * HOUR), slot(14 * HOUR, 15 * HOUR)]),
+        ),
+        (address("bob@exemple.fr"), ParticipantBusy::Unknown),
+        (
+            address("cy@exemple.fr"),
+            ParticipantBusy::Known(vec![slot(14 * HOUR + 1800, 16 * HOUR)]),
+        ),
+    ];
+    assert_eq!(
+        combined_busy(&own, &attendees),
+        vec![slot(8 * HOUR, 10 * HOUR), slot(14 * HOUR, 16 * HOUR)]
+    );
+}

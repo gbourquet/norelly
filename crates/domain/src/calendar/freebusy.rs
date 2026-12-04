@@ -375,3 +375,18 @@ fn parse_duration(raw: &str) -> Option<i64> {
     }
     (any && number.is_empty() && total > 0 && total <= MAX_SECONDS).then_some(total)
 }
+
+/// Périodes où l'un au moins est occupé : l'utilisateur (`own`) et les
+/// participants dont les disponibilités sont connues ; triées et
+/// fusionnées.
+#[must_use]
+pub fn combined_busy(
+    own: &[TimeSlot],
+    attendees: &[(EmailAddress, ParticipantBusy)],
+) -> Vec<TimeSlot> {
+    let known = attendees.iter().flat_map(|(_, busy)| match busy {
+        ParticipantBusy::Known(slots) => slots.as_slice(),
+        ParticipantBusy::Unknown => &[],
+    });
+    merge_busy(own.iter().chain(known).copied())
+}

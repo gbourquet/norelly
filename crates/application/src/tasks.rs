@@ -449,5 +449,7 @@ impl<Q: TaskQuery> ReadTasks<'_, Q> {
     }
 }
 
+pub mod agenda;
+
 #[cfg(test)]
 mod tests;

@@ -790,8 +790,12 @@ where
     /// Relie les agendas `chosen` (adresses parmi celles de la dernière
     /// découverte du compte, encore valable à `now`) : l'agenda par défaut
     /// à l'agenda principal du compte, les autres à de nouveaux agendas
-    /// (nom du serveur, ou `fallback`). Le mot de passe est rangé au
-    /// trousseau d'abord ; la liaison refusée, il en est effacé.
+    /// (nom du serveur, ou `fallback`). Sous le verrou de synchronisation
+    /// du compte (qui sérialise liaisons, déliaisons et synchronisations),
+    /// un compte déjà relié est refusé (`AlreadyLinked`) avant tout accès
+    /// au trousseau : le secret en service n'est jamais remplacé par celui
+    /// d'une autre découverte. Sinon le mot de passe est rangé au trousseau
+    /// d'abord ; la liaison refusée, il en est effacé.
     pub async fn link(
         &self,
         account: AccountId,
@@ -799,6 +803,8 @@ where
         fallback: &CalendarName,
         now: Instant,
     ) -> Result<Vec<RemoteCalendarLink>, OnlineCalendarError> {
+        let guard = self.guard(account);
+        let _running = guard.lock().await;
         let (generation, settings, password, chosen) = {
             let mut discoveries = self.lock_discoveries();
             purge_expired(&mut discoveries, now);
@@ -818,6 +824,9 @@ where
                 chosen_calendars(proposed, chosen)?,
             )
         };
+        if self.store.settings(account).await?.is_some() {
+            return Err(CalendarSyncStoreError::AlreadyLinked.into());
+        }
         let existing: Vec<StoredCalendar> = self
             .store
             .calendars()
@@ -842,10 +851,9 @@ where
                 Ok(links)
             }
             Err(e) => {
-                // Déjà relié : le mot de passe rangé est celui en service.
-                if e != CalendarSyncStoreError::AlreadyLinked
-                    && let Err(forget) = self.secrets.delete(&key).await
-                {
+                // Le compte n'était pas relié (vérifié sous le verrou) : le
+                // mot de passe rangé n'est celui d'aucune liaison.
+                if let Err(forget) = self.secrets.delete(&key).await {
                     tracing::warn!(error = %forget, "agenda en ligne : mot de passe non effacé");
                 }
                 Err(e.into())

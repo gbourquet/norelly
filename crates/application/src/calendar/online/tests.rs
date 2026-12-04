@@ -1537,6 +1537,68 @@ async fn a_search_restarted_during_a_link_is_kept() {
 }
 
 #[tokio::test]
+async fn linking_a_second_search_keeps_the_linked_password() {
+    let w = world().await;
+    // Recherche A reliée ; recherche B relancée pendant la liaison, gardée.
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    let gate = w.online.secrets.gate();
+    let urls = urls_of(&proposed);
+    let name = fallback();
+    let (linked, fresh) = tokio::join!(w.online.link(w.account, &urls, &name, at(1)), async {
+        let fresh = discover_typed(&w, "https://caldav.example.com/", 1).await;
+        gate.add_permits(10);
+        fresh
+    });
+    assert_eq!(linked.map(|links| links.len()), Ok(2));
+    // B a été trouvée avec un autre mot de passe que celui de A.
+    if let Some(d) = w.online.lock_discoveries().get_mut(&w.account) {
+        d.password = Secret::new("secret-de-b".into());
+    }
+    assert_eq!(
+        w.online
+            .link(w.account, &urls_of(&fresh), &fallback(), at(2))
+            .await,
+        Err(OnlineCalendarError::Link(
+            CalendarSyncStoreError::AlreadyLinked
+        ))
+    );
+    // Le trousseau garde le mot de passe de A, le seul qui part vers A.
+    assert_eq!(
+        w.online.secrets.get_sync(&SecretKey::for_caldav(w.account)),
+        Some(PASSWORD.to_owned())
+    );
+    let settings = w.online.store.settings(w.account).await.ok().flatten();
+    assert_eq!(
+        settings.map(|s| s.server().host().to_string()),
+        Some("dav.example.com".to_owned())
+    );
+    assert!(w.online.sync(w.account, at(3)).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_link_replayed_concurrently_links_once_and_keeps_the_password() {
+    let w = world().await;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    let gate = w.online.secrets.gate();
+    let urls = urls_of(&proposed);
+    let name = fallback();
+    let (first, replay, ()) = tokio::join!(
+        w.online.link(w.account, &urls, &name, at(1)),
+        w.online.link(w.account, &urls, &name, at(1)),
+        async {
+            tokio::task::yield_now().await;
+            gate.add_permits(10);
+        }
+    );
+    assert_eq!(first.map(|links| links.len()), Ok(2));
+    assert_eq!(replay, Err(OnlineCalendarError::NoDiscovery));
+    assert_eq!(
+        w.online.secrets.get_sync(&SecretKey::for_caldav(w.account)),
+        Some(PASSWORD.to_owned())
+    );
+}
+
+#[tokio::test]
 async fn a_search_forgotten_while_exploring_sends_nothing_more() {
     let w = world().await;
     // Adresse bien connue muette : la racine viendrait ensuite.

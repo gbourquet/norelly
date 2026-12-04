@@ -60,15 +60,20 @@ describe("disponibilités d'une réunion", () => {
     );
     await expect(panel).toHaveText(expect.stringContaining("Créneaux libres proposés"));
 
-    const suggestion = panel.$(".suggestions button");
+    // Plusieurs créneaux sont proposés : le premier est choisi.
+    const suggestion = panel.$(".suggestions li:first-child button");
     await suggestion.waitForDisplayed({ timeout: 15000 });
+    // Libellé « jour, H:MM – H:MM » : le créneau commence à l'heure ou à la
+    // demie ; le champ d'heure l'affiche sur deux chiffres.
+    const label = await suggestion.getText();
+    const slotStart = /, (\d{1,2}:(?:00|30)) –/.exec(label)?.[1]?.padStart(5, "0");
+    expect(slotStart).toBeDefined();
     const startTime = creation.$('input[aria-label="Heure de début"]');
     const before = await startTime.getValue();
     await suggestion.click();
-    // Le créneau choisi commence à l'heure ou à la demie.
-    await browser.waitUntil(async () => /^\d{2}:(00|30)$/.test(await startTime.getValue()), {
+    await browser.waitUntil(async () => (await startTime.getValue()) === slotStart, {
       timeout: 5000,
-      timeoutMsg: `heure de début réglée sur le créneau (avant : ${before})`,
+      timeoutMsg: `heure de début réglée sur le créneau « ${label} » (avant : ${before})`,
     });
 
     await browser.keys("Escape");

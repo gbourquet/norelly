@@ -1,8 +1,11 @@
 //! Cas d'usage de l'agenda (ADR-018) : lecture d'une période
 //! ([`ReadPeriod`]), du planning par pages ([`ReadPlanning`]) et agendas
 //! principaux créés d'office ([`EnsurePrimaryCalendars`]) ; événements
-//! simples dans [`events`] ; rappels et leur planificateur dans
-//! [`reminders`].
+//! simples dans [`events`] ; import d'un agenda dans [`import`], fichier
+//! d'agenda joint à un mail dans [`attachment`] ; export d'un agenda et
+//! événement envoyé par mail dans [`export`] ; rappels et leur
+//! planificateur dans [`reminders`] ; abonnements aux agendas publiés par
+//! lien et leur planificateur dans [`subscriptions`].
 //!
 //! Les règles (plage d'un objet, bornes du développement, coût d'un calcul
 //! et budget d'un passage, pagination du planning, agendas principaux)
@@ -10,16 +13,20 @@
 //! par le budget du passage, se fait hors du runtime async
 //! ([`off_runtime`]).
 
+pub mod attachment;
 pub mod counter;
 pub mod events;
+pub mod export;
 pub mod from_mail;
 pub mod imip;
+pub mod import;
 pub mod invitations;
 pub mod notices;
 pub mod proposal;
 pub mod reminders;
 pub mod reply;
 pub mod search;
+pub mod subscriptions;
 
 use norelly_domain::account::{Account, AccountId};
 use norelly_domain::calendar::agenda::{

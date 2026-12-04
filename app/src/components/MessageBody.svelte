@@ -8,7 +8,15 @@
   // (parseAgentMessage) et les liens sont confiés au Rust (open_external).
   import ImageOffIcon from "@lucide/svelte/icons/image-off";
   import PaperclipIcon from "@lucide/svelte/icons/paperclip";
-  import type { Api, Invitation, MessageViewDto } from "../lib/ipc/api";
+  import CalendarPlusIcon from "@lucide/svelte/icons/calendar-plus";
+  import type {
+    Api,
+    AttachmentDto,
+    CalendarAttachmentDto,
+    Invitation,
+    MessageViewDto,
+  } from "../lib/ipc/api";
+  import { attachmentOfferText } from "../lib/calendar-attachment";
   import { getLocale } from "../lib/paraglide/runtime.js";
   import { systemTimeZone } from "../lib/calendar-format";
   import InvitationCard from "./InvitationCard.svelte";
@@ -53,11 +61,14 @@
       | "openExternal"
       | "openAttachment"
       | "saveAttachment"
+      | "calendarAttachment"
     >;
     onKey: (shortcut: Shortcut) => void;
+    /** « Ajouter à l'agenda » sur le fichier d'agenda joint `part`. */
+    onAddToCalendar?: (part: string) => void;
   }
 
-  let { message, api, onKey }: Props = $props();
+  let { message, api, onKey, onAddToCalendar }: Props = $props();
 
   /** « Proposer un autre horaire » : la carte se relit après l'envoi. */
   const counterProposal = new CounterProposalState(
@@ -77,12 +88,34 @@
   let version = $state(0);
   let frame: HTMLIFrameElement | null = $state(null);
 
+  /** Ce que propose chaque fichier d'agenda joint (billet, programme),
+   * par chemin de partie ; absent tant qu'il n'est pas lu, `null` s'il ne
+   * propose rien (invitation, fichier illisible). */
+  let offers = $state<Record<string, CalendarAttachmentDto | null>>({});
+
   async function load(): Promise<void> {
     try {
       view = await api.openMessage(message);
       error = null;
+      void loadOffers(view.attachments);
     } catch (e) {
       error = errorText(e);
+    }
+  }
+
+  /** Lit les fichiers d'agenda joints déjà téléchargés : facultatif, une
+   * erreur laisse la pièce jointe ordinaire. */
+  async function loadOffers(attachments: AttachmentDto[]): Promise<void> {
+    const shown = message;
+    for (const a of attachments) {
+      if (!a.calendar || !a.available || a.part in offers) continue;
+      let offer: CalendarAttachmentDto | null;
+      try {
+        offer = await api.calendarAttachment(shown, a.part, systemTimeZone());
+      } catch {
+        offer = null;
+      }
+      if (shown === message) offers = { ...offers, [a.part]: offer };
     }
   }
 
@@ -167,6 +200,7 @@
     void message;
     view = null;
     invitation = null;
+    offers = {};
     followError = null;
     void load();
     void loadInvitation();
@@ -376,6 +410,21 @@
             <PaperclipIcon size={14} aria-hidden="true" />
             <span class="name" title={a.media_type}>{attachmentName(a)}</span>
             <span class="size">{fileSize(a.size)}{a.available ? "" : m.message_to_download()}</span>
+            {#if onAddToCalendar}
+              {@const offer = offers[a.part]}
+              {#if offer}
+                <span class="offer">{attachmentOfferText(offer, getLocale())}</span>
+                <button
+                  class="btn"
+                  type="button"
+                  title={m.message_add_to_calendar_hint()}
+                  onclick={() => onAddToCalendar(a.part)}
+                >
+                  <CalendarPlusIcon size={16} aria-hidden="true" />
+                  <span>{m.message_add_to_calendar()}</span>
+                </button>
+              {/if}
+            {/if}
             {#if a.can_open}
               <button class="btn btn-ghost" type="button" onclick={() => attachment(a.part, true)}
                 >{m.message_open()}</button
@@ -481,14 +530,36 @@
     list-style: none;
   }
 
+  /* Nom, taille et boutons sur une ligne ; l'aperçu d'un fichier d'agenda
+     sur la suivante, sous le nom, pour que rien ne soit tassé. */
   .attachments li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1) var(--space-2);
     padding: var(--space-1) 0;
   }
 
+  .attachments li .btn,
+  .size {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .offer {
+    order: 1;
+    flex-basis: 100%;
+    min-width: 0;
+    padding-left: calc(14px + var(--space-2));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+  }
+
   .name {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

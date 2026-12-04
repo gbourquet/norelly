@@ -9,3 +9,6 @@
 # Jeux d'essai des imports de contacts : octets exacts des exports (CRLF,
 # Windows-1252, BOM), jamais convertis.
 crates/adapters/contacts-io/tests/data/** -text
+# Exports d'agendas des clients (Google, Outlook, Apple, Thunderbird) :
+# octets exacts (CRLF), jamais convertis.
+crates/adapters/calendar/tests/fixtures/import/** -text

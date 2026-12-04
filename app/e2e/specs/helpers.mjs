@@ -124,6 +124,72 @@ export async function resetToMail() {
 }
 
 /**
+ * Choisit l'option de valeur `value` dans la liste `select` du dialogue
+ * `dialog`, puis clique sur le titre du dialogue pour quitter la liste.
+ * Sous le pilote de WebKitGTK, la liste choisie garde la main et la mise
+ * en page du dialogue n'est à jour qu'une fois la liste quittée : si le
+ * choix ajoute des champs (« Un nouvel agenda… »), le bouton visé ensuite
+ * se déplace entre l'appui et le relâchement, et le clic est perdu.
+ */
+export async function chooseOption(dialog, select, value) {
+  await select.selectByAttribute("value", value);
+  await dialog.$(".modal-title").click();
+}
+
+/** Liste « Importer dans » de la fenêtre d'import d'un agenda (un nouvel
+ * agenda ajoute la liste « Rattaché à » quand un compte existe). */
+export const importDestination = (dialog) =>
+  dialog.$('//label[span[normalize-space()="Importer dans"]]//select');
+
+/**
+ * Retire l'agenda `name` s'il existe, par son menu « ⋯ » : « Supprimer… »,
+ * ou « Se désabonner… » pour un agenda abonné, puis confirmation. Sert au
+ * nettoyage d'un scénario, même interrompu : les agendas « Sur cet
+ * ordinateur » sont gardés d'un fichier de scénarios à l'autre (même
+ * profil). Dialogues ouverts refermés d'abord, agenda affiché au besoin ;
+ * l'agenda reste affiché ensuite.
+ */
+export async function removeCalendarIfPresent(name) {
+  const openDialogs = () => $$('[role="dialog"][data-state="open"]');
+  for (let i = 0; i < 5 && (await openDialogs()).length > 0; i++) {
+    await browser.keys("Escape");
+    await browser.pause(300);
+  }
+  const list = $("#calendar-list-title");
+  if (!(await list.isExisting())) {
+    await $("nav").$("button=Agenda").click();
+    await list.waitForDisplayed({ timeout: 10000 });
+  }
+  const trigger = $(`button[aria-label="Actions de l'agenda « ${name} »"]`);
+  if (!(await trigger.isExisting())) return;
+  await openMenu(trigger);
+  await $(
+    '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer…" or normalize-space()="Se désabonner…"]]',
+  ).click();
+  const confirm = $(
+    '//*[@role="dialog"][@data-state="open"]//button[normalize-space()="Supprimer l\'agenda" or normalize-space()="Se désabonner"]',
+  );
+  await confirm.waitForDisplayed({ timeout: 10000 });
+  await confirm.click();
+  await trigger.waitForExist({ reverse: true, timeout: 10000 });
+}
+
+/** Supprime de la boîte de réception du serveur, d'une autre session, les
+ * messages dont le Message-ID contient `fragment` (nettoyage d'un
+ * scénario : les messages déposés pèsent sur la liste des suivants). */
+export async function expungeMessages(fragment) {
+  const out = await imapCommands([
+    "SELECT INBOX",
+    `SEARCH RETURN (SAVE) HEADER Message-ID ${fragment}`,
+    "STORE $ +FLAGS.SILENT (\\Deleted)",
+    "EXPUNGE",
+  ]);
+  // Aucun message trouvé : STORE et EXPUNGE n'ont rien à faire, leur
+  // réponse importe peu ; seule la recherche doit avoir abouti.
+  if (!/^c1 OK/m.test(out)) throw new Error(`messages ${fragment} non cherchés : ${out}`);
+}
+
+/**
  * Clique sur `target` une fois que rien n'en couvre le centre (un
  * dialogue qui se referme reste un instant dans la page, avec son voile).
  * L'élément est d'abord amené au milieu de sa zone de défilement, hors des

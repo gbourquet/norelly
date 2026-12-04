@@ -31,3 +31,49 @@ pub enum CalendarCodecError {
     #[error("contenu qui n'est pas de l'iCalendar")]
     NotICalendar,
 }
+
+/// `UID` d'un événement lu dans un fichier qui n'en porte pas (vCalendar
+/// 1.0 de vieux téléphones ou d'Outlook) : empreinte de ses champs
+/// `fields` (début, fin, titre, répétition), si bien qu'un même fichier
+/// importé deux fois donne les mêmes `UID` et que ses événements sont
+/// reconnus comme déjà importés. Deux événements de mêmes champs n'en
+/// font qu'un. L'empreinte (deux FNV-1a de 64 bits) n'a rien de
+/// cryptographique : un fichier peut de toute façon choisir ses `UID`.
+#[must_use]
+pub fn derived_uid(fields: &[&str]) -> String {
+    const PRIME: u64 = 0x0000_0100_0000_01B3;
+    let mut hashes = [0xCBF2_9CE4_8422_2325_u64, 0x6C62_272E_07BB_0142_u64];
+    for field in fields {
+        // Longueur, puis contenu : les champs ne se confondent pas.
+        let length = (field.len() as u64).to_le_bytes();
+        for byte in length.iter().chain(field.as_bytes()) {
+            for hash in &mut hashes {
+                *hash = (*hash ^ u64::from(*byte)).wrapping_mul(PRIME);
+            }
+        }
+    }
+    let [first, second] = hashes;
+    format!("{first:016x}{second:016x}@vcalendar.norelly")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar::event::check_uid;
+
+    #[test]
+    fn derived_uid_is_stable_valid_and_tells_fields_apart() {
+        let fields = ["20240105T090000Z", "20240105T100000Z", "Réunion"];
+        let uid = derived_uid(&fields);
+        assert_eq!(uid, derived_uid(&fields));
+        assert_eq!(check_uid(&uid), Ok(()));
+        assert!(uid.ends_with("@vcalendar.norelly"), "{uid}");
+        assert_ne!(
+            uid,
+            derived_uid(&["20240105T090000Z", "20240105T100000Z", "Réunions"])
+        );
+        // La séparation des champs compte : « ab » + « c » ≠ « a » + « bc ».
+        assert_ne!(derived_uid(&["ab", "c"]), derived_uid(&["a", "bc"]));
+        assert_ne!(derived_uid(&["a"]), derived_uid(&["a", ""]));
+    }
+}

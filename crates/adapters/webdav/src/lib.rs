@@ -1,6 +1,7 @@
 //! Adaptateur WebDAV (ADR-014) : client CardDAV
-//! ([`norelly_domain::ports::CardDavClient`]) sur
-//! `reqwest` et `norelly-tls`.
+//! ([`norelly_domain::ports::CardDavClient`]) et client des agendas
+//! publiés par lien ([`norelly_domain::ports::CalendarFeedFetcher`],
+//! [`feed`]) sur `reqwest` et `norelly-tls`.
 //!
 //! - HTTPS seulement, vérification des certificats de la plateforme,
 //!   **aucune exception** (ADR-002) ; jamais de repli en clair ;
@@ -17,6 +18,8 @@
 //! (`norelly_domain::carddav`) ; ce crate ne fait que les E/S.
 
 pub mod client;
+pub mod feed;
 pub mod xml;
 
 pub use client::WebDavClient;
+pub use feed::CalendarFeedClient;

@@ -8,6 +8,7 @@ import { setLocale } from "./paraglide/runtime.js";
 const periods = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 const plannings = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 const ensured = vi.hoisted(() => ({ names: [] as unknown[], created: 0 }));
+const picked = vi.hoisted(() => ({ args: [] as unknown[], result: null as unknown }));
 
 vi.mock("./ipc/api", () => ({
   IpcFailure: class extends Error {},
@@ -23,6 +24,17 @@ vi.mock("./ipc/api", () => ({
       periods.calls.push(args);
       return { occurrences: [], failed: [] };
     }),
+    previewCalendarImport: vi.fn(async (...args: unknown[]) => {
+      picked.args = args;
+      if (picked.result instanceof Error) throw picked.result;
+      return picked.result;
+    }),
+    previewCalendarAttachmentImport: vi.fn(async (...args: unknown[]) => {
+      picked.args = args;
+      if (picked.result instanceof Error) throw picked.result;
+      return picked.result;
+    }),
+    discardCalendarImport: vi.fn(async () => undefined),
     readCalendarPlanning: vi.fn(async (...args: unknown[]) => {
       plannings.calls.push(args);
       return { occurrences: [], failed: [], next: null };
@@ -33,6 +45,7 @@ vi.mock("./ipc/api", () => ({
 const {
   app,
   calendar,
+  calendarImport,
   calendarManager,
   calendarSearch,
   eventEditor,
@@ -90,6 +103,65 @@ describe("vue Agenda", () => {
     app.close();
     expect(app.dialog).toBeNull();
     expect(calendarManager.form).toBeNull();
+  });
+
+  it("« Importer un agenda » : sélecteur aux libellés traduits, aperçu dans sa fenêtre", async () => {
+    picked.result = null;
+    expect(await run("calendar.import")).toBe(true);
+    expect(app.view).toBe("calendar");
+    expect(app.dialog).toBeNull();
+    expect(picked.args).toEqual(["Choisir l'agenda à importer", "Agendas (iCalendar, vCalendar)"]);
+
+    picked.result = {
+      token: 3,
+      file_name: "Personnel.ics",
+      events: 1,
+      invalid: 0,
+      new_calendar: { added: 1, updated: 0, ignored: 0 },
+      calendars: [],
+    };
+    await run("calendar.import");
+    expect(app.dialog).toBe("calendar-import");
+    expect(calendarImport.preview?.file_name).toBe("Personnel.ics");
+    app.close();
+    expect(calendarImport.preview).toBeNull();
+
+    // Fichier refusé : message, pas de fenêtre.
+    const { IpcFailure } = await import("./errors");
+    picked.result = new IpcFailure("calendar_import_unknown_format");
+    await run("calendar.import");
+    expect(app.dialog).toBeNull();
+    expect(mail.notice?.text).toContain("pas un agenda lisible");
+  });
+
+  it("« Ajouter à l'agenda » d'une pièce jointe : aperçu dans la fenêtre d'import, courrier gardé", async () => {
+    picked.result = {
+      token: 4,
+      file_name: "billet.ics",
+      events: 1,
+      invalid: 0,
+      new_calendar: { added: 1, updated: 0, ignored: 0 },
+      calendars: [],
+    };
+    await app.addAttachmentToCalendar(12, "2");
+    expect(picked.args).toEqual([12, "2"]);
+    expect(app.view).toBe("mail");
+    expect(app.dialog).toBe("calendar-import");
+    expect(calendarImport.preview?.file_name).toBe("billet.ics");
+    app.close();
+
+    // Rien à ajouter : message, pas de fenêtre.
+    picked.result = null;
+    await app.addAttachmentToCalendar(12, "2");
+    expect(app.dialog).toBeNull();
+    expect(mail.notice?.text).toBe("Ce fichier ne contient aucun événement à ajouter.");
+
+    // Refus : message traduit, pas de fenêtre.
+    const { IpcFailure } = await import("./errors");
+    picked.result = new IpcFailure("calendar_import_too_many_events");
+    await app.addAttachmentToCalendar(12, "2");
+    expect(app.dialog).toBeNull();
+    expect(mail.notice?.text).not.toBe("Ce fichier ne contient aucun événement à ajouter.");
   });
 
   it("« Ouvrir l'agenda » affiche la semaine en cours et masque le courrier", async () => {

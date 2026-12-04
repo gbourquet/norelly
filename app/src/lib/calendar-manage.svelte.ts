@@ -1,9 +1,16 @@
 // Gestion des agendas (runes Svelte 5, ADR-018) : liste groupée par
 // propriétaire, création, nom, couleur, affichage, suppression avec le
-// nombre d'événements perdus. Rust revalide tout (nom, couleur, compte,
-// agenda principal) ; aucune décision ici.
+// nombre d'événements perdus ; abonnement à un agenda publié par lien,
+// rafraîchissement, désabonnement. Rust revalide tout (lien, nom,
+// couleur, compte, agenda principal, lecture seule) ; aucune décision ici.
 
-import type { AccountDto, Api, CalendarDto, CalendarOwnerDto } from "./ipc/api";
+import type {
+  AccountDto,
+  Api,
+  CalendarDto,
+  CalendarFeedFailureDto,
+  CalendarOwnerDto,
+} from "./ipc/api";
 import { errorText } from "./errors";
 import { m } from "./paraglide/messages.js";
 
@@ -15,6 +22,10 @@ export type CalendarManageApi = Pick<
   | "setCalendarVisible"
   | "calendarEventCount"
   | "deleteCalendar"
+  | "exportCalendar"
+  | "subscribeCalendar"
+  | "refreshCalendarSubscription"
+  | "unsubscribeCalendar"
 >;
 
 /** Ce que la gestion relit après un changement : la liste des agendas et
@@ -37,6 +48,42 @@ export const CALENDAR_COLORS: readonly { hex: string; label: () => string }[] = 
   { hex: "#c2185b", label: m.calendar_color_pink },
   { hex: "#8d6e63", label: m.calendar_color_brown },
 ];
+
+/** Agenda abonné par lien : en lecture seule, rempli par son lien. */
+export function isSubscribed(calendar: CalendarDto): boolean {
+  return calendar.subscription != null;
+}
+
+/** Agendas où un événement peut être créé ou déplacé : pas les agendas
+ * abonnés (Rust le refuse aussi). */
+export function writableCalendars(calendars: CalendarDto[]): CalendarDto[] {
+  return calendars.filter((c) => !isSubscribed(c));
+}
+
+/** Texte de la cause du dernier échec d'un abonnement (mêmes textes que
+ * les erreurs de l'abonnement). */
+export function feedFailureText(failure: CalendarFeedFailureDto): string {
+  switch (failure) {
+    case "certificate":
+      return m.err_calendar_feed_certificate();
+    case "not_found":
+      return m.err_calendar_feed_not_found();
+    case "unauthorized":
+      return m.err_calendar_feed_refused();
+    case "server":
+      return m.err_calendar_feed_server_error();
+    case "too_large":
+    case "not_icalendar":
+    case "too_many_events":
+      return m.err_calendar_feed_invalid();
+    case "unreachable":
+    case "timeout":
+    case "redirect":
+      return m.err_calendar_feed_unreachable();
+    case "link_unavailable":
+      return m.err_calendar_feed_link_unavailable();
+  }
+}
 
 /** Agendas d'un propriétaire, sous son titre (`null` : « Sur cet
  * ordinateur » ; vide : compte inconnu de la liste des comptes). */
@@ -75,19 +122,26 @@ export function groupCalendars(calendars: CalendarDto[], accounts: AccountDto[])
     .filter((g) => g.calendars.length > 0);
 }
 
-/** Formulaire d'un agenda : nouveau (propriétaire au choix) ou existant
- * (nom et couleur). */
+/** Formulaire d'un agenda : nouveau (propriétaire au choix), existant
+ * (nom et couleur) ou abonnement à un lien (lien, nom facultatif,
+ * couleur). */
 export class CalendarForm {
-  readonly mode: "new" | "edit";
+  readonly mode: "new" | "edit" | "subscribe";
   /** Agenda modifié (`edit`). */
   readonly target: CalendarDto | null;
+  /** Lien de l'agenda publié (`subscribe`). */
+  url = $state("");
   name = $state("");
   color = $state(CALENDAR_COLORS[0]?.hex ?? "#3366cc");
   owner = $state<CalendarOwnerDto>({ kind: "this_computer" });
   busy = $state(false);
   error = $state<string | null>(null);
 
-  constructor(mode: "new" | "edit", target: CalendarDto | null, owner?: CalendarOwnerDto) {
+  constructor(
+    mode: "new" | "edit" | "subscribe",
+    target: CalendarDto | null,
+    owner?: CalendarOwnerDto,
+  ) {
     this.mode = mode;
     this.target = target;
     if (target !== null) {
@@ -99,8 +153,12 @@ export class CalendarForm {
     }
   }
 
+  /** Un abonnement demande un lien, le nom est facultatif (Rust prend le
+   * nom du site) ; un agenda demande un nom. */
   get canSubmit(): boolean {
-    return !this.busy && this.name.trim() !== "";
+    if (this.busy) return false;
+    if (this.mode === "subscribe") return this.url.trim() !== "";
+    return this.name.trim() !== "";
   }
 }
 
@@ -109,6 +167,8 @@ export class CalendarForm {
 export class CalendarDeletion {
   readonly id: number;
   readonly name: string;
+  /** Désabonnement d'un agenda abonné, plutôt qu'une suppression. */
+  readonly unsubscribe: boolean;
   count = $state<number | null>(null);
   busy = $state(false);
   error = $state<string | null>(null);
@@ -116,6 +176,7 @@ export class CalendarDeletion {
   constructor(calendar: CalendarDto) {
     this.id = calendar.id;
     this.name = calendar.name;
+    this.unsubscribe = isSubscribed(calendar);
   }
 }
 
@@ -125,8 +186,13 @@ export class CalendarManager {
 
   form = $state<CalendarForm | null>(null);
   deletion = $state<CalendarDeletion | null>(null);
-  /** Échec d'un changement immédiat (afficher ou masquer). */
+  /** Échec d'un changement immédiat (afficher ou masquer, exporter,
+   * rafraîchir). */
   error = $state<string | null>(null);
+  /** Bilan du dernier export enregistré. */
+  notice = $state<string | null>(null);
+  /** Agenda abonné en cours de rafraîchissement. */
+  refreshing = $state<number | null>(null);
 
   constructor(api: CalendarManageApi, view: CalendarReload) {
     this.#api = api;
@@ -137,6 +203,11 @@ export class CalendarManager {
    * défaut). */
   startCreate(owner?: CalendarOwnerDto): void {
     this.form = new CalendarForm("new", null, owner);
+  }
+
+  /** Ouvre l'abonnement à un agenda publié par lien. */
+  startSubscribe(): void {
+    this.form = new CalendarForm("subscribe", null);
   }
 
   /** Ouvre la modification (nom, couleur) de `calendar`. */
@@ -153,7 +224,10 @@ export class CalendarManager {
     form.error = null;
     const name = form.name.trim();
     try {
-      if (form.target === null) {
+      if (form.mode === "subscribe") {
+        await this.#api.subscribeCalendar(form.url.trim(), name, form.color);
+        await Promise.all([this.#view.loadCalendars(), this.#view.load()]);
+      } else if (form.target === null) {
         await this.#api.createCalendar(form.owner, name, form.color);
         await this.#view.loadCalendars();
       } else {
@@ -186,6 +260,22 @@ export class CalendarManager {
     await Promise.all([this.#view.loadCalendars(), this.#view.load()]);
   }
 
+  /** Rafraîchit maintenant l'agenda abonné `calendar` ; la liste (date et
+   * cause d'un échec) et la période sont relues. */
+  async refresh(calendar: CalendarDto): Promise<void> {
+    if (!isSubscribed(calendar) || this.refreshing !== null) return;
+    this.refreshing = calendar.id;
+    try {
+      await this.#api.refreshCalendarSubscription(calendar.id);
+      this.error = null;
+    } catch (e) {
+      this.error = errorText(e);
+    } finally {
+      this.refreshing = null;
+    }
+    await Promise.all([this.#view.loadCalendars(), this.#view.load()]);
+  }
+
   /** Ouvre la confirmation de suppression et compte les événements de
    * l'agenda. Un agenda principal ne se supprime pas : rien n'est
    * ouvert. */
@@ -207,7 +297,8 @@ export class CalendarManager {
     deletion.busy = true;
     deletion.error = null;
     try {
-      await this.#api.deleteCalendar(deletion.id);
+      if (deletion.unsubscribe) await this.#api.unsubscribeCalendar(deletion.id);
+      else await this.#api.deleteCalendar(deletion.id);
       this.deletion = null;
       await Promise.all([this.#view.loadCalendars(), this.#view.load()]);
       return true;
@@ -216,6 +307,30 @@ export class CalendarManager {
       return false;
     } finally {
       deletion.busy = false;
+    }
+  }
+
+  /** Exporte `calendar` entier dans un fichier choisi dans le sélecteur
+   * d'enregistrement du système ; le bilan (ou le refus) s'affiche sous
+   * la liste. Annulé : rien n'est dit. */
+  async exportCalendar(calendar: CalendarDto): Promise<void> {
+    this.error = null;
+    this.notice = null;
+    try {
+      const outcome = await this.#api.exportCalendar(
+        calendar.id,
+        m.calendar_export_pick_title({ name: calendar.name }),
+        m.calendar_export_filter(),
+      );
+      if (outcome !== null) {
+        this.notice = m.calendar_export_notice({
+          name: calendar.name,
+          file: outcome.file_name,
+          count: outcome.events,
+        });
+      }
+    } catch (e) {
+      this.error = errorText(e);
     }
   }
 

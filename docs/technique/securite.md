@@ -392,6 +392,52 @@ en le complétant (`plan_import`).
   - charges d'injection dans l'`UID`, les noms, commentaires et
     propriétés inconnues d'une invitation, d'une réponse et d'une
     proposition couvertes par `hostile_message_sql.rs`.
+- Fichiers d'agenda joints à un mail (billet, programme ; ADR-018,
+  `crates/domain/src/calendar/import.rs`, `calendar/attachment.rs`) :
+  écrits par l'expéditeur, ils s'ajoutent par l'import, sur action
+  explicite, mais jamais avec plus de pouvoir qu'une invitation :
+  - l'import (fichier choisi ou pièce jointe) ne remplace jamais un
+    événement reçu par invitation : seuls les messages de son
+    organisateur connu le modifient, avec les contrôles iTIP ci-dessus
+    (sinon la marque « invitation reçue » resterait sur un contenu, un
+    lien de visio et un organisateur choisis par l'expéditeur) ; il est
+    compté parmi les objets laissés de côté ;
+  - une pièce jointe (`ImportSource::MailAttachment`) ne remplace qu'un
+    objet sans organisateur ni participants, dans l'agenda **et** dans
+    le fichier, sur tous ses événements (principal et occurrences
+    modifiées, `is_meeting`) ; tout autre `UID` déjà dans l'agenda est
+    compté ignoré : un expéditeur qui connaît l'`UID` d'une réunion de
+    l'utilisateur ou d'un programme organisé par un tiers ne peut ni le
+    réécrire avec une `SEQUENCE` plus haute, ni le transformer en
+    réunion. Un objet nouveau s'ajoute (sans rappels) ; un billet sans
+    organisateur se met à jour. Limite voulue : un expéditeur qui connaît
+    l'`UID` d'un rendez-vous personnel (sans organisateur ni
+    participants) peut le remplacer par une pièce jointe. Atténuations :
+    l'import reste une action explicite, l'aperçu nomme les événements
+    modifiés et propose d'abord un nouvel agenda (où rien n'est
+    remplacé), les rappels de l'utilisateur sont gardés, et le résultat
+    compte les mises à jour (scénario « un billet modifié… » de
+    `app/e2e/specs/calendar-attachment.e2e.mjs`) ;
+  - ses rappels (`VALARM` affichés ou opaques) ne sont jamais repris :
+    objet ajouté sans rappel, objet remplacé avec les rappels de
+    l'utilisateur ; la comparaison avec l'agenda se fait après ce
+    retrait ;
+  - un fichier choisi par l'utilisateur garde ses rappels et peut
+    remplacer une réunion de l'utilisateur (sauvegarde réimportée) ;
+  - l'aperçu nomme (titres nettoyés par `server_text`, affichés échappés)
+    au plus `MAX_UPDATED_TITLES` événements que l'import modifierait ;
+    l'interface propose alors d'abord un nouvel agenda ;
+  - travail borné à l'ouverture d'un message : au plus
+    `MAX_CALENDAR_ATTACHMENTS_PER_MESSAGE` parties distinctes lues par
+    message, comptées avant leur lecture (ouvertures simultanées
+    comprises) et gardées à part du cache, pour les
+    `CALENDAR_ATTACHMENT_QUOTA_MESSAGES` derniers messages lus (mémoire
+    bornée) : lire d'autres messages ne rouvre pas le quota, résultat gardé par message et partie (rouvrir le message ou demander
+    l'aperçu ne relit rien), une seule lecture à la fois : une lecture
+    qui dépasse `CALENDAR_ATTACHMENT_READ_TIMEOUT` continue hors du
+    runtime mais garde la place, et les suivantes abandonnent au lieu de
+    s'empiler (`CalendarAttachmentReader`) ; l'aperçu compte chaque
+    agenda sans copier ses objets (`count_calendar_import`).
 - Agenda, iCalendar reçu (ADR-018, `crates/adapters/calendar/src/codec.rs`) :
   une propriété à valeur unique d'un VEVENT (RFC 5545 § 3.6.1 : `UID`,
   `DTSTART`, `DTEND` ou `DURATION`, `RRULE`, `RECURRENCE-ID`, `SUMMARY`,
@@ -402,7 +448,16 @@ en le complétant (`plan_import`).
   `UID`, autre début, règle démesurée). Le lien vers le mail d'origine
   ne vit que dans SQLite : `X-NORELLY-MAIL` est écarté à la lecture
   (un fichier ne relie jamais un événement à un mail du poste) et jamais
-  écrit. Invariants rejoués par le fuzzing (`ical_parse.rs`).
+  écrit. Invariants rejoués par le fuzzing (`ical_parse.rs`). Un
+  fichier vCalendar 1.0 est traduit en iCalendar avant d'être lu ; la
+  traduction peut grossir le fichier (échappements doublés, octet
+  Windows-1252 relu en trois octets UTF-8) : le texte traduit est borné
+  comme un fichier (`MAX_ICALENDAR_BYTES`, sinon `TooLarge`) avant
+  d'atteindre `calcard`, pour un fichier choisi, une pièce jointe ou un
+  agenda abonné. Le format est reconnu sur les octets, sans recopie
+  d'un fichier iCalendar 2.0. Charges d'injection dans l'`UID`, le nom
+  de fichier, les titres, textes et propriétés `X-` d'un fichier joint
+  à un mail, importé puis réimporté : `hostile_message_sql.rs`.
 - Récurrences de l'agenda (`RRULE` reçue d'un fichier ou d'un serveur) :
   le calcul parcourt toutes les occurrences possibles de chaque période
   de la règle, même hors de la période affichée. Le domaine refuse une
@@ -728,6 +783,122 @@ reçus de l'interface ; types MIME recalculés.
   téléphones remplacés sont perdus, et une fiche vCard 2.1 est récrite en
   3.0.
 
+## Agendas abonnés par lien
+
+- Transport : HTTPS seulement ; `webcal://` et `webcals://` sont traduits
+  en `https://` par le domaine (`FeedUrl::parse`), `http://` et tout autre
+  schéma refusés, identifiants dans l'adresse refusés, hôte validé
+  (`Host`), chemin canonique sans `.` ni `..`, fragment retiré. Un hôte
+  dont le dernier label est un nombre (décimal, ou `0x…`) sans être une
+  adresse IPv4 pointée complète et canonique est refusé : un client HTTP
+  qui suit les règles des navigateurs (WHATWG) lirait `2130706433`,
+  `127.1` ou `0x7f000001` comme 127.0.0.1 (règle propre aux flux,
+  `Host::parse` partagé avec les comptes et CardDAV inchangé). Même
+  client que CardDAV (`crates/adapters/webdav/src/feed.rs`) : certificats
+  de la plateforme vérifiés **sans exception**, `https_only`, ni cookies
+  ni `Referer`, User-Agent neutre (`Norelly`), aucun identifiant envoyé,
+  délais de connexion et de requête bornés.
+- Redirections : jamais suivies par le client HTTP ; chaque cible est
+  revalidée par le domaine (`FeedUrl::redirect`) : HTTPS seulement, 5 au
+  plus. Une autre origine est permise (le flux est public, aucun secret
+  n'est présenté), sauf, depuis un hôte qui n'est pas lui-même une adresse
+  IP locale, une adresse IP littérale de boucle locale, de réseau privé,
+  de lien local ou réservée (`is_public_address`, la règle du proxy des
+  images distantes), et `localhost` ou `*.localhost` (sauf depuis
+  `localhost` même) : un serveur public ne fait pas sonder le réseau de
+  l'utilisateur. Défense en profondeur contre les noms : quand le flux est
+  public (`FeedUrl::redirects_stay_public` : aucun mandataire, ni adresse
+  IP locale, ni `localhost`, et première réponse servie par une adresse
+  publique), les redirections passent par un second client dont la
+  résolution DNS ne rend que des adresses publiques (`PublicOnly`, un nom
+  qui mène au réseau local, rebinding compris, est refusé) et sans
+  mandataire (la résolution s'y ferait hors de ce filtre). Derrière un
+  mandataire (`HTTPS_PROXY`, `https_proxy`, `ALL_PROXY` ou `all_proxy`
+  renseignée, que le client HTTP honore ; détecté au point d'assemblage,
+  `https_proxy_configured` dans `state.rs`), l'adresse de la première
+  réponse est celle du mandataire : les redirections restent sur le
+  client du mandataire, jamais en direct, pour ne pas dévoiler l'adresse
+  réelle de l'utilisateur. Les validateurs (`If-None-Match`,
+  `If-Modified-Since`) ne sont renvoyés qu'à l'origine qui les a donnés
+  (`FeedValidators::toward`). Limites acceptées : le lien, choisi par
+  l'utilisateur, peut viser le réseau local, et ses redirections restent
+  alors libres ; derrière un mandataire, la première requête et les
+  redirections passent par lui et leurs noms ne sont pas filtrés à la
+  résolution (seules les adresses IP littérales locales et `localhost`
+  restent refusées par le domaine) ; `NO_PROXY` est ignoré par prudence :
+  un flux qu'il exclurait du mandataire est traité comme mandaté (filtre
+  DNS perdu, adresse réelle jamais dévoilée).
+- Secret du lien : un lien privé porte souvent un jeton (chemin ou
+  requête). Il est rangé **au trousseau** (`SecretStore`, clé
+  `calendar-feed-link:<lien>`, avec le repli fichier consenti de la
+  dérogation du 2026-11-02 quand aucun trousseau ne répond), relu à chaque
+  rafraîchissement, jamais dans SQLite : `calendar_subscriptions` ne garde
+  que l'origine (`https://hôte[:port]`, affichage) et une empreinte
+  SHA-256 de l'adresse mise en forme (`feed_fingerprint`, index unique :
+  un lien ne s'abonne qu'une fois, même par deux demandes simultanées,
+  refus traduit en `calendar_already_subscribed`). Le trousseau
+  indisponible, l'abonnement n'est pas créé ; un lien perdu ou illisible
+  au rafraîchissement est un échec gardé (`link_unavailable`), sans
+  requête. L'identifiant du lien (`FeedLinkId`, `calendar_subscriptions.id`
+  en `AUTOINCREMENT`) n'est jamais repris, au contraire de celui d'un
+  agenda : un abonnement interrompu entre son enregistrement et le
+  rangement de son lien (application arrêtée) reste sans lien
+  (`link_unavailable`) et ne lit jamais celui d'un abonnement supprimé ;
+  l'effacement des liens à oublier ne peut pas toucher celui d'un
+  abonnement vivant, il n'a donc pas de verrou commun avec l'abonnement.
+  Toute suppression d'un abonnement (désabonnement, suppression ordinaire
+  de l'agenda, abonnement raté après l'enregistrement) inscrit son lien
+  par déclencheur dans `calendar_feed_links_to_forget` ; il en sort
+  seulement quand le trousseau du **système** l'a effacé (`FeedLinks` :
+  indisponible, l'effacement échoue au lieu d'être tenu pour fait, alors
+  que la suppression du mot de passe d'un compte reste tolérée). Cet
+  effacement (`Subscriptions::forget_links`) est lancé en tâche de fond
+  après un désabonnement, la suppression d'un agenda ou un abonnement
+  raté par une erreur du trousseau propre à son lien (une invite de
+  déverrouillage ne retient pas l'interface ; arrêté en route, il reprend
+  au démarrage suivant), et au démarrage dans une tâche à part du
+  planificateur (une invite laissée ouverte ne retient pas les
+  rafraîchissements). Un trousseau verrouillé (accès refusé) ou
+  indisponible arrête l'effacement au premier refus
+  (`SecretStoreError::concerns_whole_keyring`) : une seule invite pour
+  tous les liens ; un abonnement raté pour cette raison ne relance pas
+  l'effacement. Une erreur propre à une clé laisse effacer les autres.
+  Les demandes arrivées pendant un effacement ne l'attendent pas : elles
+  lui sont confiées et donnent au plus une passe de plus. Limite
+  acceptée : sans trousseau du système (secrets rangés dans le fichier
+  consenti), aucun lien ne sort de la liste à effacer (un trousseau qui
+  reviendrait pourrait encore le contenir) ; l'avertissement n'est
+  journalisé qu'une fois par session. Un trousseau du système
+  introuvable au lancement est recherché de nouveau au plus toutes les
+  30 secondes (`KEYRING_REOPEN_DELAY`) : un service démarré après
+  l'application est trouvé sans redémarrage (pour tous les secrets, comme
+  après un redémarrage). En mémoire, chemin et requête sont
+  un `Secret` (effacé à la destruction) ; le lien n'est jamais journalisé,
+  jamais dans une erreur (erreurs `reqwest` sans adresse, `FeedError` sans
+  adresse), ni au retour de l'IPC (seul l'hôte est renvoyé) ; `FeedUrl`
+  n'a pas de `Display` et son `Debug` ne montre que l'origine. Les tests
+  de l'application (`test_app`, `state`) utilisent un trousseau en
+  mémoire propre à chaque état (`AppKeyring::Memory`, compilé pour les
+  tests seulement) : jamais le trousseau du développeur, rien de partagé
+  entre processus.
+- Rappels : les `VALARM` d'un flux ne sont jamais repris
+  (`feed_objects` → `without_reminders`) : l'éditeur d'un flux ne peut
+  pas déclencher de notification sur le poste.
+- Réponses hostiles : corps borné avant et pendant la lecture (10 Mio,
+  comme un fichier iCalendar), décodé hors du runtime async par le
+  traducteur iCalendar (10 000 événements au plus, objets revalidés par le
+  domaine, un seul par `UID`) ; validateurs (`ETag`, `Last-Modified`)
+  gardés seulement en ASCII visible et bornés avant d'être renvoyés en
+  en-tête. Un échec garde la dernière version reçue.
+- Lecture seule : les objets d'un agenda abonné ne s'écrivent que par le
+  rafraîchissement ; création, modification, suppression et déplacement
+  d'un de ses événements sont refusés par le stockage et par les cas
+  d'usage (`check_writable`), et l'interface ne les propose pas.
+- Fuzzing : `fuzz/fuzz_targets/feed_url.rs` (lien saisi et cible d'une
+  redirection, origine relue). Injection SQL : scénario abonnement de
+  `crates/application/tests/hostile_message_sql.rs` (lien, nom,
+  validateurs, causes d'échec et événements d'un flux piégés).
+
 ## Fichiers sensibles
 
 Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
@@ -751,11 +922,29 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   iCalendar hostile, développement borné des récurrences),
   `crates/domain/src/calendar/` (bornes, validation d'un événement, coût
   d'un calcul), `crates/application/src/calendar.rs` (budget d'un
-  passage), `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs` ;
+  passage), `fuzz/fuzz_targets/ical_parse.rs`, `rrule_expand.rs`,
+  `calendar_import.rs` ; import d'un agenda :
+  `crates/domain/src/calendar/import.rs` (plan, marques du poste jamais
+  posées par un fichier, objets protégés selon la source, rappels de
+  l'expéditeur), `app/src-tauri/src/calendar/import.rs` (fichier
+  choisi lu en Rust, borné, jeton à usage unique, source gardée avec le
+  jeton) ; fichier d'agenda joint : `crates/domain/src/calendar/attachment.rs`,
+  `crates/application/src/calendar/attachment.rs` (lecture bornée,
+  sérialisée, gardée), `app/src-tauri/src/calendar/attachment.rs` ;
+- agendas abonnés par lien : `crates/domain/src/calendar/subscription.rs`
+  (lien du flux, redirections, lecture seule),
+  `crates/adapters/webdav/src/feed.rs` (requête HTTPS du flux),
+  `crates/adapters/sqlite/src/calendar/subscriptions.rs`,
+  `crates/application/src/calendar/subscriptions.rs`,
+  `app/src-tauri/src/calendar/subscriptions.rs`,
+  `fuzz/fuzz_targets/feed_url.rs` ;
 - invitations par mail : `crates/adapters/render/src/calendar_part.rs`
   (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
   `app/src-tauri/src/calendar/invitation*.rs`,
   `app/src-tauri/src/calendar/notices.rs` ;
+- export de l'agenda : `crates/domain/src/calendar/export.rs`,
+  `app/src-tauri/src/calendar/export.rs` (fichier exporté, événement
+  joint à un message) ;
 - `crates/adapters/contacts-io/src/` (lecture et écriture de fichiers
   externes, décodage des photos `photo.rs`),
   `crates/domain/src/contact_import.rs`, `contact_export.rs`,

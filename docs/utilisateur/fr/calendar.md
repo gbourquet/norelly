@@ -280,6 +280,11 @@ s'ouvre, avec le jour, les heures, l'agenda, le lieu et la description.
   compris l'agenda.
 - **Supprimer** demande une confirmation avant de supprimer le
   rendez-vous.
+- **Envoyer par mail** ouvre un nouveau message avec le rendez-vous en
+  pièce jointe (un fichier `.ics`) : choisissez les destinataires, puis
+  envoyez. Ils pourront l'ajouter à leur propre agenda (Google, Outlook,
+  Apple…). Le message part de l'adresse de l'agenda ; pour un agenda
+  **Sur cet ordinateur**, de l'adresse affichée dans le courrier.
 
 ### Un rendez-vous qui se répète
 
@@ -398,6 +403,44 @@ pour les revoir.
 
 Deux agendas du même endroit ne peuvent pas porter le même nom.
 
+### Importer un agenda
+
+Vous quittez Gmail, Outlook, Apple Calendrier ou Thunderbird ? Exportez
+votre agenda depuis ce logiciel (un fichier `.ics`), puis :
+
+1. Cliquez sur **Importer un agenda…**, sous la liste des agendas.
+2. Choisissez le fichier.
+3. Dans **Importer dans**, choisissez l'un de vos agendas, ou **Un nouvel
+   agenda…** (donnez-lui un nom et une couleur).
+4. Vérifiez ce que l'import va faire : rendez-vous ajoutés, mis à jour,
+   ou déjà présents et laissés de côté. Cliquez sur **Importer**.
+
+Vous pouvez importer le même fichier plusieurs fois : les rendez-vous déjà
+présents ne sont pas ajoutés en double, et une version plus récente
+remplace l'ancienne.
+
+### Ajouter un billet ou un programme reçu par mail
+
+Un billet de train, une réservation ou un programme arrive souvent avec un
+fichier d'agenda joint (`.ics`). Dans la liste des pièces jointes du
+message, ce fichier montre le rendez-vous (ou le nombre de rendez-vous)
+et un bouton **Ajouter à l'agenda** :
+
+1. Cliquez sur **Ajouter à l'agenda**.
+2. Choisissez l'agenda, ou **Un nouvel agenda…**.
+3. Cliquez sur **Importer**.
+
+Aucune réponse n'est envoyée. Ajouter deux fois le même fichier ne crée
+pas de doublon.
+
+Si le fichier changerait des rendez-vous déjà dans un agenda, la fenêtre
+propose d'abord **Un nouvel agenda…** ; choisissez cet agenda pour voir
+quels rendez-vous seraient changés. Un fichier reçu par mail ne met à
+jour qu'un rendez-vous personnel (billet, réservation) : il ne change
+jamais un rendez-vous qui a un organisateur ou des participants (une
+réunion que vous organisez, une invitation reçue, un programme), et ne
+vous impose pas ses rappels.
+
 ### Renommer, changer la couleur, supprimer
 
 Cliquez sur le bouton **⋯** à droite d'un agenda :
@@ -411,6 +454,75 @@ Cliquez sur le bouton **⋯** à droite d'un agenda :
 L'agenda principal de cet ordinateur et celui de chaque adresse ne
 peuvent pas être supprimés : vous pouvez seulement les renommer, changer
 leur couleur ou les masquer.
+
+### Exporter un agenda
+
+Pour garder une copie de vos rendez-vous, ou les retrouver dans un autre
+agenda (Google, Outlook, Apple…) :
+
+1. Cliquez sur le bouton **⋯** à droite de l'agenda, puis sur
+   **Exporter…**.
+2. Choisissez où enregistrer le fichier (il porte le nom de l'agenda et
+   se termine par `.ics`), puis cliquez sur **Enregistrer**.
+
+Tous les rendez-vous de l'agenda sont enregistrés, même s'il est masqué,
+avec leurs répétitions, leurs rappels et leurs participants. Un message
+sous la liste des agendas dit où le fichier a été enregistré. Un agenda
+vide n'est pas exporté.
+
+### S'abonner à un agenda publié
+
+Jours fériés, vacances scolaires, matchs, agenda d'un club : beaucoup de
+sites publient leur agenda sous forme de lien, qui commence souvent par
+`webcal://`.
+
+1. Copiez le lien de l'agenda sur le site.
+2. Sous la liste des agendas, cliquez sur **S'abonner à un agenda…**.
+3. Collez le lien dans **Lien de l'agenda**. Donnez un nom si vous le
+   souhaitez (sinon, celui du site est repris) et choisissez une couleur.
+4. Cliquez sur **S'abonner**.
+
+L'agenda apparaît sous **Sur cet ordinateur**, avec une petite icône :
+il est en **lecture seule** et se met à jour tout seul pendant que
+Norelly est ouvert. Ses rendez-vous s'affichent comme les autres, mais
+ne se modifient pas.
+
+Si le lien ne mène pas à un agenda, la fenêtre explique pourquoi (site
+injoignable, lien expiré, page qui n'est pas un agenda…) et rien n'est
+créé.
+
+Dans le menu **⋯** de l'agenda abonné :
+
+- **Rafraîchir** le met à jour tout de suite ;
+- **Renommer…** et **Changer la couleur…** fonctionnent comme pour vos
+  autres agendas ;
+- **Se désabonner…** le retire avec ses rendez-vous, après confirmation.
+  Vous pourrez vous réabonner plus tard avec le même lien.
+
+Si une mise à jour échoue (connexion coupée, site en panne), une icône
+d'alerte le signale à côté de l'agenda : la dernière version reçue reste
+affichée et Norelly réessaie un peu plus tard.
+
+Le lien contient souvent un code d'accès privé : Norelly le garde dans le
+trousseau du système, comme les mots de passe de vos comptes, et ne
+l'affiche jamais. Si l'icône d'alerte indique que le lien est introuvable
+dans le trousseau, désabonnez-vous puis abonnez-vous de nouveau avec le
+même lien. Les rappels prévus par le site ne sont pas repris : un agenda
+abonné ne vous envoie pas de notification.
+
+## Importer un ancien fichier d'agenda (.vcs)
+
+Un vieil Outlook ou un ancien téléphone exporte parfois l'agenda dans un
+fichier `.vcs`. Norelly l'importe comme un fichier `.ics` : choisissez-le
+de la même façon, vérifiez l'aperçu, puis choisissez l'agenda qui le
+recevra.
+
+- Les journées entières, les répétitions et les rappels sont repris.
+- Les tâches, les participants et les pièces jointes ne sont pas
+  importés.
+- Un rendez-vous dont la répétition n'a pas d'équivalent dans Norelly
+  n'est pas importé ; l'aperçu indique combien sont écartés.
+- Importer deux fois le même fichier ne crée pas de doublons.
 
 ## Bon à savoir
 

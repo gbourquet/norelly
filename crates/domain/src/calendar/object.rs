@@ -98,6 +98,20 @@ impl CalendarObject {
         }
     }
 
+    /// L'objet dont aucun événement n'a de rappel
+    /// ([`Event::without_reminders`]).
+    #[must_use]
+    pub fn without_reminders(&self) -> Self {
+        Self {
+            master: self.master.as_ref().map(Event::without_reminders),
+            overrides: self
+                .overrides
+                .iter()
+                .map(Event::without_reminders)
+                .collect(),
+        }
+    }
+
     /// `UID` commun.
     #[must_use]
     pub fn uid(&self) -> &str {

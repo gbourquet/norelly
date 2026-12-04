@@ -3,8 +3,10 @@ use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::ports::AccountRepository;
 use norelly_test_support::calendar_store_contracts::{
-    calendar_period_contract, calendar_store_contract, paris, single_event,
+    calendar_import_contract, calendar_period_contract, calendar_store_contract, paris,
+    single_event,
 };
+use norelly_test_support::calendar_subscription_contracts::calendar_subscription_contract;
 use norelly_test_support::contracts::sample_account;
 
 use super::*;
@@ -52,6 +54,107 @@ async fn sqlite_calendar_store_passes_contract() -> Result<(), CalendarStoreErro
     let (a, b) = accounts(&db).await?;
     calendar_store_contract(&SqliteCalendarStore::new(db.clone()), a, b).await?;
     assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_calendar_import_passes_contract() -> Result<(), CalendarStoreError> {
+    let db = database().await?;
+    calendar_import_contract(&SqliteCalendarStore::new(db.clone())).await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_subscription_store_passes_contract() -> Result<(), CalendarStoreError> {
+    let db = database().await?;
+    calendar_subscription_contract(&SqliteCalendarStore::new(db.clone())).await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_feed_fingerprint_is_the_sha256_of_the_canonical_link() {
+    use norelly_domain::calendar::subscription::FeedUrl;
+    let url = |raw: &str| FeedUrl::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+    // SHA-256 de « https://example.org/f.ics?token=s3cr3t ».
+    let expected = "d64f71065fe7ee2127ecebb8ab5ccae917be7c2c6aa7a260fb80561902c424f1";
+    let fingerprint =
+        subscriptions::feed_fingerprint(&url("https://example.org/f.ics?token=s3cr3t"));
+    assert_eq!(fingerprint.len(), 64);
+    assert!(
+        fingerprint
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
+    assert_eq!(
+        subscriptions::feed_fingerprint(&url("webcal://EXAMPLE.org:443/f.ics?token=s3cr3t#x")),
+        fingerprint
+    );
+    assert_ne!(
+        subscriptions::feed_fingerprint(&url("https://example.org/f.ics?token=autre")),
+        fingerprint
+    );
+    assert_eq!(fingerprint, expected);
+}
+
+#[tokio::test]
+async fn the_feed_link_never_reaches_the_database() -> Result<(), CalendarStoreError> {
+    use norelly_domain::calendar::subscription::FeedUrl;
+    use norelly_domain::ports::CalendarSubscriptionStore;
+    let db = database().await?;
+    let store = SqliteCalendarStore::new(db.clone());
+    let url = FeedUrl::parse("webcal://example.org/prive-s3cr3t/f.ics?token=s3cr3t")
+        .unwrap_or_else(|e| panic!("{e}"));
+    store
+        .create_subscription(&calendar("Fériés", CalendarOwner::ThisComputer), &url)
+        .await?;
+    let rows: Vec<String> = db
+        .read(|c| {
+            let mut stmt = c
+                .prepare(
+                    "SELECT origin || ' ' || fingerprint || ' ' || coalesce(etag, '') \
+                     FROM calendar_subscriptions",
+                )
+                .map_err(store_error)?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(store_error)?;
+            rows.collect::<Result<_, _>>().map_err(store_error)
+        })
+        .await?;
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].contains("s3cr3t"), "{rows:?}");
+    assert!(rows[0].starts_with("https://example.org "), "{rows:?}");
+    Ok(())
+}
+
+/// SQLite reprend l'identifiant du dernier agenda supprimé : le nouvel
+/// abonnement qui le reprend a un autre lien, et le lien de l'ancien
+/// reste à effacer.
+#[tokio::test]
+async fn a_reused_calendar_id_never_reuses_a_feed_link() -> Result<(), CalendarStoreError> {
+    use norelly_domain::calendar::subscription::FeedUrl;
+    use norelly_domain::ports::CalendarSubscriptionStore;
+    let db = database().await?;
+    let store = SqliteCalendarStore::new(db.clone());
+    let url = |raw: &str| FeedUrl::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+    let (old, old_link) = store
+        .create_subscription(
+            &calendar("Fériés", CalendarOwner::ThisComputer),
+            &url("https://example.org/feries.ics"),
+        )
+        .await?;
+    store.delete_calendar(old.id).await?;
+    let (new, new_link) = store
+        .create_subscription(
+            &calendar("Matchs", CalendarOwner::ThisComputer),
+            &url("https://example.org/matchs.ics"),
+        )
+        .await?;
+    assert_eq!(new.id, old.id, "identifiant d'agenda repris par SQLite");
+    assert_ne!(new_link, old_link);
+    assert_eq!(store.forgotten_feed_links().await?, vec![old_link]);
     Ok(())
 }
 

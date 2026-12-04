@@ -23,10 +23,14 @@ use norelly_domain::calendar::recurrence::{
     Frequency, RecurrenceEnd, RecurrenceRule, RecurrenceRuleInput, WeekdayNum,
 };
 use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
+use norelly_domain::calendar::subscription::{
+    FeedFailure, FeedLinkId, FeedUrl, FeedValidators, Subscription,
+};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, Weekday};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
-    CalendarEntry, CalendarQuery, CalendarStore, CalendarStoreError, CalendarSummary, StoreError,
+    CalendarEntry, CalendarQuery, CalendarStore, CalendarStoreError, CalendarSubscriptionStore,
+    CalendarSummary, StoreError,
 };
 
 use crate::calendar_contracts::FakeTimeZones;
@@ -38,9 +42,22 @@ use crate::calendar_contracts::FakeTimeZones;
 #[derive(Debug, Default)]
 struct FakeState {
     last_id: i64,
+    /// Identifiants d'agenda repris comme SQLite (le plus grand plus un) :
+    /// un agenda créé après la suppression du dernier reprend son
+    /// identifiant.
+    reuse_ids: bool,
     /// Dans l'ordre de création.
     calendars: Vec<StoredCalendar>,
     objects: BTreeMap<(CalendarId, String), CalendarObject>,
+    /// Abonnements, par ordre de création.
+    subscriptions: Vec<Subscription>,
+    /// Adresse de chaque abonnement (le stockage réel n'en garde qu'une
+    /// empreinte).
+    feed_urls: BTreeMap<CalendarId, FeedUrl>,
+    /// Dernier identifiant de lien donné : jamais repris.
+    last_link: i64,
+    /// Liens des abonnements supprimés qui restent à effacer.
+    forgotten_links: std::collections::BTreeSet<FeedLinkId>,
 }
 
 /// Faux stockage de l'agenda, en mémoire : `CalendarStore` et
@@ -51,6 +68,15 @@ pub struct InMemoryCalendarStore {
 }
 
 impl InMemoryCalendarStore {
+    /// Faux qui reprend les identifiants d'agenda comme SQLite (`rowid`
+    /// sans `AUTOINCREMENT` : le plus grand existant plus un).
+    #[must_use]
+    pub fn reusing_ids() -> Self {
+        let store = Self::default();
+        store.state().reuse_ids = true;
+        store
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -112,7 +138,17 @@ impl CalendarStore for InMemoryCalendarStore {
         {
             return Err(CalendarStoreError::DuplicatePrimary);
         }
-        state.last_id += 1;
+        state.last_id = if state.reuse_ids {
+            state
+                .calendars
+                .iter()
+                .map(|c| c.id.get())
+                .max()
+                .unwrap_or(0)
+                + 1
+        } else {
+            state.last_id + 1
+        };
         let id = CalendarId::new(state.last_id).ok_or_else(|| fail("identifiant"))?;
         let stored = StoredCalendar {
             id,
@@ -161,6 +197,15 @@ impl CalendarStore for InMemoryCalendarStore {
             return Err(CalendarStoreError::PrimaryCalendar);
         }
         state.calendars.retain(|stored| stored.id != id);
+        state.feed_urls.remove(&id);
+        let gone: Vec<FeedLinkId> = state
+            .subscriptions
+            .iter()
+            .filter(|s| s.calendar == id)
+            .map(|s| s.link)
+            .collect();
+        state.forgotten_links.extend(gone);
+        state.subscriptions.retain(|s| s.calendar != id);
         let before = state.objects.len();
         state.objects.retain(|(calendar, _), _| *calendar != id);
         Ok(before - state.objects.len())
@@ -173,6 +218,7 @@ impl CalendarStore for InMemoryCalendarStore {
     ) -> Result<(), CalendarStoreError> {
         let mut state = self.state();
         state.calendar_mut(calendar)?;
+        state.check_writable(calendar)?;
         let key = (calendar, object.uid().to_owned());
         if state.objects.contains_key(&key) {
             return Err(CalendarStoreError::DuplicateUid);
@@ -187,6 +233,7 @@ impl CalendarStore for InMemoryCalendarStore {
         object: &CalendarObject,
     ) -> Result<(), CalendarStoreError> {
         let mut state = self.state();
+        state.check_writable(calendar)?;
         let slot = state
             .objects
             .get_mut(&(calendar, object.uid().to_owned()))
@@ -200,15 +247,168 @@ impl CalendarStore for InMemoryCalendarStore {
         calendar: CalendarId,
         uid: &str,
     ) -> Result<bool, CalendarStoreError> {
-        Ok(self
-            .state()
-            .objects
-            .remove(&(calendar, uid.to_owned()))
-            .is_some())
+        let mut state = self.state();
+        state.check_writable(calendar)?;
+        Ok(state.objects.remove(&(calendar, uid.to_owned())).is_some())
+    }
+
+    async fn import_objects(
+        &self,
+        calendar: CalendarId,
+        create: &[CalendarObject],
+        replace: &[CalendarObject],
+    ) -> Result<(), CalendarStoreError> {
+        let mut state = self.state();
+        state.calendar_mut(calendar)?;
+        state.check_writable(calendar)?;
+        let mut created = std::collections::BTreeSet::new();
+        for object in create {
+            let key = (calendar, object.uid().to_owned());
+            if state.objects.contains_key(&key) || !created.insert(key) {
+                return Err(CalendarStoreError::DuplicateUid);
+            }
+        }
+        if replace.iter().any(|object| {
+            !state
+                .objects
+                .contains_key(&(calendar, object.uid().to_owned()))
+        }) {
+            return Err(CalendarStoreError::UnknownObject);
+        }
+        for object in create.iter().chain(replace) {
+            state
+                .objects
+                .insert((calendar, object.uid().to_owned()), object.clone());
+        }
+        Ok(())
+    }
+}
+
+impl FakeState {
+    fn subscription_mut(
+        &mut self,
+        calendar: CalendarId,
+    ) -> Result<&mut Subscription, CalendarStoreError> {
+        self.subscriptions
+            .iter_mut()
+            .find(|s| s.calendar == calendar)
+            .ok_or(CalendarStoreError::NotSubscribed)
+    }
+
+    /// Les objets de `calendar` s'écrivent un par un : refusé pour un
+    /// agenda abonné.
+    fn check_writable(&self, calendar: CalendarId) -> Result<(), CalendarStoreError> {
+        if self.subscriptions.iter().any(|s| s.calendar == calendar) {
+            return Err(CalendarStoreError::ReadOnlyCalendar);
+        }
+        Ok(())
+    }
+}
+
+impl CalendarSubscriptionStore for InMemoryCalendarStore {
+    async fn create_subscription(
+        &self,
+        calendar: &Calendar,
+        url: &FeedUrl,
+    ) -> Result<(StoredCalendar, FeedLinkId), CalendarStoreError> {
+        if self.is_subscribed_to(url).await? {
+            return Err(CalendarStoreError::AlreadySubscribed);
+        }
+        let stored = self.create_calendar(calendar, false).await?;
+        let mut state = self.state();
+        state.last_link += 1;
+        let link = FeedLinkId::new(state.last_link).ok_or_else(|| fail("lien"))?;
+        state
+            .subscriptions
+            .push(Subscription::new(stored.id, link, url.origin().clone()));
+        state.feed_urls.insert(stored.id, url.clone());
+        Ok((stored, link))
+    }
+
+    async fn is_subscribed_to(&self, url: &FeedUrl) -> Result<bool, StoreError> {
+        Ok(self.state().feed_urls.values().any(|known| known == url))
+    }
+
+    async fn subscriptions(&self) -> Result<Vec<Subscription>, StoreError> {
+        let mut listed = self.state().subscriptions.clone();
+        listed.sort_by_key(|s| s.calendar);
+        Ok(listed)
+    }
+
+    async fn forgotten_feed_links(&self) -> Result<Vec<FeedLinkId>, StoreError> {
+        Ok(self.state().forgotten_links.iter().copied().collect())
+    }
+
+    async fn feed_link_forgotten(&self, link: FeedLinkId) -> Result<(), StoreError> {
+        self.state().forgotten_links.remove(&link);
+        Ok(())
+    }
+
+    async fn replace_feed(
+        &self,
+        calendar: CalendarId,
+        objects: &[CalendarObject],
+        validators: &FeedValidators,
+        at: Instant,
+    ) -> Result<(), CalendarStoreError> {
+        let mut state = self.state();
+        let subscription = state.subscription_mut(calendar)?;
+        subscription.validators = validators.clone();
+        subscription.last_attempt = Some(at);
+        subscription.last_success = Some(at);
+        subscription.failure = None;
+        state.objects.retain(|(c, _), _| *c != calendar);
+        for object in objects {
+            state
+                .objects
+                .insert((calendar, object.uid().to_owned()), object.clone());
+        }
+        Ok(())
+    }
+
+    async fn record_feed_unchanged(
+        &self,
+        calendar: CalendarId,
+        at: Instant,
+    ) -> Result<(), CalendarStoreError> {
+        let mut state = self.state();
+        let subscription = state.subscription_mut(calendar)?;
+        subscription.last_attempt = Some(at);
+        subscription.last_success = Some(at);
+        subscription.failure = None;
+        Ok(())
+    }
+
+    async fn record_feed_failure(
+        &self,
+        calendar: CalendarId,
+        failure: FeedFailure,
+        at: Instant,
+    ) -> Result<(), CalendarStoreError> {
+        let mut state = self.state();
+        let subscription = state.subscription_mut(calendar)?;
+        subscription.last_attempt = Some(at);
+        subscription.failure = Some(failure);
+        Ok(())
     }
 }
 
 impl CalendarQuery for InMemoryCalendarStore {
+    async fn calendar_objects(
+        &self,
+        calendar: CalendarId,
+        limit: usize,
+    ) -> Result<Vec<CalendarObject>, StoreError> {
+        Ok(self
+            .state()
+            .objects
+            .iter()
+            .filter(|((c, _), _)| *c == calendar)
+            .map(|(_, object)| object.clone())
+            .take(limit)
+            .collect())
+    }
+
     async fn account_object(
         &self,
         account: AccountId,
@@ -277,6 +477,19 @@ impl CalendarQuery for InMemoryCalendarStore {
             .objects
             .get(&(calendar, uid.to_owned()))
             .cloned())
+    }
+
+    async fn entries_with_uids(&self, uids: &[String]) -> Result<Vec<CalendarEntry>, StoreError> {
+        let state = self.state();
+        Ok(state
+            .objects
+            .iter()
+            .filter(|((_, uid), _)| uids.contains(uid))
+            .map(|((calendar, _), object)| CalendarEntry {
+                calendar: *calendar,
+                object: object.clone(),
+            })
+            .collect())
     }
 }
 
@@ -696,6 +909,30 @@ where
         "nombre d'objets par agenda"
     );
 
+    // Tous les objets d'un agenda, même masqué, au plus `limit` (export).
+    store.set_calendar_visible(work.id, false).await?;
+    let sorted = |mut objects: Vec<CalendarObject>| {
+        objects.sort_by(|a, b| a.uid().cmp(b.uid()));
+        objects
+    };
+    assert_eq!(
+        sorted(store.calendar_objects(work.id, 10).await?),
+        sorted(
+            std::iter::once(rich.clone())
+                .chain(other_shapes())
+                .collect()
+        ),
+        "objets de l'agenda masqué"
+    );
+    store.set_calendar_visible(work.id, true).await?;
+    assert_eq!(store.calendar_objects(work.id, 2).await?.len(), 2, "borne");
+    assert_eq!(
+        store.calendar_objects(local.id, 10).await?,
+        vec![rich.clone()]
+    );
+    assert_eq!(store.calendar_objects(subscriptions.id, 10).await?, vec![]);
+    assert_eq!(store.calendar_objects(unknown(), 10).await?, vec![]);
+
     // Remplacement : série sans son occurrence modifiée, autre titre.
     let mut master = rich
         .master()
@@ -749,6 +986,141 @@ where
         .map(|s| s.stored.id)
         .collect();
     assert_eq!(ids, vec![local.id, main.id, other_primary.id]);
+    Ok(())
+}
+
+/// Contrat de l'écriture par lot d'un import (base sans agenda au
+/// départ) : tout ou rien, objets relus à l'identique, lecture par `UID`
+/// dans tous les agendas.
+#[allow(clippy::too_many_lines)]
+pub async fn calendar_import_contract<S>(store: &S) -> Result<(), CalendarStoreError>
+where
+    S: CalendarStore + CalendarQuery,
+{
+    let local = store
+        .create_calendar(
+            &calendar("Sur cet ordinateur", CalendarOwner::ThisComputer),
+            true,
+        )
+        .await?;
+    let mut hidden = calendar("Importé", CalendarOwner::ThisComputer);
+    hidden.visible = false;
+    let imported = store.create_calendar(&hidden, false).await?;
+
+    let day = date(2025, 6, 11);
+    let kept = single_event("garde@norelly.test", paris(day, 9, 0));
+    store.create_object(imported.id, &kept).await?;
+    let rich = rich_series();
+    store.create_object(imported.id, &rich).await?;
+    store.create_object(local.id, &rich).await?;
+
+    // Lot : deux nouveaux objets, une série remplacée.
+    let shapes = other_shapes();
+    let mut master = rich
+        .master()
+        .ok_or_else(|| fail("série"))?
+        .clone()
+        .into_input();
+    master.title = "Série importée".to_owned();
+    master.sequence = 2;
+    let replaced = object(Some(event(master)), vec![]);
+    store
+        .import_objects(imported.id, &shapes[..2], std::slice::from_ref(&replaced))
+        .await?;
+    for shape in &shapes[..2] {
+        assert_eq!(
+            store.object(imported.id, shape.uid()).await?,
+            Some(shape.clone()),
+            "objet importé {} relu différent",
+            shape.uid()
+        );
+    }
+    assert_eq!(
+        store.object(imported.id, rich.uid()).await?,
+        Some(replaced.clone())
+    );
+    assert_eq!(
+        store.object(local.id, rich.uid()).await?,
+        Some(rich.clone()),
+        "l'autre agenda garde son objet"
+    );
+    assert_eq!(
+        store.object(imported.id, kept.uid()).await?,
+        Some(kept.clone())
+    );
+
+    // Lecture par UID : tous les agendas, même masqués.
+    let wanted = vec![
+        rich.uid().to_owned(),
+        shapes[0].uid().to_owned(),
+        "absent@norelly.test".to_owned(),
+    ];
+    let mut found: Vec<(CalendarId, CalendarObject)> = store
+        .entries_with_uids(&wanted)
+        .await?
+        .into_iter()
+        .map(|entry| (entry.calendar, entry.object))
+        .collect();
+    found.sort_by(|a, b| (a.0, a.1.uid()).cmp(&(b.0, b.1.uid())));
+    let mut expected = vec![
+        (local.id, rich.clone()),
+        (imported.id, replaced.clone()),
+        (imported.id, shapes[0].clone()),
+    ];
+    expected.sort_by(|a, b| (a.0, a.1.uid()).cmp(&(b.0, b.1.uid())));
+    assert_eq!(found, expected, "objets lus par UID");
+    assert_eq!(store.entries_with_uids(&[]).await?, vec![]);
+
+    // Tout ou rien : un refus n'écrit rien.
+    let fresh = single_event("nouveau@norelly.test", paris(day, 14, 0));
+    let refused = [
+        (
+            store
+                .import_objects(imported.id, &[fresh.clone(), shapes[0].clone()], &[])
+                .await,
+            CalendarStoreError::DuplicateUid,
+        ),
+        (
+            store
+                .import_objects(imported.id, &[fresh.clone(), fresh.clone()], &[])
+                .await,
+            CalendarStoreError::DuplicateUid,
+        ),
+        (
+            store
+                .import_objects(
+                    imported.id,
+                    std::slice::from_ref(&fresh),
+                    &[single_event("absent@norelly.test", paris(day, 8, 0))],
+                )
+                .await,
+            CalendarStoreError::UnknownObject,
+        ),
+        (
+            store
+                .import_objects(unknown(), std::slice::from_ref(&fresh), &[])
+                .await,
+            CalendarStoreError::UnknownCalendar,
+        ),
+    ];
+    for (outcome, error) in refused {
+        assert_eq!(outcome, Err(error));
+    }
+    assert_eq!(
+        store.object(imported.id, fresh.uid()).await?,
+        None,
+        "import refusé sans effet"
+    );
+    let counts: Vec<usize> = store
+        .calendars()
+        .await?
+        .iter()
+        .map(|summary| summary.objects)
+        .collect();
+    assert_eq!(counts, vec![1, 4]);
+
+    // Lot vide : sans effet.
+    store.import_objects(imported.id, &[], &[]).await?;
     Ok(())
 }
 
@@ -1076,6 +1448,11 @@ mod tests {
     async fn in_memory_calendar_store_passes_contract() -> Result<(), CalendarStoreError> {
         let (account, other) = accounts();
         calendar_store_contract(&InMemoryCalendarStore::default(), account, other).await
+    }
+
+    #[tokio::test]
+    async fn in_memory_calendar_import_passes_contract() -> Result<(), CalendarStoreError> {
+        calendar_import_contract(&InMemoryCalendarStore::default()).await
     }
 
     #[tokio::test]

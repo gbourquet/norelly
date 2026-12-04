@@ -1,6 +1,6 @@
 [package]
 name = "norelly-webdav"
-description = "Adaptateur WebDAV : client CardDAV (découverte, fiches, ETag) en HTTPS, HTTP Basic."
+description = "Adaptateur WebDAV : client CardDAV (découverte, fiches, ETag) en HTTPS, HTTP Basic ; flux des agendas abonnés par lien."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

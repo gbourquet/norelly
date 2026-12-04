@@ -324,3 +324,51 @@ describe("réponses des participants", () => {
     expect(within(dialog).queryByRole("alertdialog")).toBeNull();
   });
 });
+
+describe("envoyer l'événement par mail", () => {
+  function withMail(event: CalendarEventDto = meeting) {
+    const api = {
+      createCalendarEvent: vi.fn(),
+      getCalendarEvent: vi.fn(async () => event),
+      updateCalendarEvent: vi.fn(),
+      deleteCalendarEvent: vi.fn(async () => undefined),
+      getCalendarOccurrence: vi.fn(async () => event),
+      updateCalendarOccurrence: vi.fn(),
+      deleteCalendarOccurrence: vi.fn(async () => undefined),
+      openExternal: vi.fn(async () => undefined),
+    } satisfies EventEditorApi;
+    const send = vi.fn(async () => undefined);
+    const editor = new EventEditorState(api, {
+      zone: () => "Europe/Paris",
+      defaultCalendar: () => 2,
+      onSaved: async () => undefined,
+      mail: { available: () => true, send },
+    });
+    render(EventDetailsDialog, { editor, calendars, locale: "fr", zone: "Europe/Paris" });
+    return { editor, send };
+  }
+
+  it("un bouton libellé ouvre un message avec l'événement, la fiche se ferme", async () => {
+    const { editor, send } = withMail();
+    await editor.show(2, "abc@norelly");
+    const dialog = await screen.findByRole("dialog");
+    const button = within(dialog).getByRole("button", { name: "Envoyer par mail" });
+    expect(button.getAttribute("title")).toBe("Joindre cet événement à un nouveau message");
+    await fireEvent.click(button);
+    await waitFor(() => expect(send).toHaveBeenCalledWith(2, "abc@norelly"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("proposé aussi pour une occurrence en lecture seule", async () => {
+    const { editor } = withMail({ ...meeting, editable: false });
+    await editor.show(2, "abc@norelly");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Envoyer par mail" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Modifier" })).toBeNull();
+  });
+
+  it("absent sans le service d'envoi", async () => {
+    const { dialog } = await open();
+    expect(within(dialog).queryByRole("button", { name: "Envoyer par mail" })).toBeNull();
+  });
+});

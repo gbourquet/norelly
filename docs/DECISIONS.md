@@ -1377,6 +1377,20 @@ est majoritairement écrit par Claude et relu par le mainteneur.
   - Le domaine reçoit les fuseaux par un port : les tests du domaine
     utilisent le faux de `test-support`, avec des fuseaux à changement
     d'heure écrits à la main.
+  - Abonnements par lien (décision du mainteneur, 2026-12-03) : le lien
+    d'un flux, qui porte souvent un jeton d'accès, est un secret rangé au
+    trousseau (`SecretStore`, clé `calendar-feed-link:<lien>`, avec le
+    repli fichier consenti de la dérogation du 2026-11-02 sous ADR-002),
+    jamais dans SQLite ; la base n'en garde que l'origine et une empreinte
+    SHA-256 unique (migration 36). L'identifiant du lien est propre à
+    l'abonnement et jamais repris (`AUTOINCREMENT`), au contraire de celui
+    d'un agenda : un abonnement ne lit jamais le lien d'un abonnement
+    supprimé, et l'effacement des liens d'abonnements supprimés ne touche
+    jamais celui d'un abonnement vivant. Un lien n'est tenu pour effacé
+    que si le trousseau du système l'a effacé ; sinon il reste à effacer.
+    L'empreinte est calculée par l'adaptateur SQLite (`sha2`, déjà dans le
+    workspace) : le domaine ne dépend d'aucune crate de hachage et ne
+    fournit que l'adresse mise en forme.
 - **Alternatives écartées** :
   - `calcard` (Stalwart Labs) : dépôt archivé ; dépend de `chrono-tz`,
     déclaré non maintenu (RUSTSEC-2026-0555), que `cargo deny` refuse ;

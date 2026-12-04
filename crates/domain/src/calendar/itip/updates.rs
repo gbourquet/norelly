@@ -198,12 +198,17 @@ pub fn organized_by_own(
     existing: Option<&CalendarObject>,
     own: &[EmailAddress],
 ) -> bool {
-    let mine = |event: Option<&Event>| {
-        event
-            .and_then(|e| e.input().organizer.as_ref())
-            .is_some_and(|o| own.iter().any(|a| same_address(&o.address, a)))
-    };
-    mine(message.main_event()) || mine(existing.and_then(main_event))
+    organizer_is_own(message.object(), own)
+        || existing.is_some_and(|existing| organizer_is_own(existing, own))
+}
+
+/// L'organisateur de l'objet `object` (celui de son événement principal)
+/// est l'une des adresses `own` de l'utilisateur.
+#[must_use]
+pub fn organizer_is_own(object: &CalendarObject, own: &[EmailAddress]) -> bool {
+    main_event(object)
+        .and_then(|e| e.input().organizer.as_ref())
+        .is_some_and(|o| own.iter().any(|a| same_address(&o.address, a)))
 }
 
 /// L'événement reçu `incoming`, qui remplace `previous` : ses rappels

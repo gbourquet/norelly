@@ -53,6 +53,7 @@ import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
 import XIcon from "@lucide/svelte/icons/x";
 import CalendarClockIcon from "@lucide/svelte/icons/calendar-clock";
 import CalendarXIcon from "@lucide/svelte/icons/calendar-x";
+import RssIcon from "@lucide/svelte/icons/rss";
 import { m } from "./paraglide/messages.js";
 import type { FolderDto } from "./ipc/api";
 import type { CalendarViewName } from "./calendar.svelte";
@@ -487,7 +488,11 @@ export function calendarToolbar(view: CalendarViewName): {
  * choisit dans le dialogue). Les actions d'un agenda (renommer, couleur,
  * supprimer) sont dans son menu « ⋯ », l'affichage dans sa case. */
 export function calendarListActions(): VisibleAction[] {
-  return [{ command: "calendar.new", icon: CalendarPlusIcon, label: m.calendar_new }];
+  return [
+    { command: "calendar.new", icon: CalendarPlusIcon, label: m.calendar_new },
+    { command: "calendar.import", icon: ImportIcon, label: m.calendar_import },
+    { command: "calendar.subscribe", icon: RssIcon, label: m.calendar_subscribe },
+  ];
 }
 
 /** Bouton principal du panneau de navigation en mode agenda, à la place

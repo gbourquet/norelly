@@ -267,6 +267,10 @@ pub(super) fn failure(e: EventFailure) -> IpcError {
         EventFailure::Store(CalendarStoreError::UnknownCalendar) => {
             IpcError::not_found(FieldDto::Calendar)
         }
+        EventFailure::Store(CalendarStoreError::ReadOnlyCalendar) => IpcError {
+            field: Some(FieldDto::Calendar),
+            ..IpcError::new(ErrorCodeDto::CalendarReadOnly)
+        },
         EventFailure::Store(e) => IpcError::storage(e),
     }
 }

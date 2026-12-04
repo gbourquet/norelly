@@ -116,7 +116,7 @@ fn hex_value(b: u8) -> Option<u8> {
 /// seule écriture quelle que soit celle du serveur. `encode` : espace et
 /// caractères hors ASCII encodés (adresse citée par un serveur) ; sinon
 /// refusés (adresse saisie). Sans `.` ni `..`, même encodés.
-fn canonical_path(path: &str, encode: bool) -> Result<String, DavUrlError> {
+pub(crate) fn canonical_path(path: &str, encode: bool) -> Result<String, DavUrlError> {
     if path.chars().count() > MAX_DAV_URL_CHARS {
         return Err(DavUrlError::TooLong);
     }
@@ -167,7 +167,7 @@ fn canonical_path(path: &str, encode: bool) -> Result<String, DavUrlError> {
 }
 
 /// Hôte et port d'une autorité (`hôte`, `hôte:port`, `[ipv6]:port`).
-fn split_authority(authority: &str) -> Result<(Host, Option<u16>), DavUrlError> {
+pub(crate) fn split_authority(authority: &str) -> Result<(Host, Option<u16>), DavUrlError> {
     if authority.contains('@') {
         return Err(DavUrlError::UserInfo);
     }

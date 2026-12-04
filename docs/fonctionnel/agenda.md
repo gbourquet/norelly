@@ -62,9 +62,11 @@ toutes, comme dans Gmail ou Outlook.
   la palette de commandes.
 - Chaque agenda a un menu **⋯** : **Renommer…** et **Changer la
   couleur…** ouvrent la même fenêtre, sans le choix du propriétaire ;
-  **Supprimer…** demande confirmation en disant combien d'événements
-  disparaîtront avec l'agenda (« Cet agenda ne contient aucun
-  événement. », « Ses 12 événements seront supprimés eux aussi. »).
+  **Exporter…** enregistre l'agenda dans un fichier (voir « Exporter un
+  agenda, envoyer un événement ») ; **Supprimer…** demande confirmation
+  en disant combien d'événements disparaîtront avec l'agenda (« Cet
+  agenda ne contient aucun événement. », « Ses 12 événements seront
+  supprimés eux aussi. »).
 - Un agenda **principal** (celui de cet ordinateur, celui de chaque
   compte) se renomme et se colore, mais ne se supprime pas : son menu ne
   propose pas **Supprimer…**.
@@ -74,6 +76,124 @@ toutes, comme dans Gmail ou Outlook.
   du même nom.
 - Un nom ne peut pas être vide ; il est enregistré sans les espaces du
   début et de la fin.
+
+### Importer un agenda
+
+- Un bouton **Importer un agenda…**, sous la liste des agendas (et la même
+  action dans la palette de commandes), ouvre le sélecteur de fichiers du
+  système : on y choisit un fichier d'agenda exporté de Google Agenda,
+  d'Outlook, d'Apple Calendrier, de Thunderbird ou de tout autre logiciel
+  qui écrit des fichiers `.ics`.
+- Avant d'importer, une fenêtre montre le nom du fichier et le nombre
+  d'événements qu'il contient, propose l'agenda où importer (le premier
+  de la liste d'abord) ou **Un nouvel agenda…** (nom proposé : celui du
+  fichier ; propriétaire et couleur au choix), puis dit ce que l'import va
+  faire dans l'agenda choisi : combien d'événements seront **ajoutés**,
+  **mis à jour**, **laissés de côté** parce qu'ils y sont déjà, et
+  combien sont illisibles. Les chiffres changent avec l'agenda choisi.
+- Un événement est reconnu par l'identifiant que lui donne son logiciel :
+  réimporter le même fichier n'ajoute rien. Un événement modifié depuis
+  (dans son logiciel d'origine) est mis à jour ; un fichier plus ancien
+  que l'agenda ne revient jamais sur une modification plus récente, faite
+  dans Norelly ou ailleurs. Une série et ses occurrences déplacées sont
+  comparées une à une.
+- Quand l'import modifierait des événements de l'agenda choisi, la
+  fenêtre en nomme quelques-uns.
+- Un événement reçu par invitation n'est jamais modifié par un import :
+  seuls les messages de son organisateur le mettent à jour. Il est
+  compté parmi les événements laissés de côté.
+- Les fuseaux horaires du fichier sont respectés, y compris les noms de
+  fuseaux propres à Outlook (« Romance Standard Time » devient l'heure
+  de Paris).
+- Si tout est déjà dans l'agenda choisi, la fenêtre le dit et ne propose
+  pas d'importer. Après l'import, un message dit combien d'événements ont
+  été ajoutés et mis à jour.
+- Rien n'est importé à moitié : si l'import échoue, l'agenda est laissé
+  tel qu'il était (et un nouvel agenda créé pour l'import est retiré) ;
+  la fenêtre garde l'aperçu pour réessayer.
+- Un fichier trop gros, qui contient trop d'événements, qui n'est pas un
+  agenda, ou qui est une réponse ou une annulation d'invitation (elle se
+  traite depuis le mail qui la porte) est refusé avec un message qui dit
+  pourquoi.
+
+### Ajouter un fichier d'agenda reçu par mail
+
+- Un billet de train, une réservation ou un programme de conférence
+  arrive souvent avec un fichier d'agenda joint (`.ics`) qui n'est pas
+  une invitation : personne n'attend de réponse.
+- Dans la liste des pièces jointes du message, ce fichier montre un court
+  aperçu (le titre et le début de l'événement, ou « N événements ») et un
+  bouton **Ajouter à l'agenda**, à côté d'**Ouvrir** et
+  **Enregistrer…**.
+- Le bouton ouvre la même fenêtre que l'import d'un agenda : choix de
+  l'agenda (ou d'un nouvel agenda, nommé d'après le fichier), puis ce qui
+  sera ajouté, mis à jour ou laissé de côté. Ajouter deux fois le même
+  billet ne crée pas de doublon. Aucune réponse n'est envoyée.
+- Un fichier reçu par mail est écrit par son expéditeur : il ne peut pas
+  changer n'importe quoi dans l'agenda.
+  - Il ne modifie jamais un rendez-vous avec organisateur ou
+    participants déjà dans l'agenda (réunion de l'utilisateur, événement
+    reçu par invitation, programme organisé par un tiers), ni un
+    rendez-vous de l'agenda que le fichier dirait organisé ou avec
+    participants : ils sont laissés de côté. Il ne met à jour qu'un
+    rendez-vous personnel, comme un billet ou une réservation.
+  - Ses rappels ne sont jamais repris : un événement ajouté n'en a
+    aucun, un événement mis à jour garde ceux que l'utilisateur avait
+    mis.
+  - S'il modifierait des événements déjà dans un agenda, la fenêtre
+    propose d'abord un nouvel agenda ; en choisissant cet agenda,
+    l'utilisateur voit le nom des événements qui seraient modifiés.
+- Seuls les premiers fichiers d'agenda d'un message proposent un ajout ;
+  les suivants restent des pièces jointes ordinaires. Un fichier lu une
+  fois n'est pas relu à chaque ouverture du message.
+- Une vraie invitation (demande, réponse, annulation) garde sa carte en
+  tête du message et ses boutons de réponse ; sa pièce jointe ne propose
+  pas d'ajout. Un fichier illisible ou démesuré reste une pièce jointe
+  ordinaire ; un fichier pas encore téléchargé ne propose l'ajout
+  qu'une fois téléchargé.
+
+### S'abonner à un agenda publié
+
+Jours fériés, vacances scolaires, matchs, agenda d'un club : beaucoup de
+sites publient leur agenda sous forme de lien (`webcal://…` ou
+`https://…`).
+
+- Un bouton **S'abonner à un agenda…**, sous la liste des agendas (et la
+  même action dans la palette de commandes), ouvre une fenêtre : le lien,
+  un nom facultatif (sans nom, celui du site est repris) et la couleur.
+  Un lien `webcal://` est lu comme son équivalent sécurisé ; un lien qui
+  ne l'est pas (`http://`), ou qui porte un identifiant et un mot de
+  passe, est refusé.
+- Le lien est lu tout de suite : s'il ne mène pas à un agenda (site
+  injoignable, page introuvable, accès refusé, contenu qui n'est pas un
+  agenda ou trop volumineux), la fenêtre explique pourquoi, reste ouverte
+  et rien n'est créé. On ne s'abonne pas deux fois au même lien.
+- L'agenda abonné se range **Sur cet ordinateur** avec sa couleur. Une
+  icône le signale : lecture seule, mis à jour automatiquement, et le nom
+  du site qui le publie ; le lien lui-même n'est jamais affiché (il
+  contient souvent un code d'accès privé). Il est gardé dans le trousseau
+  du système, comme les mots de passe des comptes, et en est effacé quand
+  on se désabonne ou qu'on supprime l'agenda. Si le trousseau ne répond
+  pas, l'abonnement n'est pas créé ; si le lien n'y est plus, les mises à
+  jour s'arrêtent et une icône d'alerte invite à se réabonner.
+- Les rappels que le site aurait mis dans ses événements ne sont pas
+  repris : un agenda abonné ne déclenche jamais de notification.
+- Il se met à jour tout seul, plusieurs fois par jour pendant que
+  Norelly est ouvert, et dès le lancement si sa dernière mise à jour est
+  ancienne ; une mise à jour qui échoue est réessayée plus tôt. Un
+  événement retiré par le site disparaît, un nouvel événement apparaît.
+  Si le site n'a rien changé, rien n'est retéléchargé.
+- Une mise à jour qui échoue garde la dernière version reçue : les
+  événements restent affichés, et une icône d'alerte en dit la cause.
+- Son menu **⋯** propose **Rafraîchir** (mise à jour immédiate),
+  **Renommer…**, **Changer la couleur…** et **Se désabonner…**, qui
+  demande confirmation puis retire l'agenda et ses événements (on peut se
+  réabonner plus tard avec le même lien). Sa case l'affiche ou le masque
+  comme les autres agendas.
+- Ses événements se lisent mais ne se modifient pas : leur fiche
+  l'explique et ne propose ni de les modifier, ni de les supprimer, ni de
+  les déplacer à la souris ; un nouvel événement ne peut pas y être
+  rangé (il n'est pas proposé dans la liste des agendas).
 
 ### Semaine et jour
 
@@ -328,6 +448,36 @@ toutes, comme dans Gmail ou Outlook.
 - Un événement disparu entre-temps : la fiche n'affiche qu'un message
   d'erreur.
 
+### Exporter un agenda, envoyer un événement
+
+- **Exporter…**, dans le menu **⋯** d'un agenda, enregistre tout
+  l'agenda, affiché ou masqué, dans un fichier `.ics` que Google
+  Agenda, Outlook et Apple Calendrier savent importer. La fenêtre
+  d'enregistrement du système propose le nom de l'agenda ; l'utilisateur
+  choisit le dossier. Annuler n'écrit rien.
+- Le fichier garde tout ce que l'agenda sait de chaque événement :
+  heures et fuseau horaire, répétition et dates modifiées, rappels,
+  organisateur et participants, et ce qu'un autre agenda y avait mis et
+  que Norelly n'affiche pas. Importé de nouveau dans Norelly, il redonne
+  les mêmes événements. Le nom de l'agenda est repris par les agendas
+  qui le lisent.
+- Ce qui reste propre à cet ordinateur ne sort jamais : le lien d'un
+  événement vers le mail d'où il a été créé n'est pas écrit.
+- Une fois le fichier écrit, un message sous la liste des agendas dit son
+  nom et le nombre d'événements enregistrés. Un fichier déjà présent
+  n'est remplacé qu'une fois le nouveau entièrement écrit : en cas
+  d'échec, l'ancien reste intact.
+- Un agenda vide n'est pas exporté, et un agenda trop grand pour être
+  relu ensuite (plus de dix mille événements, ou un fichier de plus de
+  10 Mo) non plus : un message l'explique, sans rien demander.
+- **Envoyer par mail**, dans la fiche d'un événement, ouvre un nouveau
+  message prêt à compléter : l'événement entier (avec sa répétition) en
+  pièce jointe `.ics`, son titre en sujet, sans destinataire. Le message
+  part du compte de l'agenda ; pour un agenda « Sur cet ordinateur », du
+  compte affiché dans le courrier, sinon du premier compte. Sans aucun
+  compte, le bouton n'est pas proposé. Le destinataire peut ajouter
+  l'événement à son propre agenda.
+
 ### Déplacer ou changer la durée à la souris
 
 - Dans les affichages **Jour** et **Semaine**, un événement se **glisse**
@@ -397,6 +547,35 @@ toutes, comme dans Gmail ou Outlook.
   en cours (la semaine de ce jour, ce jour, son mois, ou le planning à
   partir de ce jour).
 
+### Importer un ancien fichier d'agenda (.vcs)
+
+Les anciens exports (vieil Outlook, téléphones Nokia, Sony Ericsson…)
+utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
+
+- Un fichier `.vcs` se choisit et s'importe comme un fichier `.ics`,
+  avec le même aperçu (ajoutés, mis à jour, déjà présents) et le même
+  choix de l'agenda de destination.
+- Titres, lieux et descriptions gardent leurs accents, quel que soit
+  l'encodage du fichier.
+- Les heures tiennent compte du décalage horaire déclaré par le fichier
+  (heure d'été comprise) ; un fichier qui n'en déclare pas est lu à
+  l'heure de l'ordinateur.
+- Les événements d'une journée entière (anniversaires, congés) restent
+  des journées entières.
+- Les répétitions (chaque jour, certains jours de la semaine, un jour du
+  mois, le premier lundi du mois, chaque année…) sont reprises, avec
+  leur nombre d'occurrences ou leur date de fin ; un événement dont la
+  répétition n'a pas d'équivalent n'est pas importé, et l'aperçu le
+  compte parmi les événements écartés, plutôt que de le répéter à
+  d'autres dates.
+- Le rappel d'un événement devient un rappel avant son début.
+- Les événements sans identifiant (fréquent sur les téléphones) en
+  reçoivent un, déduit de leur contenu : réimporter le même fichier ne
+  crée pas de doublons.
+- Les tâches du fichier ne sont pas importées ; les participants et les
+  pièces jointes non plus.
+- Seul l'import est possible : l'agenda s'exporte au format `.ics`.
+
 ### Erreurs
 
 - Si l'agenda ne peut pas être lu, un message l'explique au-dessus de la
@@ -418,6 +597,19 @@ toutes, comme dans Gmail ou Outlook.
   sonnent dans la minute.
 - Un rappel ignoré ailleurs (autre fenêtre) puis reporté : un message
   l'explique, la liste se met à jour.
+- Un agenda modifié pendant un import (par une autre fenêtre) : l'aperçu
+  est recalculé au moment d'importer ; si l'agenda change sans cesse,
+  l'import est abandonné sans rien écrire et la fenêtre l'explique.
+- Un fichier importé ne crée jamais de lien vers un mail ni de réponse à
+  une invitation : ces marques restent propres à cet ordinateur, et un
+  événement mis à jour garde les siennes.
+- Un site qui redirige son agenda vers une autre adresse sécurisée est
+  suivi ; une redirection vers une adresse non sécurisée, ou des
+  redirections sans fin, font échouer la mise à jour.
+- Un agenda publié qui contient deux fois le même événement n'en garde
+  qu'un.
+- Hors connexion, la mise à jour échoue et sera réessayée ; les
+  événements déjà reçus restent.
 
 ## Hors périmètre (pour l'instant)
 
@@ -429,4 +621,5 @@ toutes, comme dans Gmail ou Outlook.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
 - Tâches.
-- Synchronisation avec un serveur d'agenda.
+- Synchronisation avec un serveur d'agenda ; s'abonner à un agenda
+  publié qui demande un identifiant et un mot de passe.

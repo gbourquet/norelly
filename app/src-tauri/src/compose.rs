@@ -203,6 +203,7 @@ pub fn content_type_of(name: &str) -> &'static str {
         "webp" => "image/webp",
         "txt" | "log" => "text/plain",
         "csv" => "text/csv",
+        "ics" => "text/calendar",
         "zip" => "application/zip",
         "odt" => "application/vnd.oasis.opendocument.text",
         "ods" => "application/vnd.oasis.opendocument.spreadsheet",
@@ -910,6 +911,9 @@ mod tests {
             "application/octet-stream"
         );
         assert_eq!(content_type_of("piège.exe"), "application/octet-stream");
+        // Événement d'agenda joint (envoyé par mail, ou fichier choisi).
+        assert_eq!(content_type_of("Réunion.ics"), "text/calendar");
+        assert_eq!(content_type_of("AGENDA.ICS"), "text/calendar");
     }
 
     #[test]

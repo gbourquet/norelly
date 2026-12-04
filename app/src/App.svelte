@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { writableCalendars } from "./lib/calendar-manage.svelte";
   import { m } from "./lib/paraglide/messages.js";
   import { folderLabel } from "./lib/folder-label";
   import { errorText } from "./lib/errors";
@@ -54,6 +55,7 @@
   import MiniCalendar from "./components/MiniCalendar.svelte";
   import CalendarList from "./components/CalendarList.svelte";
   import CalendarDialog from "./components/CalendarDialog.svelte";
+  import CalendarImportDialog from "./components/CalendarImportDialog.svelte";
   import DeleteCalendarDialog from "./components/DeleteCalendarDialog.svelte";
   import EventQuickDialog from "./components/EventQuickDialog.svelte";
   import EventDialog from "./components/EventDialog.svelte";
@@ -70,6 +72,7 @@
     addToList,
     app,
     calendar,
+    calendarImport,
     calendarManager,
     calendarSearch,
     eventEditor,
@@ -114,6 +117,7 @@
     let unlistenCompose: (() => void) | null = null;
     let unlistenUpdate: (() => void) | null = null;
     let unlistenReminders: (() => void) | null = null;
+    let unlistenSubscriptions: (() => void) | null = null;
     let disposed = false;
     void settings.load();
     void updates.load().catch(() => undefined);
@@ -170,6 +174,14 @@
         const offReminders = await api.onReminderEvent((event) => void reminders.onDue(event));
         if (disposed) offReminders();
         else unlistenReminders = offReminders;
+        // Agendas abonnés mis à jour en arrière-plan : liste et période
+        // relues.
+        const offSubscriptions = await api.onCalendarSubscriptionEvent(() => {
+          void calendar.loadCalendars();
+          void calendar.load();
+        });
+        if (disposed) offSubscriptions();
+        else unlistenSubscriptions = offSubscriptions;
         void reminders.start();
       } catch {
         // Hors de Tauri (tests) : pas d'événements.
@@ -181,6 +193,7 @@
       unlistenCompose?.();
       unlistenUpdate?.();
       unlistenReminders?.();
+      unlistenSubscriptions?.();
       unregister();
     };
   });
@@ -599,6 +612,7 @@
         )?.tooltip ?? m.conversation_back()}
         onKey={onFrameKey}
         onGrab={grabOpened}
+        onAddToCalendar={(message, part) => void app.addAttachmentToCalendar(message, part)}
       >
         {#snippet person(p, strong)}
           <PersonMenu
@@ -1009,6 +1023,24 @@
   manager={calendarManager}
   onClose={() => app.close()}
 />
+<CalendarImportDialog
+  open={app.dialog === "calendar-import"}
+  form={calendarImport}
+  calendars={calendar.calendars}
+  accounts={app.accounts}
+  onClose={() => app.close()}
+  onImported={(outcome) => {
+    app.close();
+    mail.notice = {
+      text: m.calendar_import_notice({
+        added: outcome.counts.added,
+        updated: outcome.counts.updated,
+      }),
+      undoable: false,
+    };
+    void calendar.loadCalendars().then(() => calendar.load());
+  }}
+/>
 <DeleteCalendarDialog
   open={app.dialog === "calendar-delete"}
   manager={calendarManager}
@@ -1030,7 +1062,7 @@
 <EventQuickDialog editor={eventEditor} locale={calendar.locale} />
 <EventDialog
   editor={eventEditor}
-  calendars={calendar.calendars}
+  calendars={writableCalendars(calendar.calendars)}
   accounts={app.accounts}
   zone={systemTimeZone()}
   locale={calendar.locale}

@@ -20,6 +20,7 @@ import { ContactFormState, ContactsState, DeleteContactsState } from "./contacts
 import { ContactExportState } from "./contact-export.svelte";
 import { ContactDuplicatesState } from "./contact-duplicates.svelte";
 import { ContactImportState } from "./contact-import.svelte";
+import { CalendarImportState } from "./calendar-import.svelte";
 import { CardDavState } from "./carddav.svelte";
 import {
   AddToListState,
@@ -30,7 +31,7 @@ import {
 import { SearchState } from "./search.svelte";
 import { CalendarState } from "./calendar.svelte";
 import { CalendarSearchState } from "./calendar-search.svelte";
-import { CalendarManager } from "./calendar-manage.svelte";
+import { CalendarManager, writableCalendars } from "./calendar-manage.svelte";
 import { EventEditorState } from "./event-editor.svelte";
 import { defaultSender } from "./meeting";
 import { RemindersState } from "./reminders.svelte";
@@ -90,7 +91,8 @@ export type DialogName =
   | "contact-duplicates"
   | "carddav"
   | "calendar-edit"
-  | "calendar-delete";
+  | "calendar-delete"
+  | "calendar-import";
 
 export interface AppContext {
   selectedAccount: AccountDto | null;
@@ -365,6 +367,22 @@ class AppState {
     await calendar.open();
   }
 
+  /** « Ajouter à l'agenda » d'un fichier d'agenda joint (billet,
+   * programme) : aperçu de l'import dans sa fenêtre, le courrier restant
+   * affiché ; rien à ajouter ou refus : un message. */
+  async addAttachmentToCalendar(message: number, part: string): Promise<void> {
+    try {
+      await calendar.loadCalendars();
+      if (await calendarImport.fromAttachment(message, part, calendar.calendars)) {
+        this.open("calendar-import");
+      } else {
+        mail.notice = { text: m.calendar_attachment_nothing(), undoable: false };
+      }
+    } catch (e) {
+      mail.notice = { text: errorText(e), undoable: false };
+    }
+  }
+
   /** Crée les agendas principaux qui manquent (cet ordinateur, chaque
    * compte), nommés dans la langue de l'interface (ADR-011) ; au
    * démarrage et après l'ajout d'un compte. Un échec est sans
@@ -437,6 +455,7 @@ class AppState {
     this.personTarget = null;
     this.listTarget = null;
     calendarManager.cancel();
+    calendarImport.close();
   }
 
   /** Ouvre le dialogue d'un agenda : création (pour `owner`, cet
@@ -444,6 +463,12 @@ class AppState {
   openCalendarForm(target: CalendarDto | null, owner?: CalendarOwnerDto): void {
     if (target === null) calendarManager.startCreate(owner);
     else calendarManager.startEdit(target);
+    this.dialog = "calendar-edit";
+  }
+
+  /** Ouvre l'abonnement à un agenda publié par lien. */
+  openCalendarSubscribe(): void {
+    calendarManager.startSubscribe();
     this.dialog = "calendar-edit";
   }
 
@@ -509,6 +534,17 @@ class AppState {
     } catch (e) {
       mail.notice = { text: errorText(e), undoable: false };
     }
+  }
+
+  /** Nouveau message portant l'événement `uid` de l'agenda `calendar` en
+   * pièce jointe, du compte de l'agenda (« Sur cet ordinateur » : le
+   * compte affiché, sinon le premier, choisi par Rust). Un refus remonte à
+   * l'appelant (la fiche de l'événement l'affiche). */
+  async mailEvent(calendar: number, uid: string): Promise<void> {
+    const draft = await api.prepareEventMail(calendar, uid, this.selectedAccountId);
+    this.composeKind = "new";
+    compose.resume(draft);
+    this.dialog = "compose";
   }
 
   /** Reprend un brouillon du dossier « Brouillons » écrit ailleurs. */
@@ -597,14 +633,20 @@ export const calendarSearch = new CalendarSearchState(api);
 
 /** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
 export const calendarManager = new CalendarManager(api, calendar);
+/** Import d'un agenda : aperçu d'un fichier, agenda de destination,
+ * confirmation. */
+export const calendarImport = new CalendarImportState(api);
 /** Événement de l'agenda : création rapide, fiche, dialogue ; la grille
  * est relue après chaque enregistrement. Un nouvel événement va dans le
  * premier agenda affiché. La fiche d'un événement créé depuis un mail
  * rouvre ce mail ([`openLinkedMail`]). */
 export const eventEditor = new EventEditorState(api, {
   zone: systemTimeZone,
-  defaultCalendar: () =>
-    (calendar.calendars.find((c) => c.visible) ?? calendar.calendars[0])?.id ?? null,
+  defaultCalendar: () => {
+    // Jamais un agenda abonné : il est en lecture seule.
+    const writable = writableCalendars(calendar.calendars);
+    return (writable.find((c) => c.visible) ?? writable[0])?.id ?? null;
+  },
   // Rappel par défaut des réglages (lus au lancement).
   defaultReminder: () => settings.current?.default_reminder_minutes ?? null,
   onSaved: () => calendar.load(),
@@ -615,6 +657,11 @@ export const eventEditor = new EventEditorState(api, {
     api,
     defaultSender: (id) => defaultSender(id, calendar.calendars, app.accounts),
     locale: () => activeLocale(),
+  },
+  // « Envoyer par mail » : proposé dès qu'un compte peut envoyer.
+  mail: {
+    available: () => app.accounts.length > 0,
+    send: (id, uid) => app.mailEvent(id, uid),
   },
 });
 
@@ -1173,6 +1220,36 @@ export function registerAppCommands(): () => void {
       run: async () => {
         await app.showCalendar();
         app.openCalendarForm(null);
+      },
+    }),
+    registry.register({
+      id: "calendar.import",
+      title: m.cmd_calendar_import(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_import_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        try {
+          // Jamais vers un agenda abonné : il est en lecture seule.
+          const shown = await calendarImport.choose(
+            m.calendar_import_pick_title(),
+            m.calendar_import_pick_filter(),
+            writableCalendars(calendar.calendars),
+          );
+          if (shown) app.open("calendar-import");
+        } catch (e) {
+          mail.notice = { text: errorText(e), undoable: false };
+        }
+      },
+    }),
+    registry.register({
+      id: "calendar.subscribe",
+      title: m.cmd_calendar_subscribe(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_subscribe_keywords()),
+      run: async () => {
+        await app.showCalendar();
+        app.openCalendarSubscribe();
       },
     }),
     registry.register({

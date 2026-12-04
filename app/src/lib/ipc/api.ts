@@ -52,6 +52,7 @@ import {
   type ContactImportPreviewDto,
   type ContactExportFormatDto,
   type ContactExportOutcomeDto,
+  type CalendarExportOutcomeDto,
   type ContactExportSelectionDto,
   type DuplicatePolicyDto,
   type ContactFieldsDto,
@@ -71,6 +72,10 @@ import {
   type CardDavReportDto,
   type CardDavStatusDto_Serialize,
   type CalendarDto,
+  type CalendarImportCountsDto,
+  type CalendarImportDestinationDto,
+  type CalendarImportOutcomeDto,
+  type CalendarImportPreviewDto,
   type CalendarOwnerDto,
   type CalendarPeriodDto_Serialize,
   type CalendarPlanningDto_Serialize,
@@ -104,6 +109,10 @@ import {
   type ReminderListDto,
   type ReminderEventDto,
   type ReminderNotificationDto,
+  type CalendarAttachmentDto,
+  type CalendarFeedFailureDto,
+  type CalendarSubscriptionDto,
+  type CalendarSubscriptionEventDto,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -210,11 +219,22 @@ export type SearchPage = SearchPageDto_Serialize;
 export type Draft = DraftDto_Serialize;
 /** Compte CardDAV relié et dernière synchronisation du carnet. */
 export type CardDavStatus = CardDavStatusDto_Serialize;
-export type { CalendarDto, CalendarOwnerDto, CivilDateDto, PrimaryCalendarNamesDto };
+export type {
+  CalendarDto,
+  CalendarImportCountsDto,
+  CalendarImportDestinationDto,
+  CalendarImportOutcomeDto,
+  CalendarImportPreviewDto,
+  CalendarOwnerDto,
+  CivilDateDto,
+  PrimaryCalendarNamesDto,
+};
+export type { CalendarExportOutcomeDto };
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
 export type { EventFromMailDto, MailLinkDto };
+export type { CalendarAttachmentDto };
 /** Carte d'une invitation reçue (textes bruts, affichés échappés). */
 export type Invitation = InvitationDto_Serialize;
 export type InvitationParticipant = Invitation["attendees"][number];
@@ -240,6 +260,7 @@ export type {
   ReminderEventDto,
   ReminderNotificationDto,
 };
+export type { CalendarFeedFailureDto, CalendarSubscriptionDto, CalendarSubscriptionEventDto };
 
 export { IpcFailure } from "../errors";
 
@@ -657,6 +678,39 @@ export const api = {
    * renvoie leur nombre. */
   deleteCalendar: (id: number): Promise<number> => unwrap(commands.deleteCalendar(id)),
 
+  /**
+   * Exporte l'agenda `id` entier dans un fichier iCalendar : ouvre le
+   * sélecteur d'enregistrement (titre et nom du filtre localisés ; Rust
+   * propose le nom du fichier) et écrit le fichier choisi ; `null` si
+   * l'utilisateur annule.
+   */
+  exportCalendar: (
+    id: number,
+    title: string,
+    filter: string,
+  ): Promise<CalendarExportOutcomeDto | null> => unwrap(commands.exportCalendar(id, title, filter)),
+
+  /** Nouveau brouillon portant l'événement `uid` de l'agenda `calendar` en
+   * pièce jointe, envoyé par le compte de l'agenda (« Sur cet ordinateur » :
+   * le compte affiché `account`, sinon le premier). */
+  prepareEventMail: (calendar: number, uid: string, account: number | null): Promise<Draft> =>
+    unwrap(commands.prepareEventMail(calendar, uid, account)),
+
+  /** S'abonne à l'agenda publié au lien `url` (`webcal://` ou
+   * `https://`) : nouvel agenda en lecture seule, nommé `name` (vide : le
+   * nom du site), de couleur `color` ; Rust revalide le lien et lit
+   * l'agenda avant de le créer. */
+  subscribeCalendar: (url: string, name: string, color: string): Promise<CalendarDto> =>
+    unwrap(commands.subscribeCalendar(url, name, color)),
+
+  /** Rafraîchit maintenant un agenda abonné ; `true` s'il a changé. */
+  refreshCalendarSubscription: (id: number): Promise<boolean> =>
+    unwrap(commands.refreshCalendarSubscription(id)),
+
+  /** Se désabonne d'un agenda abonné (supprimé avec ses événements) ;
+   * renvoie leur nombre. */
+  unsubscribeCalendar: (id: number): Promise<number> => unwrap(commands.unsubscribeCalendar(id)),
+
   /** Une page du planning : au plus `limit` occurrences à partir du jour
    * `from`, ou après le curseur `after` rendu par la page précédente,
    * dans le fuseau IANA `zone` de l'utilisateur. */
@@ -666,6 +720,31 @@ export const api = {
     zone: string,
     limit: number,
   ): Promise<CalendarPlanning> => unwrap(commands.readCalendarPlanning(from, after, zone, limit)),
+  /** Ouvre le sélecteur du système (titre et filtre localisés), lit le
+   * fichier d'agenda choisi et en chiffre l'import pour chaque agenda ;
+   * `null` si l'utilisateur annule. */
+  previewCalendarImport: (
+    title: string,
+    filter: string,
+  ): Promise<CalendarImportPreviewDto | null> =>
+    unwrap(commands.previewCalendarImport(title, filter)),
+  /** Chiffre l'import du fichier d'agenda joint `part` du message (même
+   * aperçu et même confirmation qu'un fichier choisi) ; `null` s'il ne
+   * propose rien. */
+  previewCalendarAttachmentImport: (
+    message: number,
+    part: string,
+  ): Promise<CalendarImportPreviewDto | null> =>
+    unwrap(commands.previewCalendarAttachmentImport(message, part)),
+  /** Importe l'aperçu `token` dans `destination` (agenda existant ou
+   * nouvel agenda), en une transaction. */
+  applyCalendarImport: (
+    token: number,
+    destination: CalendarImportDestinationDto,
+  ): Promise<CalendarImportOutcomeDto> => unwrap(commands.applyCalendarImport(token, destination)),
+  /** Oublie l'aperçu `token` (fenêtre fermée sans importer). */
+  discardCalendarImport: (token: number): Promise<void> =>
+    unwrap(commands.discardCalendarImport(token)).then(() => undefined),
   /** Une page des événements des agendas affichés qui correspondent à
    * `query` (titre, lieu, description) : une occurrence par événement ou
    * série, à venir d'abord puis passés ; `after` : curseur de la page
@@ -729,6 +808,15 @@ export const api = {
    * `zone` ; `null` s'il n'en porte pas. */
   messageInvitation: (message: number, zone: string): Promise<Invitation | null> =>
     unwrap(commands.messageInvitation(message, zone)),
+  /** Ce que propose d'ajouter à l'agenda le fichier d'agenda joint `part`
+   * du message (billet, programme), heures dans le fuseau `zone` ; `null`
+   * s'il ne propose rien (invitation, fichier illisible). */
+  calendarAttachment: (
+    message: number,
+    part: string,
+    zone: string,
+  ): Promise<CalendarAttachmentDto | null> =>
+    unwrap(commands.calendarAttachment(message, part, zone)),
   /** Ajoute à l'agenda principal du compte l'événement de l'invitation du
    * message `message`, quand sa carte le propose ; l'agenda où il entre. */
   addInvitationToCalendar: (message: number): Promise<number> =>
@@ -817,6 +905,11 @@ export const api = {
   /** Rappels arrivés à échéance ; renvoie le retrait. */
   onReminderEvent: async (listener: (event: ReminderEventDto) => void): Promise<() => void> =>
     events.reminderEventDto.listen((e) => listener(e.payload)),
+
+  /** Agendas abonnés mis à jour en arrière-plan ; renvoie le retrait. */
+  onCalendarSubscriptionEvent: async (
+    listener: (event: CalendarSubscriptionEventDto) => void,
+  ): Promise<() => void> => events.calendarSubscriptionEventDto.listen((e) => listener(e.payload)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

@@ -127,6 +127,8 @@ la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
 | Afficher un jour | `1` |
 | Afficher la semaine | `2` |
 | Nouvel agenda | palette |
+| Importer un agenda… | palette |
+| S'abonner à un agenda | palette |
 | Afficher le mois | `3` |
 | Afficher le planning | `4` |
 | Nouvel événement | `Maj+C` |

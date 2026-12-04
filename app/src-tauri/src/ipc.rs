@@ -234,6 +234,26 @@ pub enum ErrorCodeDto {
     CalendarExists,
     /// Un agenda principal ne se supprime pas.
     CalendarPrimary,
+    /// Fichier d'agenda trop gros pour être importé.
+    CalendarImportTooLarge,
+    /// Trop d'événements dans le fichier d'agenda.
+    CalendarImportTooManyEvents,
+    /// Fichier qui n'est pas un agenda (iCalendar) lisible.
+    CalendarImportUnknownFormat,
+    /// Lecture du fichier d'agenda impossible (`detail` : erreur brute du
+    /// système).
+    CalendarImportReadFailed,
+    /// Aperçu d'import d'agenda périmé (remplacé par un autre, ou déjà
+    /// importé).
+    CalendarImportExpired,
+    /// Aucun événement lisible dans le fichier.
+    CalendarImportNoEvents,
+    /// Le fichier est une réponse ou une annulation d'invitation, pas un
+    /// agenda : il se traite depuis le mail qui le porte.
+    CalendarImportNotAnAgenda,
+    /// Agenda modifié pendant l'import, à chaque tentative : rien n'a été
+    /// importé.
+    CalendarImportConflict,
     /// La fin d'un événement est avant son début.
     EventEndBeforeStart,
     /// Occurrence modifiée reçue sans sa série : lecture seule.
@@ -248,6 +268,30 @@ pub enum ErrorCodeDto {
     InvitationActionUnavailable,
     /// Le compte n'a pas d'agenda principal.
     CalendarNoPrimary,
+    /// Aucun événement à exporter dans cet agenda.
+    CalendarExportEmpty,
+    /// Agenda trop gros pour un fichier qui se réimporte.
+    CalendarExportTooLarge,
+    /// Agenda abonné par lien : ses événements ne se créent, ne se
+    /// modifient et ne se suppriment pas ici.
+    CalendarReadOnly,
+    /// Un agenda est déjà abonné à ce lien.
+    CalendarAlreadySubscribed,
+    /// Agenda publié injoignable : réseau, délai dépassé, redirection
+    /// refusée (`detail` : erreur brute).
+    CalendarFeedUnreachable,
+    /// Certificat du serveur de l'agenda publié refusé (`detail` : raison
+    /// brute).
+    CalendarFeedCertificate,
+    /// Aucun agenda (ou plus) à ce lien.
+    CalendarFeedNotFound,
+    /// Le serveur refuse l'accès à l'agenda publié (lien privé, expiré).
+    CalendarFeedRefused,
+    /// Erreur du serveur de l'agenda publié (`detail` : code HTTP).
+    CalendarFeedServerError,
+    /// Le lien ne mène pas à un agenda lisible : contenu qui n'est pas un
+    /// agenda, trop gros, trop d'événements.
+    CalendarFeedInvalid,
     /// Proposition d'horaire déjà acceptée ou refusée, dépassée par une
     /// modification de la réunion, ou sur une réunion qui se répète.
     CounterNotPending,
@@ -327,6 +371,8 @@ pub enum FieldDto {
     CalendarName,
     /// Couleur d'un agenda.
     CalendarColor,
+    /// Lien d'un agenda publié (abonnement).
+    CalendarFeedUrl,
     /// Période de l'agenda demandée (dates, durée).
     Period,
     /// Fuseau horaire de l'utilisateur.
@@ -1628,6 +1674,9 @@ pub struct AttachmentDto {
     pub available: bool,
     /// Faux pour un type exécutable : enregistrement seulement.
     pub can_open: bool,
+    /// Fichier d'agenda (type iCalendar ou nom en `.ics`) : peut proposer
+    /// un ajout à l'agenda (`calendar_attachment`).
+    pub calendar: bool,
 }
 
 /// Avis sur un corps non affiché (texte localisé par l'interface).
@@ -2569,6 +2618,15 @@ pub struct ContactExportOutcomeDto {
     pub file_name: String,
 }
 
+/// Bilan de l'export d'un agenda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarExportOutcomeDto {
+    /// Événements écrits (principaux et occurrences modifiées).
+    pub events: u32,
+    /// Nom du fichier écrit.
+    pub file_name: String,
+}
+
 /// Carnet d'adresses proposé par un serveur CardDAV.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct CardDavBookDto {
@@ -2664,6 +2722,109 @@ pub struct CalendarDto {
     /// Agenda principal de son propriétaire, créé d'office.
     pub primary: bool,
     pub owner: CalendarOwnerDto,
+    /// Abonnement d'un agenda publié par lien (lecture seule) ; absent
+    /// pour un autre agenda.
+    #[specta(optional)]
+    pub subscription: Option<CalendarSubscriptionDto>,
+}
+
+/// Cause du dernier échec du rafraîchissement d'un agenda abonné.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarFeedFailureDto {
+    Unreachable,
+    Timeout,
+    Certificate,
+    NotFound,
+    Unauthorized,
+    Server,
+    TooLarge,
+    Redirect,
+    NotIcalendar,
+    TooManyEvents,
+    /// Le lien n'est plus lisible dans le trousseau du système.
+    LinkUnavailable,
+}
+
+/// Abonnement d'un agenda publié par lien. L'adresse complète du flux
+/// n'est jamais renvoyée : elle porte souvent un jeton d'accès.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarSubscriptionDto {
+    /// Hôte du flux (et son port s'il n'est pas 443).
+    pub host: String,
+    /// Dernier rafraîchissement réussi, heure UTC `AAAA-MM-JJTHH:MM:SS` ;
+    /// absent avant le premier.
+    pub last_success: Option<String>,
+    /// Cause du dernier échec ; absente après un succès.
+    pub failure: Option<CalendarFeedFailureDto>,
+}
+
+/// Agendas abonnés mis à jour en arrière-plan (rafraîchissement
+/// périodique) : la liste des agendas et la période affichée sont à
+/// relire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
+pub struct CalendarSubscriptionEventDto {
+    pub calendars: Vec<u32>,
+}
+
+/// Bilan d'un import d'agenda : objets (événements et séries) ajoutés,
+/// mis à jour, ignorés (déjà présents, plus anciens, ou en double dans le
+/// fichier).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarImportCountsDto {
+    pub added: u32,
+    pub updated: u32,
+    pub ignored: u32,
+}
+
+/// Bilan d'un import dans un agenda existant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarImportTargetDto {
+    pub calendar: u32,
+    pub counts: CalendarImportCountsDto,
+    /// Titres (texte brut, à afficher échappé) de quelques objets de
+    /// l'agenda que l'import modifierait, au plus
+    /// `MAX_UPDATED_TITLES`.
+    pub updated_titles: Vec<String>,
+}
+
+/// Aperçu d'un import d'agenda : à confirmer par
+/// `apply_calendar_import(token, …)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarImportPreviewDto {
+    pub token: u32,
+    /// Nom du fichier (ou de la pièce jointe) importé.
+    pub file_name: String,
+    /// Objets lus (événements et séries).
+    pub events: u32,
+    /// Événements illisibles écartés à la lecture.
+    pub invalid: u32,
+    /// Bilan dans un nouvel agenda.
+    pub new_calendar: CalendarImportCountsDto,
+    /// Bilan dans chaque agenda existant, dans l'ordre de la liste.
+    pub calendars: Vec<CalendarImportTargetDto>,
+}
+
+/// Agenda où importer ; revalidé par le domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CalendarImportDestinationDto {
+    /// Un agenda existant.
+    Existing { calendar: u32 },
+    /// Un nouvel agenda : propriétaire, nom et couleur `#rrggbb`.
+    New {
+        owner: CalendarOwnerDto,
+        name: String,
+        color: String,
+    },
+}
+
+/// Bilan d'un import d'agenda écrit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarImportOutcomeDto {
+    /// Agenda de destination (créé s'il était nouveau).
+    pub calendar: u32,
+    pub counts: CalendarImportCountsDto,
 }
 
 /// Noms des agendas principaux, dans la langue de l'utilisateur
@@ -2814,6 +2975,29 @@ pub struct InvitationConflictDto {
     /// Heures murales dans le fuseau de l'utilisateur.
     pub start: String,
     pub end: String,
+}
+
+/// Fichier d'agenda joint à un mail (billet, réservation, programme) :
+/// ce qu'il propose d'ajouter à l'agenda. Textes bruts, affichés échappés.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarAttachmentDto {
+    /// Événements proposés (une série compte pour un).
+    pub events: u32,
+    /// L'événement, s'il n'y en a qu'un.
+    pub event: Option<AttachedEventDto>,
+}
+
+/// Événement d'un fichier d'agenda joint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AttachedEventDto {
+    pub title: String,
+    pub location: String,
+    /// Début : date (`AAAA-MM-JJ`) d'une journée entière, sinon heure
+    /// murale dans le fuseau de l'utilisateur (`AAAA-MM-JJTHH:MM:SS`) ;
+    /// `None` si elle n'a pu être calculée.
+    pub start: Option<String>,
+    pub all_day: bool,
+    pub recurring: bool,
 }
 
 /// Carte d'une invitation reçue, en tête du message qui la porte. Textes

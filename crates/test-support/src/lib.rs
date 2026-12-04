@@ -7,6 +7,9 @@
 //! - [`calendar_contracts`] : agenda (fuseaux, récurrences, iCalendar) ;
 //! - [`calendar_store_contracts`] : stockage de l'agenda (agendas, objets,
 //!   lecture par période) ;
+//! - [`calendar_subscription_contracts`] et [`feed_server`] : abonnements
+//!   aux agendas publiés par lien (stockage, faux client et faux serveur de
+//!   flux, suites de contrat) ;
 //! - [`mail_contracts`] : idem pour le stockage des messages ;
 //! - [`reading_contracts`] : conversations et préférences de lecture ;
 //! - [`reminder_contracts`] : état des rappels de l'agenda ;
@@ -30,6 +33,7 @@ pub mod actions_contracts;
 pub mod calendar_contracts;
 pub mod calendar_search_contracts;
 pub mod calendar_store_contracts;
+pub mod calendar_subscription_contracts;
 pub mod carddav_contracts;
 pub mod carddav_server;
 pub mod certs;
@@ -44,6 +48,7 @@ pub mod contracts;
 pub mod fake_imap;
 pub mod fake_server;
 pub mod fakes;
+pub mod feed_server;
 pub mod imap_control;
 pub mod imip_contracts;
 pub mod labels_contracts;

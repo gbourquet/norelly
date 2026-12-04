@@ -10,6 +10,7 @@ use calcard_next::icalendar::{
     ICalendarTransparency, ICalendarValue,
 };
 use calcard_next::{Entry, Parser};
+use norelly_domain::calendar::agenda::CalendarName;
 use norelly_domain::calendar::codec::{
     CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
 };
@@ -135,14 +136,51 @@ fn nestable(kind: &ICalendarComponentType) -> bool {
 // ---------------------------------------------------------------------
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError> {
-    if bytes.len() > MAX_ICALENDAR_BYTES {
+    decode_bounded(bytes, MAX_ICALENDAR_BYTES)
+}
+
+/// [`decode`] avec la borne `limit` en octets.
+fn decode_bounded(bytes: &[u8], limit: usize) -> Result<DecodedCalendar, CalendarCodecError> {
+    if bytes.len() > limit {
         return Err(CalendarCodecError::TooLarge);
     }
-    let text = String::from_utf8_lossy(bytes);
-    let mut parser = Parser::new(&text);
+    // vCalendar 1.0 : traduit en iCalendar, puis lu comme lui.
+    if let Some(text) = vcalendar_1_text(bytes) {
+        let translated = crate::vcal::translate(&text)?;
+        // La traduction peut grossir le fichier (échappements doublés,
+        // Windows-1252 relu en UTF-8) : le texte remis à `calcard` est
+        // borné comme un fichier iCalendar.
+        if translated.text.len() > limit {
+            return Err(CalendarCodecError::TooLarge);
+        }
+        let mut decoded = decode_text(&translated.text)?;
+        decoded.skipped += translated.skipped;
+        return Ok(decoded);
+    }
+    decode_text(&String::from_utf8_lossy(bytes))
+}
+
+/// Texte de `bytes` s'il s'agit d'un fichier vCalendar 1.0, `None`
+/// sinon. Seul un fichier UTF-16 est converti avant d'être reconnu ; un
+/// fichier iCalendar 2.0 en UTF-8 n'est pas recopié.
+fn vcalendar_1_text(bytes: &[u8]) -> Option<String> {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        let text = crate::text::file_text(bytes)?;
+        return crate::vcal::is_vcalendar_1(text.as_bytes()).then_some(text);
+    }
+    if crate::vcal::is_vcalendar_1(bytes) {
+        crate::text::file_text(bytes)
+    } else {
+        None
+    }
+}
+
+/// Lecture d'un texte iCalendar, de taille déjà bornée.
+fn decode_text(text: &str) -> Result<DecodedCalendar, CalendarCodecError> {
+    let mut parser = Parser::new(text);
     let mut calendars = Vec::new();
     // Chaque entrée consomme au moins un octet : la boucle est bornée.
-    for _ in 0..=bytes.len() {
+    for _ in 0..=text.len() {
         match parser.entry() {
             Entry::ICalendar(calendar)
                 if calendar.components.first().is_some_and(|root| {
@@ -688,11 +726,48 @@ pub(crate) fn encode_itip(
     object: &CalendarObject,
     stamp: Instant,
 ) -> Result<Vec<u8>, CalendarCodecError> {
-    write(Some((method, stamp)), std::slice::from_ref(object))
+    write(&Mode::Itip(method, stamp), std::slice::from_ref(object))
 }
 
 pub(crate) fn encode(objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
-    write(None, objects)
+    write(&Mode::File, objects)
+}
+
+/// Export d'un agenda entier nommé `name`, horodaté `stamp`.
+pub(crate) fn encode_calendar(
+    name: &CalendarName,
+    objects: &[CalendarObject],
+    stamp: Instant,
+) -> Result<Vec<u8>, CalendarCodecError> {
+    write(&Mode::Export(name, stamp), objects)
+}
+
+/// Forme d'un fichier écrit.
+enum Mode<'a> {
+    /// Fichier simple, événements tels qu'ils sont.
+    File,
+    /// Message iTIP de cette méthode, chaque événement horodaté de l'envoi.
+    Itip(Method, Instant),
+    /// Export d'un agenda de ce nom, un événement sans horodatage horodaté
+    /// de l'export.
+    Export(&'a CalendarName, Instant),
+}
+
+/// Nom d'agenda que lisent Google, Outlook et Apple à l'import.
+const CALENDAR_NAME_PROPERTY: &str = "X-WR-CALNAME";
+
+/// Horodate le VEVENT `id` de `stamp` (`DTSTAMP`, juste après l'`UID`)
+/// s'il ne l'est pas déjà.
+fn stamp_if_missing(calendar: &mut ICalendar, id: u32, stamp: Instant) {
+    let stamped = calendar.components.get(id as usize).is_some_and(|event| {
+        event
+            .entries
+            .iter()
+            .any(|entry| entry.name == ICalendarProperty::Dtstamp)
+    });
+    if !stamped {
+        restamp(calendar, id, stamp);
+    }
 }
 
 /// Horodate le VEVENT `id` de `stamp` (`DTSTAMP`, juste après l'`UID`), à
@@ -710,12 +785,8 @@ fn restamp(calendar: &mut ICalendar, id: u32, stamp: Instant) {
     }
 }
 
-/// Fichier iCalendar portant `objects` ; message iTIP de méthode et
-/// d'horodatage `itip`.
-fn write(
-    itip: Option<(Method, Instant)>,
-    objects: &[CalendarObject],
-) -> Result<Vec<u8>, CalendarCodecError> {
+/// Fichier iCalendar portant `objects`, de la forme `mode`.
+fn write(mode: &Mode<'_>, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
     let events: usize = objects
         .iter()
         .map(|o| usize::from(o.master().is_some()) + o.overrides().len())
@@ -724,14 +795,23 @@ fn write(
         return Err(CalendarCodecError::TooManyEvents);
     }
     let mut calendar = new_calendar();
-    if let (Some((method, _)), Some(root)) = (itip, calendar.components.first_mut()) {
-        root.entries.push(method_entry(method));
+    if let Some(root) = calendar.components.first_mut() {
+        match mode {
+            Mode::File => {}
+            Mode::Itip(method, _) => root.entries.push(method_entry(*method)),
+            Mode::Export(name, _) => root.entries.push(
+                ICalendarEntry::new(ICalendarProperty::Other(CALENDAR_NAME_PROPERTY.to_owned()))
+                    .with_value(name.as_str().to_owned()),
+            ),
+        }
     }
     for object in objects {
         for event in object.master().into_iter().chain(object.overrides()) {
             let id = push_event(&mut calendar, event.input(), true);
-            if let Some((_, stamp)) = itip {
-                restamp(&mut calendar, id, stamp);
+            match mode {
+                Mode::File => {}
+                Mode::Itip(_, stamp) => restamp(&mut calendar, id, *stamp),
+                Mode::Export(_, stamp) => stamp_if_missing(&mut calendar, id, *stamp),
             }
         }
     }
@@ -741,4 +821,38 @@ fn write(
         .write_to(&mut out)
         .map_err(|_| CalendarCodecError::NotICalendar)?;
     Ok(out.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// vCalendar 1.0 quelconque sous la borne en octets : sa
+        /// traduction n'est lue que si elle tient elle aussi sous la
+        /// borne, refusée (`TooLarge`) sinon.
+        #[test]
+        fn translation_is_bounded_like_a_file(
+            value in "[a-z;,\\\\é€\u{80}-\u{9F}]{0,200}",
+            limit in 120_usize..700,
+        ) {
+            let text = format!(
+                "BEGIN:VCALENDAR\r\nVERSION:1.0\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+                 DTSTART:20240105\r\nX-PAD:{value}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            );
+            prop_assume!(text.len() <= limit);
+            let translated = crate::vcal::translate(&text).map(|t| t.text.len());
+            let decoded = decode_bounded(text.as_bytes(), limit);
+            match translated {
+                Ok(len) if len > limit => {
+                    prop_assert_eq!(decoded, Err(CalendarCodecError::TooLarge));
+                }
+                _ => prop_assert_ne!(decoded, Err(CalendarCodecError::TooLarge)),
+            }
+        }
+    }
 }

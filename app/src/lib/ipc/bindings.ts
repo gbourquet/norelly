@@ -383,7 +383,7 @@ export const commands = {
 	 *  Agendas, cet ordinateur d'abord, puis les comptes ; chacun avec son
 	 *  principal d'abord.
 	 */
-	listCalendars: () => typedError<CalendarDto[], IpcError_Serialize>(__TAURI_INVOKE("list_calendars")),
+	listCalendars: () => typedError<CalendarDto_Serialize[], IpcError_Serialize>(__TAURI_INVOKE("list_calendars")),
 	/**
 	 *  Crée l'agenda principal de cet ordinateur et de chaque compte qui n'en
 	 *  a pas, avec les noms choisis par l'interface ; renvoie le nombre
@@ -402,7 +402,7 @@ export const commands = {
 	 *  et couleur `#rrggbb` revalidés par le domaine, nom libre chez ce
 	 *  propriétaire.
 	 */
-	createCalendar: (owner: CalendarOwnerDto, name: string, color: string) => typedError<CalendarDto, IpcError_Serialize>(__TAURI_INVOKE("create_calendar", { owner, name, color })),
+	createCalendar: (owner: CalendarOwnerDto, name: string, color: string) => typedError<CalendarDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("create_calendar", { owner, name, color })),
 	/**  Renomme l'agenda ; le nom doit rester libre chez son propriétaire. */
 	renameCalendar: (id: number, name: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("rename_calendar", { id, name })),
 	/**  Couleur `#rrggbb` de l'agenda. */
@@ -416,9 +416,25 @@ export const commands = {
 	calendarEventCount: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("calendar_event_count", { id })),
 	/**
 	 *  Supprime l'agenda et ses événements ; renvoie leur nombre. Un agenda
-	 *  principal ne se supprime pas.
+	 *  principal ne se supprime pas. Un agenda abonné voit son lien effacé du
+	 *  trousseau ensuite, sans attendre.
 	 */
 	deleteCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_calendar", { id })),
+	/**
+	 *  Exporte l'agenda `id` entier (affiché ou masqué) : prépare le fichier,
+	 *  ouvre le sélecteur d'enregistrement du système (titre et nom du filtre
+	 *  localisés par l'interface, nom proposé d'après le nom de l'agenda) et
+	 *  l'écrit à l'emplacement choisi ; `None` si l'utilisateur annule.
+	 */
+	exportCalendar: (id: number, title: string, filter: string) => typedError<CalendarExportOutcomeDto | null, IpcError_Serialize>(__TAURI_INVOKE("export_calendar", { id, title, filter })),
+	/**
+	 *  Nouveau message portant l'événement `uid` de l'agenda `calendar` en
+	 *  pièce jointe iCalendar (série et occurrences modifiées comprises),
+	 *  envoyé par le compte de l'agenda ; pour un agenda « Sur cet
+	 *  ordinateur », par le compte affiché `account` (revalidé), sinon le
+	 *  premier. Le brouillon rendu s'ouvre dans l'éditeur, sans destinataire.
+	 */
+	prepareEventMail: (calendar: number, uid: string, account: number | null) => typedError<DraftDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("prepare_event_mail", { calendar, uid, account })),
 	/**
 	 *  Une page du planning : au plus `limit` occurrences (ramené de 1 à
 	 *  200) des agendas affichés, à partir du jour `from` (occurrences déjà
@@ -427,6 +443,22 @@ export const commands = {
 	 *  `zone` de l'utilisateur.
 	 */
 	readCalendarPlanning: (from: CivilDateDto, after: string | null, zone: string, limit: number) => typedError<CalendarPlanningDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_planning", { from, after, zone, limit })),
+	/**
+	 *  Ouvre le sélecteur du système (titre et nom du filtre localisés par
+	 *  l'interface), lit le fichier choisi et en chiffre l'import ; `None` si
+	 *  l'utilisateur annule.
+	 */
+	previewCalendarImport: (title: string, filter: string) => typedError<CalendarImportPreviewDto | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_import", { title, filter })),
+	/**
+	 *  Importe les objets de l'aperçu `token` dans `destination`, en une
+	 *  transaction ; le plan est recalculé contre l'agenda du moment.
+	 */
+	applyCalendarImport: (token: number, destination: CalendarImportDestinationDto) => typedError<CalendarImportOutcomeDto, IpcError_Serialize>(__TAURI_INVOKE("apply_calendar_import", { token, destination })),
+	/**
+	 *  Oublie l'aperçu `token` (fenêtre fermée sans importer) : ses objets
+	 *  sont libérés. Sans effet pour un jeton périmé ou inconnu.
+	 */
+	discardCalendarImport: (token: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("discard_calendar_import", { token })),
 	/**
 	 *  Une page des événements des agendas affichés qui correspondent à
 	 *  `query` (titre, lieu, description) : au plus `limit` résultats (ramené
@@ -478,6 +510,18 @@ export const commands = {
 	 *  fuseau `zone` de l'utilisateur ; `None` s'il n'en porte pas.
 	 */
 	messageInvitation: (message: number, zone: string) => typedError<InvitationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("message_invitation", { message, zone })),
+	/**
+	 *  Ce que propose le fichier d'agenda joint `part` du message `message`
+	 *  (heures dans le fuseau `zone` de l'utilisateur) ; `None` s'il ne
+	 *  propose rien.
+	 */
+	calendarAttachment: (message: number, part: string, zone: string) => typedError<CalendarAttachmentDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("calendar_attachment", { message, part, zone })),
+	/**
+	 *  Aperçu de l'import du fichier d'agenda joint `part` du message
+	 *  `message`, comme celui d'un fichier choisi (même jeton, confirmé par
+	 *  `apply_calendar_import`) ; `None` s'il ne propose rien.
+	 */
+	previewCalendarAttachmentImport: (message: number, part: string) => typedError<CalendarImportPreviewDto | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_attachment_import", { message, part })),
 	/**
 	 *  Ajoute à l'agenda principal du compte l'événement de l'invitation du
 	 *  message `message`, quand sa carte le propose ; renvoie l'agenda où il
@@ -560,6 +604,26 @@ export const commands = {
 	 *  nombre.
 	 */
 	dismissAllReminders: () => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("dismiss_all_reminders")),
+	/**
+	 *  S'abonne à l'agenda publié au lien `url` (`webcal://` ou `https://`) :
+	 *  nouvel agenda « Sur cet ordinateur », en lecture seule, nommé `name`
+	 *  (vide : l'hôte du lien), de couleur `#rrggbb` `color`, rempli tout de
+	 *  suite ; un lien injoignable ou illisible ne crée rien. Raté parce que
+	 *  le trousseau a refusé le lien (hors verrouillage ou indisponibilité),
+	 *  l'effacement des liens est relancé ensuite, sans attendre.
+	 */
+	subscribeCalendar: (url: string, name: string, color: string) => typedError<CalendarDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("subscribe_calendar", { url, name, color })),
+	/**
+	 *  Rafraîchit maintenant l'agenda abonné `id` ; `true` si son contenu a
+	 *  changé. Un échec garde la dernière version reçue.
+	 */
+	refreshCalendarSubscription: (id: number) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("refresh_calendar_subscription", { id })),
+	/**
+	 *  Se désabonne de l'agenda abonné `id` : il disparaît avec ses
+	 *  événements ; renvoie leur nombre. Son lien est effacé du trousseau
+	 *  ensuite, sans attendre.
+	 */
+	unsubscribeCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("unsubscribe_calendar", { id })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -571,6 +635,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	calendarSubscriptionEventDto: makeEvent<CalendarSubscriptionEventDto, CalendarSubscriptionEventDto>("calendar-subscription-event-dto"),
 	composeEventDto: makeEvent<ComposeEventDto, ComposeEventDto>("compose-event-dto"),
 	reminderEventDto: makeEvent<ReminderEventDto, ReminderEventDto>("reminder-event-dto"),
 	syncEventDto: makeEvent<SyncEventDto_Serialize, SyncEventDto_Deserialize>("sync-event-dto"),
@@ -740,6 +805,37 @@ export type AddOAuthAccountInput_Serialize = {
 	display_name: string | null,
 };
 
+/**  Événement d'un fichier d'agenda joint. */
+export type AttachedEventDto = AttachedEventDto_Serialize | AttachedEventDto_Deserialize;
+
+/**  Événement d'un fichier d'agenda joint. */
+export type AttachedEventDto_Deserialize = {
+	title: string,
+	location: string,
+	/**
+	 *  Début : date (`AAAA-MM-JJ`) d'une journée entière, sinon heure
+	 *  murale dans le fuseau de l'utilisateur (`AAAA-MM-JJTHH:MM:SS`) ;
+	 *  `None` si elle n'a pu être calculée.
+	 */
+	start?: string | null,
+	all_day: boolean,
+	recurring: boolean,
+};
+
+/**  Événement d'un fichier d'agenda joint. */
+export type AttachedEventDto_Serialize = {
+	title: string,
+	location: string,
+	/**
+	 *  Début : date (`AAAA-MM-JJ`) d'une journée entière, sinon heure
+	 *  murale dans le fuseau de l'utilisateur (`AAAA-MM-JJTHH:MM:SS`) ;
+	 *  `None` si elle n'a pu être calculée.
+	 */
+	start: string | null,
+	all_day: boolean,
+	recurring: boolean,
+};
+
 /**  Pièce jointe d'un message ouvert. */
 export type AttachmentDto = AttachmentDto_Serialize | AttachmentDto_Deserialize;
 
@@ -759,6 +855,11 @@ export type AttachmentDto_Deserialize = {
 	available: boolean,
 	/**  Faux pour un type exécutable : enregistrement seulement. */
 	can_open: boolean,
+	/**
+	 *  Fichier d'agenda (type iCalendar ou nom en `.ics`) : peut proposer
+	 *  un ajout à l'agenda (`calendar_attachment`).
+	 */
+	calendar: boolean,
 };
 
 /**  Pièce jointe d'un message ouvert. */
@@ -777,6 +878,11 @@ export type AttachmentDto_Serialize = {
 	available: boolean,
 	/**  Faux pour un type exécutable : enregistrement seulement. */
 	can_open: boolean,
+	/**
+	 *  Fichier d'agenda (type iCalendar ou nom en `.ics`) : peut proposer
+	 *  un ajout à l'agenda (`calendar_attachment`).
+	 */
+	calendar: boolean,
 };
 
 /**  Participant d'une réunion. */
@@ -813,8 +919,39 @@ export type BodyModeDto = "html" | "text" | "empty";
 /**  Avis sur un corps non affiché (texte localisé par l'interface). */
 export type BodyNoticeDto = "too_complex" | "too_long" | "not_available";
 
+/**
+ *  Fichier d'agenda joint à un mail (billet, réservation, programme) :
+ *  ce qu'il propose d'ajouter à l'agenda. Textes bruts, affichés échappés.
+ */
+export type CalendarAttachmentDto = CalendarAttachmentDto_Serialize | CalendarAttachmentDto_Deserialize;
+
+/**
+ *  Fichier d'agenda joint à un mail (billet, réservation, programme) :
+ *  ce qu'il propose d'ajouter à l'agenda. Textes bruts, affichés échappés.
+ */
+export type CalendarAttachmentDto_Deserialize = {
+	/**  Événements proposés (une série compte pour un). */
+	events: number,
+	/**  L'événement, s'il n'y en a qu'un. */
+	event?: AttachedEventDto_Deserialize | null,
+};
+
+/**
+ *  Fichier d'agenda joint à un mail (billet, réservation, programme) :
+ *  ce qu'il propose d'ajouter à l'agenda. Textes bruts, affichés échappés.
+ */
+export type CalendarAttachmentDto_Serialize = {
+	/**  Événements proposés (une série compte pour un). */
+	events: number,
+	/**  L'événement, s'il n'y en a qu'un. */
+	event: AttachedEventDto_Serialize | null,
+};
+
 /**  Agenda de la liste des agendas. */
-export type CalendarDto = {
+export type CalendarDto = CalendarDto_Serialize | CalendarDto_Deserialize;
+
+/**  Agenda de la liste des agendas. */
+export type CalendarDto_Deserialize = {
 	id: number,
 	name: string,
 	/**
@@ -827,6 +964,32 @@ export type CalendarDto = {
 	/**  Agenda principal de son propriétaire, créé d'office. */
 	primary: boolean,
 	owner: CalendarOwnerDto,
+	/**
+	 *  Abonnement d'un agenda publié par lien (lecture seule) ; absent
+	 *  pour un autre agenda.
+	 */
+	subscription?: CalendarSubscriptionDto_Deserialize | null,
+};
+
+/**  Agenda de la liste des agendas. */
+export type CalendarDto_Serialize = {
+	id: number,
+	name: string,
+	/**
+	 *  Couleur de l'agenda (validée par le domaine) et texte lisible
+	 *  dessus.
+	 */
+	color: LabelColorDto,
+	/**  Affiché (ses événements sont lus) ou masqué. */
+	visible: boolean,
+	/**  Agenda principal de son propriétaire, créé d'office. */
+	primary: boolean,
+	owner: CalendarOwnerDto,
+	/**
+	 *  Abonnement d'un agenda publié par lien (lecture seule) ; absent
+	 *  pour un autre agenda.
+	 */
+	subscription?: CalendarSubscriptionDto_Serialize | null,
 };
 
 /**
@@ -929,6 +1092,74 @@ export type CalendarEventDto_Serialize = {
 export type CalendarEventRefDto = {
 	calendar: number,
 	uid: string,
+};
+
+/**  Bilan de l'export d'un agenda. */
+export type CalendarExportOutcomeDto = {
+	/**  Événements écrits (principaux et occurrences modifiées). */
+	events: number,
+	/**  Nom du fichier écrit. */
+	file_name: string,
+};
+
+/**  Cause du dernier échec du rafraîchissement d'un agenda abonné. */
+export type CalendarFeedFailureDto = "unreachable" | "timeout" | "certificate" | "not_found" | "unauthorized" | "server" | "too_large" | "redirect" | "not_icalendar" | "too_many_events" | 
+/**  Le lien n'est plus lisible dans le trousseau du système. */
+"link_unavailable";
+
+/**
+ *  Bilan d'un import d'agenda : objets (événements et séries) ajoutés,
+ *  mis à jour, ignorés (déjà présents, plus anciens, ou en double dans le
+ *  fichier).
+ */
+export type CalendarImportCountsDto = {
+	added: number,
+	updated: number,
+	ignored: number,
+};
+
+/**  Agenda où importer ; revalidé par le domaine. */
+export type CalendarImportDestinationDto = 
+/**  Un agenda existant. */
+{ kind: "existing"; calendar: number } | 
+/**  Un nouvel agenda : propriétaire, nom et couleur `#rrggbb`. */
+{ kind: "new"; owner: CalendarOwnerDto; name: string; color: string };
+
+/**  Bilan d'un import d'agenda écrit. */
+export type CalendarImportOutcomeDto = {
+	/**  Agenda de destination (créé s'il était nouveau). */
+	calendar: number,
+	counts: CalendarImportCountsDto,
+};
+
+/**
+ *  Aperçu d'un import d'agenda : à confirmer par
+ *  `apply_calendar_import(token, …)`.
+ */
+export type CalendarImportPreviewDto = {
+	token: number,
+	/**  Nom du fichier (ou de la pièce jointe) importé. */
+	file_name: string,
+	/**  Objets lus (événements et séries). */
+	events: number,
+	/**  Événements illisibles écartés à la lecture. */
+	invalid: number,
+	/**  Bilan dans un nouvel agenda. */
+	new_calendar: CalendarImportCountsDto,
+	/**  Bilan dans chaque agenda existant, dans l'ordre de la liste. */
+	calendars: CalendarImportTargetDto[],
+};
+
+/**  Bilan d'un import dans un agenda existant. */
+export type CalendarImportTargetDto = {
+	calendar: number,
+	counts: CalendarImportCountsDto,
+	/**
+	 *  Titres (texte brut, à afficher échappé) de quelques objets de
+	 *  l'agenda que l'import modifierait, au plus
+	 *  `MAX_UPDATED_TITLES`.
+	 */
+	updated_titles: string[],
 };
 
 /**
@@ -1059,6 +1290,53 @@ export type CalendarPlanningDto_Serialize = {
 	occurrences: CalendarOccurrenceDto_Serialize[],
 	failed: CalendarObjectRefDto[],
 	next: string | null,
+};
+
+/**
+ *  Abonnement d'un agenda publié par lien. L'adresse complète du flux
+ *  n'est jamais renvoyée : elle porte souvent un jeton d'accès.
+ */
+export type CalendarSubscriptionDto = CalendarSubscriptionDto_Serialize | CalendarSubscriptionDto_Deserialize;
+
+/**
+ *  Abonnement d'un agenda publié par lien. L'adresse complète du flux
+ *  n'est jamais renvoyée : elle porte souvent un jeton d'accès.
+ */
+export type CalendarSubscriptionDto_Deserialize = {
+	/**  Hôte du flux (et son port s'il n'est pas 443). */
+	host: string,
+	/**
+	 *  Dernier rafraîchissement réussi, heure UTC `AAAA-MM-JJTHH:MM:SS` ;
+	 *  absent avant le premier.
+	 */
+	last_success?: string | null,
+	/**  Cause du dernier échec ; absente après un succès. */
+	failure?: CalendarFeedFailureDto | null,
+};
+
+/**
+ *  Abonnement d'un agenda publié par lien. L'adresse complète du flux
+ *  n'est jamais renvoyée : elle porte souvent un jeton d'accès.
+ */
+export type CalendarSubscriptionDto_Serialize = {
+	/**  Hôte du flux (et son port s'il n'est pas 443). */
+	host: string,
+	/**
+	 *  Dernier rafraîchissement réussi, heure UTC `AAAA-MM-JJTHH:MM:SS` ;
+	 *  absent avant le premier.
+	 */
+	last_success: string | null,
+	/**  Cause du dernier échec ; absente après un succès. */
+	failure: CalendarFeedFailureDto | null,
+};
+
+/**
+ *  Agendas abonnés mis à jour en arrière-plan (rafraîchissement
+ *  périodique) : la liste des agendas et la période affichée sont à
+ *  relire.
+ */
+export type CalendarSubscriptionEventDto = {
+	calendars: number[],
 };
 
 /**  Compte CardDAV relié (sans mot de passe). */
@@ -2200,6 +2478,34 @@ export type ErrorCodeDto =
 "calendar_exists" | 
 /**  Un agenda principal ne se supprime pas. */
 "calendar_primary" | 
+/**  Fichier d'agenda trop gros pour être importé. */
+"calendar_import_too_large" | 
+/**  Trop d'événements dans le fichier d'agenda. */
+"calendar_import_too_many_events" | 
+/**  Fichier qui n'est pas un agenda (iCalendar) lisible. */
+"calendar_import_unknown_format" | 
+/**
+ *  Lecture du fichier d'agenda impossible (`detail` : erreur brute du
+ *  système).
+ */
+"calendar_import_read_failed" | 
+/**
+ *  Aperçu d'import d'agenda périmé (remplacé par un autre, ou déjà
+ *  importé).
+ */
+"calendar_import_expired" | 
+/**  Aucun événement lisible dans le fichier. */
+"calendar_import_no_events" | 
+/**
+ *  Le fichier est une réponse ou une annulation d'invitation, pas un
+ *  agenda : il se traite depuis le mail qui le porte.
+ */
+"calendar_import_not_an_agenda" | 
+/**
+ *  Agenda modifié pendant l'import, à chaque tentative : rien n'a été
+ *  importé.
+ */
+"calendar_import_conflict" | 
 /**  La fin d'un événement est avant son début. */
 "event_end_before_start" | 
 /**  Occurrence modifiée reçue sans sa série : lecture seule. */
@@ -2218,6 +2524,38 @@ export type ErrorCodeDto =
 "invitation_action_unavailable" | 
 /**  Le compte n'a pas d'agenda principal. */
 "calendar_no_primary" | 
+/**  Aucun événement à exporter dans cet agenda. */
+"calendar_export_empty" | 
+/**  Agenda trop gros pour un fichier qui se réimporte. */
+"calendar_export_too_large" | 
+/**
+ *  Agenda abonné par lien : ses événements ne se créent, ne se
+ *  modifient et ne se suppriment pas ici.
+ */
+"calendar_read_only" | 
+/**  Un agenda est déjà abonné à ce lien. */
+"calendar_already_subscribed" | 
+/**
+ *  Agenda publié injoignable : réseau, délai dépassé, redirection
+ *  refusée (`detail` : erreur brute).
+ */
+"calendar_feed_unreachable" | 
+/**
+ *  Certificat du serveur de l'agenda publié refusé (`detail` : raison
+ *  brute).
+ */
+"calendar_feed_certificate" | 
+/**  Aucun agenda (ou plus) à ce lien. */
+"calendar_feed_not_found" | 
+/**  Le serveur refuse l'accès à l'agenda publié (lien privé, expiré). */
+"calendar_feed_refused" | 
+/**  Erreur du serveur de l'agenda publié (`detail` : code HTTP). */
+"calendar_feed_server_error" | 
+/**
+ *  Le lien ne mène pas à un agenda lisible : contenu qui n'est pas un
+ *  agenda, trop gros, trop d'événements.
+ */
+"calendar_feed_invalid" | 
 /**
  *  Proposition d'horaire déjà acceptée ou refusée, dépassée par une
  *  modification de la réunion, ou sur une réunion qui se répète.
@@ -2446,6 +2784,8 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 "calendar_name" | 
 /**  Couleur d'un agenda. */
 "calendar_color" | 
+/**  Lien d'un agenda publié (abonnement). */
+"calendar_feed_url" | 
 /**  Période de l'agenda demandée (dates, durée). */
 "period" | 
 /**  Fuseau horaire de l'utilisateur. */

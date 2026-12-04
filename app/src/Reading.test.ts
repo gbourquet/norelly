@@ -50,6 +50,7 @@ const view: MessageViewDto = {
       size: 2048,
       available: true,
       can_open: true,
+      calendar: false,
     },
     {
       part: "3",
@@ -58,6 +59,7 @@ const view: MessageViewDto = {
       size: 4096,
       available: false,
       can_open: false,
+      calendar: false,
     },
   ],
 };

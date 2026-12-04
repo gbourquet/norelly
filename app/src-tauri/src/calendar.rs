@@ -5,7 +5,11 @@
 //! `PlanningCursor::parse`) ; événements (créer, lire, modifier,
 //! supprimer) dans [`events`] ; rappels (planificateur, report,
 //! acquittement) dans [`reminders`] ; actions proposées sur la carte
-//! d'une invitation reçue dans [`invitation_actions`].
+//! d'une invitation reçue dans [`invitation_actions`] ; import d'un
+//! agenda (aperçu, confirmation) dans [`import`] ; export d'un agenda et
+//! événement envoyé par mail dans [`export`] ; fichier d'agenda joint à
+//! un mail dans [`attachment`] ; abonnements aux agendas publiés par lien
+//! dans [`subscriptions`].
 //!
 //! Les dates, le fuseau de l'utilisateur et les noms des agendas
 //! principaux reçus de l'interface sont revalidés par le domaine
@@ -14,8 +18,11 @@
 //! les refus deviennent des codes, aucun texte destiné à l'utilisateur
 //! (ADR-011).
 
+pub mod attachment;
 pub mod events;
+pub mod export;
 pub mod from_mail;
+pub mod import;
 pub mod invitation_actions;
 pub mod invitation_reply;
 pub mod invitations;
@@ -23,7 +30,13 @@ pub mod notices;
 pub mod occurrences;
 pub mod reminders;
 pub mod search;
+pub mod subscriptions;
 
+use std::sync::Arc;
+
+use norelly_application::calendar::attachment::{
+    CALENDAR_ATTACHMENT_READ_TIMEOUT, CalendarAttachmentReader,
+};
 use norelly_application::calendar::{
     CalendarFailure, CreateCalendar, EnsurePrimaryCalendars, ManageCalendar, Period,
     PlanningFailure, PrimaryCalendarNames, ReadPeriod, ReadPlanning,
@@ -40,7 +53,9 @@ use norelly_domain::calendar::period::{PeriodError, local_days};
 use norelly_domain::calendar::planning::{PlanningCursor, PlanningPageSize, PlanningStart};
 use norelly_domain::calendar::time::{Date, Instant, TimeZoneId};
 use norelly_domain::labels::LabelColor;
-use norelly_domain::ports::{CalendarQuery, CalendarStoreError, TimeZones};
+use norelly_domain::ports::{
+    CalendarQuery, CalendarStoreError, CalendarSubscriptionStore, TimeZones,
+};
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use tauri::State;
 
@@ -57,6 +72,10 @@ pub struct CalendarServices {
     pub store: SqliteCalendarStore,
     pub zones: JiffTimeZones,
     pub expander: CalcardExpander,
+    /// Aperçu d'import en attente de confirmation.
+    pub imports: import::PendingCalendarImport,
+    /// Lecture des fichiers d'agenda joints aux mails (bornée, gardée).
+    pub attachments: CalendarAttachmentReader,
 }
 
 impl CalendarServices {
@@ -66,6 +85,11 @@ impl CalendarServices {
             store,
             zones: JiffTimeZones,
             expander: CalcardExpander,
+            imports: import::PendingCalendarImport::default(),
+            attachments: CalendarAttachmentReader::new(
+                Arc::new(crate::state::calendar_codec()),
+                CALENDAR_ATTACHMENT_READ_TIMEOUT,
+            ),
         }
     }
 }
@@ -109,6 +133,7 @@ pub(crate) fn calendar_dto(stored: &StoredCalendar) -> Result<CalendarDto, IpcEr
                 account: id32(account.get())?,
             },
         },
+        subscription: None,
     })
 }
 
@@ -212,14 +237,21 @@ fn period_dto(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_calendars(state: State<'_, AppState>) -> Result<Vec<CalendarDto>, IpcError> {
-    state
-        .calendar
-        .store
+    let store = &state.calendar.store;
+    let subscriptions = store.subscriptions().await.map_err(IpcError::storage)?;
+    store
         .calendars()
         .await
         .map_err(IpcError::storage)?
         .iter()
-        .map(|summary| calendar_dto(&summary.stored))
+        .map(|summary| {
+            let mut dto = calendar_dto(&summary.stored)?;
+            dto.subscription = subscriptions
+                .iter()
+                .find(|s| s.calendar == summary.stored.id)
+                .map(subscriptions::subscription_dto);
+            Ok(dto)
+        })
         .collect()
 }
 
@@ -288,6 +320,11 @@ fn change_error(e: CalendarFailure) -> IpcError {
         CalendarFailure::Store(CalendarStoreError::PrimaryCalendar) => IpcError {
             field: Some(FieldDto::Calendar),
             ..IpcError::new(ErrorCodeDto::CalendarPrimary)
+        },
+        // Agenda abonné : rien ne s'y importe.
+        CalendarFailure::Store(CalendarStoreError::ReadOnlyCalendar) => IpcError {
+            field: Some(FieldDto::Calendar),
+            ..IpcError::new(ErrorCodeDto::CalendarReadOnly)
         },
         other => failure(other),
     }
@@ -412,7 +449,8 @@ pub async fn calendar_event_count(state: State<'_, AppState>, id: u32) -> Result
 }
 
 /// Supprime l'agenda et ses événements ; renvoie leur nombre. Un agenda
-/// principal ne se supprime pas.
+/// principal ne se supprime pas. Un agenda abonné voit son lien effacé du
+/// trousseau ensuite, sans attendre.
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32, IpcError> {
@@ -423,6 +461,7 @@ pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32,
     .delete(id)
     .await
     .map_err(change_error)?;
+    state.subscriptions.forget_links_later();
     state.reminders.changed();
     count(n)
 }

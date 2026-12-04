@@ -7,6 +7,7 @@
   // qu'il n'est plus là). Un événement répété dit sa répétition
   // (« Chaque semaine le mardi, 10 fois ») ; le supprimer pose la question
   // de portée. Une occurrence reçue sans sa série reste en lecture seule.
+  // « Envoyer par mail » ouvre un nouveau message, l'événement joint.
   import { m } from "../lib/paraglide/messages.js";
   import RepeatIcon from "@lucide/svelte/icons/repeat";
   import { repeatSummary } from "../lib/repeat";
@@ -20,6 +21,7 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import MailIcon from "@lucide/svelte/icons/mail";
+  import MailPlusIcon from "@lucide/svelte/icons/mail-plus";
   import UsersIcon from "@lucide/svelte/icons/users";
   import type { AttendeeResponseDto, CalendarDto } from "../lib/ipc/api";
   import { guests, responseCounts } from "../lib/attendee-notice.svelte";
@@ -209,7 +211,9 @@
       <p class="description">{event.description}</p>
     {/if}
 
-    {#if !event.editable}
+    {#if !event.editable && calendar?.subscription}
+      <p class="notice" role="status">{m.calendar_read_only_event()}</p>
+    {:else if !event.editable}
       <p class="notice" role="status">{m.event_series_read_only()}</p>
     {/if}
 
@@ -237,16 +241,30 @@
           </button>
         </div>
       </div>
-    {:else if editor.canEdit}
+    {:else if editor.canEdit || editor.canMail}
       <div class="actions">
-        <button class="btn" type="button" onclick={() => editor.askDelete()}>
-          <TrashIcon size={16} aria-hidden="true" />
-          <span>{m.event_delete()}</span>
-        </button>
-        <button class="btn btn-primary" type="button" onclick={() => editor.edit()}>
-          <PencilIcon size={16} aria-hidden="true" />
-          <span>{m.event_edit()}</span>
-        </button>
+        {#if editor.canMail}
+          <button
+            class="btn"
+            type="button"
+            title={m.event_send_by_mail_title()}
+            disabled={editor.busy}
+            onclick={() => void editor.sendByMail()}
+          >
+            <MailPlusIcon size={16} aria-hidden="true" />
+            <span>{m.event_send_by_mail()}</span>
+          </button>
+        {/if}
+        {#if editor.canEdit}
+          <button class="btn" type="button" onclick={() => editor.askDelete()}>
+            <TrashIcon size={16} aria-hidden="true" />
+            <span>{m.event_delete()}</span>
+          </button>
+          <button class="btn btn-primary" type="button" onclick={() => editor.edit()}>
+            <PencilIcon size={16} aria-hidden="true" />
+            <span>{m.event_edit()}</span>
+          </button>
+        {/if}
       </div>
     {/if}
   {/if}
@@ -351,6 +369,7 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-2);
     margin-top: var(--space-4);

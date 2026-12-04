@@ -24,6 +24,7 @@ use crate::calendar::object::CalendarObject;
 use crate::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
 use crate::calendar::reply::RecordedResponse;
 use crate::calendar::search::EventQuery;
+use crate::calendar::subscription::{FeedFailure, FeedUrl, FeedValidators, Subscription};
 use crate::calendar::time::{DateTime, Instant, TimeZoneId};
 use crate::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
 use crate::capabilities::ServerCapabilities;
@@ -153,6 +154,13 @@ impl SecretKey {
         Self(format!("account:{}:{}", id.get(), protocol.as_str()))
     }
 
+    /// Clé du lien (adresse complète, jeton compris) d'un abonnement, par
+    /// l'identifiant de ce lien, jamais repris : `calendar-feed-link:12`.
+    #[must_use]
+    pub fn for_calendar_feed(link: crate::calendar::subscription::FeedLinkId) -> Self {
+        Self(format!("calendar-feed-link:{}", link.get()))
+    }
+
     /// Clé libre : non vide, sans caractère de contrôle, 1024 octets au plus.
     pub fn parse(raw: &str) -> Result<Self, SecretKeyError> {
         if raw.is_empty() || raw.len() > 1024 || raw.chars().any(char::is_control) {
@@ -176,6 +184,16 @@ pub enum SecretStoreError {
     AccessDenied(String),
     #[error("erreur du trousseau : {0}")]
     Backend(String),
+}
+
+impl SecretStoreError {
+    /// L'erreur vaut pour tout le trousseau (indisponible, accès refusé :
+    /// chaque nouvel essai pourrait rouvrir l'invite de déverrouillage),
+    /// et non pour la seule clé visée.
+    #[must_use]
+    pub fn concerns_whole_keyring(&self) -> bool {
+        matches!(self, Self::Unavailable(_) | Self::AccessDenied(_))
+    }
 }
 
 /// Stockage des secrets (trousseau du système). Seul endroit où un mot de
@@ -1927,6 +1945,23 @@ pub trait CalendarCodec: Send + Sync {
     /// objets.
     fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError>;
 
+    /// Export d'un agenda entier : un fichier iCalendar (RFC 5545, sans
+    /// méthode iTIP) que les autres agendas savent importer, nommé `name`
+    /// (`X-WR-CALNAME`), portant `objects` et la description (VTIMEZONE)
+    /// de chaque fuseau utilisé ; un événement qui n'a pas d'horodatage
+    /// (`DTSTAMP`, obligatoire) reçoit `stamp`. Propriétés inconnues
+    /// réécrites, marques propres au poste jamais écrites, lignes pliées à
+    /// 75 octets. Relu par [`Self::decode`], il rend les mêmes objets (à
+    /// l'horodatage près, gardé parmi les propriétés inconnues). Plus de
+    /// [`crate::calendar::codec::MAX_ICALENDAR_EVENTS`] événements :
+    /// `TooManyEvents`.
+    fn encode_calendar(
+        &self,
+        name: &CalendarName,
+        objects: &[CalendarObject],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError>;
+
     /// Message iTIP (RFC 5546) : un VCALENDAR de méthode `method`
     /// (`METHOD`) portant `object`, chaque événement horodaté de l'envoi
     /// `stamp` (`DTSTAMP`, à la place de celui qu'il portait) ; relu par
@@ -1959,6 +1994,16 @@ pub enum CalendarStoreError {
     /// Aucun objet de ce `UID` dans l'agenda.
     #[error("objet d'agenda inconnu")]
     UnknownObject,
+    /// Agenda abonné : ses événements ne viennent que de son flux
+    /// ([`CalendarSubscriptionStore`]).
+    #[error("agenda en lecture seule")]
+    ReadOnlyCalendar,
+    /// L'agenda n'est pas un abonnement.
+    #[error("agenda non abonné")]
+    NotSubscribed,
+    /// Un agenda est déjà abonné à cette adresse.
+    #[error("déjà abonné à ce lien")]
+    AlreadySubscribed,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -1966,7 +2011,11 @@ pub enum CalendarStoreError {
 /// Écritures des agendas et de leurs objets (ADR-018). Une série est
 /// enregistrée comme règle et exceptions ; ses occurrences sont calculées
 /// à la lecture ([`RecurrenceExpander`]). Un objet est désigné par son
-/// `UID` dans son agenda. Supprimer un compte supprime ses agendas.
+/// `UID` dans son agenda. Supprimer un compte supprime ses agendas ;
+/// supprimer un agenda abonné supprime son abonnement. Les objets d'un
+/// agenda abonné ne s'écrivent que par son rafraîchissement
+/// ([`CalendarSubscriptionStore::replace_feed`]) : créer, remplacer,
+/// supprimer ou importer un de ses objets est refusé (`ReadOnlyCalendar`).
 pub trait CalendarStore: Send + Sync {
     /// Enregistre un agenda, principal de son propriétaire si `primary`
     /// (`DuplicatePrimary` s'il en a déjà un).
@@ -2026,6 +2075,175 @@ pub trait CalendarStore: Send + Sync {
         calendar: CalendarId,
         uid: &str,
     ) -> impl Future<Output = Result<bool, CalendarStoreError>> + Send;
+
+    /// Import d'un agenda ([`crate::calendar::import`]) : enregistre dans
+    /// l'agenda `calendar` les nouveaux objets `create` et remplace par
+    /// chaque objet de `replace` l'objet de même `UID`, d'un seul tenant
+    /// (rien n'est écrit en cas de refus). `UnknownCalendar` ;
+    /// `DuplicateUid` si un objet de `create` y est déjà (ou y figure deux
+    /// fois) ; `UnknownObject` si un objet de `replace` n'y est pas.
+    fn import_objects(
+        &self,
+        calendar: CalendarId,
+        create: &[CalendarObject],
+        replace: &[CalendarObject],
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+}
+
+/// Flux iCalendar récupéré.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeedFetch {
+    /// Inchangé depuis les validateurs envoyés (`304 Not Modified`).
+    NotModified,
+    /// Contenu du flux (au plus
+    /// [`crate::calendar::subscription::MAX_FEED_BYTES`] octets) et ses
+    /// validateurs.
+    Fetched {
+        body: Vec<u8>,
+        validators: FeedValidators,
+    },
+}
+
+/// Récupération d'un flux refusée. Ne contient jamais l'adresse du flux
+/// (elle porte souvent un jeton).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FeedError {
+    /// Certificat du serveur refusé (raison brute).
+    #[error("certificat refusé : {0}")]
+    Certificate(String),
+    /// Serveur injoignable (erreur brute, sans l'adresse).
+    #[error("serveur injoignable : {0}")]
+    Network(String),
+    #[error("délai dépassé")]
+    Timeout,
+    #[error("flux introuvable")]
+    NotFound,
+    #[error("accès refusé")]
+    Unauthorized,
+    /// Réponse d'erreur du serveur (code HTTP).
+    #[error("réponse du serveur : {0}")]
+    Server(u16),
+    #[error("flux trop gros")]
+    TooLarge,
+    /// Redirection hors HTTPS, ou trop de redirections.
+    #[error("redirection refusée")]
+    Redirect,
+}
+
+impl FeedError {
+    /// Cause gardée de l'échec.
+    #[must_use]
+    pub const fn failure(&self) -> FeedFailure {
+        match self {
+            Self::Certificate(_) => FeedFailure::Certificate,
+            Self::Network(_) => FeedFailure::Unreachable,
+            Self::Timeout => FeedFailure::Timeout,
+            Self::NotFound => FeedFailure::NotFound,
+            Self::Unauthorized => FeedFailure::Unauthorized,
+            Self::Server(_) => FeedFailure::Server,
+            Self::TooLarge => FeedFailure::TooLarge,
+            Self::Redirect => FeedFailure::Redirect,
+        }
+    }
+}
+
+/// Récupération conditionnelle d'un flux iCalendar publié par lien, en
+/// HTTPS : certificats vérifiés sans exception, ni cookie ni `Referer`,
+/// identifiant de logiciel neutre, taille bornée, redirections suivies en
+/// HTTPS seulement et limitées ([`FeedUrl::redirect`]).
+pub trait CalendarFeedFetcher: Send + Sync {
+    /// Flux de `url` ; `NotModified` s'il n'a pas changé depuis
+    /// `validators` (`If-None-Match`, `If-Modified-Since`).
+    fn fetch(
+        &self,
+        url: &FeedUrl,
+        validators: &FeedValidators,
+    ) -> impl Future<Output = Result<FeedFetch, FeedError>> + Send;
+}
+
+/// Abonnements aux agendas publiés par lien : un agenda « Sur cet
+/// ordinateur », en lecture seule, rempli par son flux. Supprimer l'agenda
+/// ([`CalendarStore::delete_calendar`]) supprime l'abonnement.
+///
+/// L'adresse complète du flux (souvent un jeton d'accès) n'est jamais
+/// stockée ici : elle va au trousseau ([`SecretStore`], clé
+/// [`SecretKey::for_calendar_feed`] de l'identifiant de son lien,
+/// [`FeedLinkId`], jamais repris). Le stockage n'en garde que l'origine
+/// (affichage) et une empreinte, qui suffit à reconnaître une adresse
+/// déjà abonnée. Il retient aussi les liens des abonnements supprimés qui
+/// restent à effacer du trousseau, quel que soit le chemin de la
+/// suppression.
+///
+/// [`FeedLinkId`]: crate::calendar::subscription::FeedLinkId
+pub trait CalendarSubscriptionStore: Send + Sync {
+    /// Enregistre l'agenda `calendar` (pas principal) abonné à `url`,
+    /// jamais rafraîchi, d'un seul tenant ; rend l'agenda et l'identifiant
+    /// de son lien, que n'a jamais porté aucun autre abonnement.
+    /// `AlreadySubscribed` si un agenda l'est déjà à cette adresse ; rien
+    /// n'est écrit.
+    fn create_subscription(
+        &self,
+        calendar: &Calendar,
+        url: &FeedUrl,
+    ) -> impl Future<
+        Output = Result<
+            (StoredCalendar, crate::calendar::subscription::FeedLinkId),
+            CalendarStoreError,
+        >,
+    > + Send;
+
+    /// Un agenda est abonné à l'adresse `url`.
+    fn is_subscribed_to(
+        &self,
+        url: &FeedUrl,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Abonnements, par agenda.
+    fn subscriptions(&self) -> impl Future<Output = Result<Vec<Subscription>, StoreError>> + Send;
+
+    /// Liens des abonnements supprimés pas encore effacés du trousseau, par
+    /// identifiant ; jamais celui d'un abonnement existant.
+    fn forgotten_feed_links(
+        &self,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::subscription::FeedLinkId>, StoreError>> + Send;
+
+    /// Le lien `link` d'un abonnement supprimé a été effacé du trousseau ;
+    /// sans effet s'il n'était pas en attente.
+    fn feed_link_forgotten(
+        &self,
+        link: crate::calendar::subscription::FeedLinkId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Rafraîchissement réussi à l'instant `at`, d'un seul tenant : le
+    /// contenu de l'agenda devient `objects` (un par `UID` ; ceux qui n'y
+    /// sont plus sont supprimés), les validateurs `validators`, dernier
+    /// essai et dernier succès `at`, échec effacé. `NotSubscribed` pour un
+    /// agenda qui n'est pas abonné ; rien n'est écrit.
+    fn replace_feed(
+        &self,
+        calendar: CalendarId,
+        objects: &[CalendarObject],
+        validators: &FeedValidators,
+        at: Instant,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Flux inchangé à l'instant `at` : dernier essai et dernier succès
+    /// `at`, échec effacé, contenu gardé.
+    fn record_feed_unchanged(
+        &self,
+        calendar: CalendarId,
+        at: Instant,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
+
+    /// Échec `failure` à l'instant `at` : dernier essai `at`, cause
+    /// gardée ; le contenu (dernière version reçue) et les validateurs
+    /// restent.
+    fn record_feed_failure(
+        &self,
+        calendar: CalendarId,
+        failure: FeedFailure,
+        at: Instant,
+    ) -> impl Future<Output = Result<(), CalendarStoreError>> + Send;
 }
 
 /// Ligne de la liste des agendas.
@@ -2060,12 +2278,29 @@ pub trait CalendarQuery: Send + Sync {
         range: ExpansionRange,
     ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
 
+    /// Objets de l'agenda `calendar`, affiché ou masqué, au plus
+    /// `limit`, dans un ordre quelconque (de quoi l'exporter) ;
+    /// liste vide pour un agenda inconnu.
+    fn calendar_objects(
+        &self,
+        calendar: CalendarId,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<CalendarObject>, StoreError>> + Send;
+
     /// Objet `uid` de l'agenda `calendar`, s'il y est.
     fn object(
         &self,
         calendar: CalendarId,
         uid: &str,
     ) -> impl Future<Output = Result<Option<CalendarObject>, StoreError>> + Send;
+
+    /// Objets dont l'`UID` est l'un de `uids`, dans tous les agendas,
+    /// affichés ou masqués, dans un ordre quelconque : ceux qu'un import
+    /// compare au fichier ([`crate::calendar::import`]).
+    fn entries_with_uids(
+        &self,
+        uids: &[String],
+    ) -> impl Future<Output = Result<Vec<CalendarEntry>, StoreError>> + Send;
 
     /// Objet `uid` dans les agendas du compte `account`, affichés ou
     /// masqués (l'événement d'une invitation reçue par ce compte) : celui
@@ -3068,6 +3303,16 @@ mod tests {
         assert_eq!(PageSize::new(MAX_PAGE_SIZE + 1), PageSize::MAX);
         assert_eq!(PageSize::new(u32::MAX).get(), MAX_PAGE_SIZE);
         assert_eq!(PageSize::new(MAX_PAGE_SIZE).get(), MAX_PAGE_SIZE);
+    }
+
+    /// Trousseau indisponible ou accès refusé (invite de déverrouillage
+    /// refusée) : toutes les clés échoueraient de même ; une erreur du
+    /// trousseau proprement dite ne vise que sa clé.
+    #[test]
+    fn some_keyring_errors_concern_every_key() {
+        assert!(SecretStoreError::Unavailable("absent".into()).concerns_whole_keyring());
+        assert!(SecretStoreError::AccessDenied("refusé".into()).concerns_whole_keyring());
+        assert!(!SecretStoreError::Backend("clé abîmée".into()).concerns_whole_keyring());
     }
 
     #[test]

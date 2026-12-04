@@ -7,6 +7,11 @@
 // /dav/books/norelly/, carnet contacts/. Un carnet de départ porte une
 // fiche, « Camille Durand ». Le port de contrôle 8080 (HTTP, lu par les
 // scénarios et jamais par l'application) rend les fiches du carnet.
+//
+// Il publie aussi un agenda public (abonnement par lien, sans
+// identifiants) : GET /agendas/feries.ics?jeton=e2e, iCalendar avec ETag,
+// « 304 » si rien n'a changé. Un jour férié demain ; après un POST sur
+// /agendas/suivant du port de contrôle, un match le surlendemain en plus.
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -56,7 +61,52 @@ function reply(res, status, body = "", headers = {}) {
   res.end(body);
 }
 
+/** Version de l'agenda publié : 1, puis 2 avec un match en plus. */
+let feedVersion = 1;
+
+/** Date `AAAAMMJJ` du jour à `offset` jours d'aujourd'hui (UTC). */
+function dayFromNow(offset) {
+  const day = new Date(Date.now() + offset * 86_400_000);
+  return day.toISOString().slice(0, 10).replaceAll("-", "");
+}
+
+function publishedFeed() {
+  const event = (uid, offset, summary) =>
+    [
+      "BEGIN:VEVENT",
+      `UID:${uid}`,
+      "DTSTAMP:20260101T000000Z",
+      `DTSTART;VALUE=DATE:${dayFromNow(offset)}`,
+      `DTEND;VALUE=DATE:${dayFromNow(offset + 1)}`,
+      `SUMMARY:${summary}`,
+      "END:VEVENT",
+    ].join("\r\n");
+  const events = [event("ferie@norelly.test", 1, "Jour férié e2e")];
+  if (feedVersion > 1) events.push(event("match@norelly.test", 2, "Match e2e"));
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Norelly//e2e//FR",
+    ...events,
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+}
+
+/** Agenda publié : public, conditionnel (ETag). */
+function serveFeed(req, res, url) {
+  if (req.method !== "GET" || url.searchParams.get("jeton") !== "e2e") return reply(res, 404);
+  const etag = `"feed-${feedVersion}"`;
+  if (req.headers["if-none-match"] === etag) return reply(res, 304, "", { ETag: etag });
+  return reply(res, 200, publishedFeed(), {
+    "Content-Type": "text/calendar; charset=utf-8",
+    ETag: etag,
+  });
+}
+
 function handle(req, res, body) {
+  const url = new URL(req.url, "https://carddav.norelly.test");
+  if (url.pathname === "/agendas/feries.ics") return serveFeed(req, res, url);
   if (req.headers.authorization !== expected) {
     return reply(res, 401, "", { "WWW-Authenticate": 'Basic realm="norelly-e2e"' });
   }
@@ -144,6 +194,10 @@ https
 
 http
   .createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/agendas/suivant") {
+      feedVersion += 1;
+      return reply(res, 204);
+    }
     const body = JSON.stringify([...cards.values()].map((c) => c.data));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(body);

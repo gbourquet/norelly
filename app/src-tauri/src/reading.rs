@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use norelly_application::contacts::NameSenders;
 use norelly_application::reading::allow_remote_images as allow_images;
 use norelly_domain::account::AccountId;
+use norelly_domain::calendar::attachment::{calendar_attachments_to_read, is_calendar_attachment};
 use norelly_domain::connection::server_text;
 use norelly_domain::conversation::ConversationScope;
 use norelly_domain::fetch_policy::PartPath;
@@ -254,13 +255,28 @@ pub async fn open_message(
         notice: rendered.notice.map(Into::into),
         has_html: rendered.has_html,
         blocked_images: u32::try_from(rendered.blocked_images).unwrap_or(u32::MAX),
-        attachments: rendered
-            .attachments
-            .iter()
-            .filter(|a| !a.inline)
-            .map(attachment_dto)
-            .collect(),
+        attachments: attachment_dtos(&rendered.attachments),
     })
+}
+
+/// Pièces jointes listées (hors images en ligne), pour l'interface : seuls
+/// les premiers fichiers d'agenda sont marqués à lire
+/// (`calendar_attachments_to_read`).
+fn attachment_dtos(attachments: &[norelly_render::Attachment]) -> Vec<AttachmentDto> {
+    let listed: Vec<_> = attachments.iter().filter(|a| !a.inline).collect();
+    let calendar = calendar_attachments_to_read(
+        listed
+            .iter()
+            .map(|a| (a.media_type.as_str(), a.name.as_deref())),
+    );
+    listed
+        .into_iter()
+        .zip(calendar)
+        .map(|(a, calendar)| AttachmentDto {
+            calendar,
+            ..attachment_dto(a)
+        })
+        .collect()
 }
 
 /// Pièce jointe listée, pour l'interface.
@@ -272,6 +288,7 @@ fn attachment_dto(a: &norelly_render::Attachment) -> AttachmentDto {
         size: u32::try_from(a.size).unwrap_or(u32::MAX),
         available: a.available,
         can_open: !is_unsafe_to_open(a.name.as_deref().unwrap_or_default()),
+        calendar: is_calendar_attachment(&a.media_type, a.name.as_deref()),
     }
 }
 
@@ -547,6 +564,27 @@ mod tests {
             available: true,
         };
         serde_json::to_value(attachment_dto(&attachment)).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn only_the_first_calendar_attachments_are_offered() {
+        let part = |n: usize, inline: bool| norelly_render::Attachment {
+            path: norelly_domain::fetch_policy::PartPath::parse(&n.to_string())
+                .unwrap_or_else(|| panic!("chemin")),
+            name: Some(format!("billet-{n}.ics")),
+            media_type: "application/octet-stream".to_owned(),
+            size: 10,
+            content_id: None,
+            inline,
+            available: true,
+        };
+        let attachments: Vec<_> = (1..=6).map(|n| part(n, n == 1)).collect();
+        let listed = attachment_dtos(&attachments);
+        assert_eq!(
+            listed.iter().map(|a| a.calendar).collect::<Vec<_>>(),
+            vec![true, true, true, false, false],
+            "{listed:?}"
+        );
     }
 
     /// Une pièce sans nom est transmise sans nom : l'interface affiche un

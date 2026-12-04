@@ -1094,6 +1094,15 @@ impl CalendarCodec for CountingCodec {
         self.inner.encode(objects)
     }
 
+    fn encode_calendar(
+        &self,
+        name: &norelly_domain::calendar::agenda::CalendarName,
+        objects: &[CalendarObject],
+        stamp: norelly_domain::calendar::time::Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_calendar(name, objects, stamp)
+    }
+
     fn encode_itip(
         &self,
         method: Method,

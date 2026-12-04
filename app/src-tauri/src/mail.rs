@@ -25,7 +25,6 @@ use norelly_domain::mailbox::{MailboxName, Uid};
 use norelly_domain::ports::ConnectRequest;
 use norelly_domain::ports::{FetchedBody, MessageId, RemoteBodyFetcher, SettingsStore};
 use norelly_domain::reading::RemoteContent;
-use norelly_keyring::SystemSecretStore;
 use norelly_render::compose::MimeComposer;
 use norelly_render::{PartContent, Protocols, RenderNotice, RenderRequest, Rendered, Source};
 use norelly_sqlite::calendar::SqliteCalendarStore;
@@ -39,7 +38,7 @@ use tauri_specta::Event;
 
 use crate::ipc::{ComposeEventDto, FailureKindDto, SyncEventDto, connection_failure_of};
 use crate::remote_images::RemoteImageProxy;
-use crate::state::AppSecretStore;
+use crate::state::{AppKeyring, AppSecretStore};
 
 /// Délai maximal d'un téléchargement à la demande.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -134,7 +133,7 @@ impl MailServices {
         &self,
         app: &AppHandle<R>,
         account: &Account,
-        secrets: &AppSecretStore<SystemSecretStore>,
+        secrets: &AppSecretStore<AppKeyring>,
         exceptions: &SqliteCertificateExceptionStore,
         contacts: &SqliteContactBook,
     ) -> Result<(), String> {
@@ -265,7 +264,7 @@ impl MailServices {
         app: &AppHandle<R>,
         account: &Account,
         imap: ConnectRequest,
-        secrets: &AppSecretStore<SystemSecretStore>,
+        secrets: &AppSecretStore<AppKeyring>,
         exceptions: &SqliteCertificateExceptionStore,
     ) -> Result<(), String> {
         let mut workers = self.workers.lock().await;

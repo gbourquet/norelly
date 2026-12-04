@@ -1,7 +1,8 @@
 <script lang="ts">
   // Confirmation de suppression d'un agenda : dit combien d'événements
   // disparaissent avec lui. Un agenda principal n'arrive jamais ici (Rust
-  // le refuse aussi).
+  // le refuse aussi). Pour un agenda abonné, c'est un désabonnement : on
+  // pourra se réabonner avec le même lien.
   import Modal from "./Modal.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import type { CalendarManager } from "../lib/calendar-manage.svelte";
@@ -31,13 +32,19 @@
 
 <Modal
   open={open && deletion !== null}
-  title={m.calendar_delete_title({ name: deletion?.name ?? "" })}
+  title={deletion?.unsubscribe
+    ? m.calendar_unsubscribe_title({ name: deletion.name })
+    : m.calendar_delete_title({ name: deletion?.name ?? "" })}
   {onClose}
   locked={deletion?.busy ?? false}
 >
   {#if deletion !== null}
-    <p aria-live="polite">{events}</p>
-    <p>{m.calendar_delete_irreversible()}</p>
+    {#if deletion.unsubscribe}
+      <p>{m.calendar_unsubscribe_body()}</p>
+    {:else}
+      <p aria-live="polite">{events}</p>
+      <p>{m.calendar_delete_irreversible()}</p>
+    {/if}
     {#if deletion.error}
       <p class="error" role="alert">{deletion.error}</p>
     {/if}
@@ -51,7 +58,11 @@
         onclick={() => void confirm()}
         disabled={deletion.busy || deletion.count === null}
       >
-        {deletion.busy ? m.calendar_deleting() : m.calendar_delete_confirm()}
+        {#if deletion.unsubscribe}
+          {deletion.busy ? m.calendar_unsubscribing() : m.calendar_unsubscribe_confirm()}
+        {:else}
+          {deletion.busy ? m.calendar_deleting() : m.calendar_delete_confirm()}
+        {/if}
       </button>
     </div>
   {/if}

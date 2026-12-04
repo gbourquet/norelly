@@ -483,3 +483,83 @@ async fn occurrences_are_deleted_by_scope() {
         Err(EventFailure::NotFound)
     );
 }
+
+/// Agenda abonné rempli d'un événement `feed@` : ses événements ne se
+/// modifient pas ici.
+async fn subscribed(store: &InMemoryCalendarStore) -> CalendarId {
+    use norelly_domain::calendar::subscription::{FeedUrl, FeedValidators};
+    use norelly_domain::calendar::time::Instant;
+    use norelly_domain::ports::CalendarSubscriptionStore;
+    let url = FeedUrl::parse("https://example.org/f.ics").unwrap_or_else(|e| panic!("{e}"));
+    let id = store
+        .create_subscription(
+            &Calendar {
+                name: CalendarName::new("Fériés").unwrap_or_else(|e| panic!("{e}")),
+                color: LabelColor::new(0x33, 0x66, 0xcc),
+                visible: true,
+                owner: CalendarOwner::ThisComputer,
+            },
+            &url,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .id;
+    let event = norelly_test_support::calendar_store_contracts::single_event(
+        "feed@",
+        paris(day(2025, 6, 2), 10, 0),
+    );
+    store
+        .replace_feed(
+            id,
+            &[event],
+            &FeedValidators::default(),
+            Instant::saturating_from_unix_seconds(0),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    id
+}
+
+#[tokio::test]
+async fn a_subscribed_calendar_is_read_only() {
+    let store = InMemoryCalendarStore::default();
+    let work = calendar(&store, "Travail").await;
+    let feed = subscribed(&store).await;
+    fn read_only<T>() -> Result<T, EventFailure> {
+        Err(EventFailure::Store(CalendarStoreError::ReadOnlyCalendar))
+    }
+
+    // Lu, mais pas modifiable.
+    let view = read(&store, feed, "feed@")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!view.editable);
+    assert_eq!(
+        create(&store, feed, "neuf@", draft("Point", 10, 11)).await,
+        read_only()
+    );
+    assert_eq!(
+        update(&store, (feed, "feed@"), feed, draft("Autre", 10, 11)).await,
+        read_only()
+    );
+    assert_eq!(delete(&store, feed, "feed@").await, read_only());
+
+    // Ni sorti vers un autre agenda (aucune copie laissée), ni reçu.
+    assert_eq!(
+        update(&store, (feed, "feed@"), work, draft("Autre", 10, 11)).await,
+        read_only()
+    );
+    assert_eq!(
+        read(&store, work, "feed@").await,
+        Err(EventFailure::NotFound)
+    );
+    create(&store, work, "a@", draft("Point", 10, 11))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        update(&store, (work, "a@"), feed, draft("Point", 10, 11)).await,
+        read_only()
+    );
+    assert!(read(&store, work, "a@").await.is_ok());
+}

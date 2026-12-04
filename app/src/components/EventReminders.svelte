@@ -3,6 +3,7 @@
   // (minutes, heures ou jours avant ; la veille à 9 h pour une journée
   // entière), un bouton pour le retirer, un bouton pour en ajouter (au
   // plus dix). Rust revalide chaque rappel.
+  import { tick } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import BellPlusIcon from "@lucide/svelte/icons/bell-plus";
   import XIcon from "@lucide/svelte/icons/x";
@@ -22,6 +23,21 @@
 
   const form = $derived(editor.form);
   const choices = $derived(reminderChoices(form.allDay, form.reminders));
+  let addButton: HTMLButtonElement | null = $state(null);
+
+  /** Retire le rappel `index`. Le bouton cliqué disparaît avec sa ligne :
+   * le focus passe à « Ajouter un rappel », tout près, plutôt que d'être
+   * rendu au premier champ du dialogue, qui remonterait tout en haut. */
+  async function remove(index: number): Promise<void> {
+    addButton?.focus();
+    editor.removeReminder(index);
+    // Dix rappels : le bouton, encore désactivé, ne prend le focus
+    // qu'une fois le rappel retiré.
+    if (document.activeElement !== addButton) {
+      await tick();
+      addButton?.focus();
+    }
+  }
 </script>
 
 <fieldset class="reminders">
@@ -46,7 +62,7 @@
         type="button"
         aria-label={m.event_reminder_remove()}
         title={m.event_reminder_remove()}
-        onclick={() => editor.removeReminder(index)}
+        onclick={() => void remove(index)}
       >
         <XIcon size={16} aria-hidden="true" />
       </button>
@@ -54,6 +70,7 @@
   {/each}
   <div>
     <button
+      bind:this={addButton}
       class="btn"
       type="button"
       disabled={form.reminders.length >= MAX_REMINDERS}

@@ -135,7 +135,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::set_calendar_visible,
             calendar::calendar_event_count,
             calendar::delete_calendar,
+            calendar::export::export_calendar,
+            calendar::export::prepare_event_mail,
             calendar::read_calendar_planning,
+            calendar::import::preview_calendar_import,
+            calendar::import::apply_calendar_import,
+            calendar::import::discard_calendar_import,
             calendar::search::search_calendar_events,
             calendar::events::create_calendar_event,
             calendar::events::get_calendar_event,
@@ -144,6 +149,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::from_mail::prepare_event_from_message,
             calendar::from_mail::find_linked_mail,
             calendar::invitations::message_invitation,
+            calendar::attachment::calendar_attachment,
+            calendar::attachment::preview_calendar_attachment_import,
             calendar::invitation_actions::add_invitation_to_calendar,
             calendar::invitation_actions::remove_cancelled_event,
             calendar::invitations::accept_counter,
@@ -158,6 +165,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::reminders::snooze_reminder,
             calendar::reminders::dismiss_reminder,
             calendar::reminders::dismiss_all_reminders,
+            calendar::subscriptions::subscribe_calendar,
+            calendar::subscriptions::refresh_calendar_subscription,
+            calendar::subscriptions::unsubscribe_calendar,
             updates::update_status,
             updates::install_update,
         ])
@@ -165,7 +175,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::SyncEventDto,
             ipc::ComposeEventDto,
             ipc::UpdateEventDto,
-            ipc::ReminderEventDto
+            ipc::ReminderEventDto,
+            ipc::CalendarSubscriptionEventDto
         ])
         // Borne du domaine reprise telle quelle par l'interface (cases
         // cochées du carnet) : Rust reste seul juge.
@@ -254,6 +265,15 @@ pub fn run() {
                     }
                 });
             }
+            // Rafraîchissement périodique des agendas abonnés par lien.
+            let handle = app.handle().clone();
+            app.state::<state::AppState>()
+                .subscriptions
+                .start(move |updated| {
+                    handle.state::<state::AppState>().reminders.changed();
+                    let event = calendar::subscriptions::event_dto(&updated);
+                    let _ = tauri_specta::Event::emit(&event, &handle);
+                });
             // Ménage des photos de contact qu'aucun contact ne porte plus.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

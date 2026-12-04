@@ -35,6 +35,10 @@ function fakeApi() {
     setCalendarVisible: vi.fn(async () => undefined),
     calendarEventCount: vi.fn(async () => 3),
     deleteCalendar: vi.fn(async () => 3),
+    exportCalendar: vi.fn(async () => ({ events: 5, file_name: "Sport.ics" })),
+    subscribeCalendar: vi.fn(async (_url: string, name: string) => cal(10, LOCAL, { name })),
+    refreshCalendarSubscription: vi.fn(async () => true),
+    unsubscribeCalendar: vi.fn(async () => 2),
   } satisfies CalendarManageApi;
 }
 
@@ -50,6 +54,14 @@ describe("liste des agendas", () => {
     cal(1, LOCAL, { name: "Sur cet ordinateur", primary: true }),
     cal(2, { kind: "account", account: 7 }, { name: "Agenda", primary: true }),
     cal(3, { kind: "account", account: 7 }, { name: "Sport", visible: false }),
+    cal(4, LOCAL, {
+      name: "Fériés",
+      subscription: { host: "example.org", last_success: "2025-06-02T08:00:00", failure: null },
+    }),
+    cal(5, LOCAL, {
+      name: "Matchs",
+      subscription: { host: "club.example", last_success: null, failure: "not_found" },
+    }),
   ];
 
   function show(api = fakeApi()) {
@@ -60,6 +72,13 @@ describe("liste des agendas", () => {
       title: "Nouvel agenda",
       group: "Agenda",
       run: created,
+    });
+    const subscribe = vi.fn();
+    registry.register({
+      id: "calendar.subscribe",
+      title: "S'abonner à un agenda",
+      group: "Agenda",
+      run: subscribe,
     });
     const onEdit = vi.fn();
     const onDelete = vi.fn();
@@ -75,7 +94,7 @@ describe("liste des agendas", () => {
         onDelete,
       },
     });
-    return { api, created, onEdit, onDelete };
+    return { api, created, subscribe, onEdit, onDelete };
   }
 
   it("range les agendas sous leur propriétaire, avec une case par agenda", () => {
@@ -118,13 +137,17 @@ describe("liste des agendas", () => {
 
   it("le menu d'un agenda principal ne propose pas de le supprimer", async () => {
     show();
-    expect(entries(await openMenu("Agenda"))).toEqual(["Renommer…", "Changer la couleur…"]);
+    expect(entries(await openMenu("Agenda"))).toEqual([
+      "Renommer…",
+      "Changer la couleur…",
+      "Exporter…",
+    ]);
   });
 
   it("le menu d'un autre agenda propose de le renommer, le recolorer, le supprimer", async () => {
     const { onEdit, onDelete } = show();
     let menu = await openMenu("Sport");
-    expect(entries(menu)).toEqual(["Renommer…", "Changer la couleur…", "Supprimer…"]);
+    expect(entries(menu)).toEqual(["Renommer…", "Changer la couleur…", "Exporter…", "Supprimer…"]);
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Supprimer…" }));
     expect(onDelete).toHaveBeenCalledWith(calendars[2]);
     expect(onEdit).not.toHaveBeenCalled();
@@ -134,6 +157,56 @@ describe("liste des agendas", () => {
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Changer la couleur…" }));
     expect(onEdit).toHaveBeenCalledTimes(2);
     expect(onEdit).toHaveBeenLastCalledWith(calendars[2]);
+  });
+
+  it("« Exporter… » enregistre l'agenda et dit où", async () => {
+    const { api } = show();
+    const menu = await openMenu("Sport");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Exporter…" }));
+    await waitFor(() =>
+      expect(api.exportCalendar).toHaveBeenCalledWith(3, expect.any(String), expect.any(String)),
+    );
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Sport.ics");
+  });
+
+  it("« S'abonner à un agenda… » est un bouton visible qui lance la commande", async () => {
+    const { subscribe } = show();
+    await fireEvent.click(screen.getByRole("button", { name: /S'abonner à un agenda/ }));
+    expect(subscribe).toHaveBeenCalled();
+  });
+
+  it("un agenda abonné se signale en lecture seule, et son dernier échec", () => {
+    show();
+    expect(
+      screen.getByRole("img", {
+        name: "Agenda abonné (example.org) : en lecture seule, mis à jour automatiquement",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: "Dernière mise à jour impossible : Aucun agenda n'est publié à ce lien (ou plus).",
+      }),
+    ).toBeTruthy();
+    // Aucune adresse complète n'est montrée.
+    expect(document.body.textContent).not.toMatch(/https?:|webcal:/);
+  });
+
+  it("le menu d'un agenda abonné propose de le rafraîchir et de s'en désabonner", async () => {
+    const { api, onDelete } = show();
+    let menu = await openMenu("Fériés");
+    expect(entries(menu)).toEqual([
+      "Rafraîchir",
+      "Renommer…",
+      "Changer la couleur…",
+      "Exporter…",
+      "Se désabonner…",
+    ]);
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Rafraîchir" }));
+    await waitFor(() => expect(api.refreshCalendarSubscription).toHaveBeenCalledWith(4));
+    menu = await openMenu("Fériés");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Se désabonner…" }));
+    expect(onDelete).toHaveBeenCalledWith(calendars[3]);
   });
 
   it("dit pourquoi un agenda n'a pas pu être affiché ou masqué", async () => {
@@ -155,7 +228,7 @@ describe("liste des agendas", () => {
 
   it("chaque agenda a son menu « ⋯ »", () => {
     show();
-    for (const name of ["Sur cet ordinateur", "Agenda", "Sport"]) {
+    for (const name of ["Sur cet ordinateur", "Agenda", "Sport", "Fériés"]) {
       expect(screen.getByRole("button", { name: `Actions de l'agenda « ${name} »` })).toBeTruthy();
     }
   });
@@ -191,6 +264,69 @@ describe("dialogue d'un agenda", () => {
     expect(screen.getByRole("heading", { name: "Modifier l'agenda" })).toBeTruthy();
     expect(screen.queryByLabelText("Rattaché à")).toBeNull();
     expect((screen.getByLabelText("Nom") as HTMLInputElement).value).toBe("Sport");
+  });
+});
+
+describe("abonnement à un agenda par lien", () => {
+  it("s'abonne au lien collé, le nom restant facultatif", async () => {
+    const api = fakeApi();
+    const m = manager(api);
+    m.startSubscribe();
+    const onClose = vi.fn();
+    render(CalendarDialog, { open: true, accounts, manager: m, onClose });
+    expect(screen.getByRole("heading", { name: "S'abonner à un agenda" })).toBeTruthy();
+    expect(screen.queryByLabelText("Rattaché à")).toBeNull();
+    const confirm = screen.getByRole("button", { name: "S'abonner" });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.input(screen.getByLabelText("Lien de l'agenda"), {
+      target: { value: "webcal://example.org/feries.ics" },
+    });
+    await fireEvent.click(screen.getByRole("radio", { name: "Turquoise" }));
+    await fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(api.subscribeCalendar).toHaveBeenCalledWith(
+        "webcal://example.org/feries.ics",
+        "",
+        "#138d90",
+      ),
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("un lien refusé est expliqué, le dialogue reste ouvert", async () => {
+    const api = fakeApi();
+    api.subscribeCalendar.mockRejectedValueOnce(new IpcFailure("calendar_feed_invalid"));
+    const m = manager(api);
+    m.startSubscribe();
+    const onClose = vi.fn();
+    render(CalendarDialog, { open: true, accounts, manager: m, onClose });
+    await fireEvent.input(screen.getByLabelText("Lien de l'agenda"), {
+      target: { value: "https://example.org/page.html" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "S'abonner" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/agenda lisible/);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("se désabonner : l'agenda part, on pourra se réabonner", async () => {
+    const api = fakeApi();
+    const m = manager(api);
+    await m.startDelete(
+      cal(4, LOCAL, {
+        name: "Fériés",
+        subscription: { host: "example.org", last_success: null, failure: null },
+      }),
+    );
+    const onClose = vi.fn();
+    render(DeleteCalendarDialog, { open: true, manager: m, onClose });
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: "Se désabonner de « Fériés » ?" }),
+    ).toBeTruthy();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Se désabonner" }));
+    await waitFor(() => expect(api.unsubscribeCalendar).toHaveBeenCalledWith(4));
+    expect(api.deleteCalendar).not.toHaveBeenCalled();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });
 

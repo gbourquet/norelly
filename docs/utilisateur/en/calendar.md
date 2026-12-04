@@ -267,6 +267,11 @@ times, the calendar, the location and the description.
 - **Edit** opens the dialog to change whatever you want, including the
   calendar.
 - **Delete** asks for confirmation before deleting the appointment.
+- **Send by email** opens a new message with the appointment attached
+  (an `.ics` file): choose the recipients, then send. They can add it to
+  their own calendar (Google, Outlook, Apple…). The message is sent from
+  the calendar's address; for a calendar **On this computer**, from the
+  address shown in your mail.
 
 ### An appointment that repeats
 
@@ -382,6 +387,41 @@ back.
 
 Two calendars in the same place cannot have the same name.
 
+### Importing a calendar
+
+Leaving Gmail, Outlook, Apple Calendar or Thunderbird? Export your
+calendar from that program (an `.ics` file), then:
+
+1. Click **Import a calendar…**, below the list of calendars.
+2. Choose the file.
+3. In **Import into**, choose one of your calendars, or **A new
+   calendar…** (give it a name and a colour).
+4. Check what the import will do: appointments added, updated, or already
+   there and left out. Click **Import**.
+
+You can import the same file several times: appointments already there
+are not added twice, and a newer version replaces the old one.
+
+### Adding a ticket or a programme received by email
+
+A train ticket, a booking or a programme often comes with an attached
+calendar file (`.ics`). In the message's list of attachments, that file
+shows the appointment (or the number of appointments) and an **Add to
+calendar** button:
+
+1. Click **Add to calendar**.
+2. Choose the calendar, or **A new calendar…**.
+3. Click **Import**.
+
+No reply is sent. Adding the same file twice does not create duplicates.
+
+If the file would change appointments already in a calendar, the window
+first offers **A new calendar…**; choose that calendar to see which
+appointments would change. A file received by email only updates a
+personal appointment (ticket, booking): it never changes an appointment
+that has an organiser or guests (a meeting you organise, an invitation
+you received, a programme), and never adds its own reminders.
+
 ### Renaming, changing the colour, deleting
 
 Click the **⋯** button to the right of a calendar:
@@ -393,6 +433,69 @@ Click the **⋯** button to the right of a calendar:
 
 The main calendar of this computer and the one of each address cannot be
 deleted: you can only rename them, change their colour or hide them.
+
+### Exporting a calendar
+
+To keep a copy of your appointments, or to use them in another calendar
+(Google, Outlook, Apple…):
+
+1. Click the **⋯** button to the right of the calendar, then **Export…**.
+2. Choose where to save the file (it is named after the calendar and ends
+   with `.ics`), then click **Save**.
+
+Every appointment of the calendar is saved, even if the calendar is
+hidden, with its repetitions, reminders and attendees. A message below
+the list of calendars tells you where the file was saved. An empty
+calendar is not exported.
+
+### Subscribing to a published calendar
+
+Public holidays, school holidays, games, a club's calendar: many sites
+publish their calendar as a link, which often starts with `webcal://`.
+
+1. Copy the calendar's link on the site.
+2. Below the list of calendars, click **Subscribe to a calendar…**.
+3. Paste the link into **Calendar link**. Give it a name if you like
+   (otherwise the site's name is used) and choose a colour.
+4. Click **Subscribe**.
+
+The calendar appears under **On this computer**, with a small icon: it is
+**read-only** and keeps itself up to date while Norelly is open. Its
+appointments are shown like the others, but cannot be changed.
+
+If the link does not lead to a calendar, the window explains why
+(site unreachable, expired link, page that is not a calendar…) and
+nothing is created.
+
+In the subscribed calendar's **⋯** menu:
+
+- **Refresh** updates it right away;
+- **Rename…** and **Change color…** work as for your other calendars;
+- **Unsubscribe…** removes it with its appointments, after you confirm.
+  You can subscribe again later with the same link.
+
+If an update fails (connection lost, site down), a warning icon says so
+next to the calendar: the last version received stays on screen and
+Norelly tries again a little later.
+
+The link often contains a private access code: Norelly keeps it in the
+system keyring, like the passwords of your accounts, and never shows it.
+If the warning icon says the link cannot be found in the keyring,
+unsubscribe, then subscribe again with the same link. Reminders set by
+the site are not kept: a subscribed calendar never sends you
+notifications.
+
+## Importing an old calendar file (.vcs)
+
+An old Outlook or an old phone sometimes exports its calendar as a `.vcs`
+file. Norelly imports it like an `.ics` file: choose it the same way,
+check the preview, then choose the calendar that will receive it.
+
+- All-day appointments, repeats and reminders are kept.
+- Tasks, guests and attachments are not imported.
+- An appointment whose repeat has no equivalent in Norelly is not
+  imported; the preview shows how many were left out.
+- Importing the same file twice does not create duplicates.
 
 ## Good to know
 

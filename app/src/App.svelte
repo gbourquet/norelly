@@ -45,6 +45,7 @@
   import ContactDuplicatesDialog from "./components/ContactDuplicatesDialog.svelte";
   import ContactImportDialog from "./components/ContactImportDialog.svelte";
   import CardDavDialog from "./components/CardDavDialog.svelte";
+  import OnlineCalendarDialog from "./components/OnlineCalendarDialog.svelte";
   import ContactListCard from "./components/ContactListCard.svelte";
   import ContactListDialog from "./components/ContactListDialog.svelte";
   import AddToListDialog from "./components/AddToListDialog.svelte";
@@ -79,6 +80,7 @@
     reminders,
     eventDrag,
     carddav,
+    onlineCalendar,
     compose,
     contactDeletion,
     contactForm,
@@ -118,6 +120,7 @@
     let unlistenUpdate: (() => void) | null = null;
     let unlistenReminders: (() => void) | null = null;
     let unlistenSubscriptions: (() => void) | null = null;
+    let unlistenOnline: (() => void) | null = null;
     let disposed = false;
     void settings.load();
     void updates.load().catch(() => undefined);
@@ -182,6 +185,16 @@
         });
         if (disposed) offSubscriptions();
         else unlistenSubscriptions = offSubscriptions;
+        // Agenda en ligne synchronisé en arrière-plan : liste, période et
+        // fenêtre ouverte relues.
+        const offOnline = await api.onOnlineCalendarEvent((event) => {
+          void calendar.loadCalendars();
+          void calendar.load();
+          if (app.dialog === "online-calendar" && onlineCalendar.account === event.account)
+            void onlineCalendar.refresh();
+        });
+        if (disposed) offOnline();
+        else unlistenOnline = offOnline;
         void reminders.start();
       } catch {
         // Hors de Tauri (tests) : pas d'événements.
@@ -194,6 +207,7 @@
       unlistenUpdate?.();
       unlistenReminders?.();
       unlistenSubscriptions?.();
+      unlistenOnline?.();
       unregister();
     };
   });
@@ -945,6 +959,24 @@
       text: m.contacts_export_notice({ count: outcome.exported, name: outcome.file_name }),
       undoable: false,
     };
+  }}
+/>
+<OnlineCalendarDialog
+  open={app.dialog === "online-calendar"}
+  form={onlineCalendar}
+  address={app.accountById(onlineCalendar.account ?? -1)?.address ?? ""}
+  onClose={() => {
+    onlineCalendar.close();
+    app.close();
+  }}
+  onSynced={(report) => {
+    if (report !== null)
+      mail.notice = {
+        text: m.online_calendar_notice({ pulled: report.pulled, pushed: report.pushed }),
+        undoable: false,
+      };
+    void calendar.loadCalendars();
+    void calendar.load();
   }}
 />
 <CardDavDialog

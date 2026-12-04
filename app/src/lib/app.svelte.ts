@@ -22,6 +22,7 @@ import { ContactDuplicatesState } from "./contact-duplicates.svelte";
 import { ContactImportState } from "./contact-import.svelte";
 import { CalendarImportState } from "./calendar-import.svelte";
 import { CardDavState } from "./carddav.svelte";
+import { OnlineCalendarState, syncAllOnline } from "./online-calendar.svelte";
 import {
   AddToListState,
   ContactListFormState,
@@ -90,6 +91,7 @@ export type DialogName =
   | "contact-export"
   | "contact-duplicates"
   | "carddav"
+  | "online-calendar"
   | "calendar-edit"
   | "calendar-delete"
   | "calendar-import";
@@ -766,6 +768,8 @@ export const contactExport = new ContactExportState(api);
 export const contactDuplicates = new ContactDuplicatesState(api);
 /** Synchronisation du carnet avec un serveur CardDAV. */
 export const carddav = new CardDavState(api);
+/** Agenda en ligne d'un compte (CalDAV). */
+export const onlineCalendar = new OnlineCalendarState(api);
 
 /** Listes de diffusion (section « Listes » de la vue Contacts). */
 export const lists = new ContactListsState(api);
@@ -1253,6 +1257,33 @@ export function registerAppCommands(): () => void {
       },
     }),
     registry.register({
+      id: "calendar.sync-online",
+      title: m.cmd_calendar_sync_online(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_sync_online_keywords()),
+      run: async () => {
+        try {
+          const report = await syncAllOnline(
+            api,
+            app.accounts.map((a) => a.id),
+          );
+          mail.notice = {
+            text:
+              report === null
+                ? m.online_calendar_none_linked()
+                : m.online_calendar_notice({ pulled: report.pulled, pushed: report.pushed }),
+            undoable: false,
+          };
+          if (report !== null && report.pulled > 0) {
+            void calendar.loadCalendars();
+            void calendar.load();
+          }
+        } catch (e) {
+          mail.notice = { text: errorText(e), undoable: false };
+        }
+      },
+    }),
+    registry.register({
       id: "calendar.today",
       title: m.cmd_calendar_today(),
       group: m.group_calendar(),
@@ -1688,6 +1719,19 @@ export function registerAppCommands(): () => void {
       keywords: words(m.cmd_account_remove_keywords()),
       when: (ctx) => ctx.selectedAccount !== null,
       run: () => app.open("remove-account"),
+    }),
+    registry.register({
+      id: "account.online-calendar",
+      title: m.cmd_account_online_calendar(),
+      group: m.group_accounts(),
+      keywords: words(m.cmd_account_online_calendar_keywords()),
+      when: (ctx) => ctx.selectedAccount !== null,
+      run: async (ctx) => {
+        const account = ctx.selectedAccount;
+        if (account === null) return;
+        app.open("online-calendar");
+        await onlineCalendar.open(account.id);
+      },
     }),
   ];
   return () => offs.forEach((off) => off());

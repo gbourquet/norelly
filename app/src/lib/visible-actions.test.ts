@@ -422,10 +422,16 @@ describe("agenda", () => {
 
   it("liste des agendas : des boutons visibles pour créer, importer, s'abonner", () => {
     const actions = calendarListActions();
-    expect(ids(actions)).toEqual(["calendar.new", "calendar.import", "calendar.subscribe"]);
+    expect(ids(actions)).toEqual([
+      "calendar.new",
+      "calendar.import",
+      "calendar.subscribe",
+      "calendar.sync-online",
+    ]);
     expect(actions[0]?.label?.()).toBe("Nouvel agenda");
     expect(actions[1]?.label?.()).toBe("Importer un agenda…");
     expect(actions[2]?.label?.()).toBe("S'abonner à un agenda…");
+    expect(actions[3]?.label?.()).toBe("Synchroniser maintenant");
   });
 
   it("précédent et suivant disent ce qu'ils font selon la vue", () => {

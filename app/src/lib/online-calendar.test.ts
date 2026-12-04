@@ -1,0 +1,176 @@
+import { describe, expect, it, vi } from "vitest";
+import type { OnlineCalendarChoiceDto, OnlineCalendarStatus } from "./ipc/api";
+import { IpcFailure } from "./errors";
+import { OnlineCalendarState, syncAllOnline, type OnlineCalendarApi } from "./online-calendar.svelte";
+
+const none: OnlineCalendarStatus = { account: 1, link: null, last_sync: null, syncing: false };
+const linked: OnlineCalendarStatus = {
+  account: 1,
+  link: {
+    server: "https://dav.example.com/",
+    username: "alice@example.com",
+    calendars: [10, 11],
+    read_only: [11],
+  },
+  last_sync: null,
+  syncing: false,
+};
+const synced: OnlineCalendarStatus = {
+  ...linked,
+  last_sync: { at: 1_700_000_000, report: { pulled: 2, pushed: 1, skipped: 0 }, failure: null },
+};
+const choices: OnlineCalendarChoiceDto[] = [
+  { url: "https://dav.example.com/cal/home/", name: "Maison", color: null, writable: true, default: true },
+  { url: "https://dav.example.com/cal/holidays/", name: "Fériés", color: null, writable: false, default: false },
+];
+
+function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
+  let status = start;
+  const api = {
+    proposeOnlineCalendar: vi.fn(async () => ({
+      server: "example.com",
+      username: "alice@example.com",
+      oauth,
+    })),
+    onlineCalendarStatus: vi.fn(async () => status),
+    findOnlineCalendars: vi.fn(async (): Promise<OnlineCalendarChoiceDto[]> => choices),
+    linkOnlineCalendars: vi.fn(async () => {
+      status = linked;
+      return linked;
+    }),
+    syncOnlineCalendar: vi.fn(async () => {
+      status = synced;
+      return { pulled: 2, pushed: 1, skipped: 0 };
+    }),
+    unlinkOnlineCalendar: vi.fn(async () => {
+      status = none;
+      return null;
+    }),
+  } satisfies OnlineCalendarApi;
+  return api;
+}
+
+describe("agenda en ligne d'un compte", () => {
+  it("s'ouvre sur l'adresse et l'identifiant déduits du compte, même mot de passe coché", async () => {
+    const api = fakeApi();
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    expect(api.proposeOnlineCalendar).toHaveBeenCalledWith(1);
+    expect(state.server).toBe("example.com");
+    expect(state.username).toBe("alice@example.com");
+    expect(state.sameAsMail).toBe(true);
+    expect(state.linked).toBe(false);
+    expect(state.canSearch).toBe(true);
+  });
+
+  it("un compte sans mot de passe de courrier demande un mot de passe", async () => {
+    const state = new OnlineCalendarState(fakeApi(none, true));
+    await state.open(1);
+    expect(state.sameAsMail).toBe(false);
+    expect(state.canSearch).toBe(false);
+    state.password = "mot de passe d'application";
+    expect(state.canSearch).toBe(true);
+  });
+
+  it("cherche les agendas, tous cochés, puis relie ceux choisis", async () => {
+    const api = fakeApi();
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    expect(api.findOnlineCalendars).toHaveBeenCalledWith(1, "example.com", "alice@example.com", true, "");
+    expect(state.choices).toEqual(choices);
+    expect(state.chosen).toEqual(choices.map((c) => c.url));
+    state.toggle(choices[1]?.url ?? "");
+    expect(state.chosen).toEqual([choices[0]?.url]);
+    expect(await state.link("Agenda en ligne")).toBe(true);
+    expect(api.linkOnlineCalendars).toHaveBeenCalledWith(1, [choices[0]?.url], "Agenda en ligne");
+    expect(state.linked).toBe(true);
+    expect(state.choices).toBeNull();
+    expect(state.password).toBe("");
+  });
+
+  it("rien de coché : la liaison n'est pas proposée", async () => {
+    const state = new OnlineCalendarState(fakeApi());
+    await state.open(1);
+    await state.search();
+    for (const c of choices) state.toggle(c.url);
+    expect(state.canLink).toBe(false);
+  });
+
+  it("adresse modifiée : les agendas trouvés ne valent plus", async () => {
+    const state = new OnlineCalendarState(fakeApi());
+    await state.open(1);
+    await state.search();
+    state.edited();
+    expect(state.choices).toBeNull();
+    expect(state.chosen).toEqual([]);
+  });
+
+  it("montre l'erreur d'une recherche refusée sans perdre la saisie", async () => {
+    const api = fakeApi();
+    api.findOnlineCalendars.mockRejectedValueOnce(new IpcFailure("online_calendar_unauthorized"));
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    expect(state.error).toBe("Identifiant ou mot de passe refusé par le serveur de l'agenda.");
+    expect(state.choices).toBeNull();
+    expect(state.server).toBe("example.com");
+    expect(state.busy).toBe(false);
+  });
+
+  it("synchronise maintenant puis relit l'état", async () => {
+    const api = fakeApi(linked);
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    expect(await state.sync()).toEqual({ pulled: 2, pushed: 1, skipped: 0 });
+    expect(state.status).toEqual(synced);
+    api.syncOnlineCalendar.mockRejectedValueOnce(new IpcFailure("online_calendar_unreachable"));
+    expect(await state.sync()).toBeNull();
+    expect(state.error).not.toBeNull();
+  });
+
+  it("synchronisation faite en arrière-plan : l'état est relu, la saisie gardée", async () => {
+    const api = fakeApi(linked);
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await api.syncOnlineCalendar();
+    await state.refresh();
+    expect(state.status).toEqual(synced);
+    expect(api.proposeOnlineCalendar).toHaveBeenCalledOnce();
+  });
+
+  it("délie l'agenda en ligne", async () => {
+    const api = fakeApi(linked);
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.unlink();
+    expect(api.unlinkOnlineCalendar).toHaveBeenCalledWith(1);
+    expect(state.linked).toBe(false);
+  });
+
+  it("« Synchroniser maintenant » de l'agenda : chaque compte relié, bilans cumulés", async () => {
+    const api = {
+      onlineCalendarStatus: vi.fn(async (account: number) =>
+        account === 2 ? { ...none, account: 2 } : { ...linked, account },
+      ),
+      syncOnlineCalendar: vi.fn(async () => ({ pulled: 2, pushed: 1, skipped: 1 })),
+    };
+    expect(await syncAllOnline(api, [1, 2, 3])).toEqual({ pulled: 4, pushed: 2, skipped: 2 });
+    expect(api.syncOnlineCalendar).toHaveBeenCalledTimes(2);
+    expect(api.syncOnlineCalendar).not.toHaveBeenCalledWith(2);
+    // Aucun compte relié : rien à synchroniser.
+    expect(await syncAllOnline(api, [2])).toBeNull();
+    // Un échec n'empêche pas les autres comptes, puis il est signalé.
+    api.syncOnlineCalendar.mockRejectedValueOnce(new IpcFailure("online_calendar_unreachable"));
+    await expect(syncAllOnline(api, [1, 3])).rejects.toBeInstanceOf(IpcFailure);
+    expect(api.syncOnlineCalendar).toHaveBeenCalledTimes(4);
+  });
+
+  it("fermée : le mot de passe saisi est oublié", async () => {
+    const state = new OnlineCalendarState(fakeApi());
+    await state.open(1);
+    state.password = "secret";
+    state.close();
+    expect(state.password).toBe("");
+  });
+});

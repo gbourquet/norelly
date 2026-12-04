@@ -129,6 +129,7 @@ la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
 | Nouvel agenda | palette |
 | Importer un agenda… | palette |
 | S'abonner à un agenda | palette |
+| Synchroniser les agendas en ligne | palette |
 | Afficher le mois | `3` |
 | Afficher le planning | `4` |
 | Nouvel événement | `Maj+C` |
@@ -175,6 +176,7 @@ actions sont dans le menu **Plus…** du message.
 | Se reconnecter au compte sélectionné | palette |
 | Changer le mot de passe du compte sélectionné… | palette |
 | Supprimer le compte sélectionné… | palette |
+| Agenda en ligne du compte… | palette |
 
 « palette » : pas de raccourci, ouvrez la palette (`Ctrl+K`) et tapez
 quelques lettres du nom de l'action.

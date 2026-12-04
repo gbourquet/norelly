@@ -242,6 +242,91 @@ async fn request_show_needs_the_acknowledgement() {
     assert!(!ask(client).await, "connexion fermée sans accusé");
 }
 
+#[test]
+fn repeated_errors_are_logged_once_then_at_a_bounded_rate() {
+    let start = Instant::now();
+    let mut log = RepeatedError::default();
+    assert!(log.should_log(start), "première erreur journalisée");
+    assert!(!log.should_log(start + Duration::from_millis(100)));
+    assert!(!log.should_log(start + ERROR_LOG_INTERVAL - Duration::from_millis(1)));
+    assert!(
+        log.should_log(start + ERROR_LOG_INTERVAL),
+        "une fois par intervalle"
+    );
+    assert!(!log.should_log(start + ERROR_LOG_INTERVAL + Duration::from_secs(1)));
+}
+
+#[tokio::test]
+async fn retry_waits_between_failures_and_reports_once() {
+    let attempts = AtomicUsize::new(0);
+    let reports = AtomicUsize::new(0);
+    let started = Instant::now();
+    let got = retry(
+        || {
+            let n = attempts.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if n < 3 {
+                    Err(io::Error::other("instance du canal refusée"))
+                } else {
+                    Ok(n)
+                }
+            }
+        },
+        Duration::from_millis(30),
+        |_| {
+            reports.fetch_add(1, Ordering::SeqCst);
+        },
+    )
+    .await;
+    assert_eq!(got, 3, "l'écoute continue après les échecs");
+    assert_eq!(attempts.load(Ordering::SeqCst), 4);
+    assert_eq!(reports.load(Ordering::SeqCst), 1, "journalisé une fois");
+    assert!(
+        started.elapsed() >= Duration::from_millis(90),
+        "pas de boucle serrée : {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_second_launch_without_answer_is_reported_as_such() {
+    let dir = scratch("start-silent");
+    let held = try_lock(&dir.join(LOCK_FILE)).ok().flatten();
+    assert!(held.is_some());
+    let got = start_with(&dir, Duration::from_millis(200));
+    assert!(
+        matches!(got, Ok(Launch::Secondary { answered: false })),
+        "{got:?}"
+    );
+    drop(held);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn startup_notices_go_to_the_log_and_nothing_else_is_created() {
+    let dir = scratch("notice");
+    log_startup(
+        &dir,
+        &StartupNotice::LockFailed("verrou refusé (ENOLCK)".into()),
+    );
+    log_startup(&dir, &StartupNotice::NoAnswer);
+    let text = std::fs::read_to_string(dir.join(crate::logs::LOG_FILE_NAME)).unwrap_or_default();
+    assert!(text.contains(LOCK_FAILED_CODE), "{text}");
+    assert!(text.contains("verrou refusé (ENOLCK)"), "{text}");
+    assert!(text.contains(NO_ANSWER_CODE), "{text}");
+    // Ni base, ni autre fichier : seul le journal.
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(names, vec![crate::logs::LOG_FILE_NAME.to_owned()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 mod unix {
     use std::os::unix::fs::PermissionsExt;
@@ -259,14 +344,13 @@ mod unix {
         let data = scratch("rt-data");
         let runtime = scratch("rt-runtime");
         let endpoint = Endpoint::with_runtime_dir(&data, Some(runtime.as_os_str()));
-        assert_eq!(endpoint.path.parent(), Some(runtime.as_path()));
-        let name = endpoint
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned());
+        // D'abord `XDG_RUNTIME_DIR`, puis le répertoire de données.
         assert_eq!(
-            name.as_deref(),
-            Some(format!("norelly-{:016x}.sock", data_dir_fingerprint(&data)).as_str())
+            endpoint.paths,
+            vec![
+                runtime.join(format!("norelly-{:016x}.sock", data_dir_fingerprint(&data))),
+                data.join("norelly.sock"),
+            ]
         );
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&runtime);
@@ -285,7 +369,7 @@ mod unix {
             Some(open.clone().into_os_string()),
         ] {
             let endpoint = Endpoint::with_runtime_dir(&data, runtime.as_deref());
-            assert_eq!(endpoint.path, fallback, "{runtime:?}");
+            assert_eq!(endpoint.paths, vec![fallback.clone()], "{runtime:?}");
         }
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&open);
@@ -295,11 +379,11 @@ mod unix {
     async fn bound_socket_is_private_and_replaces_a_stale_one() {
         let data = scratch("bind");
         let endpoint = Endpoint::with_runtime_dir(&data, None);
-        let _ = std::fs::write(&endpoint.path, b"reste d'un plantage");
+        let _ = std::fs::write(&endpoint.paths[0], b"reste d'un plantage");
         let listener = imp::bind(&endpoint);
         assert!(listener.is_ok(), "{:?}", listener.err());
         assert_eq!(mode(&data), 0o700);
-        assert_eq!(mode(&endpoint.path), 0o600);
+        assert_eq!(mode(&endpoint.paths[0]), 0o600);
         drop(listener);
         let _ = std::fs::remove_dir_all(&data);
     }
@@ -316,14 +400,14 @@ mod unix {
         let server = tokio::spawn(imp::serve(listener, show, Duration::from_millis(200)));
         // Connexion muette, gardée ouverte : elle ne retient la suivante
         // que le délai de lecture.
-        let silent = tokio::net::UnixStream::connect(&endpoint.path).await;
+        let silent = tokio::net::UnixStream::connect(&endpoint.paths[0]).await;
         assert!(silent.is_ok());
         let started = Instant::now();
         assert!(request_show(&endpoint, Duration::from_secs(2)).await);
         assert!(started.elapsed() < Duration::from_secs(2));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         // Demande différente : rien.
-        if let Ok(mut other) = tokio::net::UnixStream::connect(&endpoint.path).await {
+        if let Ok(mut other) = tokio::net::UnixStream::connect(&endpoint.paths[0]).await {
             let _ = other.write_all(b"NORELLY SHOW 9\n").await;
             let mut ack = [0u8; 1];
             let read = tokio::time::timeout(Duration::from_secs(1), other.read(&mut ack)).await;
@@ -332,6 +416,77 @@ mod unix {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         server.abort();
         drop(silent);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Sert `endpoint` (instance principale) ; tâche à arrêter.
+    fn serving(endpoint: &Endpoint) -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let listener = match imp::bind(endpoint) {
+            Ok(l) => l,
+            Err(e) => panic!("socket : {e}"),
+        };
+        let (calls, show) = counter(true);
+        let server = tokio::spawn(imp::serve(listener, show, Duration::from_millis(200)));
+        (calls, server)
+    }
+
+    #[tokio::test]
+    async fn a_second_launch_with_another_runtime_dir_still_reaches_the_instance() {
+        let data = scratch("rt-other-data");
+        let runtime = scratch("rt-other-runtime");
+        // L'instance principale a été lancée sans `XDG_RUNTIME_DIR`.
+        let primary = Endpoint::with_runtime_dir(&data, None);
+        let (calls, server) = serving(&primary);
+        let second = Endpoint::with_runtime_dir(&data, Some(runtime.as_os_str()));
+        assert!(request_show(&second, Duration::from_secs(2)).await);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&runtime);
+    }
+
+    #[tokio::test]
+    async fn a_too_long_runtime_socket_path_falls_back_to_the_data_dir() {
+        let data = scratch("rt-long-data");
+        let runtime = scratch("rt-long-runtime").join("r".repeat(120));
+        if let Err(e) = crate::state::create_private_dir(&runtime) {
+            panic!("répertoire {} : {e}", runtime.display());
+        }
+        let endpoint = Endpoint::with_runtime_dir(&data, Some(runtime.as_os_str()));
+        assert_eq!(endpoint.paths.len(), 2);
+        let (calls, server) = serving(&endpoint);
+        assert!(
+            data.join("norelly.sock").exists(),
+            "socket dans les données"
+        );
+        assert!(request_show(&endpoint, Duration::from_secs(2)).await);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&data);
+        if let Some(parent) = runtime.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn a_second_launch_that_brought_the_window_back_is_reported_as_answered() {
+        let data = scratch("start-answered");
+        let held = try_lock(&data.join(LOCK_FILE)).ok().flatten();
+        assert!(held.is_some());
+        let runtime = match tokio::runtime::Runtime::new() {
+            Ok(r) => r,
+            Err(e) => panic!("runtime : {e}"),
+        };
+        let endpoint = Endpoint::for_data_dir(&data);
+        let (calls, server) = runtime.block_on(async { serving(&endpoint) });
+        let got = start_with(&data, Duration::from_millis(200));
+        assert!(
+            matches!(got, Ok(Launch::Secondary { answered: true })),
+            "{got:?}"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        server.abort();
+        drop(held);
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -360,6 +515,75 @@ mod unix {
             "{elapsed:?}"
         );
         drop(listener);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+
+    use super::*;
+
+    /// Ouvre le canal dès que l'instance principale l'a créé.
+    async fn open_when_ready(name: &str) -> NamedPipeClient {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match ClientOptions::new().open(name) {
+                Ok(client) => return client,
+                Err(e) if Instant::now() >= deadline => panic!("canal {name} : {e}"),
+                Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_server_claiming_the_first_instance_is_refused() {
+        let data = scratch("pipe-first");
+        let endpoint = Endpoint::for_data_dir(&data);
+        let first = imp::create(&endpoint.name, true);
+        assert!(first.is_ok(), "{:?}", first.err());
+        assert!(
+            imp::create(&endpoint.name, true).is_err(),
+            "nom déjà tenu : refusé"
+        );
+        drop(first);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn serving_acknowledges_the_request_and_a_silent_client_only_delays_others() {
+        let data = scratch("pipe-serve");
+        let endpoint = Endpoint::for_data_dir(&data);
+        let (calls, show) = counter(true);
+        let server = tokio::spawn(imp::serve_endpoint(
+            endpoint.clone(),
+            show,
+            Duration::from_millis(500),
+        ));
+        // Client muet, gardé ouvert : il ne retient la suite que 500 ms.
+        let silent = open_when_ready(&endpoint.name).await;
+        let started = Instant::now();
+        assert!(request_show(&endpoint, Duration::from_secs(2)).await);
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_millis(1500), "{elapsed:?}");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "accusé pour la ligne attendue"
+        );
+        // Ligne différente : fermée sans accusé.
+        let mut other = open_when_ready(&endpoint.name).await;
+        let _ = other.write_all(b"NORELLY SHOW 9\n").await;
+        let mut ack = [0u8; 1];
+        let read = tokio::time::timeout(Duration::from_secs(2), other.read(&mut ack)).await;
+        assert!(
+            matches!(read, Ok(Ok(0) | Err(_))),
+            "fermée sans accusé : {read:?}"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        server.abort();
+        drop(silent);
         let _ = std::fs::remove_dir_all(&data);
     }
 }

@@ -66,9 +66,101 @@ pub enum Launch {
         lock: InstanceLock,
         endpoint: Endpoint,
     },
-    /// Une autre instance tourne (sa fenêtre a été ramenée, ou elle ne
-    /// répond pas) : ce processus se termine sans rien ouvrir.
-    Secondary,
+    /// Une autre instance tourne : ce processus se termine sans rien
+    /// ouvrir. `answered` : sa fenêtre a été ramenée (sinon, elle n'a pas
+    /// répondu et tient toujours le verrou).
+    Secondary { answered: bool },
+}
+
+/// Code journalisé quand le verrou ne peut pas être pris.
+pub const LOCK_FAILED_CODE: &str = "instance_lock_failed";
+
+/// Code journalisé quand l'instance qui tient le verrou n'a pas répondu.
+pub const NO_ANSWER_CODE: &str = "instance_no_answer";
+
+/// Issue du démarrage à journaliser : aucune fenêtre ni base n'existe, le
+/// journal est le seul témoin (Rust n'affiche aucun texte, ADR-011).
+#[derive(Debug)]
+pub enum StartupNotice {
+    /// Verrou impossible à prendre (droits, système de fichiers sans
+    /// verrous) : cause brute, sans secret.
+    LockFailed(String),
+    /// L'instance qui tient le verrou n'a pas répondu dans les délais.
+    NoAnswer,
+}
+
+/// Écrit `notice` dans le journal de `data_dir`, sans installer de
+/// collecteur global ni rien ouvrir d'autre (ni base, ni fenêtre). Journal
+/// inutilisable : rien n'est écrit.
+pub fn log_startup(data_dir: &Path, notice: &StartupNotice) {
+    let Ok(subscriber) = crate::logs::subscriber(data_dir) else {
+        return;
+    };
+    tracing::subscriber::with_default(subscriber, || match notice {
+        StartupNotice::LockFailed(detail) => {
+            tracing::error!(code = LOCK_FAILED_CODE, detail = %detail, "instance unique : démarrage impossible");
+        }
+        StartupNotice::NoAnswer => {
+            tracing::warn!(
+                code = NO_ANSWER_CODE,
+                "instance unique : l'instance lancée ne répond pas"
+            );
+        }
+    });
+}
+
+/// Intervalle minimal entre deux journalisations d'une erreur répétée de
+/// l'écoute.
+pub const ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Pause entre deux essais de l'écoute après une erreur : jamais de boucle
+/// serrée.
+pub const RETRY_PAUSE: Duration = Duration::from_millis(100);
+
+/// Erreur répétée de l'écoute : journalisée la première fois, puis au plus
+/// une fois par [`ERROR_LOG_INTERVAL`].
+#[derive(Debug, Default)]
+pub struct RepeatedError {
+    last: Option<Instant>,
+}
+
+impl RepeatedError {
+    /// L'erreur survenue à `now` doit-elle être journalisée ?
+    pub fn should_log(&mut self, now: Instant) -> bool {
+        let due = self
+            .last
+            .is_none_or(|last| now.saturating_duration_since(last) >= ERROR_LOG_INTERVAL);
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+/// Réessaie `attempt` jusqu'au succès, avec `pause` entre deux échecs ;
+/// `report` reçoit la première erreur, puis au plus une par
+/// [`ERROR_LOG_INTERVAL`].
+pub async fn retry<T, F, Fut>(
+    mut attempt: F,
+    pause: Duration,
+    mut report: impl FnMut(&io::Error),
+) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = io::Result<T>>,
+{
+    let mut errors = RepeatedError::default();
+    loop {
+        match attempt().await {
+            Ok(value) => return value,
+            Err(e) => {
+                if errors.should_log(Instant::now()) {
+                    report(&e);
+                }
+                tokio::time::sleep(pause).await;
+            }
+        }
+    }
 }
 
 /// Prend le verrou de l'instance unique, avant toute ouverture de la base.
@@ -77,16 +169,26 @@ pub enum Launch {
 ///
 /// # Errors
 /// Répertoire de données ou fichier verrou inutilisable (droits, système
-/// de fichiers) : message à afficher, sans secret.
+/// de fichiers sans verrous) : cause brute, sans secret, à journaliser
+/// ([`log_startup`]).
 pub fn start(data_dir: &Path) -> Result<Launch, String> {
+    start_with(data_dir, LOCK_WAIT)
+}
+
+/// [`start`], le verrou étant réessayé pendant `wait` sans réponse.
+pub(crate) fn start_with(data_dir: &Path, wait: Duration) -> Result<Launch, String> {
     crate::state::create_private_dir(data_dir)
         .map_err(|e| format!("{}: {e}", data_dir.display()))?;
     let endpoint = Endpoint::for_data_dir(data_dir);
     let path = data_dir.join(LOCK_FILE);
+    let mut answered = false;
     let lock = claim(
         &path,
-        || tauri::async_runtime::block_on(request_show(&endpoint, NOTIFY_TIMEOUT)),
-        LOCK_WAIT,
+        || {
+            answered = tauri::async_runtime::block_on(request_show(&endpoint, NOTIFY_TIMEOUT));
+            answered
+        },
+        wait,
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(match lock {
@@ -94,7 +196,7 @@ pub fn start(data_dir: &Path) -> Result<Launch, String> {
             lock: InstanceLock { _file: file },
             endpoint,
         },
-        None => Launch::Secondary,
+        None => Launch::Secondary { answered },
     })
 }
 
@@ -237,12 +339,17 @@ async fn ask<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) -> bool {
 
 /// Second lancement : demande à l'instance principale de ramener sa
 /// fenêtre. `false` si elle ne répond pas dans `timeout`.
+/// Chaque point possible est essayé dans l'ordre, jusqu'au premier accusé.
 pub async fn request_show(endpoint: &Endpoint, timeout: Duration) -> bool {
     tokio::time::timeout(timeout, async {
-        match imp::connect(endpoint).await {
-            Ok(stream) => ask(stream).await,
-            Err(_) => false,
+        for point in endpoint.points() {
+            if let Ok(stream) = imp::connect(point).await
+                && ask(stream).await
+            {
+                return true;
+            }
         }
+        false
     })
     .await
     .unwrap_or(false)
@@ -258,14 +365,18 @@ mod imp {
 
     use tokio::net::{UnixListener, UnixStream};
 
-    /// Point local : chemin de la socket Unix.
+    /// Point local : chemins possibles de la socket Unix, dans l'ordre
+    /// (`XDG_RUNTIME_DIR` s'il est privé, puis le répertoire de données).
+    /// L'instance principale écoute au premier où la socket peut être
+    /// créée ; un second lancement les essaie tous : l'environnement des
+    /// deux lancements peut différer.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Endpoint {
-        pub(super) path: PathBuf,
+        pub(super) paths: Vec<PathBuf>,
     }
 
     impl Endpoint {
-        /// Socket dans `XDG_RUNTIME_DIR` s'il est privé, sinon dans le
+        /// Socket dans `XDG_RUNTIME_DIR` s'il est privé, puis dans le
         /// répertoire de données.
         #[must_use]
         pub fn for_data_dir(data_dir: &Path) -> Self {
@@ -274,7 +385,7 @@ mod imp {
 
         /// Socket dans `runtime_dir` s'il est privé (chemin absolu d'un
         /// vrai répertoire, au propriétaire du répertoire de données, sans
-        /// droit pour les autres), sinon dans le répertoire de données.
+        /// droit pour les autres), puis dans le répertoire de données.
         #[must_use]
         pub fn with_runtime_dir(data_dir: &Path, runtime_dir: Option<&OsStr>) -> Self {
             let owner = std::fs::metadata(data_dir).map(|m| m.uid()).ok();
@@ -284,28 +395,51 @@ mod imp {
                         m.is_dir() && Some(m.uid()) == owner && m.mode() & 0o077 == 0
                     })
             });
-            let path = match private {
-                Some(dir) => dir.join(format!(
+            let runtime = private.map(|dir| {
+                dir.join(format!(
                     "norelly-{:016x}.sock",
                     super::data_dir_fingerprint(data_dir)
-                )),
-                None => data_dir.join("norelly.sock"),
-            };
-            Self { path }
+                ))
+            });
+            Self {
+                paths: runtime
+                    .into_iter()
+                    .chain([data_dir.join("norelly.sock")])
+                    .collect(),
+            }
+        }
+
+        /// Chemins à essayer, dans l'ordre.
+        pub(super) fn points(&self) -> &[PathBuf] {
+            &self.paths
         }
     }
 
-    /// Crée la socket, accessible au seul utilisateur. Une socket restée
-    /// d'un plantage est remplacée : le verrou, tenu, garantit qu'aucune
-    /// autre instance ne l'utilise.
+    /// Crée la socket au premier emplacement possible (un chemin trop long
+    /// pour une adresse de socket passe au suivant).
     pub(super) fn bind(endpoint: &Endpoint) -> io::Result<UnixListener> {
-        match std::fs::remove_file(&endpoint.path) {
+        let mut last = io::Error::new(io::ErrorKind::NotFound, "aucun emplacement de socket");
+        for path in &endpoint.paths {
+            match bind_at(path) {
+                Ok(listener) => return Ok(listener),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    /// Crée la socket `path`, accessible au seul utilisateur (son
+    /// répertoire est déjà en 0700). Une socket restée d'un plantage est
+    /// remplacée : le verrou, tenu, garantit qu'aucune autre instance ne
+    /// l'utilise.
+    fn bind_at(path: &Path) -> io::Result<UnixListener> {
+        match std::fs::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
-        let listener = UnixListener::bind(&endpoint.path)?;
-        std::fs::set_permissions(&endpoint.path, std::fs::Permissions::from_mode(0o600))?;
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         Ok(listener)
     }
 
@@ -316,15 +450,13 @@ mod imp {
         read_timeout: Duration,
     ) {
         loop {
-            match listener.accept().await {
-                Ok((stream, _)) => {
-                    super::answer(stream, &show, read_timeout).await;
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "instance unique : connexion refusée");
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-            }
+            let (stream, _) = super::retry(
+                || listener.accept(),
+                super::RETRY_PAUSE,
+                |e| tracing::warn!(error = %e, "instance unique : connexion refusée"),
+            )
+            .await;
+            super::answer(stream, &show, read_timeout).await;
         }
     }
 
@@ -337,8 +469,8 @@ mod imp {
         Ok(())
     }
 
-    pub(super) async fn connect(endpoint: &Endpoint) -> io::Result<UnixStream> {
-        UnixStream::connect(&endpoint.path).await
+    pub(super) async fn connect(path: &Path) -> io::Result<UnixStream> {
+        UnixStream::connect(path).await
     }
 }
 
@@ -372,11 +504,16 @@ mod imp {
                 ),
             }
         }
+
+        /// Noms à essayer : un seul.
+        pub(super) fn points(&self) -> &[String] {
+            std::slice::from_ref(&self.name)
+        }
     }
 
     /// Instance du canal, locale seulement. La première exige que le nom
     /// soit libre : un canal déjà créé par un autre processus est refusé.
-    fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+    pub(super) fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
         ServerOptions::new()
             .first_pipe_instance(first)
             .reject_remote_clients(true)
@@ -384,7 +521,9 @@ mod imp {
     }
 
     /// Traite les connexions une à une, sans fin. L'instance suivante est
-    /// créée avant de traiter la connexion, pour que le nom reste tenu.
+    /// créée avant de traiter la connexion, pour que le nom reste tenu ;
+    /// impossible à créer, elle est réessayée (pause, erreur journalisée
+    /// au plus une fois par intervalle) sans arrêter l'écoute.
     pub(super) async fn serve_endpoint(
         endpoint: Endpoint,
         show: impl Fn() -> bool + Send + Sync + 'static,
@@ -393,7 +532,12 @@ mod imp {
         let mut server = create(&endpoint.name, true)?;
         loop {
             let connected = server.connect().await;
-            let next = create(&endpoint.name, false)?;
+            let next = super::retry(
+                || std::future::ready(create(&endpoint.name, false)),
+                super::RETRY_PAUSE,
+                |e| tracing::warn!(error = %e, "instance unique : canal suivant indisponible"),
+            )
+            .await;
             if connected.is_ok() {
                 super::answer(server, &show, read_timeout).await;
             }
@@ -403,9 +547,9 @@ mod imp {
 
     /// Ouvre le canal (niveau d'usurpation « identification », défaut de
     /// `tokio`) ; réessaie tant que toutes ses instances sont occupées.
-    pub(super) async fn connect(endpoint: &Endpoint) -> io::Result<NamedPipeClient> {
+    pub(super) async fn connect(name: &str) -> io::Result<NamedPipeClient> {
         loop {
-            match ClientOptions::new().open(&endpoint.name) {
+            match ClientOptions::new().open(name) {
                 Ok(client) => return Ok(client),
                 Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
                     tokio::time::sleep(Duration::from_millis(50)).await;

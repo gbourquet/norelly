@@ -350,19 +350,31 @@ pub fn run() {
     // Instance unique (ADR-006) : verrou pris avant l'ouverture de la base
     // (`setup`) et avant la création de la fenêtre (au lancement de la
     // boucle d'événements). Un second lancement ramène la fenêtre de
-    // l'instance déjà lancée et se termine sans rien ouvrir.
-    let launch = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())
-        .and_then(|data_dir| single_instance::start(&data_dir));
-    match launch {
+    // l'instance déjà lancée et se termine sans rien ouvrir. Un échec est
+    // écrit dans le journal (seul témoin : ni fenêtre ni base à ce stade).
+    let data_dir = match app.path().app_data_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("Norelly : démarrage impossible ({e})");
+            std::process::exit(1);
+        }
+    };
+    match single_instance::start(&data_dir) {
         Ok(single_instance::Launch::Primary { lock, endpoint }) => {
             app.manage(lock);
             app.manage(endpoint);
         }
-        Ok(single_instance::Launch::Secondary) => return,
+        Ok(single_instance::Launch::Secondary { answered }) => {
+            if !answered {
+                single_instance::log_startup(&data_dir, &single_instance::StartupNotice::NoAnswer);
+            }
+            return;
+        }
         Err(e) => {
+            single_instance::log_startup(
+                &data_dir,
+                &single_instance::StartupNotice::LockFailed(e.clone()),
+            );
             eprintln!("Norelly : démarrage impossible ({e})");
             std::process::exit(1);
         }

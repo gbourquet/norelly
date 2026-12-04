@@ -694,6 +694,5 @@ utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
   participants.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
-- Tâches.
 - S'abonner à un agenda publié qui demande un identifiant et un mot
   de passe.

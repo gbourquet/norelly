@@ -1,0 +1,67 @@
+# Noter vos tâches
+
+[← Retour au sommaire](README.md)
+
+Les **tâches** sont vos choses à faire : acheter du pain, rappeler le
+plombier, envoyer le rapport. Notez-les dans Norelly, cochez-les quand
+c'est fait, rangez-les dans plusieurs listes. Elles restent sur votre
+ordinateur.
+
+## Ouvrir les tâches
+
+En haut du panneau de gauche, trois boutons côte à côte : **Courrier**,
+**Agenda** et **Tâches**. Cliquez sur **Tâches** : votre liste **Mes
+tâches** s'affiche. Elle existe déjà, vous n'avez rien à créer. Cliquez
+sur **Courrier** pour revenir à vos messages.
+
+![Les tâches : les listes à gauche, les tâches de « Mes tâches » à droite](captures/tasks-list.png)
+
+## Ajouter une tâche
+
+En haut de la liste, cliquez dans le champ **Ajouter une tâche**, tapez
+ce qu'il y a à faire, puis appuyez sur **Entrée** (ou cliquez sur
+**Ajouter**). La tâche s'ajoute en bas de la liste.
+
+## Cocher une tâche faite
+
+Cliquez sur la **case** devant la tâche : elle quitte la liste des
+choses à faire.
+
+Pour revoir ce que vous avez déjà fait, cliquez sur **Afficher les tâches
+faites**, sous la liste : elles apparaissent barrées. Décochez une tâche
+pour la remettre à faire.
+
+## Ajouter des notes ou une échéance
+
+Cliquez sur **Modifier** à droite de la tâche (ou sur son titre). Une
+fenêtre s'ouvre :
+
+- **Titre** : ce qu'il y a à faire ;
+- **Notes** : tout ce qui peut aider (un numéro de téléphone, une
+  adresse…) ;
+- **Échéance** : le jour où la tâche doit être faite ; ajoutez une
+  **Heure** si besoin. **Retirer l'échéance** l'efface.
+
+Cliquez sur **Enregistrer**. L'échéance s'affiche sous le titre de la
+tâche.
+
+![La fenêtre d'une tâche : titre, notes et échéance](captures/tasks-dialog.png)
+
+## Supprimer une tâche
+
+Cliquez sur **Supprimer** à droite de la tâche.
+
+## Ranger vos tâches dans des listes
+
+- **Nouvelle liste**, sous vos listes dans le panneau de gauche : donnez
+  un nom (« Courses », « Travail »…) puis cliquez sur **Créer**.
+- Cliquez sur une liste pour voir ses tâches. Le nombre à côté de son nom
+  est celui des tâches qui restent à faire.
+- Le bouton **⋯** d'une liste permet de la **renommer** ou de la
+  **supprimer** (avec toutes ses tâches, après confirmation). **Mes
+  tâches** se renomme mais ne se supprime pas.
+
+## Au clavier
+
+`Ctrl+3` ouvre les tâches. Voir l'[aide-mémoire des
+raccourcis](shortcuts.md).

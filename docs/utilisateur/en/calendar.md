@@ -8,8 +8,8 @@ look at them, change them and delete them.
 
 ## Opening the calendar
 
-At the top of the left-hand panel, there are two buttons side by side:
-**Mail** and **Calendar**. Click **Calendar**: the current week appears,
+At the top of the left-hand panel, there are three buttons side by side:
+**Mail**, **Calendar** and **Tasks**. Click **Calendar**: the current week appears,
 across the whole width of the window. Click **Mail** to go back to your
 messages.
 

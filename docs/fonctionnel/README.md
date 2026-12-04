@@ -128,6 +128,7 @@ Norelly est un client de messagerie **IMAP/SMTP** de bureau, pour
 | Agenda : partager un agenda en ligne (inviter, droits, retirer un accès, accepter un agenda partagé) | [partage-agenda.md](partage-agenda.md) |
 | Agenda : invitations par mail (carte en tête du message, conflit, expéditeur douteux, invitation en attente dans l'agenda, organiser une réunion) | [invitations.md](invitations.md) |
 | Agenda : disponibilités des participants d'une réunion, créneaux libres proposés, envoyer ses disponibilités par mail | [disponibilites.md](disponibilites.md) |
+| Tâches : noter, cocher et ranger ses tâches dans des listes ; notes et échéance | [taches.md](taches.md) |
 | Notifier les nouveaux messages | [notifications.md](notifications.md) |
 | Paramètres, langue et mises à jour | [parametres.md](parametres.md) |
 | Commandes : souris, clavier, palette, accessibilité | [clavier.md](clavier.md) |

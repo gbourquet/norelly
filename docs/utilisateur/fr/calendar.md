@@ -8,8 +8,8 @@ consultez, les modifiez et les supprimez.
 
 ## Ouvrir l'agenda
 
-En haut du panneau de gauche, deux boutons côte à côte : **Courrier** et
-**Agenda**. Cliquez sur **Agenda** : la semaine en cours s'affiche, sur
+En haut du panneau de gauche, trois boutons côte à côte : **Courrier**,
+**Agenda** et **Tâches**. Cliquez sur **Agenda** : la semaine en cours s'affiche, sur
 toute la largeur de la fenêtre. Cliquez sur **Courrier** pour revenir à
 vos messages.
 

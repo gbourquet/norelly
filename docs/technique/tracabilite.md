@@ -1687,6 +1687,55 @@ le faux serveur CalDAV, `crates/adapters/webdav/tests/freebusy.rs`),
 `MeetingAvailabilityPanel.test.ts`, `visible-actions.test.ts`,
 `docs.test.ts`.
 
+## Tâches : noter, cocher et ranger ses tâches
+
+Fiche : [taches.md](../fonctionnel/taches.md).
+Décision : ADR-018 (types civils, traducteur iCalendar, bascule
+Courrier / Agenda / Tâches).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Tâche calquée sur VTODO (RFC 5545 § 3.6.2) : `UID` obligatoire, titre obligatoire, notes, échéance (jour, heure flottante, UTC ou d'un fuseau connu), état (`NEEDS-ACTION`, `IN-PROCESS`, `COMPLETED`, `CANCELLED`), instant de fin UTC ; textes bornés, sans caractère de contrôle ; faite = `COMPLETED`, ou sans état avec une fin | `crates/domain/src/tasks/task.rs` (`Task::new`, `Task::is_done`) |
+| Cocher : `COMPLETED` et instant de fin (gardé si déjà faite) ; décocher : `NEEDS-ACTION`, fin retirée | `crates/domain/src/tasks/task.rs` (`completed_at`, `reopened`) |
+| Saisie : titre sans blancs autour, notes aux fins de ligne normalisées ; une tâche modifiée garde son `UID`, son état, sa fin et ses propriétés inconnues | `crates/domain/src/tasks/edit.rs` (`new_task`, `edited_task`) |
+| Listes : nom obligatoire et borné, libre à la casse près ; une seule liste par défaut, jamais supprimée ; créée d'office si absente | `crates/domain/src/tasks/list.rs` (`check_list_name_free`, `needs_default_list`, `StoredTaskList::can_be_deleted`), `crates/application/src/tasks.rs` |
+| Pages de tâches par curseur (identifiant croissant = ordre d'ajout), à faire et faites lues à part, taille bornée | `crates/domain/src/tasks/page.rs` |
+| Ports `TaskStore` (écritures) et `TaskQuery` (lectures d'écran) ; `UID` unique dans une liste | `crates/domain/src/ports.rs` |
+| Traducteur : VTODO lus à part des événements (`DecodedCalendar::tasks`), bornés (`MAX_ICALENDAR_TASKS`), refusés, en double ou occurrences (`RECURRENCE-ID`) écartés et comptés ; propriétés hors modèle (priorité, rappel, état inconnu) gardées et réécrites telles quelles ; écriture d'une tâche (ressource) et d'une liste (export) | `crates/adapters/calendar/src/todo.rs` |
+| Stockage : migration 40 (`task_lists`, `tasks`), une liste par défaut (index unique partiel), suppression en cascade ; tâche en JSON revalidée à la lecture (`Task::from_stored`, réservé à l'adaptateur SQLite et aux tests du domaine par `check-domain-deps.sh`) ; ligne illisible écartée et journalisée sans couper les pages | `crates/adapters/sqlite/src/tasks.rs`, `crates/adapters/sqlite/src/tasks/record.rs` |
+| Commandes : listes (`TaskListId::new`, `TaskListName::new`), tâches (`TaskId::new`), échéance (`Date::new`, `Time::new`, fuseau de l'utilisateur revalidé) revalidés ; `UID` tiré à l'entrée ; refus en `task_list_exists` (`task_list_name`), `task_list_default` (`task_list`), `invalid_input` (`task_title`, `task_notes`, `task_due`, `task_list`, `task`, `cursor`, `time_zone`), `not_found` | `app/src-tauri/src/tasks.rs` |
+| Interface : liste choisie, pages, section des tâches faites dépliable, ajout par le titre, case, modification, suppression ; champs de l'échéance (jour, heure facultative) ; aucune décision | `app/src/lib/tasks.svelte.ts` |
+| Éléments visibles : bouton **Tâches** de la bascule, listes du panneau avec leur menu « ⋯ » (sans « Supprimer la liste… » pour la liste par défaut), bouton **Nouvelle liste**, champ et bouton **Ajouter**, case, boutons **Modifier** et **Supprimer** de chaque tâche, **Afficher les tâches faites** | `app/src/lib/visible-actions.ts` (`viewSwitchActions`), `Sidebar.svelte`, `TaskLists.svelte`, `TasksView.svelte`, `TaskDialog.svelte`, `TaskListDialog.svelte`, `DeleteTaskListDialog.svelte` |
+
+### Clés des messages
+
+`sidebar_tasks`, `group_tasks`, `cmd_tasks*`, `tasks_*`, `field_task*`,
+`err_task_list_exists`, `err_task_list_default`.
+
+### Commandes
+
+`tasks.open` (`Ctrl+3`), `tasks.new-list`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/tasks/` (tâche, saisie, listes, pages).
+- Traducteur : contrat `task_codec_contract`
+  (`crates/test-support/src/tasks_contracts.rs`) joué contre le faux et
+  `ICalendarCodec` ; VTODO hostiles et hors modèle
+  (`crates/adapters/calendar/tests/tasks.rs`).
+- Stockage : contrat `task_store_contract` joué contre
+  `InMemoryTaskStore` et `SqliteTaskStore` ; ligne illisible
+  (`crates/adapters/sqlite/src/tasks/tests.rs`) ; montée depuis chaque
+  version (`upgrade_from_every_previous_version_keeps_data`).
+- Cas d'usage contre les faux (`crates/application/src/tasks/tests.rs`).
+- Commandes contre SQLite réel (`app/src-tauri/src/tasks/tests.rs`).
+- Interface : `tasks.test.ts`, `app-tasks.test.ts`,
+  `visible-actions.test.ts`, `docs.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/tasks.e2e.mjs` ; captures
+  `tasks-*`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

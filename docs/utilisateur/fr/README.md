@@ -57,9 +57,11 @@ vous avez choisi le mode sombre dans les réglages de Windows ou de Linux.
    contact, lui écrire.
 5. [Consulter votre agenda](calendar.md) : la semaine, un jour, ajouter,
    modifier ou supprimer un rendez-vous, aller à une date.
-6. [Que faire quand un message d'erreur s'affiche ?](errors.md)
-7. [Questions fréquentes](faq.md)
-8. [Aide-mémoire des raccourcis clavier](shortcuts.md)
+6. [Noter vos tâches](tasks.md) : ajouter, cocher, ajouter des notes ou
+   une échéance, ranger dans des listes.
+7. [Que faire quand un message d'erreur s'affiche ?](errors.md)
+8. [Questions fréquentes](faq.md)
+9. [Aide-mémoire des raccourcis clavier](shortcuts.md)
 
 ## Trois conseils pour commencer
 

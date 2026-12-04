@@ -311,6 +311,51 @@ impl TaskStore for InMemoryTaskStore {
         state.tasks.retain(|stored| stored.id != id);
         Ok(state.tasks.len() < before)
     }
+
+    async fn import_tasks(
+        &self,
+        list: TaskListId,
+        create: &[Task],
+        replace: &[Task],
+    ) -> Result<(), TaskStoreError> {
+        let mut state = self.state();
+        if !state.has_list(list) {
+            return Err(TaskStoreError::UnknownList);
+        }
+        // Tout est vérifié avant la moindre écriture : un refus n'écrit rien.
+        if replace
+            .iter()
+            .any(|task| !state.uid_taken(list, task.uid(), None))
+        {
+            return Err(TaskStoreError::UnknownTask);
+        }
+        let mut uids = std::collections::HashSet::new();
+        if create
+            .iter()
+            .any(|task| state.uid_taken(list, task.uid(), None) || !uids.insert(task.uid()))
+        {
+            return Err(TaskStoreError::DuplicateUid);
+        }
+        for task in replace {
+            if let Some(stored) = state
+                .tasks
+                .iter_mut()
+                .find(|stored| stored.list == list && stored.task.uid() == task.uid())
+            {
+                stored.task = task.clone();
+            }
+        }
+        for task in create {
+            state.last_task += 1;
+            let stored = StoredTask {
+                id: new_id(state.last_task)?,
+                list,
+                task: task.clone(),
+            };
+            state.tasks.push(stored);
+        }
+        Ok(())
+    }
 }
 
 impl TaskQuery for InMemoryTaskStore {
@@ -365,6 +410,16 @@ impl TaskQuery for InMemoryTaskStore {
             .iter()
             .find(|stored| stored.id == id)
             .cloned())
+    }
+
+    async fn tasks_with_uids(&self, uids: &[String]) -> Result<Vec<StoredTask>, StoreError> {
+        Ok(self
+            .state()
+            .tasks
+            .iter()
+            .filter(|stored| uids.iter().any(|uid| uid == stored.task.uid()))
+            .cloned()
+            .collect())
     }
 }
 
@@ -635,6 +690,73 @@ where
     Ok(())
 }
 
+/// Contrat de l'import des tâches (base sans liste au départ) : tâches
+/// lues par `UID` dans toutes les listes ; import d'un seul tenant, rien
+/// d'écrit sur un refus.
+pub async fn task_import_contract<S>(store: &S) -> Result<(), TaskStoreError>
+where
+    S: TaskStore + TaskQuery,
+{
+    let mine = store.create_task_list(&named("Mes tâches"), true).await?;
+    let other = store.create_task_list(&named("Travail"), false).await?;
+    let first = store.create_task(mine.id, &titled("a@t", "A")).await?;
+    let elsewhere = store.create_task(other.id, &titled("a@t", "A ailleurs")).await?;
+    let second = store.create_task(mine.id, &titled("b@t", "B")).await?;
+
+    // Lecture par UID, dans toutes les listes, par ordre d'ajout.
+    let uids = |raw: &[&str]| raw.iter().map(|uid| (*uid).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        store.tasks_with_uids(&uids(&["a@t", "inconnu@t"])).await?,
+        vec![first.clone(), elsewhere.clone()]
+    );
+    assert_eq!(store.tasks_with_uids(&[]).await?, vec![]);
+
+    // Import : remplacement à sa place, ajouts après les autres.
+    store
+        .import_tasks(
+            mine.id,
+            &[titled("c@t", "C"), titled("d@t", "D")],
+            &[titled("a@t", "A remplacée")],
+        )
+        .await?;
+    let open = all_pages(store, mine.id, TaskFilter::Open, 10).await?;
+    let titles: Vec<&str> = open
+        .iter()
+        .map(|stored| stored.task.input().title.as_str())
+        .collect();
+    assert_eq!(titles, ["A remplacée", "B", "C", "D"]);
+    assert_eq!(open[0].id, first.id, "tâche remplacée à sa place");
+    assert_eq!(open[1], second);
+    assert_eq!(
+        store.task(elsewhere.id).await?,
+        Some(elsewhere.clone()),
+        "même UID dans une autre liste : intouchée"
+    );
+
+    // Refus : rien n'est écrit.
+    let before = all_pages(store, mine.id, TaskFilter::Open, 10).await?;
+    assert_eq!(
+        store
+            .import_tasks(mine.id, &[titled("e@t", "E"), titled("b@t", "B")], &[])
+            .await,
+        Err(TaskStoreError::DuplicateUid)
+    );
+    assert_eq!(
+        store
+            .import_tasks(mine.id, &[titled("e@t", "E")], &[titled("z@t", "Z")])
+            .await,
+        Err(TaskStoreError::UnknownTask)
+    );
+    assert_eq!(
+        store
+            .import_tasks(unknown_list(), &[titled("e@t", "E")], &[])
+            .await,
+        Err(TaskStoreError::UnknownList)
+    );
+    assert_eq!(all_pages(store, mine.id, TaskFilter::Open, 10).await?, before);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,6 +765,11 @@ mod tests {
     #[tokio::test]
     async fn faux_stockage_respecte_le_contrat() -> Result<(), TaskStoreError> {
         task_store_contract(&InMemoryTaskStore::default()).await
+    }
+
+    #[tokio::test]
+    async fn faux_stockage_respecte_le_contrat_de_l_import() -> Result<(), TaskStoreError> {
+        task_import_contract(&InMemoryTaskStore::default()).await
     }
 
     #[test]

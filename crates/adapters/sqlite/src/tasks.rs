@@ -246,6 +246,68 @@ impl TaskStore for SqliteTaskStore {
             .await?;
         Ok(deleted > 0)
     }
+
+    async fn import_tasks(
+        &self,
+        list: TaskListId,
+        create: &[Task],
+        replace: &[Task],
+    ) -> Result<(), TaskStoreError> {
+        let rows = |tasks: &[Task]| {
+            tasks
+                .iter()
+                .map(|task| Ok((record::encode(task)?, task.clone())))
+                .collect::<Result<Vec<_>, StoreError>>()
+        };
+        let create = rows(create)?;
+        let replace = rows(replace)?;
+        self.db
+            .run(move |c| {
+                // Un refus abandonne la transaction : rien n'est écrit.
+                let tx = c.transaction().map_err(store_error)?;
+                if !list_exists(&tx, list)? {
+                    return Ok(Err(TaskStoreError::UnknownList));
+                }
+                for (data, task) in &replace {
+                    let changed = tx
+                        .execute(
+                            "UPDATE tasks SET done = ?3, data = ?4, extra = ?5 \
+                             WHERE list_id = ?1 AND uid = ?2",
+                            params![
+                                list.get(),
+                                task.uid(),
+                                task.is_done(),
+                                data,
+                                task.input().extra.as_str()
+                            ],
+                        )
+                        .map_err(store_error)?;
+                    if changed == 0 {
+                        return Ok(Err(TaskStoreError::UnknownTask));
+                    }
+                }
+                for (data, task) in &create {
+                    if uid_taken(&tx, list.get(), task.uid(), None)? {
+                        return Ok(Err(TaskStoreError::DuplicateUid));
+                    }
+                    tx.execute(
+                        "INSERT INTO tasks (list_id, uid, done, data, extra) \
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![
+                            list.get(),
+                            task.uid(),
+                            task.is_done(),
+                            data,
+                            task.input().extra.as_str()
+                        ],
+                    )
+                    .map_err(store_error)?;
+                }
+                tx.commit().map_err(store_error)?;
+                Ok(Ok(()))
+            })
+            .await?
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -406,6 +468,49 @@ impl TaskQuery for SqliteTaskStore {
                 .optional()
                 .map(|found| found.and_then(|(_, task)| task))
                 .map_err(store_error)
+            })
+            .await
+    }
+
+    async fn tasks_with_uids(&self, uids: &[String]) -> Result<Vec<StoredTask>, StoreError> {
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted: std::collections::HashSet<String> = uids.iter().cloned().collect();
+        self.db
+            .read(move |c| {
+                // Les identifiants et UID seulement d'abord : le contenu
+                // n'est lu que pour les tâches cherchées.
+                let mut stmt = c
+                    .prepare_cached("SELECT id, uid FROM tasks ORDER BY id")
+                    .map_err(store_error)?;
+                let ids = stmt
+                    .query_map([], |r| {
+                        Ok((r.get::<_, i64>(0)?, tolerant(r.get::<_, String>(1))?))
+                    })
+                    .map_err(store_error)?
+                    .filter_map(|row| match row {
+                        Ok((id, Some(uid))) if wanted.contains(&uid) => Some(Ok(id)),
+                        Ok(_) => None,
+                        Err(e) => Some(Err(store_error(e))),
+                    })
+                    .collect::<Result<Vec<i64>, StoreError>>()?;
+                let mut found = Vec::new();
+                for id in ids {
+                    let task = c
+                        .query_row(
+                            "SELECT id, list_id, uid, \
+                             CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
+                             octet_length(data) > ?2 \
+                             FROM tasks WHERE id = ?1",
+                            params![id, max_task_data_bytes()],
+                            read_task,
+                        )
+                        .optional()
+                        .map_err(store_error)?;
+                    found.extend(task.and_then(|(_, task)| task));
+                }
+                Ok(found)
             })
             .await
     }

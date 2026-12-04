@@ -3859,6 +3859,19 @@ pub trait TaskStore: Send + Sync {
 
     /// Supprime la tâche `id` ; `false` si elle n'existait pas.
     fn delete_task(&self, id: TaskId) -> impl Future<Output = Result<bool, TaskStoreError>> + Send;
+
+    /// Import dans la liste `list`, d'un seul tenant
+    /// ([`crate::tasks::import::plan_task_import`]) : chaque tâche de
+    /// `replace` remplace la tâche de même `UID` de la liste, à sa place
+    /// (`UnknownTask` si elle n'y est plus) ; chaque tâche de `create` est
+    /// ajoutée après les autres, dans l'ordre (`DuplicateUid` si son `UID`
+    /// y est déjà). `UnknownList`. Un refus n'écrit rien.
+    fn import_tasks(
+        &self,
+        list: TaskListId,
+        create: &[Task],
+        replace: &[Task],
+    ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
 }
 
 /// Ligne de la liste des listes de tâches.
@@ -3893,6 +3906,13 @@ pub trait TaskQuery: Send + Sync {
         &self,
         id: TaskId,
     ) -> impl Future<Output = Result<Option<StoredTask>, StoreError>> + Send;
+
+    /// Tâches de toutes les listes dont l'`UID` est parmi `uids`, par
+    /// ordre d'ajout : celles qu'un import compare au fichier.
+    fn tasks_with_uids(
+        &self,
+        uids: &[String],
+    ) -> impl Future<Output = Result<Vec<StoredTask>, StoreError>> + Send;
 }
 
 #[cfg(test)]

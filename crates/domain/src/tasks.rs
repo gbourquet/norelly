@@ -1,0 +1,22 @@
+//! Tâches (VTODO, RFC 5545 § 3.6.2), sans E/S.
+//!
+//! Module à part de [`crate::calendar`] : une tâche n'a ni occurrence ni
+//! période, mais elle en reprend les types civils (dates, heures, fuseaux,
+//! ADR-018), les règles de texte et les propriétés inconnues gardées
+//! telles quelles, si bien qu'un VTODO lu d'un fichier ou d'un serveur
+//! d'agenda se réécrit fidèlement.
+//!
+//! - [`task`] : tâche validée (titre, notes, échéance, état, fin) ;
+//! - [`edit`] : saisie d'une tâche (création, modification), cochée ou
+//!   décochée ;
+//! - [`list`] : listes de tâches, « Mes tâches » créée d'office ;
+//! - [`page`] : tâches d'une liste lues par pages (curseur).
+//!
+//! Les propriétés d'un VTODO que le modèle ne lit pas encore (priorité,
+//! sous-tâches `RELATED-TO`, répétition `RRULE`, rappels `VALARM`…) restent
+//! opaques et sont réécrites telles quelles.
+
+pub mod edit;
+pub mod list;
+pub mod page;
+pub mod task;

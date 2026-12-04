@@ -1,0 +1,211 @@
+//! Tâche validée (VTODO, RFC 5545 § 3.6.2), calquée sur iCalendar.
+//!
+//! Une tâche garde son `UID`, son titre (`SUMMARY`), ses notes
+//! (`DESCRIPTION`), son échéance (`DUE`) en date seule, en heure flottante
+//! ou à une heure UTC ou d'un fuseau, son état (`STATUS`) et l'instant où
+//! elle a été faite (`COMPLETED`). Les autres propriétés et
+//! sous-composants restent opaques, réécrits tels quels.
+
+use crate::calendar::event::{
+    EventError, EventTime, NoZones, OpaqueProperties, TextFault, check_uid, text_fault,
+};
+use crate::calendar::time::Instant;
+use crate::calendar::zone::TimeZoneError;
+use crate::ports::TimeZones;
+
+/// Longueur maximale d'un titre, en caractères.
+pub const MAX_TASK_TITLE_CHARS: usize = 1000;
+/// Longueur maximale des notes, en caractères.
+pub const MAX_TASK_NOTES_CHARS: usize = 100_000;
+
+/// État d'une tâche (`STATUS`, RFC 5545 § 3.8.1.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TaskStatus {
+    /// À faire (`NEEDS-ACTION`).
+    NeedsAction,
+    /// En cours (`IN-PROCESS`).
+    InProcess,
+    /// Faite (`COMPLETED`).
+    Completed,
+    /// Annulée (`CANCELLED`).
+    Cancelled,
+}
+
+/// Champ texte d'une tâche, pour situer une erreur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskField {
+    Uid,
+    Title,
+    Notes,
+}
+
+/// Tâche refusée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TaskError {
+    #[error("tâche sans UID")]
+    NoUid,
+    /// Une tâche saisie a un titre ([`super::edit`]).
+    #[error("tâche sans titre")]
+    NoTitle,
+    #[error("champ {0:?} trop long")]
+    TooLong(TaskField),
+    #[error("champ {0:?} avec un caractère interdit")]
+    InvalidCharacter(TaskField),
+    #[error("fuseau inconnu")]
+    UnknownTimeZone,
+    #[error("heure hors des années 1 à 9999")]
+    OutOfRange,
+}
+
+impl From<TimeZoneError> for TaskError {
+    fn from(error: TimeZoneError) -> Self {
+        match error {
+            TimeZoneError::UnknownZone => Self::UnknownTimeZone,
+            TimeZoneError::OutOfRange => Self::OutOfRange,
+        }
+    }
+}
+
+/// Tâche saisie ou lue, non validée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskInput {
+    pub uid: String,
+    /// Titre (`SUMMARY`), d'une ligne ; peut être vide pour une tâche lue.
+    pub title: String,
+    /// Notes (`DESCRIPTION`), sur plusieurs lignes.
+    pub notes: String,
+    /// Échéance (`DUE`) : un jour, ou un jour et une heure.
+    pub due: Option<EventTime>,
+    /// État (`STATUS`) ; absent s'il n'est pas donné.
+    pub status: Option<TaskStatus>,
+    /// Instant où la tâche a été faite (`COMPLETED`, UTC).
+    pub completed: Option<Instant>,
+    /// Propriétés et sous-composants inconnus, réécrits tels quels.
+    pub extra: OpaqueProperties,
+}
+
+impl TaskInput {
+    /// Tâche `uid` sans titre, notes, échéance ni état.
+    #[must_use]
+    pub fn new(uid: impl Into<String>) -> Self {
+        Self {
+            uid: uid.into(),
+            title: String::new(),
+            notes: String::new(),
+            due: None,
+            status: None,
+            completed: None,
+            extra: OpaqueProperties::default(),
+        }
+    }
+}
+
+/// Tâche validée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task(TaskInput);
+
+impl Task {
+    /// Tâche validée :
+    /// - `UID` accepté par [`check_uid`] (celui des événements) ;
+    /// - titre sans caractère de contrôle, notes sans autre que saut de
+    ///   ligne et tabulation, aucun caractère de mise en forme invisible
+    ///   ou bidirectionnel hormis un liant entre deux caractères visibles,
+    ///   longueurs bornées ([`MAX_TASK_TITLE_CHARS`],
+    ///   [`MAX_TASK_NOTES_CHARS`]) ;
+    /// - fuseau de l'échéance connu du port `zones`.
+    pub fn new(input: TaskInput, zones: &impl TimeZones) -> Result<Self, TaskError> {
+        Self::validate(input, Some(zones))
+    }
+
+    /// Tâche relue par un adaptateur de stockage, et seulement pour cela
+    /// (toute saisie passe par [`Self::new`]) : mêmes règles, sans
+    /// consulter les fuseaux (un fuseau retiré de la base depuis
+    /// l'écriture ne rend pas la tâche illisible).
+    pub fn from_stored(input: TaskInput) -> Result<Self, TaskError> {
+        Self::validate(input, None::<&NoZones>)
+    }
+
+    fn validate<Z: TimeZones>(input: TaskInput, zones: Option<&Z>) -> Result<Self, TaskError> {
+        check_uid(&input.uid).map_err(uid_error)?;
+        check(TaskField::Title, &input.title, MAX_TASK_TITLE_CHARS, false)?;
+        check(TaskField::Notes, &input.notes, MAX_TASK_NOTES_CHARS, true)?;
+        if let (Some(EventTime::Zoned { local, zone }), Some(zones)) = (&input.due, zones) {
+            zones.resolve(zone, *local)?;
+        }
+        Ok(Self(input))
+    }
+
+    #[must_use]
+    pub const fn input(&self) -> &TaskInput {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_input(self) -> TaskInput {
+        self.0
+    }
+
+    #[must_use]
+    pub fn uid(&self) -> &str {
+        &self.0.uid
+    }
+
+    /// Faite : état `COMPLETED`, ou sans état mais datée de sa fin
+    /// (`COMPLETED`, que certains clients écrivent seule).
+    #[must_use]
+    pub fn is_done(&self) -> bool {
+        match self.0.status {
+            Some(status) => status == TaskStatus::Completed,
+            None => self.0.completed.is_some(),
+        }
+    }
+
+    /// La même tâche cochée à l'instant `at` : état `COMPLETED`, datée de
+    /// `at`. Une tâche déjà faite garde l'instant de sa fin.
+    #[must_use]
+    pub fn completed_at(&self, at: Instant) -> Self {
+        let mut input = self.0.clone();
+        if !self.is_done() || input.completed.is_none() {
+            input.completed = Some(at);
+        }
+        input.status = Some(TaskStatus::Completed);
+        Self(input)
+    }
+
+    /// La même tâche décochée : à faire (`NEEDS-ACTION`), sans instant de
+    /// fin.
+    #[must_use]
+    pub fn reopened(&self) -> Self {
+        let mut input = self.0.clone();
+        input.status = Some(TaskStatus::NeedsAction);
+        input.completed = None;
+        Self(input)
+    }
+}
+
+/// Erreur d'un `UID` refusé par [`check_uid`].
+const fn uid_error(error: EventError) -> TaskError {
+    match error {
+        EventError::NoUid => TaskError::NoUid,
+        EventError::TooLong(_) => TaskError::TooLong(TaskField::Uid),
+        _ => TaskError::InvalidCharacter(TaskField::Uid),
+    }
+}
+
+/// Texte `text` du champ `field` accepté ([`text_fault`]).
+fn check(
+    field: TaskField,
+    text: &str,
+    max_chars: usize,
+    multi_line: bool,
+) -> Result<(), TaskError> {
+    match text_fault(text, max_chars, multi_line) {
+        None => Ok(()),
+        Some(TextFault::TooLong) => Err(TaskError::TooLong(field)),
+        Some(TextFault::InvalidCharacter) => Err(TaskError::InvalidCharacter(field)),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

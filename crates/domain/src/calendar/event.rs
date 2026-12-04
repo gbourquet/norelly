@@ -660,14 +660,33 @@ fn check_text(
     max_chars: usize,
     multi_line: bool,
 ) -> Result<(), EventError> {
+    match text_fault(text, max_chars, multi_line) {
+        None => Ok(()),
+        Some(TextFault::TooLong) => Err(EventError::TooLong(field)),
+        Some(TextFault::InvalidCharacter) => Err(EventError::InvalidCharacter(field)),
+    }
+}
+
+/// Défaut d'un texte d'agenda ou de tâche ([`text_fault`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextFault {
+    TooLong,
+    InvalidCharacter,
+}
+
+/// Défaut du texte `text` selon les règles de [`check_text`] : plus de
+/// `max_chars` caractères, ou un caractère refusé ; `None` s'il est
+/// acceptable. Règle partagée par les textes des événements et des
+/// tâches.
+pub(crate) fn text_fault(text: &str, max_chars: usize, multi_line: bool) -> Option<TextFault> {
     if text.chars().count() > max_chars {
-        return Err(EventError::TooLong(field));
+        return Some(TextFault::TooLong);
     }
     let allowed = |c: char| !c.is_control() || (multi_line && matches!(c, '\n' | '\t'));
     if text.chars().all(allowed) && !has_hidden_format(text) {
-        Ok(())
+        None
     } else {
-        Err(EventError::InvalidCharacter(field))
+        Some(TextFault::InvalidCharacter)
     }
 }
 
@@ -731,7 +750,7 @@ fn truncate(chars: impl Iterator<Item = char>, max_chars: usize) -> String {
 
 /// Fuseaux jamais consultés : relecture d'un événement enregistré
 /// ([`Event::from_stored`]).
-struct NoZones;
+pub(crate) struct NoZones;
 
 impl TimeZones for NoZones {
     fn resolve(

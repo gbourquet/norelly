@@ -224,13 +224,15 @@ impl Task {
     }
 
     /// La même tâche cochée à l'instant `at` : état `COMPLETED`, datée de
-    /// `at`. Une tâche déjà faite garde l'instant de sa fin.
+    /// `at`, révision augmentée. Une tâche déjà faite et datée de sa fin
+    /// reste inchangée.
     #[must_use]
     pub fn completed_at(&self, at: Instant) -> Self {
-        let mut input = self.0.clone();
-        if !self.is_done() || input.completed.is_none() {
-            input.completed = Some(at);
+        if self.is_done() && self.0.completed.is_some() {
+            return self.clone();
         }
+        let mut input = self.0.clone();
+        input.completed = Some(at);
         input.status = Some(TaskStatus::Completed);
         input.extra = next_sequence(&input.extra);
         Self(input)

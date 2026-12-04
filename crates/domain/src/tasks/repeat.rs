@@ -22,6 +22,7 @@
 //! L'échéance suivante est calculée par le port
 //! [`RecurrenceExpander`] (ADR-018), sur des périodes bornées.
 
+use super::import::next_sequence;
 use super::task::{Task, TaskError, TaskStatus};
 use crate::calendar::event::{Event, EventInput, EventTime};
 use crate::calendar::expansion::{
@@ -102,6 +103,7 @@ pub fn complete_task(
     next.status = Some(TaskStatus::NeedsAction);
     next.completed = None;
     next.percent = None;
+    next.extra = next_sequence(&input.extra);
     Ok(Completion {
         done,
         next: Some(Task::new(next, zones)?),

@@ -8,6 +8,7 @@ use crate::calendar::recurrence::{Frequency, RecurrenceRuleInput, WeekdayNum};
 use crate::calendar::repeat::{RepeatEnd, RepeatFrequency, SimpleRepeat};
 use crate::calendar::time::{Date, DateTime, Time, Weekday};
 use crate::tasks::task::TaskInput;
+use crate::tasks::import::next_sequence;
 
 /// Développement d'essai : les échéances `slots` (de la forme de
 /// l'échéance de la tâche), chacune durant `span` secondes (un jour pour
@@ -161,7 +162,7 @@ fn tache_repetee_cochee_puis_avancee_a_l_echeance_suivante() {
     assert_eq!(done.completed, Some(at(1_000)));
     assert_eq!(done.title, "Sortir les poubelles");
     assert_eq!(done.notes, "Bac jaune");
-    assert_eq!(done.extra, task.input().extra);
+    assert_eq!(done.extra, next_sequence(&task.input().extra));
 
     // La tâche répétée : même UID et règle, échéance suivante, à faire.
     let next = completion.next.unwrap();
@@ -171,7 +172,9 @@ fn tache_repetee_cochee_puis_avancee_a_l_echeance_suivante() {
     assert_eq!(next.due, Some(june(11)));
     assert_eq!(next.status, Some(TaskStatus::NeedsAction));
     assert_eq!(next.completed, None);
-    assert_eq!(next.extra, task.input().extra);
+    // Même ressource modifiée ici : sa révision augmente, pour qu'un
+    // réimport de l'ancienne version ne l'écrase pas.
+    assert_eq!(next.extra, next_sequence(&task.input().extra));
 }
 
 #[test]

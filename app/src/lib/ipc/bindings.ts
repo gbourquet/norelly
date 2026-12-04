@@ -398,6 +398,12 @@ export const commands = {
 	 */
 	readCalendarPeriod: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarPeriodDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_period", { first, end, zone })),
 	/**
+	 *  Disponibilités d'une réunion : celles de l'utilisateur, celles des
+	 *  participants si le serveur du compte qui organise les donne, moments
+	 *  libres pour tous et créneaux proposés.
+	 */
+	calendarAvailability: (request: AvailabilityRequestDto_Deserialize) => typedError<AvailabilityDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("calendar_availability", { request })),
+	/**
 	 *  Nouvel agenda de `owner` (cet ordinateur ou un compte), affiché ; nom
 	 *  et couleur `#rrggbb` revalidés par le domaine, nom libre chez ce
 	 *  propriétaire.
@@ -946,6 +952,30 @@ export type AttachmentDto_Serialize = {
 	calendar: boolean,
 };
 
+/**
+ *  Disponibilités d'un participant : ses périodes occupées, ou `None`
+ *  quand elles sont inconnues.
+ */
+export type AttendeeAvailabilityDto = AttendeeAvailabilityDto_Serialize | AttendeeAvailabilityDto_Deserialize;
+
+/**
+ *  Disponibilités d'un participant : ses périodes occupées, ou `None`
+ *  quand elles sont inconnues.
+ */
+export type AttendeeAvailabilityDto_Deserialize = {
+	address: string,
+	busy?: TimeSlotDto[] | null,
+};
+
+/**
+ *  Disponibilités d'un participant : ses périodes occupées, ou `None`
+ *  quand elles sont inconnues.
+ */
+export type AttendeeAvailabilityDto_Serialize = {
+	address: string,
+	busy: TimeSlotDto[] | null,
+};
+
 /**  Participant d'une réunion. */
 export type AttendeeDto = {
 	/**  Nom affiché ; vide : l'adresse seule. */
@@ -974,6 +1004,72 @@ export type AttendeeResponseDto = "needs_action" | "accepted" | "declined" | "te
 
 /**  Rôle d'un participant. */
 export type AttendeeRoleDto = "chair" | "required" | "optional" | "non_participant";
+
+/**  Disponibilités d'une réunion et créneaux proposés. */
+export type AvailabilityDto = AvailabilityDto_Serialize | AvailabilityDto_Deserialize;
+
+/**  Disponibilités d'une réunion et créneaux proposés. */
+export type AvailabilityDto_Deserialize = {
+	own: TimeSlotDto[],
+	own_incomplete: boolean,
+	attendees: AttendeeAvailabilityDto_Deserialize[],
+	source: AvailabilitySourceDto,
+	free: TimeSlotDto[],
+	suggestions: TimeSlotDto[],
+};
+
+/**  Disponibilités d'une réunion et créneaux proposés. */
+export type AvailabilityDto_Serialize = {
+	own: TimeSlotDto[],
+	own_incomplete: boolean,
+	attendees: AttendeeAvailabilityDto_Serialize[],
+	source: AvailabilitySourceDto,
+	free: TimeSlotDto[],
+	suggestions: TimeSlotDto[],
+};
+
+/**
+ *  Disponibilités demandées pour une réunion : jours examinés à partir de
+ *  `first` dans le fuseau `zone`, durée en minutes, compte qui organise,
+ *  participants, `UID` de la réunion modifiée. Tout est revalidé par le
+ *  domaine.
+ */
+export type AvailabilityRequestDto = AvailabilityRequestDto_Serialize | AvailabilityRequestDto_Deserialize;
+
+/**
+ *  Disponibilités demandées pour une réunion : jours examinés à partir de
+ *  `first` dans le fuseau `zone`, durée en minutes, compte qui organise,
+ *  participants, `UID` de la réunion modifiée. Tout est revalidé par le
+ *  domaine.
+ */
+export type AvailabilityRequestDto_Deserialize = {
+	first: CivilDateDto,
+	days: number,
+	zone: string,
+	minutes: number,
+	account?: number | null,
+	attendees: string[],
+	exclude?: string | null,
+};
+
+/**
+ *  Disponibilités demandées pour une réunion : jours examinés à partir de
+ *  `first` dans le fuseau `zone`, durée en minutes, compte qui organise,
+ *  participants, `UID` de la réunion modifiée. Tout est revalidé par le
+ *  domaine.
+ */
+export type AvailabilityRequestDto_Serialize = {
+	first: CivilDateDto,
+	days: number,
+	zone: string,
+	minutes: number,
+	account: number | null,
+	attendees: string[],
+	exclude: string | null,
+};
+
+/**  D'où viennent les disponibilités des participants. */
+export type AvailabilitySourceDto = "no_attendee" | "not_linked" | "not_supported" | "unavailable" | "server";
 
 export type BodyModeDto = "html" | "text" | "empty";
 
@@ -4204,6 +4300,12 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
  *  de l'agenda se relit.
  */
 { kind: "calendar_changed"; account: number };
+
+/**  Période, en heures locales (`AAAA-MM-JJTHH:MM:SS`) du fuseau demandé. */
+export type TimeSlotDto = {
+	start: string,
+	end: string,
+};
 
 /**  Disponibilité pendant un événement. */
 export type TransparencyDto = 

@@ -94,6 +94,7 @@ permissions = [
   "allow-list-calendars",
   "allow-ensure-primary-calendars",
   "allow-read-calendar-period",
+  "allow-calendar-availability",
   "allow-create-calendar",
   "allow-rename-calendar",
   "allow-set-calendar-color",

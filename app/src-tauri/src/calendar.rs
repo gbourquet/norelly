@@ -19,6 +19,7 @@
 //! (ADR-011).
 
 pub mod attachment;
+pub mod availability;
 pub mod events;
 pub mod export;
 pub mod from_mail;

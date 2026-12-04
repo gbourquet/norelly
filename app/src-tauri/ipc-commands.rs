@@ -92,6 +92,7 @@ const APP_COMMANDS: &[&str] = &[
     "list_calendars",
     "ensure_primary_calendars",
     "read_calendar_period",
+    "calendar_availability",
     "create_calendar",
     "rename_calendar",
     "set_calendar_color",

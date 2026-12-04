@@ -163,7 +163,7 @@ describe("rédaction", () => {
 
   it("texte écrit d'avance au début du message, échappé, signature gardée", async () => {
     const api = fakeApi();
-    api.prepareCompose.mockResolvedValueOnce({ ...empty(1), html: "<p>-- Ana</p>" });
+    vi.mocked(api.prepareCompose).mockResolvedValueOnce({ ...empty(1), html: "<p>-- Ana</p>" });
     const c = new ComposeState(api);
     await c.open(1, "new", null);
     c.prefill("Mes disponibilités", "Voici :\n\nlundi : 9:00 – <12:00> & plus");

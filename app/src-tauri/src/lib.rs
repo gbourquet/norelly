@@ -129,6 +129,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::list_calendars,
             calendar::ensure_primary_calendars,
             calendar::read_calendar_period,
+            calendar::availability::calendar_availability,
             calendar::create_calendar,
             calendar::rename_calendar,
             calendar::set_calendar_color,

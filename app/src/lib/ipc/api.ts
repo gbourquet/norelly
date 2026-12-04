@@ -119,6 +119,10 @@ import {
   type OnlineCalendarProposalDto,
   type OnlineCalendarReportDto,
   type OnlineCalendarStatusDto_Serialize,
+  type AvailabilityDto_Serialize,
+  type AvailabilityRequestDto_Deserialize,
+  type AvailabilitySourceDto,
+  type TimeSlotDto,
   type CalendarSharesDto_Serialize,
   type CalendarSharingDto,
   type CalendarSharingStateDto,
@@ -296,6 +300,11 @@ export type {
 export type OnlineCalendarChoiceDto = OnlineCalendarChoiceDto_Serialize;
 /** Agenda en ligne d'un compte : liaison et dernière synchronisation. */
 export type OnlineCalendarStatus = OnlineCalendarStatusDto_Serialize;
+export type { AvailabilitySourceDto, TimeSlotDto };
+/** Disponibilités d'une réunion et créneaux proposés. */
+export type AvailabilityDto = AvailabilityDto_Serialize;
+/** Disponibilités demandées (revalidées par Rust). */
+export type AvailabilityRequestDto = AvailabilityRequestDto_Deserialize;
 
 export { IpcFailure } from "../errors";
 
@@ -778,6 +787,11 @@ export const api = {
     unwrap(commands.syncOnlineCalendar(account)),
 
   /** Délie l'agenda en ligne : les événements restent ici. */
+  /** Disponibilités d'une réunion : les vôtres, celles des participants si
+   * le serveur du compte qui organise les donne, créneaux proposés. */
+  calendarAvailability: (request: AvailabilityRequestDto): Promise<AvailabilityDto> =>
+    unwrap(commands.calendarAvailability(request)),
+
   unlinkOnlineCalendar: (account: number): Promise<null> =>
     unwrap(commands.unlinkOnlineCalendar(account)),
 

@@ -3792,3 +3792,55 @@ pub enum ReminderNotificationDto {
 pub struct ReminderEventDto {
     pub notifications: Vec<ReminderNotificationDto>,
 }
+
+/// Disponibilités demandées pour une réunion : jours examinés à partir de
+/// `first` dans le fuseau `zone`, durée en minutes, compte qui organise,
+/// participants, `UID` de la réunion modifiée. Tout est revalidé par le
+/// domaine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct AvailabilityRequestDto {
+    pub first: CivilDateDto,
+    pub days: u32,
+    pub zone: String,
+    pub minutes: u32,
+    pub account: Option<u32>,
+    pub attendees: Vec<String>,
+    pub exclude: Option<String>,
+}
+
+/// Période, en heures locales (`AAAA-MM-JJTHH:MM:SS`) du fuseau demandé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TimeSlotDto {
+    pub start: String,
+    pub end: String,
+}
+
+/// Disponibilités d'un participant : ses périodes occupées, ou `None`
+/// quand elles sont inconnues.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AttendeeAvailabilityDto {
+    pub address: String,
+    pub busy: Option<Vec<TimeSlotDto>>,
+}
+
+/// D'où viennent les disponibilités des participants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AvailabilitySourceDto {
+    NoAttendee,
+    NotLinked,
+    NotSupported,
+    Unavailable,
+    Server,
+}
+
+/// Disponibilités d'une réunion et créneaux proposés.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AvailabilityDto {
+    pub own: Vec<TimeSlotDto>,
+    pub own_incomplete: bool,
+    pub attendees: Vec<AttendeeAvailabilityDto>,
+    pub source: AvailabilitySourceDto,
+    pub free: Vec<TimeSlotDto>,
+    pub suggestions: Vec<TimeSlotDto>,
+}

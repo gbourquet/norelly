@@ -356,7 +356,9 @@ plus par mail depuis Norelly.
   de domaine : son adresse réelle s'affiche à sa place, sur la carte comme
   dans l'agenda. Les caractères invisibles qui pourraient maquiller un nom
   sont retirés ; ceux qu'exigent certaines écritures et les émojis
-  composés sont gardés.
+  composés sont gardés. Un nom qui, une fois nettoyé, n'a plus rien de
+  lisible (seulement des blancs, des signes invisibles ou des accents
+  isolés) n'est pas affiché non plus : l'adresse le remplace.
 - Une invitation trop volumineuse, illisible ou qui décrit plusieurs
   réunions à la fois est traitée comme un mail ordinaire.
 - Un compte sans agenda principal garde ses invitations en attente : elles

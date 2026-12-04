@@ -39,9 +39,12 @@ donne accès, sur tous ses appareils.
   attente de réponse, acceptée, refusée, adresse inconnue du serveur).
   Un nom qui imite une adresse mail n'est pas affiché ; un nom qui
   contient un nom de domaine ne l'est qu'à côté de l'adresse qui le
-  dément.
+  dément. Un nom sans rien de lisible (seulement des blancs, des signes
+  invisibles ou des accents isolés) n'est pas affiché : l'adresse le
+  remplace.
 - **Retirer** en face d'une personne lui retire l'accès ; elle disparaît
-  de la liste.
+  de la liste. Son infobulle nomme la personne et son adresse quand
+  elle est connue.
 - Inviter de nouveau une personne déjà dans la liste change son droit.
 
 ### Agendas partagés avec moi
@@ -50,9 +53,12 @@ donne accès, sur tous ses appareils.
   **Invitations à un agenda** : qui invite (son nom et son adresse mail
   quand le serveur la donne), le nom de l'agenda, le droit proposé, et
   deux boutons **Accepter** et **Refuser**.
-- Un nom d'invitant qui imite une adresse mail n'est pas affiché : seule
-  l'adresse l'est. Un nom qui contient un nom de domaine n'est affiché
-  qu'à côté de l'adresse qui le dément.
+- Un nom d'invitant qui imite une adresse mail, ou qui n'a rien de
+  lisible, n'est pas affiché : seule l'adresse l'est. Un nom qui contient
+  un nom de domaine n'est affiché qu'à côté de l'adresse qui le dément.
+  Un nom d'agenda, dans l'invitation, qui imite une adresse mail n'est
+  pas affiché : l'invitation montre à sa place le nom formé d'après
+  l'invitant.
 - **Accepter** ajoute l'agenda aux agendas du compte, sous son nom et sa
   couleur ; ses événements arrivent au passage de synchronisation suivant
   (lancé aussitôt). Un agenda sans nom prend celui de l'invitant, suivi de

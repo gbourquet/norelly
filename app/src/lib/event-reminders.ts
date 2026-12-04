@@ -7,6 +7,15 @@ import { formatTime } from "./calendar-format";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
 
+/** Saisie dont le champ « Rappels » règle les rappels : celle d'un
+ * événement, ou celle d'une tâche (décalages depuis son échéance). */
+export interface ReminderEditor {
+  readonly form: { allDay: boolean; reminders: ReminderDto[] };
+  addReminder(): void;
+  setReminder(index: number, key: string): void;
+  removeReminder(index: number): void;
+}
+
 /** Rappels au plus par événement (borne du domaine). */
 export const MAX_REMINDERS = 10;
 

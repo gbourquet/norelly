@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Champ « Rappels » du dialogue d'un événement : un choix par rappel
+  // Champ « Rappels » du dialogue d'un événement, repris par la fiche
+  // d'une tâche (décalages rapportés à son échéance) : un choix par rappel
   // (minutes, heures ou jours avant ; la veille à 9 h pour une journée
   // entière), un bouton pour le retirer, un bouton pour en ajouter (au
   // plus dix). Rust revalide chaque rappel.
@@ -7,7 +8,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import BellPlusIcon from "@lucide/svelte/icons/bell-plus";
   import XIcon from "@lucide/svelte/icons/x";
-  import type { EventEditorState } from "../lib/event-editor.svelte";
+  import type { ReminderEditor } from "../lib/event-reminders";
   import {
     MAX_REMINDERS,
     reminderChoices,
@@ -16,7 +17,8 @@
   } from "../lib/event-reminders";
 
   interface Props {
-    editor: EventEditorState;
+    /** Saisie d'un événement ou d'une tâche. */
+    editor: ReminderEditor;
   }
 
   let { editor }: Props = $props();

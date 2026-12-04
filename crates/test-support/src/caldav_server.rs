@@ -37,6 +37,9 @@ pub struct ModelCalendar {
     /// Composants acceptés (`VEVENT`, `VTODO`).
     pub components: Vec<String>,
     pub writable: bool,
+    /// Boîte de réception d'agenda (`schedule-inbox`, RFC 6638) : pas un
+    /// agenda proposé à la découverte.
+    pub schedule_inbox: bool,
     /// Objets, par chemin absolu.
     pub objects: BTreeMap<String, StoredObject>,
     /// Numéro de la dernière écriture de chaque chemin (supprimé compris).
@@ -73,6 +76,14 @@ pub struct CalDavModel {
     /// Partage des agendas et invitations reçues
     /// ([`crate::caldav_sharing`]).
     pub sharing: crate::caldav_sharing::SharingModel,
+    /// Le serveur annonce `calendar-auto-schedule` (RFC 6638).
+    pub auto_schedule: bool,
+    /// Boîte de réception d'agenda (chemin), aussi dans `calendars`.
+    pub inbox: Option<String>,
+    /// Boîte d'envoi d'agenda (chemin).
+    pub outbox: Option<String>,
+    /// Adresses du compte (`calendar-user-address-set`), telles quelles.
+    pub addresses: Vec<String>,
     next: u64,
 }
 
@@ -104,6 +115,40 @@ impl CalDavModel {
                 ..ModelCalendar::default()
             },
         );
+    }
+
+    /// Le serveur envoie les invitations du compte d'adresse `address` :
+    /// `calendar-auto-schedule`, boîtes de réception et d'envoi sous
+    /// `/dav/calendars/<user>/`.
+    pub fn enable_scheduling(&mut self, user: &str, address: &str) {
+        let inbox = format!("/dav/calendars/{user}/inbox/");
+        self.calendars.insert(
+            inbox.clone(),
+            ModelCalendar {
+                name: "Inbox".to_owned(),
+                components: vec!["VEVENT".to_owned()],
+                writable: true,
+                schedule_inbox: true,
+                ..ModelCalendar::default()
+            },
+        );
+        self.auto_schedule = true;
+        self.inbox = Some(inbox);
+        self.outbox = Some(format!("/dav/calendars/{user}/outbox/"));
+        self.addresses = vec![
+            format!("mailto:{address}"),
+            format!("/dav/principals/{user}/"),
+        ];
+    }
+
+    /// Valeurs de l'en-tête `DAV` du serveur.
+    #[must_use]
+    pub fn dav_header(&self) -> String {
+        if self.auto_schedule {
+            "1, 2, 3, calendar-access, calendar-auto-schedule".to_owned()
+        } else {
+            "1, 2, 3, calendar-access".to_owned()
+        }
     }
 
     /// Chemin de l'agenda qui contient `path`.

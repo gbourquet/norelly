@@ -25,6 +25,7 @@ use norelly_domain::calendar::remote::{
     ResourceLink, ResourceListing, ResourceName, ResourceState, SecretOrigin, SyncFailure,
     SyncToken, accepts_events, clean_calendar_name, new_resource_href, parse_calendar_color,
 };
+use norelly_domain::calendar::remote::scheduling::{SchedulingProperties, ServerScheduling};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
     CalDavClient, CalDavError, CalendarQuery, CalendarStore, CalendarStoreError,
@@ -189,6 +190,7 @@ impl CalDavClient for FakeCalDavClient {
         let calendars: Vec<RemoteCalendar> = model
             .calendars
             .iter()
+            .filter(|(_, c)| !c.schedule_inbox)
             .filter_map(|(path, c)| {
                 Some(RemoteCalendar {
                     url: origin.cite(start, path)?,
@@ -347,6 +349,29 @@ impl CalDavClient for FakeCalDavClient {
         let n = self.names.fetch_add(1, Ordering::Relaxed) + 1;
         ResourceName::parse(&format!("fake-{n}")).unwrap_or_else(|| panic!("nom"))
     }
+
+    async fn scheduling(
+        &self,
+        start: &DavUrl,
+        origin: &SecretOrigin,
+        credentials: &DavCredentials,
+    ) -> Result<ServerScheduling, CalDavError> {
+        self.check("scheduling", credentials)?;
+        if !origin.allows(start) {
+            return Err(CalDavError::Protocol("adresse hors de l'origine".into()));
+        }
+        let principal = origin
+            .cite(start, &format!("/dav/principals/{}/", self.user))
+            .ok_or_else(|| CalDavError::Protocol("principal".into()))?;
+        let model = lock(&self.model);
+        let raw = SchedulingProperties {
+            dav: vec![model.dav_header()],
+            inbox: model.inbox.clone(),
+            outbox: model.outbox.clone(),
+            addresses: model.addresses.clone(),
+        };
+        Ok(ServerScheduling::from_server(origin, &principal, &raw))
+    }
 }
 
 /// Contrat du client : `server` est la racine du serveur ; son modèle
@@ -475,9 +500,26 @@ pub struct FakeRemoteState {
     pub(crate) accounts: BTreeMap<AccountId, (RemoteCalendarSettings, Option<CalendarSyncRecord>)>,
     pub(crate) calendars: Vec<(AccountId, RemoteCalendarLink)>,
     resources: BTreeMap<(CalendarId, Href), ResourceLink>,
+    /// Envoi des invitations annoncé par le serveur de chaque compte
+    /// (`crate::calendar_scheduling_contracts`) ; ne vaut que tant que le
+    /// compte est relié.
+    pub(crate) scheduling: BTreeMap<AccountId, ServerScheduling>,
 }
 
 impl FakeRemoteState {
+    /// Le compte est relié à un agenda en ligne.
+    pub(crate) fn is_account_linked(&self, account: AccountId) -> bool {
+        self.accounts.contains_key(&account)
+    }
+
+    /// Compte et droit d'écriture de l'agenda relié `calendar`.
+    pub(crate) fn linked_calendar(&self, calendar: CalendarId) -> Option<(AccountId, bool)> {
+        self.calendars
+            .iter()
+            .find(|(_, l)| l.calendar == calendar)
+            .map(|(a, l)| (*a, l.writable))
+    }
+
     pub(crate) fn is_read_only(&self, calendar: CalendarId) -> bool {
         self.calendars
             .iter()

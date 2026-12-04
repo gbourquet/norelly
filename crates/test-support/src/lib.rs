@@ -5,6 +5,8 @@
 //! - [`fake_imap`] : faux serveur IMAP en mémoire (synchronisation) ;
 //! - [`contracts`] : suites de contrat des ports et faux en mémoire ;
 //! - [`calendar_contracts`] : agenda (fuseaux, récurrences, iCalendar) ;
+//! - [`calendar_scheduling_contracts`] : invitations envoyées par le
+//!   serveur de l'agenda en ligne (stockage, client, suites de contrat) ;
 //! - [`calendar_store_contracts`] : stockage de l'agenda (agendas, objets,
 //!   lecture par période) ;
 //! - [`calendar_subscription_contracts`] et [`feed_server`] : abonnements
@@ -34,6 +36,7 @@ pub mod actions_contracts;
 pub mod caldav_server;
 pub mod caldav_sharing;
 pub mod calendar_contracts;
+pub mod calendar_scheduling_contracts;
 pub mod calendar_search_contracts;
 pub mod calendar_store_contracts;
 pub mod calendar_subscription_contracts;

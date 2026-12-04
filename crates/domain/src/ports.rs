@@ -3452,6 +3452,23 @@ pub trait CalDavClient: Send + Sync {
 
     /// Nom aléatoire d'une ressource créée ici.
     fn new_resource_name(&self) -> crate::calendar::remote::ResourceName;
+
+    /// Envoi des invitations annoncé par le serveur (RFC 6638), lu au
+    /// principal trouvé depuis l'adresse `start` (`current-user-principal`)
+    /// : en-tête `DAV` (`calendar-auto-schedule`), `schedule-inbox-URL`,
+    /// `schedule-outbox-URL`, `calendar-user-address-set`. Les adresses
+    /// citées sont revalidées par le domaine
+    /// ([`crate::calendar::remote::scheduling::ServerScheduling::from_server`]).
+    /// La boîte de réception se lit et se vide par [`Self::list`],
+    /// [`Self::fetch`] et [`Self::delete`], comme un agenda.
+    fn scheduling(
+        &self,
+        start: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<
+        Output = Result<crate::calendar::remote::scheduling::ServerScheduling, CalDavError>,
+    > + Send;
 }
 
 /// Synchronisation enregistrée d'un compte.
@@ -3666,6 +3683,37 @@ pub trait CalendarShareStore: Send + Sync {
         planned: &crate::calendar::remote::PlannedLink,
     ) -> impl Future<
         Output = Result<crate::calendar::remote::RemoteCalendarLink, CalendarSyncStoreError>,
+    > + Send;
+}
+
+/// Envoi des invitations par le serveur de l'agenda en ligne d'un compte
+/// (RFC 6638, adaptateur `sqlite`), mémorisé avec ses réglages : oublié
+/// quand le compte est délié ou supprimé.
+pub trait ServerSchedulingStore: Send + Sync {
+    /// Enregistre l'envoi annoncé par le serveur du compte, à la place du
+    /// précédent ; `NotLinked` si le compte n'est pas relié.
+    fn save_scheduling(
+        &self,
+        account: AccountId,
+        scheduling: &crate::calendar::remote::scheduling::ServerScheduling,
+    ) -> impl Future<Output = Result<(), CalendarSyncStoreError>> + Send;
+
+    /// Envoi annoncé par le serveur du compte, s'il est connu.
+    fn scheduling(
+        &self,
+        account: AccountId,
+    ) -> impl Future<
+        Output = Result<Option<crate::calendar::remote::scheduling::ServerScheduling>, StoreError>,
+    > + Send;
+
+    /// Envoi annoncé par le serveur de l'agenda `calendar`, s'il est relié
+    /// à un agenda en ligne en écriture et que l'envoi est connu ; `None`
+    /// pour un agenda local.
+    fn calendar_scheduling(
+        &self,
+        calendar: CalendarId,
+    ) -> impl Future<
+        Output = Result<Option<crate::calendar::remote::scheduling::ServerScheduling>, StoreError>,
     > + Send;
 }
 

@@ -20,6 +20,7 @@ use norelly_domain::calendar::remote::sharing::{
 use norelly_domain::calendar::remote::{
     DavCredentials, LinkTarget, ProposedCalendar, RemoteCalendarLink, plan_links,
 };
+use super::online::allowed;
 use norelly_domain::ports::{
     AccountRepository, AccountStoreError, CalDavClient, CalDavError, CalendarQuery,
     CalendarShareStore, CalendarSharing, CalendarSyncStore, CalendarSyncStoreError, SecretKey,
@@ -172,7 +173,9 @@ where
         })
     }
 
-    /// Agenda relié `calendar` et son compte.
+    /// Agenda relié `calendar` et son compte ; aucun si son adresse, relue
+    /// en base, n'est pas de l'origine des réglages du compte (elle ne
+    /// recevrait jamais le secret).
     async fn find_link(
         &self,
         calendar: CalendarId,
@@ -185,7 +188,10 @@ where
                 .into_iter()
                 .find(|l| l.calendar == calendar)
             {
-                return Ok(Some((account, link)));
+                let origin = self.store.settings(account).await?.map(|s| s.origin());
+                let allowed = origin
+                    .is_some_and(|origin| allowed(&origin, &link.url, account, "agenda partagé"));
+                return Ok(allowed.then_some((account, link)));
             }
         }
         Ok(None)

@@ -601,6 +601,16 @@ impl InMemoryCalendarStore {
             }
         }
     }
+
+    /// Base piégée : l'agenda relié `calendar` désigne désormais `url`,
+    /// sans revalidation (comme une ligne SQLite modifiée hors de Norelly).
+    pub fn tamper_link_url(&self, calendar: CalendarId, url: DavUrl) {
+        for (_, link) in &mut self.state().remote.calendars {
+            if link.calendar == calendar {
+                link.url = url.clone();
+            }
+        }
+    }
 }
 
 impl CalendarSyncStore for InMemoryCalendarStore {

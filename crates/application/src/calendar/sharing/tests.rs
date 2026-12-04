@@ -197,6 +197,30 @@ fn state_of(states: &[CalendarSharingState], calendar: CalendarId) -> SharingSta
 }
 
 #[tokio::test]
+async fn a_tampered_calendar_address_is_never_asked() {
+    let w = world(Some(ShareDialect::CalendarServer)).await;
+    // Base piégée : l'agenda relié désigne un autre serveur (le faux, qui
+    // ne regarde que le chemin, lui répondrait).
+    w.store
+        .tamper_link_url(w.primary, url(&format!("https://evil.example{HOME}")));
+    let states = w
+        .use_cases()
+        .support()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        state_of(&states, w.primary),
+        SharingState::Unavailable(SharingUnavailable::NotSynchronized)
+    );
+    assert_eq!(
+        w.use_cases().shares(w.primary).await.map(|_| ()),
+        Err(SharingError::Unavailable(
+            SharingUnavailable::NotSynchronized
+        ))
+    );
+}
+
+#[tokio::test]
 async fn support_explains_why_each_calendar_cannot_be_shared() {
     let w = world(Some(ShareDialect::CalendarServer)).await;
     let states = w

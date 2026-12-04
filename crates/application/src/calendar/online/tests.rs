@@ -1010,3 +1010,49 @@ async fn an_object_too_long_to_read_is_set_aside() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn a_tampered_calendar_address_never_receives_the_password() {
+    let w = world().await;
+    linked(&w).await;
+    put_remote(&w, &format!("{HOME}a.ics"), "a@example.com", 2);
+    // Base piégée : l'agenda principal désigne un autre serveur (le faux
+    // client, qui ne regarde que le chemin, lui répondrait).
+    w.online.store.tamper_link_url(
+        w.primary.id,
+        dav_url(&format!("https://evil.example{HOME}")),
+    );
+    let report = w
+        .online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((report.pulled, report.skipped), (0, 1));
+    assert!(local_uids(&w, w.primary.id).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_tampered_outbox_is_never_asked_for_availability() {
+    let w = world().await;
+    linked(&w).await;
+    model(&w.model).enable_scheduling("alice", USER);
+    w.online
+        .store
+        .save_scheduling(
+            w.account,
+            &ServerScheduling::new(
+                true,
+                None,
+                Some(dav_url("https://evil.example/dav/calendars/alice/outbox/")),
+                Vec::new(),
+            ),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let access = w
+        .online
+        .remote_access(w.account)
+        .await
+        .unwrap_or_else(|| panic!("accès absent"));
+    assert_eq!(access.outbox, None);
+}

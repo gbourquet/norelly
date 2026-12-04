@@ -276,6 +276,26 @@ fn storage<E>(_: E) -> SyncFailure {
     SyncFailure::Storage
 }
 
+/// L'adresse `url`, relue en base, peut recevoir le secret du compte
+/// `account` (origine `origin` de ses réglages) ; sinon elle est signalée
+/// (sans l'adresse ni le serveur) et sautée.
+pub(crate) fn allowed(
+    origin: &SecretOrigin,
+    url: &DavUrl,
+    account: AccountId,
+    what: &'static str,
+) -> bool {
+    let allowed = origin.allows(url);
+    if !allowed {
+        tracing::warn!(
+            account = account.get(),
+            what,
+            "agenda en ligne : adresse hors de l'origine du compte, ignorée"
+        );
+    }
+    allowed
+}
+
 /// Agenda en ligne des comptes : client CalDAV, stockage de l'agenda et
 /// du suivi, trousseau, résolveur SRV, traducteur iCalendar.
 #[derive(Debug)]
@@ -708,6 +728,9 @@ where
                 .await
                 .and_then(|s| s.outbox().cloned()),
         };
+        // Relue en base : revalidée avant d'y présenter le secret.
+        let origin = settings.origin();
+        let outbox = outbox.filter(|o| allowed(&origin, o, account, "boîte d'envoi"));
         Some(RemoteAccess {
             credentials,
             outbox,
@@ -778,7 +801,13 @@ where
             ScheduleAgent::Client
         };
         let mut report = CalendarSyncReport::default();
+        let origin = settings.origin();
         for link in &links {
+            // Relue en base : revalidée avant d'y présenter le secret.
+            if !allowed(&origin, &link.url, account, "agenda relié") {
+                report.skipped += 1;
+                continue;
+            }
             report.add(self.sync_calendar(link, &credentials, agent, now).await?);
         }
         if let Some(support) = &self.scheduling

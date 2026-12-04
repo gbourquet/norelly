@@ -82,10 +82,11 @@ describe("disponibilités dans le dialogue d'une réunion", () => {
       expect.objectContaining({ account: 7, attendees: ["bob@example.org"], minutes: 60 }),
     );
     await screen.findByText("Vous");
-    // Nom tronqué à l'écran : l'infobulle donne le nom et l'adresse entiers.
+    // Infobulle : l'adresse seule, jamais le nom (reçu, il pourrait imiter
+    // une autre adresse).
     expect(screen.getByText("Bob", { selector: ".who" })).toHaveAttribute(
       "title",
-      "Bob <bob@example.org>",
+      "bob@example.org",
     );
     expect(screen.getByText("Vous", { selector: ".who" })).toHaveAttribute("title", "Vous");
     expect(screen.getByText("inconnues")).toBeInTheDocument();

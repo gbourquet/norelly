@@ -135,9 +135,8 @@
         {#each rows as row, i (i)}
           {@const name = i === 0 ? row.label : personLabel(row.label)}
           <li class="row">
-            <span class="who" title={name === row.label ? name : `${name} <${row.label}>`}
-              >{name}</span
-            >
+            <!-- Infobulle : l'adresse seule, la seule information fiable. -->
+            <span class="who" title={row.label}>{name}</span>
             <span class="track" class:unknown={!row.known}>
               {#if !row.known}
                 <span class="unknown-text">{m.availability_unknown()}</span>

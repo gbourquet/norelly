@@ -455,6 +455,20 @@ fn conflit_avec_un_evenement_qui_occupe_le_creneau() {
 }
 
 #[test]
+fn nom_affiche_d_un_participant_qui_imite_une_adresse_ecarte() {
+    // Nom reçu (`CN`) qui ferait passer `pirate@x` pour Alice.
+    assert_eq!(shown_participant_name("Alice <alice@entreprise.fr>"), "");
+    assert_eq!(shown_participant_name("alice@entreprise.fr"), "");
+    // Contrôle bidirectionnel : retiré, le nom visible reste.
+    assert_eq!(
+        shown_participant_name("Alice \u{202E}rf.esirpertne"),
+        "Alice rf.esirpertne"
+    );
+    assert_eq!(shown_participant_name("\u{202E}\u{200B}"), "");
+    assert_eq!(shown_participant_name(" Alice Martin "), "Alice Martin");
+}
+
+#[test]
 fn nom_de_participant_sans_guillemet_ni_circonflexe() {
     assert_eq!(
         participant_name("  Bob\";PARTSTAT=ACCEPTED:mailto:evil@example.com "),

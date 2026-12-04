@@ -248,6 +248,62 @@ async fn meeting_input_is_revalidated() {
     );
 }
 
+/// Un nom de participant ou d'organisateur reçu qui imite une adresse
+/// n'arrive jamais à l'interface : elle affiche l'adresse réelle.
+#[tokio::test]
+async fn received_names_imitating_an_address_are_not_shown() {
+    let t = test_app().await;
+    let here = here(&t).await;
+    let created = create_calendar_event(t.state(), here, draft("Reçue"), None)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let id = CalendarId::new(i64::from(here)).unwrap_or_else(|| panic!("agenda"));
+    let store = &t.state().calendar.store;
+    let object = norelly_domain::ports::CalendarQuery::object(store, id, &created.uid)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("objet"));
+    let mut input = object
+        .master()
+        .map(|m| m.input().clone())
+        .unwrap_or_else(|| panic!("série"));
+    let address = |raw: &str| EmailAddress::parse(raw).unwrap_or_else(|_| panic!("{raw}"));
+    let mut organizer = Organizer::new(address("pirate@x.example"));
+    organizer.name = "Banque <service@banque.fr>".into();
+    input.organizer = Some(organizer);
+    let mut pirate = Attendee::new(address("pirate@x.example"));
+    pirate.name = "Alice <alice@entreprise.fr>".into();
+    let mut bob = Attendee::new(address("bob@example.org"));
+    bob.name = "Bob".into();
+    input.attendees = vec![pirate, bob];
+    let received = CalendarObject::single(
+        Event::new(input, &t.state().calendar.zones).unwrap_or_else(|e| panic!("{e}")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    store
+        .replace_object(id, &received)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let event = get(&t, here, &created.uid).await;
+    assert_eq!(
+        event.organizer,
+        Some(RecipientDto {
+            name: String::new(),
+            address: "pirate@x.example".into(),
+        })
+    );
+    let names: Vec<(&str, &str)> = event
+        .attendees
+        .iter()
+        .map(|a| (a.name.as_str(), a.address.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [("", "pirate@x.example"), ("Bob", "bob@example.org")]
+    );
+}
+
 #[tokio::test]
 async fn a_received_invitation_keeps_its_attendees() {
     let t = test_app().await;

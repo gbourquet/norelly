@@ -24,7 +24,9 @@ use norelly_domain::calendar::event::{
     Event, EventError, EventField, EventTime, Transparency, check_uid,
 };
 use norelly_domain::calendar::imip::{DraftParticipants, ItipMailError};
-use norelly_domain::calendar::itip::{MAX_ATTENDEES, PartStat, same_address};
+use norelly_domain::calendar::itip::{
+    MAX_ATTENDEES, PartStat, same_address, shown_participant_name,
+};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::repeat::repeat_view;
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
@@ -400,8 +402,10 @@ pub(super) async fn event_dto(
         repeat: object.master().map_or(RepeatDto::Never, |master| {
             repeat_dto(repeat_view(master, zones))
         }),
+        // Noms reçus qui imitent une adresse : jamais montrés, l'interface
+        // affiche alors l'adresse.
         organizer: input.organizer.as_ref().map(|o| RecipientDto {
-            name: o.name.clone(),
+            name: shown_participant_name(&o.name),
             address: o.address.to_string(),
         }),
         organizer_account,
@@ -409,7 +413,7 @@ pub(super) async fn event_dto(
             .attendees
             .iter()
             .map(|a| AttendeeDto {
-                name: a.name.clone(),
+                name: shown_participant_name(&a.name),
                 address: a.address.to_string(),
                 response: match a.partstat {
                     PartStat::NeedsAction => AttendeeResponseDto::NeedsAction,

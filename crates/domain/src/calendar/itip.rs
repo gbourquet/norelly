@@ -60,6 +60,25 @@ pub fn participant_name(raw: &str) -> String {
         .collect();
     super::event::clean_single_line(&kept, MAX_PARTICIPANT_NAME_CHARS)
 }
+
+/// Nom d'un organisateur ou d'un participant à afficher : sans caractère
+/// invisible ni de mise en forme (contrôles bidirectionnels compris), ni
+/// caractère de contrôle ; vide s'il imite une adresse
+/// ([`crate::sender::imitates_address`]), comme pour l'expéditeur d'un
+/// mail : l'adresse, seule information fiable, s'affiche alors à sa place.
+#[must_use]
+pub fn shown_participant_name(name: &str) -> String {
+    let visible: String = name
+        .chars()
+        .filter(|&c| !c.is_control() && !crate::contacts::is_invisible(c))
+        .collect();
+    let visible = visible.trim();
+    if crate::sender::imitates_address(visible) {
+        String::new()
+    } else {
+        visible.to_owned()
+    }
+}
 /// Taille maximale des paramètres inconnus d'un organisateur ou d'un
 /// participant, en octets.
 pub const MAX_PARTICIPANT_PARAMS_BYTES: usize = 1024;

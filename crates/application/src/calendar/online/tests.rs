@@ -217,7 +217,7 @@ async fn linked<X: CalendarCodec + 'static>(w: &World<X>) -> Vec<RemoteCalendarL
     assert_eq!(asked(&step), Some("dav.example.com"));
     let proposed = calendars(
         w.online
-            .confirm_host(w.account, pending(&w), "dav.example.com", at(1))
+            .confirm_host(w.account, pending(w), "dav.example.com", at(1))
             .await,
     );
     let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();

@@ -339,9 +339,7 @@ describe("liste des agendas", () => {
     await fireEvent.click(
       screen.getByRole("button", { name: "Refuser l'invitation à « Famille »" }),
     );
-    await waitFor(() =>
-      expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", false),
-    );
+    await waitFor(() => expect(api.replyCalendarShare).toHaveBeenCalledWith(7, "u1", false));
   });
 
   it("chaque agenda a son menu « ⋯ »", () => {

@@ -169,7 +169,8 @@ export class OnlineCalendarState {
     } catch (e) {
       this.error = errorText(e);
       this.edited();
-      if (e instanceof IpcFailure && e.code === "online_calendar_search_expired") await this.#forget();
+      if (e instanceof IpcFailure && e.code === "online_calendar_search_expired")
+        await this.#forget();
     } finally {
       this.busy = false;
     }

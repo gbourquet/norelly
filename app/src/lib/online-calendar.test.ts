@@ -228,7 +228,9 @@ describe("agenda en ligne d'un compte", () => {
       confirm_step: "4",
       calendars: [],
     });
-    api.confirmOnlineCalendarHost.mockRejectedValueOnce(new IpcFailure("online_calendar_unauthorized"));
+    api.confirmOnlineCalendarHost.mockRejectedValueOnce(
+      new IpcFailure("online_calendar_unauthorized"),
+    );
     const state = new OnlineCalendarState(api);
     await state.open(1);
     await state.search();

@@ -8,6 +8,10 @@
 // - « Modifier » ouvre la tâche : notes et échéance avec heure,
 //   affichées sous le titre ; « Retirer l'échéance » l'efface ;
 // - « Supprimer » retire une tâche ;
+// - « Ajouter une sous-tâche » découpe une tâche en étapes, affichées en
+//   retrait avec l'avancement (« 1 sur 2 ») ; cocher la tâche propose de
+//   cocher aussi ses sous-tâches ; la supprimer dit combien de
+//   sous-tâches partent avec elle ;
 // - « Nouvelle liste » crée une liste, choisie aussitôt ; un nom déjà
 //   pris est refusé ; son menu « ⋯ » la renomme puis la supprime après
 //   une confirmation qui dit combien de tâches disparaissent ; « Mes
@@ -36,6 +40,7 @@ import {
 const PAIN = "Acheter du pain (e2e)";
 const RAPPORT = "Envoyer le rapport (e2e)";
 const LISTE = "Courses e2e";
+const DEMENAGER = "Déménager (e2e)";
 const RELECTURE = "Relire le devis (e2e)";
 
 /** Mail qui demande quelque chose, à transformer en tâche. */
@@ -156,6 +161,63 @@ describe("tâches", () => {
     await form.$("button=Enregistrer").click();
     await form.waitForDisplayed({ reverse: true, timeout: 10000 });
     await expect(row(RAPPORT)).not.toHaveText(expect.stringContaining("Échéance"));
+  });
+
+  it("découpe une tâche en sous-tâches, la coche avec elles, la supprime avec", async () => {
+    await addField().setValue(DEMENAGER);
+    await browser.keys("Enter");
+    await row(DEMENAGER).waitForDisplayed({ timeout: 10000 });
+
+    await button(`Ajouter une sous-tâche à « ${DEMENAGER} »`).click();
+    const field = view().$('input[placeholder="Titre de la sous-tâche, puis Entrée"]');
+    await field.waitForDisplayed();
+    await field.setValue("Cartons");
+    await browser.keys("Enter");
+    await check("Cartons").waitForDisplayed({ timeout: 10000 });
+    await field.setValue("Adresse");
+    await view().$("form*=Fermer").$("button=Ajouter").click();
+    await check("Adresse").waitForDisplayed({ timeout: 10000 });
+    await view().$("button=Fermer").click();
+    await expect(view().$(`ul[aria-label="Sous-tâches de « ${DEMENAGER} »"]`)).toBeDisplayed();
+    await expect(view()).toHaveText(expect.stringContaining("0 sur 2"));
+
+    // Une étape cochée fait avancer la tâche, qui reste à faire.
+    await check("Cartons").click();
+    await uncheck("Cartons").waitForDisplayed({ timeout: 10000 });
+    await expect(view()).toHaveText(expect.stringContaining("1 sur 2"));
+    await expect(row(DEMENAGER)).toBeDisplayed();
+
+    // Cocher la tâche : le dialogue propose de cocher aussi les étapes.
+    await check(DEMENAGER).click();
+    const ask = dialog(`Marquer « ${DEMENAGER} » comme faite ?`);
+    await ask.waitForDisplayed();
+    await expect(ask).toHaveText(
+      expect.stringContaining("Une de ses sous-tâches est encore à faire."),
+    );
+    await ask.$("button=Annuler").click();
+    await ask.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await expect(check(DEMENAGER)).not.toBeSelected();
+    await check(DEMENAGER).click();
+    await ask.waitForDisplayed();
+    await ask.$("button=Cocher aussi les sous-tâches").click();
+    await ask.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await row(DEMENAGER).waitForExist({ reverse: true, timeout: 10000 });
+
+    // Dans les tâches faites, avec ses étapes ; la supprimer les emporte.
+    await view().$("button*=Afficher les tâches faites").click();
+    await uncheck(DEMENAGER).waitForDisplayed({ timeout: 10000 });
+    await expect(view()).toHaveText(expect.stringContaining("2 sur 2"));
+    await button(`Supprimer « ${DEMENAGER} »`).click();
+    const confirm = dialog(`Supprimer « ${DEMENAGER} » ?`);
+    await confirm.waitForDisplayed();
+    await expect(confirm).toHaveText(
+      expect.stringContaining("Ses 2 sous-tâches seront supprimées elles aussi."),
+    );
+    await confirm.$("button=Supprimer la tâche").click();
+    await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await row(DEMENAGER).waitForExist({ reverse: true, timeout: 10000 });
+    await expect(uncheck("Cartons")).not.toBeExisting();
+    await view().$("button*=Masquer les tâches faites").click();
   });
 
   it("crée, renomme puis supprime une liste ; « Mes tâches » reste", async () => {

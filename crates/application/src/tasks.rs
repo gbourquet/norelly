@@ -1,7 +1,8 @@
 //! Cas d'usage des tâches : listes (« Mes tâches » créée d'office, créer,
 //! renommer, supprimer), tâches (ajouter, modifier, cocher, décocher,
-//! supprimer), sous-tâches (ajouter, cocher une tâche avec ses
-//! sous-tâches, supprimer une tâche avec elles) et lectures d'écran.
+//! régler la priorité, marquer en cours, supprimer), sous-tâches (ajouter,
+//! cocher une tâche avec ses sous-tâches, supprimer une tâche avec elles)
+//! et lectures d'écran (filtres et tris).
 //!
 //! Les règles (tâche validée, saisie, cochée ou décochée, nom libre, liste
 //! par défaut, pages, plan des sous-tâches) sont dans `norelly_domain::tasks` ; l'`UID` d'une
@@ -27,10 +28,11 @@ use norelly_domain::tasks::list::{
     default_task_list, needs_default_list,
 };
 use norelly_domain::tasks::page::{
-    StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize,
+    StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView,
 };
+use norelly_domain::tasks::priority::PriorityLevel;
 use norelly_domain::tasks::subtasks::{SubtaskProgress, TaskOutline, new_subtask};
-use norelly_domain::tasks::task::TaskError;
+use norelly_domain::tasks::task::{Task, TaskError};
 
 /// Échec d'un cas d'usage des tâches, sans effet.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -211,6 +213,33 @@ impl<S: TaskStore + TaskQuery, Z: TimeZones> EditTasks<'_, S, Z> {
         Ok(self.store.create_task(root.list, &task).await?)
     }
 
+    /// Règle la priorité de la tâche `id` au niveau `level` (aucun : sans
+    /// priorité) ; une priorité reçue de ce niveau est gardée.
+    pub async fn set_priority(
+        &self,
+        id: TaskId,
+        level: Option<PriorityLevel>,
+    ) -> Result<StoredTask, TaskFailure> {
+        self.change(id, |task| task.with_priority(level)).await
+    }
+
+    /// Marque la tâche `id` en cours (`on`) ou la remet à faire.
+    pub async fn set_in_process(&self, id: TaskId, on: bool) -> Result<StoredTask, TaskFailure> {
+        self.change(id, |task| task.in_process(on)).await
+    }
+
+    /// Remplace la tâche `id` par `change` appliqué à elle.
+    async fn change(
+        &self,
+        id: TaskId,
+        change: impl FnOnce(&Task) -> Task,
+    ) -> Result<StoredTask, TaskFailure> {
+        let mut stored = existing(self.store, id).await?;
+        stored.task = change(&stored.task);
+        self.store.replace_task(id, &stored.task).await?;
+        Ok(stored)
+    }
+
     /// Coche la tâche `id` et ses sous-tâches encore à faire, à tous les
     /// niveaux (faites à l'instant `now`) ; rend le nombre de sous-tâches
     /// cochées.
@@ -284,31 +313,31 @@ impl<Q: TaskQuery> ReadTasks<'_, Q> {
         self.query.task_lists().await
     }
 
-    /// Page de tâches de la liste `list` (à faire ou faites).
+    /// Page de tâches de la liste `list`, filtrée et triée selon `view`.
     pub async fn page(
         &self,
         list: TaskListId,
-        filter: TaskFilter,
+        view: TaskView,
         after: Option<TaskCursor>,
         size: TaskPageSize,
     ) -> Result<TaskPage, StoreError> {
-        self.query.tasks(list, filter, after, size).await
+        self.query.tasks(list, &view, after, size).await
     }
 
-    /// Page des tâches du premier niveau de la liste `list` retenues par
-    /// `filter` (une tâche à faire ou faite, quel que soit l'état de ses
-    /// sous-tâches), chacune avec son avancement et ses sous-tâches à plat
-    /// ([`TaskOutline`] : boucles rompues, parente absente au premier
-    /// niveau). Une tâche illisible est écartée.
+    /// Page des tâches du premier niveau de la liste `list` que lit `view`
+    /// (filtre et ordre ; une tâche à faire ou faite, quel que soit l'état
+    /// de ses sous-tâches), chacune avec son avancement et ses sous-tâches
+    /// à plat ([`TaskOutline`] : boucles rompues, parente absente au
+    /// premier niveau). Une tâche illisible est écartée.
     pub async fn outline(
         &self,
         list: TaskListId,
-        filter: TaskFilter,
+        view: TaskView,
         after: Option<TaskCursor>,
         size: TaskPageSize,
     ) -> Result<TaskOutlinePage, StoreError> {
         let outline = TaskOutline::new(self.query.task_links(list).await?);
-        let top = outline.top_level_page(filter, after, size);
+        let top = outline.top_level_page(&view, after, size);
         let mut wanted = top.ids.clone();
         for id in &top.ids {
             wanted.extend(outline.descendants(*id));

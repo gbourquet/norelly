@@ -39,9 +39,15 @@ async fn list(store: &InMemoryTaskStore, name: &str, default: bool) -> TaskListI
 }
 
 async fn titles(store: &InMemoryTaskStore, list: TaskListId) -> Vec<String> {
-    use norelly_domain::tasks::page::{TaskFilter, TaskPageSize};
+    use norelly_domain::tasks::page::{TaskFilter, TaskOrder, TaskPageSize};
+    use norelly_test_support::tasks_contracts::view;
     store
-        .tasks(list, TaskFilter::Open, None, TaskPageSize::new(50))
+        .tasks(
+            list,
+            &view(TaskFilter::Open, TaskOrder::Added),
+            None,
+            TaskPageSize::new(50),
+        )
         .await
         .unwrap()
         .tasks

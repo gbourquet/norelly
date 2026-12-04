@@ -5,20 +5,29 @@
 //! propriétés inconnues dans leur propre colonne). Une ligne illisible (base modifiée
 //! à la main) est écartée de la lecture et signalée une fois dans le
 //! journal, sans son contenu ; elle se remplace et se supprime normalement.
+//!
+//! Chaque écriture range aussi le rang de priorité et la clé d'échéance
+//! de la tâche ([`TaskDueKey`], fuseaux résolus par le port `zones`), de
+//! quoi filtrer et trier en SQL ([`TaskView`]) sans relire le JSON.
 
 mod record;
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
-use norelly_domain::ports::{StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError};
+use norelly_domain::calendar::time::Instant;
+use norelly_domain::ports::{
+    StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError, TimeZones,
+};
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
-    StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize,
+    NO_DUE_SORT, StoredTask, TaskCursor, TaskDueKey, TaskFilter, TaskId, TaskOrder, TaskPage,
+    TaskPageSize, TaskSortKey, TaskView,
 };
+use norelly_domain::tasks::priority::priority_rank;
 use norelly_domain::tasks::subtasks::TaskLink;
 use norelly_domain::tasks::task::Task;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 
 use crate::contact_lists::tolerant;
 use crate::{Database, store_error};
@@ -39,17 +48,38 @@ fn skip_corrupted(table: &'static str, id: i64, defect: &dyn std::fmt::Display) 
     }
 }
 
-/// Stockage SQLite des tâches.
+/// Stockage SQLite des tâches ; `zones` résout le fuseau des échéances
+/// à l'écriture.
 #[derive(Debug, Clone)]
-pub struct SqliteTaskStore {
+pub struct SqliteTaskStore<Z> {
     db: Database,
+    zones: Z,
 }
 
-impl SqliteTaskStore {
+impl<Z: TimeZones> SqliteTaskStore<Z> {
     #[must_use]
-    pub fn new(db: Database) -> Self {
-        Self { db }
+    pub const fn new(db: Database, zones: Z) -> Self {
+        Self { db, zones }
     }
+
+    /// Colonnes de tri et de filtre de `task` : rang de priorité,
+    /// échéance murale, échéance en instant.
+    fn keys(&self, task: &Task) -> SortColumns {
+        let due = TaskDueKey::of(task, &self.zones);
+        SortColumns {
+            priority_rank: priority_rank(task.input().priority),
+            due_local: due.local,
+            due_at: due.at.map(Instant::unix_seconds),
+        }
+    }
+}
+
+/// Colonnes `priority_rank`, `due_local`, `due_at` d'une tâche.
+#[derive(Debug, Clone, Copy)]
+struct SortColumns {
+    priority_rank: i64,
+    due_local: Option<i64>,
+    due_at: Option<i64>,
 }
 
 fn list_exists(c: &Connection, id: TaskListId) -> Result<bool, StoreError> {
@@ -82,7 +112,7 @@ fn new_task_id(raw: i64) -> Result<TaskId, StoreError> {
     TaskId::new(raw).ok_or_else(|| StoreError(format!("identifiant de tâche {raw}")))
 }
 
-impl TaskStore for SqliteTaskStore {
+impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
     async fn create_task_list(
         &self,
         list: &TaskList,
@@ -173,6 +203,7 @@ impl TaskStore for SqliteTaskStore {
         task: &Task,
     ) -> Result<StoredTask, TaskStoreError> {
         let data = record::encode(task)?;
+        let keys = self.keys(task);
         let task = task.clone();
         self.db
             .run(move |c| {
@@ -184,15 +215,18 @@ impl TaskStore for SqliteTaskStore {
                     return Ok(Err(TaskStoreError::DuplicateUid));
                 }
                 tx.execute(
-                    "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, \
+                     priority_rank, due_local, due_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     params![
                         list.get(),
                         task.uid(),
                         task.is_done(),
                         data,
                         task.input().extra.as_str(),
-                        task.parent()
+                        task.parent(),
+                        keys.priority_rank,
+                        keys.due_local,
+                        keys.due_at
                     ],
                 )
                 .map_err(store_error)?;
@@ -205,6 +239,7 @@ impl TaskStore for SqliteTaskStore {
 
     async fn replace_task(&self, id: TaskId, task: &Task) -> Result<(), TaskStoreError> {
         let data = record::encode(task)?;
+        let keys = self.keys(task);
         let task = task.clone();
         self.db
             .run(move |c| {
@@ -223,14 +258,18 @@ impl TaskStore for SqliteTaskStore {
                 }
                 tx.execute(
                     "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
-                     parent_uid = ?6 WHERE id = ?1",
+                     parent_uid = ?6, priority_rank = ?7, due_local = ?8, due_at = ?9 \
+                     WHERE id = ?1",
                     params![
                         id.get(),
                         task.uid(),
                         task.is_done(),
                         data,
                         task.input().extra.as_str(),
-                        task.parent()
+                        task.parent(),
+                        keys.priority_rank,
+                        keys.due_local,
+                        keys.due_at
                     ],
                 )
                 .map_err(store_error)?;
@@ -274,7 +313,7 @@ impl TaskStore for SqliteTaskStore {
         let rows = |tasks: &[Task]| {
             tasks
                 .iter()
-                .map(|task| Ok((record::encode(task)?, task.clone())))
+                .map(|task| Ok((record::encode(task)?, self.keys(task), task.clone())))
                 .collect::<Result<Vec<_>, StoreError>>()
         };
         let create = rows(create)?;
@@ -286,10 +325,11 @@ impl TaskStore for SqliteTaskStore {
                 if !list_exists(&tx, list)? {
                     return Ok(Err(TaskStoreError::UnknownList));
                 }
-                for (data, task) in &replace {
+                for (data, keys, task) in &replace {
                     let changed = tx
                         .execute(
-                            "UPDATE tasks SET done = ?3, data = ?4, extra = ?5, parent_uid = ?6 \
+                            "UPDATE tasks SET done = ?3, data = ?4, extra = ?5, parent_uid = ?6, \
+                             priority_rank = ?7, due_local = ?8, due_at = ?9 \
                              WHERE list_id = ?1 AND uid = ?2",
                             params![
                                 list.get(),
@@ -297,7 +337,10 @@ impl TaskStore for SqliteTaskStore {
                                 task.is_done(),
                                 data,
                                 task.input().extra.as_str(),
-                                task.parent()
+                                task.parent(),
+                                keys.priority_rank,
+                                keys.due_local,
+                                keys.due_at
                             ],
                         )
                         .map_err(store_error)?;
@@ -305,20 +348,24 @@ impl TaskStore for SqliteTaskStore {
                         return Ok(Err(TaskStoreError::UnknownTask));
                     }
                 }
-                for (data, task) in &create {
+                for (data, keys, task) in &create {
                     if uid_taken(&tx, list.get(), task.uid(), None)? {
                         return Ok(Err(TaskStoreError::DuplicateUid));
                     }
                     tx.execute(
-                        "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, \
+                         priority_rank, due_local, due_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
                             list.get(),
                             task.uid(),
                             task.is_done(),
                             data,
                             task.input().extra.as_str(),
-                            task.parent()
+                            task.parent(),
+                            keys.priority_rank,
+                            keys.due_local,
+                            keys.due_at
                         ],
                     )
                     .map_err(store_error)?;
@@ -372,7 +419,8 @@ fn max_task_data_bytes() -> i64 {
 }
 
 /// Lien d'une tâche vers sa parente (identifiant, `UID`, `UID` de la
-/// parente, faite) ; `None` pour une ligne aux colonnes illisibles.
+/// parente, faite, rang de priorité, échéance murale, échéance en
+/// instant) ; `None` pour une ligne aux colonnes illisibles.
 fn read_link(r: &Row<'_>) -> rusqlite::Result<Option<TaskLink>> {
     let id: i64 = r.get(0)?;
     let fields = (
@@ -380,9 +428,18 @@ fn read_link(r: &Row<'_>) -> rusqlite::Result<Option<TaskLink>> {
         tolerant(r.get::<_, String>(1))?,
         tolerant(r.get::<_, Option<String>>(2))?,
         tolerant(r.get::<_, bool>(3))?,
+        tolerant(r.get::<_, i64>(4))?,
+        tolerant(r.get::<_, Option<i64>>(5))?,
+        tolerant(r.get::<_, Option<i64>>(6))?,
     );
-    let (Some(task), Some(uid), Some(parent), Some(done)) = fields else {
+    let (Some(task), Some(uid), Some(parent), Some(done), Some(rank), Some(local), Some(at)) =
+        fields
+    else {
         skip_corrupted("tasks", id, &"type de colonne");
+        return Ok(None);
+    };
+    let Ok(at) = at.map(Instant::from_unix_seconds).transpose() else {
+        skip_corrupted("tasks", id, &"échéance hors bornes");
         return Ok(None);
     };
     Ok(Some(TaskLink {
@@ -390,6 +447,8 @@ fn read_link(r: &Row<'_>) -> rusqlite::Result<Option<TaskLink>> {
         uid,
         parent,
         done,
+        rank,
+        due: TaskDueKey { local, at },
     }))
 }
 
@@ -433,14 +492,66 @@ fn read_task(r: &Row<'_>) -> rusqlite::Result<(i64, Option<StoredTask>)> {
     Ok((id, stored))
 }
 
-impl TaskQuery for SqliteTaskStore {
+/// Code SQL d'un filtre (paramètre `:filter` de [`TASK_PAGE_SQL`]).
+const fn filter_code(filter: TaskFilter) -> i64 {
+    match filter {
+        TaskFilter::Open => 0,
+        TaskFilter::Today => 1,
+        TaskFilter::Overdue => 2,
+        TaskFilter::Done => 3,
+        TaskFilter::All => 4,
+    }
+}
+
+/// Code SQL d'un ordre (paramètre `:order` de [`TASK_PAGE_SQL`]).
+const fn order_code(order: TaskOrder) -> i64 {
+    match order {
+        TaskOrder::Added => 0,
+        TaskOrder::Due => 1,
+        TaskOrder::Priority => 2,
+    }
+}
+
+/// Page de tâches d'une liste : le filtre et l'ordre sont des paramètres
+/// (codes de [`filter_code`] et [`order_code`]), comme l'instant courant
+/// ([`norelly_domain::tasks::page::TaskNow`]) et le curseur. Mêmes règles
+/// que le domaine :
+/// - `ds` : clé de tri de l'échéance ([`TaskNow::due_sort`]) ;
+/// - `ka`, `kb` : clé de tri de l'ordre ([`TaskOrder::key`]) ;
+/// - aujourd'hui et en retard : [`TaskNow::is_today`],
+///   [`TaskNow::is_overdue`] (une comparaison à NULL n'est jamais vraie).
+///
+/// [`TaskNow::due_sort`]: norelly_domain::tasks::page::TaskNow::due_sort
+/// [`TaskNow::is_today`]: norelly_domain::tasks::page::TaskNow::is_today
+/// [`TaskNow::is_overdue`]: norelly_domain::tasks::page::TaskNow::is_overdue
+const TASK_PAGE_SQL: &str = "\
+    SELECT id, list_id, uid, CASE WHEN octet_length(data) <= :max THEN data END, extra, \
+    octet_length(data) > :max, parent_uid, ka, kb FROM ( \
+      SELECT *, \
+        CASE :order WHEN 1 THEN ds WHEN 2 THEN priority_rank ELSE 0 END AS ka, \
+        CASE :order WHEN 2 THEN ds ELSE 0 END AS kb \
+      FROM ( \
+        SELECT *, coalesce(due_at, due_local - :offset, :no_due) AS ds \
+        FROM tasks WHERE list_id = :list \
+      ) WHERE CASE :filter \
+        WHEN 0 THEN done = 0 \
+        WHEN 1 THEN done = 0 AND ( \
+          (due_local >= :today_wall AND due_local < :tomorrow_wall) \
+          OR (due_at >= :today_at AND due_at < :tomorrow_at)) \
+        WHEN 2 THEN done = 0 AND (due_local < :wall OR due_at < :now) \
+        WHEN 3 THEN done = 1 \
+        ELSE 1 END \
+    ) WHERE (ka, kb, id) > (:after_a, :after_b, :after_id) \
+    ORDER BY ka, kb, id LIMIT :limit";
+
+impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
     async fn task_links(&self, list: TaskListId) -> Result<Vec<TaskLink>, StoreError> {
         self.db
             .read(move |c| {
                 let mut stmt = c
                     .prepare_cached(
-                        "SELECT id, uid, parent_uid, done FROM tasks \
-                         WHERE list_id = ?1 ORDER BY id",
+                        "SELECT id, uid, parent_uid, done, priority_rank, due_local, due_at \
+                         FROM tasks WHERE list_id = ?1 ORDER BY id",
                     )
                     .map_err(store_error)?;
                 let rows = stmt
@@ -502,29 +613,57 @@ impl TaskQuery for SqliteTaskStore {
     async fn tasks(
         &self,
         list: TaskListId,
-        filter: TaskFilter,
+        view: &TaskView,
         after: Option<TaskCursor>,
         size: TaskPageSize,
     ) -> Result<TaskPage, StoreError> {
-        let done = filter == TaskFilter::Done;
-        let after = after.map_or(0, |cursor| cursor.last().get());
+        let view = *view;
+        // Sans curseur : avant toute clé (les identifiants sont positifs).
+        let (after_key, after_id) = after.map_or(
+            (
+                TaskSortKey {
+                    first: i64::MIN,
+                    second: i64::MIN,
+                },
+                0,
+            ),
+            |cursor| (cursor.key(), cursor.last().get()),
+        );
         let limit = i64::try_from(size.get()).unwrap_or(i64::MAX) + 1;
         let rows = self
             .db
             .read(move |c| {
-                let mut stmt = c
-                    .prepare_cached(
-                        "SELECT id, list_id, uid, \
-                         CASE WHEN octet_length(data) <= ?5 THEN data END, extra, \
-                         octet_length(data) > ?5, parent_uid \
-                         FROM tasks WHERE list_id = ?1 AND done = ?2 AND id > ?3 \
-                         ORDER BY id LIMIT ?4",
-                    )
-                    .map_err(store_error)?;
+                let now = view.now;
+                let (today_wall, tomorrow_wall) = now.today_wall();
+                let (today_at, tomorrow_at) = now.today();
+                let mut stmt = c.prepare_cached(TASK_PAGE_SQL).map_err(store_error)?;
                 let rows = stmt
                     .query_map(
-                        params![list.get(), done, after, limit, max_task_data_bytes()],
-                        read_task,
+                        named_params! {
+                            ":list": list.get(),
+                            ":filter": filter_code(view.filter),
+                            ":order": order_code(view.order),
+                            ":offset": now.offset(),
+                            ":no_due": NO_DUE_SORT,
+                            ":today_wall": today_wall,
+                            ":tomorrow_wall": tomorrow_wall,
+                            ":today_at": today_at.unix_seconds(),
+                            ":tomorrow_at": tomorrow_at.unix_seconds(),
+                            ":wall": now.wall(),
+                            ":now": now.now().unix_seconds(),
+                            ":after_a": after_key.first,
+                            ":after_b": after_key.second,
+                            ":after_id": after_id,
+                            ":limit": limit,
+                            ":max": max_task_data_bytes(),
+                        },
+                        |r| {
+                            let key = TaskSortKey {
+                                first: r.get(7)?,
+                                second: r.get(8)?,
+                            };
+                            read_task(r).map(|(id, task)| (key, id, task))
+                        },
                     )
                     .map_err(store_error)?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(store_error)
@@ -533,16 +672,16 @@ impl TaskQuery for SqliteTaskStore {
         // Le curseur suit les lignes lues, lisibles ou non : une tâche
         // illisible ne coupe pas la pagination.
         let more = rows.len() > size.get();
-        let page: Vec<(i64, Option<StoredTask>)> = rows.into_iter().take(size.get()).collect();
+        let page: Vec<(TaskSortKey, i64, Option<StoredTask>)> =
+            rows.into_iter().take(size.get()).collect();
         let next = if more {
             page.last()
-                .and_then(|(id, _)| TaskId::new(*id))
-                .map(TaskCursor::after)
+                .and_then(|(key, id, _)| TaskId::new(*id).map(|id| TaskCursor::after(*key, id)))
         } else {
             None
         };
         Ok(TaskPage {
-            tasks: page.into_iter().filter_map(|(_, task)| task).collect(),
+            tasks: page.into_iter().filter_map(|(_, _, task)| task).collect(),
             next,
         })
     }

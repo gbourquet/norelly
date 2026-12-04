@@ -15,7 +15,9 @@ use norelly_domain::tasks::export::{
     MAX_TASK_EXPORT_TASKS, check_task_list_export, task_list_file_name,
 };
 use norelly_domain::tasks::list::TaskListId;
-use norelly_domain::tasks::page::{MAX_TASK_PAGE, StoredTask, TaskFilter, TaskPageSize};
+use norelly_domain::tasks::page::{
+    MAX_TASK_PAGE, StoredTask, TaskFilter, TaskNow, TaskOrder, TaskPageSize, TaskView,
+};
 
 /// Export refusé.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -79,16 +81,15 @@ where
             .stored
             .list
             .name;
-        let mut stored = self.all(list, TaskFilter::Open).await?;
-        stored.extend(self.all(list, TaskFilter::Done).await?);
-        stored.sort_by_key(|stored| stored.id);
+        let stored = self.all(list, stamp).await?;
         let tasks: Vec<_> = stored.into_iter().map(|stored| stored.task).collect();
         let count = check_task_list_export(&tasks)?;
         let codec = self.codec.clone();
         let file_name = task_list_file_name(&name);
-        let bytes = tokio::task::spawn_blocking(move || codec.encode_task_list(&name, &tasks, stamp))
-            .await
-            .map_err(|e| StoreError(format!("export interrompu : {e}")))??;
+        let bytes =
+            tokio::task::spawn_blocking(move || codec.encode_task_list(&name, &tasks, stamp))
+                .await
+                .map_err(|e| StoreError(format!("export interrompu : {e}")))??;
         check_export_size(bytes.len())?;
         Ok(TaskListFile {
             file_name,
@@ -97,19 +98,21 @@ where
         })
     }
 
-    /// Tâches de `list` retenues par `filter`, page après page ; au plus
-    /// une de plus que la borne de l'export (savoir qu'elle est dépassée).
-    async fn all(
-        &self,
-        list: TaskListId,
-        filter: TaskFilter,
-    ) -> Result<Vec<StoredTask>, StoreError> {
+    /// Toutes les tâches de `list`, dans l'ordre d'ajout, page après page ;
+    /// au plus une de plus que la borne de l'export (savoir qu'elle est
+    /// dépassée).
+    async fn all(&self, list: TaskListId, now: Instant) -> Result<Vec<StoredTask>, StoreError> {
+        let view = TaskView {
+            filter: TaskFilter::All,
+            order: TaskOrder::Added,
+            now: TaskNow::utc(now),
+        };
         let mut found = Vec::new();
         let mut after = None;
         loop {
             let page = self
                 .query
-                .tasks(list, filter, after, TaskPageSize::new(MAX_TASK_PAGE))
+                .tasks(list, &view, after, TaskPageSize::new(MAX_TASK_PAGE))
                 .await?;
             found.extend(page.tasks);
             match page.next {

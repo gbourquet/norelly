@@ -14,8 +14,10 @@ use norelly_domain::ports::{
 };
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
-    StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize,
+    MAX_TASK_PAGE, StoredTask, TaskCursor, TaskDueKey, TaskFilter, TaskId, TaskNow, TaskOrder,
+    TaskPage, TaskPageSize, TaskView,
 };
+use norelly_domain::tasks::priority::{PriorityLevel, TaskPercent, TaskPriority};
 use norelly_domain::tasks::subtasks::TaskLink;
 use norelly_domain::tasks::task::{Task, TaskInput, TaskStatus};
 
@@ -69,21 +71,26 @@ pub fn sample_tasks() -> Vec<Task> {
 }
 
 /// Tâches de formes variées : échéance flottante, en UTC, sans état ni
-/// échéance, en cours, annulée, faite sans état.
+/// échéance, en cours (avancée de 40 %), annulée, faite sans état ;
+/// priorités normale, non définie (0) et basse reçue (7).
 #[must_use]
 pub fn other_tasks() -> Vec<Task> {
     let mut floating = TaskInput::new("flottante@norelly.test");
     floating.title = "Arroser les plantes".to_owned();
     floating.due = Some(EventTime::Floating(wall(date(2025, 6, 4), 8, 30)));
     floating.status = Some(TaskStatus::InProcess);
+    floating.priority = TaskPriority::new(5);
+    floating.percent = TaskPercent::new(40);
 
     let mut utc = TaskInput::new("utc@norelly.test");
     utc.title = "Envoyer le dossier".to_owned();
     utc.due = Some(EventTime::Utc(wall(date(2025, 6, 5), 9, 0)));
     utc.status = Some(TaskStatus::Cancelled);
+    utc.priority = TaskPriority::new(0);
 
     let mut bare = TaskInput::new("nue@norelly.test");
     bare.title = "Tâche nue, \u{1F468}\u{200D}\u{1F469} ; virgule".to_owned();
+    bare.priority = TaskPriority::new(7);
 
     let mut dated = TaskInput::new("datee@norelly.test");
     dated.title = "Faite sans état".to_owned();
@@ -387,7 +394,7 @@ impl TaskQuery for InMemoryTaskStore {
             .tasks
             .iter()
             .filter(|stored| stored.list == list)
-            .map(TaskLink::of)
+            .map(|stored| TaskLink::of(stored, &FakeTimeZones))
             .collect())
     }
 
@@ -426,23 +433,12 @@ impl TaskQuery for InMemoryTaskStore {
     async fn tasks(
         &self,
         list: TaskListId,
-        filter: TaskFilter,
+        view: &TaskView,
         after: Option<TaskCursor>,
         size: TaskPageSize,
     ) -> Result<TaskPage, StoreError> {
         let state = self.state();
-        let fetched = state
-            .tasks
-            .iter()
-            .filter(|stored| {
-                stored.list == list
-                    && filter.matches(&stored.task)
-                    && after.is_none_or(|cursor| stored.id > cursor.last())
-            })
-            .take(size.get() + 1)
-            .cloned()
-            .collect();
-        Ok(TaskPage::from_fetched(fetched, size))
+        Ok(view.page_of(with_due_keys(&state.tasks, list), after, size))
     }
 
     async fn task(&self, id: TaskId) -> Result<Option<StoredTask>, StoreError> {
@@ -465,9 +461,51 @@ impl TaskQuery for InMemoryTaskStore {
     }
 }
 
+/// Tâches de la liste `list` parmi `tasks`, avec la clé de leur échéance
+/// ([`FakeTimeZones`]).
+fn with_due_keys(tasks: &[StoredTask], list: TaskListId) -> Vec<(StoredTask, TaskDueKey)> {
+    tasks
+        .iter()
+        .filter(|stored| stored.list == list)
+        .map(|stored| (stored.clone(), TaskDueKey::of(&stored.task, &FakeTimeZones)))
+        .collect()
+}
+
 // ---------------------------------------------------------------------
 // Contrat du stockage
 // ---------------------------------------------------------------------
+
+/// Instant courant du contrat : le 4 juin 2025 à 10 h UTC (midi à Paris).
+#[must_use]
+pub fn contract_now() -> TaskNow {
+    let paris = TimeZoneId::new("Europe/Paris").unwrap_or_else(|_| panic!("fuseau"));
+    TaskNow::new(
+        Instant::from_utc(wall(date(2025, 6, 4), 10, 0)),
+        &paris,
+        &FakeTimeZones,
+    )
+    .unwrap_or_else(|e| panic!("instant courant : {e}"))
+}
+
+/// Ce que lit une page : `filter` dans l'ordre `order`, à
+/// [`contract_now`].
+#[must_use]
+pub fn view(filter: TaskFilter, order: TaskOrder) -> TaskView {
+    TaskView {
+        filter,
+        order,
+        now: contract_now(),
+    }
+}
+
+const FILTERS: [TaskFilter; 5] = [
+    TaskFilter::Open,
+    TaskFilter::Today,
+    TaskFilter::Overdue,
+    TaskFilter::Done,
+    TaskFilter::All,
+];
+const ORDERS: [TaskOrder; 3] = [TaskOrder::Added, TaskOrder::Due, TaskOrder::Priority];
 
 fn list_name(raw: &str) -> TaskListName {
     TaskListName::new(raw).unwrap_or_else(|_| panic!("nom de liste"))
@@ -494,19 +532,19 @@ fn unknown_task() -> TaskId {
     TaskId::new(9_999).unwrap_or_else(|| panic!("identifiant"))
 }
 
-/// Toutes les tâches de `list` retenues par `filter`, page après page de
+/// Toutes les tâches de `list` que lit `view`, page après page de
 /// `size` ; vérifie que chaque page reprend après la précédente.
 async fn all_pages<S: TaskQuery>(
     store: &S,
     list: TaskListId,
-    filter: TaskFilter,
+    view: TaskView,
     size: usize,
 ) -> Result<Vec<StoredTask>, StoreError> {
     let size = TaskPageSize::new(size);
     let mut found = Vec::new();
     let mut after = None;
     for _ in 0..1000 {
-        let page = store.tasks(list, filter, after, size).await?;
+        let page = store.tasks(list, &view, after, size).await?;
         assert!(page.tasks.len() <= size.get(), "page trop longue");
         found.extend(page.tasks);
         match page.next {
@@ -615,18 +653,35 @@ where
     assert!(!open.is_empty() && !done.is_empty(), "exemples variés");
     for size in [1, 2, 50] {
         assert_eq!(
-            all_pages(store, shopping.id, TaskFilter::Open, size).await?,
+            all_pages(
+                store,
+                shopping.id,
+                view(TaskFilter::Open, TaskOrder::Added),
+                size
+            )
+            .await?,
             open,
             "tâches à faire, pages de {size}"
         );
         assert_eq!(
-            all_pages(store, shopping.id, TaskFilter::Done, size).await?,
+            all_pages(
+                store,
+                shopping.id,
+                view(TaskFilter::Done, TaskOrder::Added),
+                size
+            )
+            .await?,
             done,
             "tâches faites, pages de {size}"
         );
     }
     let first = store
-        .tasks(shopping.id, TaskFilter::Open, None, TaskPageSize::new(1))
+        .tasks(
+            shopping.id,
+            &view(TaskFilter::Open, TaskOrder::Added),
+            None,
+            TaskPageSize::new(1),
+        )
         .await?;
     assert_eq!(first.tasks, open.get(..1).unwrap_or_default().to_vec());
     assert!(first.next.is_some());
@@ -634,7 +689,7 @@ where
         store
             .tasks(
                 unknown_list(),
-                TaskFilter::Open,
+                &view(TaskFilter::Open, TaskOrder::Added),
                 None,
                 TaskPageSize::new(10)
             )
@@ -645,6 +700,7 @@ where
         summary(&store.task_lists().await?, shopping.id),
         (open.len(), done.len())
     );
+    filters_and_orders_contract(store, shopping.id, &created).await?;
 
     // Cocher : la tâche passe des tâches à faire aux faites, à sa place.
     let Some(target) = open.first() else {
@@ -656,7 +712,13 @@ where
         store.task(target.id).await?.map(|stored| stored.task),
         Some(checked.clone())
     );
-    let now_done = all_pages(store, shopping.id, TaskFilter::Done, 50).await?;
+    let now_done = all_pages(
+        store,
+        shopping.id,
+        view(TaskFilter::Done, TaskOrder::Added),
+        50,
+    )
+    .await?;
     assert!(now_done.iter().any(|stored| stored.id == target.id));
     assert!(
         now_done.windows(2).all(|pair| pair[0].id < pair[1].id),
@@ -669,10 +731,15 @@ where
     // Décocher : elle revient parmi les tâches à faire.
     store.replace_task(target.id, &checked.reopened()).await?;
     assert_eq!(
-        all_pages(store, shopping.id, TaskFilter::Open, 50)
-            .await?
-            .first()
-            .map(|s| s.id),
+        all_pages(
+            store,
+            shopping.id,
+            view(TaskFilter::Open, TaskOrder::Added),
+            50
+        )
+        .await?
+        .first()
+        .map(|s| s.id),
         Some(target.id)
     );
 
@@ -711,7 +778,12 @@ where
     assert_eq!(store.task(target.id).await?, None);
     assert_eq!(
         store
-            .tasks(shopping.id, TaskFilter::Open, None, TaskPageSize::new(10))
+            .tasks(
+                shopping.id,
+                &view(TaskFilter::Open, TaskOrder::Added),
+                None,
+                TaskPageSize::new(10)
+            )
             .await?,
         TaskPage::default()
     );
@@ -759,11 +831,14 @@ where
     store
         .import_tasks(
             mine.id,
-            &[titled("c@t", "C"), titled("d@t", "D")],
-            &[titled("a@t", "A remplacée")],
+            &[
+                titled("c@t", "C"),
+                titled("d@t", "D").with_priority(Some(PriorityLevel::Low)),
+            ],
+            &[titled("a@t", "A remplacée").with_priority(Some(PriorityLevel::High))],
         )
         .await?;
-    let open = all_pages(store, mine.id, TaskFilter::Open, 10).await?;
+    let open = all_pages(store, mine.id, view(TaskFilter::Open, TaskOrder::Added), 10).await?;
     let titles: Vec<&str> = open
         .iter()
         .map(|stored| stored.task.input().title.as_str())
@@ -776,9 +851,21 @@ where
         Some(elsewhere.clone()),
         "même UID dans une autre liste : intouchée"
     );
+    // Tâches importées triables par priorité.
+    let by_priority = all_pages(
+        store,
+        mine.id,
+        view(TaskFilter::Open, TaskOrder::Priority),
+        10,
+    )
+    .await?
+    .iter()
+    .map(|stored| stored.task.input().title.clone())
+    .collect::<Vec<_>>();
+    assert_eq!(by_priority, ["A remplacée", "D", "B", "C"]);
 
     // Refus : rien n'est écrit.
-    let before = all_pages(store, mine.id, TaskFilter::Open, 10).await?;
+    let before = all_pages(store, mine.id, view(TaskFilter::Open, TaskOrder::Added), 10).await?;
     assert_eq!(
         store
             .import_tasks(mine.id, &[titled("e@t", "E"), titled("b@t", "B")], &[])
@@ -798,7 +885,7 @@ where
         Err(TaskStoreError::UnknownList)
     );
     assert_eq!(
-        all_pages(store, mine.id, TaskFilter::Open, 10).await?,
+        all_pages(store, mine.id, view(TaskFilter::Open, TaskOrder::Added), 10).await?,
         before
     );
     Ok(())
@@ -844,7 +931,10 @@ where
 
     assert_eq!(
         store.task_links(list.id).await?,
-        created.iter().map(TaskLink::of).collect::<Vec<_>>(),
+        created
+            .iter()
+            .map(|stored| TaskLink::of(stored, &FakeTimeZones))
+            .collect::<Vec<_>>(),
         "liens de la liste, par ordre d'ajout"
     );
     assert_eq!(store.task_links(unknown_list()).await?, vec![]);
@@ -890,6 +980,59 @@ where
         vec![c2.id, orphan.id]
     );
     assert_eq!(store.task(elsewhere.id).await?, Some(elsewhere.clone()));
+    Ok(())
+}
+
+/// Filtres et ordres : chaque page est celle de [`TaskView::page_of`] sur
+/// les tâches de la liste, quelle que soit la taille des pages ;
+/// « aujourd'hui » et « en retard » à [`contract_now`].
+async fn filters_and_orders_contract<S: TaskQuery>(
+    store: &S,
+    list: TaskListId,
+    created: &[StoredTask],
+) -> Result<(), StoreError> {
+    let keyed = with_due_keys(created, list);
+    for filter in FILTERS {
+        for order in ORDERS {
+            let view = view(filter, order);
+            let expected = view
+                .page_of(keyed.clone(), None, TaskPageSize::new(MAX_TASK_PAGE))
+                .tasks;
+            for size in [1, 2, 50] {
+                assert_eq!(
+                    all_pages(store, list, view, size).await?,
+                    expected,
+                    "{filter:?}, {order:?}, pages de {size}"
+                );
+            }
+        }
+    }
+    let uids = |tasks: Vec<StoredTask>| -> Vec<String> {
+        tasks.iter().map(|s| s.task.uid().to_owned()).collect()
+    };
+    assert_eq!(
+        uids(all_pages(store, list, view(TaskFilter::Today, TaskOrder::Added), 50).await?),
+        ["flottante@norelly.test"],
+        "aujourd'hui"
+    );
+    assert_eq!(
+        uids(all_pages(store, list, view(TaskFilter::Overdue, TaskOrder::Due), 50).await?),
+        ["rapport@norelly.test", "flottante@norelly.test"],
+        "en retard, par échéance"
+    );
+    assert_eq!(
+        uids(all_pages(store, list, view(TaskFilter::All, TaskOrder::Priority), 50).await?),
+        [
+            "flottante@norelly.test",
+            "nue@norelly.test",
+            "facture@norelly.test",
+            "rapport@norelly.test",
+            "utc@norelly.test",
+            "datee@norelly.test",
+            "etape@norelly.test",
+        ],
+        "par priorité, puis échéance"
+    );
     Ok(())
 }
 

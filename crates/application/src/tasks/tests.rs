@@ -2,9 +2,11 @@
 
 use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::time::Date;
+use norelly_domain::tasks::page::{TaskFilter, TaskOrder};
+use norelly_domain::tasks::priority::{PriorityLevel, TaskPriority};
 use norelly_domain::tasks::task::TaskStatus;
 use norelly_test_support::calendar_contracts::FakeTimeZones;
-use norelly_test_support::tasks_contracts::InMemoryTaskStore;
+use norelly_test_support::tasks_contracts::{InMemoryTaskStore, view};
 
 use super::*;
 
@@ -125,7 +127,14 @@ async fn ajouter_modifier_cocher_decocher_supprimer() {
     let done = edit.set_done(added.id, true, now()).await.unwrap();
     assert!(done.task.is_done());
     assert_eq!(done.task.input().completed, Some(now()));
-    let page = |filter| read.page(mine.id, filter, None, TaskPageSize::new(10));
+    let page = |filter| {
+        read.page(
+            mine.id,
+            view(filter, TaskOrder::Added),
+            None,
+            TaskPageSize::new(10),
+        )
+    };
     assert_eq!(page(TaskFilter::Open).await.unwrap().tasks, vec![]);
     assert_eq!(
         page(TaskFilter::Done).await.unwrap().tasks,
@@ -210,7 +219,12 @@ async fn sous_taches_ajoutees_et_avancement() {
     edit.set_done(a.id, true, now()).await.unwrap();
 
     let page = read
-        .outline(mine.id, TaskFilter::Open, None, size)
+        .outline(
+            mine.id,
+            view(TaskFilter::Open, TaskOrder::Added),
+            None,
+            size,
+        )
         .await
         .unwrap();
     assert_eq!(entry_ids(&page), vec![(parent.id, vec![a.id, b.id, c.id])]);
@@ -221,9 +235,14 @@ async fn sous_taches_ajoutees_et_avancement() {
     assert_eq!(entry.progress, SubtaskProgress { done: 1, total: 3 });
     assert!(entry.subtasks.iter().all(|sub| sub.below == 0));
     assert_eq!(
-        read.outline(mine.id, TaskFilter::Done, None, size)
-            .await
-            .unwrap(),
+        read.outline(
+            mine.id,
+            view(TaskFilter::Done, TaskOrder::Added),
+            None,
+            size
+        )
+        .await
+        .unwrap(),
         TaskOutlinePage::default(),
         "sous-tâche faite affichée sous sa tâche, pas à part"
     );
@@ -271,7 +290,12 @@ async fn cocher_et_supprimer_avec_les_sous_taches() {
         .unwrap();
 
     let page = read
-        .outline(mine.id, TaskFilter::Open, None, size)
+        .outline(
+            mine.id,
+            view(TaskFilter::Open, TaskOrder::Added),
+            None,
+            size,
+        )
         .await
         .unwrap();
     assert_eq!(entry_ids(&page), vec![(parent.id, vec![a.id, b.id, g.id])]);
@@ -288,7 +312,12 @@ async fn cocher_et_supprimer_avec_les_sous_taches() {
         assert!(read.task(id).await.unwrap().task.is_done());
     }
     let done = read
-        .outline(mine.id, TaskFilter::Done, None, size)
+        .outline(
+            mine.id,
+            view(TaskFilter::Done, TaskOrder::Added),
+            None,
+            size,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -326,14 +355,72 @@ async fn boucle_et_parente_absente_recues_affichees_au_premier_niveau() {
         .await
         .unwrap();
     let page = read
-        .outline(mine.id, TaskFilter::Open, None, TaskPageSize::new(1))
+        .outline(
+            mine.id,
+            view(TaskFilter::Open, TaskOrder::Added),
+            None,
+            TaskPageSize::new(1),
+        )
         .await
         .unwrap();
     assert_eq!(entry_ids(&page), vec![(x.id, vec![y.id])]);
     let rest = read
-        .outline(mine.id, TaskFilter::Open, page.next, TaskPageSize::new(1))
+        .outline(
+            mine.id,
+            view(TaskFilter::Open, TaskOrder::Added),
+            page.next,
+            TaskPageSize::new(1),
+        )
         .await
         .unwrap();
     assert_eq!(entry_ids(&rest), vec![(o.id, vec![])]);
     assert_eq!(rest.next, None);
+}
+
+#[tokio::test]
+async fn regler_la_priorite_et_marquer_en_cours() {
+    let store = InMemoryTaskStore::default();
+    let mine = with_default(&store).await;
+    let edit = EditTasks {
+        store: &store,
+        zones: &FakeTimeZones,
+    };
+    let read = ReadTasks { query: &store };
+    let added = edit
+        .create(mine.id, "u1", TaskDraft::new("Ranger"))
+        .await
+        .unwrap();
+
+    let high = edit
+        .set_priority(added.id, Some(PriorityLevel::High))
+        .await
+        .unwrap();
+    assert_eq!(high.task.input().priority, TaskPriority::new(1));
+    assert_eq!(read.task(added.id).await.unwrap(), high);
+
+    let started = edit.set_in_process(added.id, true).await.unwrap();
+    assert!(started.task.is_in_process());
+    assert_eq!(started.task.input().priority, TaskPriority::new(1));
+    assert_eq!(read.task(added.id).await.unwrap(), started);
+    let stopped = edit.set_in_process(added.id, false).await.unwrap();
+    assert_eq!(stopped.task.input().status, Some(TaskStatus::NeedsAction));
+
+    assert_eq!(
+        edit.set_priority(added.id, None)
+            .await
+            .unwrap()
+            .task
+            .input()
+            .priority,
+        None
+    );
+    assert!(edit.delete(added.id).await.unwrap());
+    assert_eq!(
+        edit.set_priority(added.id, None).await,
+        Err(TaskFailure::Store(TaskStoreError::UnknownTask))
+    );
+    assert_eq!(
+        edit.set_in_process(added.id, true).await,
+        Err(TaskFailure::Store(TaskStoreError::UnknownTask))
+    );
 }

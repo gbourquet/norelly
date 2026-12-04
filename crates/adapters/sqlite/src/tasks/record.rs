@@ -3,8 +3,8 @@
 //! propre colonne, la parente (`parent_uid`) et les propriétés inconnues
 //! aussi. Les dates sont stockées
 //! comme celles des événements ([`TimeRecord`]) ; l'instant de fin en
-//! secondes Unix ; le lien vers le mail d'origine comme celui d'un
-//! événement (compte, `Message-ID`).
+//! secondes Unix ; la priorité et l'avancement tels que reçus ; le lien
+//! vers le mail d'origine comme celui d'un événement (compte, `Message-ID`).
 
 use std::fmt;
 
@@ -14,6 +14,7 @@ use norelly_domain::calendar::mail_link::MailLink;
 use norelly_domain::calendar::time::{Instant, MAX_TIME_ZONE_ID_LEN};
 use norelly_domain::compose::draft::MAX_MESSAGE_ID_LEN;
 use norelly_domain::ports::StoreError;
+use norelly_domain::tasks::priority::{TaskPercent, TaskPriority};
 use norelly_domain::tasks::task::{
     MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS, Task, TaskError, TaskInput, TaskStatus,
 };
@@ -49,6 +50,8 @@ pub(super) enum TaskDefect {
     Json,
     Time,
     MailLink,
+    /// Priorité ou avancement hors bornes.
+    Value,
     Task(TaskError),
 }
 
@@ -59,6 +62,7 @@ impl fmt::Display for TaskDefect {
             Self::Json => f.write_str("JSON illisible"),
             Self::Time => f.write_str("date, fuseau ou instant hors bornes"),
             Self::MailLink => f.write_str("lien vers un mail invalide"),
+            Self::Value => f.write_str("priorité ou avancement hors bornes"),
             // Refus du domaine : une nature, jamais une valeur.
             Self::Task(e) => write!(f, "tâche refusée : {e}"),
         }
@@ -114,6 +118,12 @@ struct TaskRecord {
     /// Lien vers le mail d'origine : compte, `Message-ID`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mail: Option<(i64, String)>,
+    /// Priorité (0 à 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    priority: Option<u8>,
+    /// Avancement (0 à 100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    percent: Option<u8>,
 }
 
 /// JSON de la tâche `task` (sans son `UID` ni ses propriétés inconnues).
@@ -129,6 +139,8 @@ pub(super) fn encode(task: &Task) -> Result<String, StoreError> {
             .mail_link
             .as_ref()
             .map(|link| (link.account().get(), link.message_id().to_owned())),
+        priority: input.priority.map(TaskPriority::get),
+        percent: input.percent.map(TaskPercent::get),
     };
     serde_json::to_string(&record).map_err(|e| StoreError(format!("tâche en JSON : {e}")))
 }
@@ -166,6 +178,14 @@ pub(super) fn decode(
             let account = AccountId::new(account).map_err(|_| TaskDefect::MailLink)?;
             MailLink::new(account, &message_id).map_err(|_| TaskDefect::MailLink)
         })
+        .transpose()?;
+    input.priority = record
+        .priority
+        .map(|raw| TaskPriority::new(raw).ok_or(TaskDefect::Value))
+        .transpose()?;
+    input.percent = record
+        .percent
+        .map(|raw| TaskPercent::new(raw).ok_or(TaskDefect::Value))
         .transpose()?;
     input.extra = OpaqueProperties::new(extra).map_err(|_| TaskDefect::TooLarge)?;
     Task::from_stored(input).map_err(TaskDefect::Task)
@@ -223,6 +243,18 @@ mod tests {
         );
         assert_eq!(
             decode("u", None, r#"{"status":"X-INCONNU"}"#, String::new()),
+            Err(TaskDefect::Json)
+        );
+        assert_eq!(
+            decode("u", None, r#"{"priority":10}"#, String::new()),
+            Err(TaskDefect::Value)
+        );
+        assert_eq!(
+            decode("u", None, r#"{"percent":101}"#, String::new()),
+            Err(TaskDefect::Value)
+        );
+        assert_eq!(
+            decode("u", None, r#"{"priority":300}"#, String::new()),
             Err(TaskDefect::Json)
         );
         assert_eq!(

@@ -1,5 +1,9 @@
 use super::*;
+use crate::calendar::event::EventTime;
 use crate::calendar::event::tests::ZoneTable;
+use crate::calendar::time::{Instant, TimeZoneId};
+use crate::tasks::page::{TaskFilter, TaskNow, TaskOrder};
+use crate::tasks::priority::{NO_PRIORITY_RANK, PriorityLevel};
 use crate::tasks::task::TaskInput;
 
 fn id(raw: i64) -> TaskId {
@@ -12,6 +16,23 @@ fn link(raw: i64, parent: Option<&str>, done: bool) -> TaskLink {
         uid: format!("u{raw}"),
         parent: parent.map(str::to_owned),
         done,
+        rank: NO_PRIORITY_RANK,
+        due: TaskDueKey::default(),
+    }
+}
+
+/// Ce que lit une page : `filter` dans l'ordre `order`, le 10 juin 2025 à
+/// midi UTC, à Paris.
+fn view(filter: TaskFilter, order: TaskOrder) -> TaskView {
+    TaskView {
+        filter,
+        order,
+        now: TaskNow::new(
+            Instant::from_unix_seconds(1_749_556_800).unwrap(),
+            &TimeZoneId::new("Europe/Paris").unwrap(),
+            &ZoneTable,
+        )
+        .unwrap(),
     }
 }
 
@@ -98,13 +119,17 @@ fn longue_chaine_sans_debordement() {
 fn page_des_taches_du_premier_niveau() {
     let outline = family();
     let size = TaskPageSize::new(1);
-    let first = outline.top_level_page(TaskFilter::Open, None, size);
+    let first = outline.top_level_page(&view(TaskFilter::Open, TaskOrder::Added), None, size);
     assert_eq!(first.ids, ids(&[1]));
-    let next = outline.top_level_page(TaskFilter::Open, first.next, size);
+    let next = outline.top_level_page(&view(TaskFilter::Open, TaskOrder::Added), first.next, size);
     assert_eq!(next.ids, ids(&[6]));
     assert_eq!(next.next, None);
     assert_eq!(
-        outline.top_level_page(TaskFilter::Done, None, TaskPageSize::new(10)),
+        outline.top_level_page(
+            &view(TaskFilter::Done, TaskOrder::Added),
+            None,
+            TaskPageSize::new(10)
+        ),
         TopLevelPage {
             ids: ids(&[5]),
             next: None
@@ -129,18 +154,79 @@ fn sous_tache_creee_sous_sa_parente() {
 fn lien_tire_d_une_tache_enregistree() {
     let mut input = TaskInput::new("c");
     input.parent = Some("p".to_owned());
+    input.due = Some(EventTime::Date(
+        crate::calendar::time::Date::new(2025, 6, 10).unwrap(),
+    ));
     let stored = StoredTask {
         id: id(3),
         list: crate::tasks::list::TaskListId::new(1).unwrap(),
         task: Task::from_stored(input).unwrap(),
     };
     assert_eq!(
-        TaskLink::of(&stored),
+        TaskLink::of(&stored.clone(), &ZoneTable),
         TaskLink {
             id: id(3),
             uid: "c".to_owned(),
             parent: Some("p".to_owned()),
-            done: false
+            done: false,
+            rank: NO_PRIORITY_RANK,
+            due: TaskDueKey::of(&stored.task, &ZoneTable),
         }
     );
+}
+
+#[test]
+fn premier_niveau_filtre_et_trie_sous_taches_comprises() {
+    let day = |d| {
+        let mut input = TaskInput::new("x");
+        input.due = Some(EventTime::Date(
+            crate::calendar::time::Date::new(2025, 6, d).unwrap(),
+        ));
+        TaskDueKey::of(&Task::from_stored(input).unwrap(), &ZoneTable)
+    };
+    let with = |mut l: TaskLink, rank: Option<PriorityLevel>, due| {
+        l.rank = crate::tasks::priority::priority_rank(
+            rank.map(crate::tasks::priority::TaskPriority::of_level),
+        );
+        l.due = due;
+        l
+    };
+    // 1 : basse, demain ; 2 : haute, en retard ; 3 (sous-tâche de 2) :
+    // aujourd'hui ; 4 : sans priorité, aujourd'hui ; 5 : faite, haute.
+    let outline = TaskOutline::new(vec![
+        with(link(1, None, false), Some(PriorityLevel::Low), day(11)),
+        with(link(2, None, false), Some(PriorityLevel::High), day(9)),
+        with(link(3, Some("u2"), false), None, day(10)),
+        with(link(4, None, false), None, day(10)),
+        with(
+            link(5, None, true),
+            Some(PriorityLevel::High),
+            TaskDueKey::default(),
+        ),
+    ]);
+    let all = |filter, order| {
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let page = outline.top_level_page(&view(filter, order), after, TaskPageSize::new(1));
+            found.extend(page.ids);
+            match page.next {
+                Some(next) => after = Some(next),
+                None => return found,
+            }
+        }
+    };
+    assert_eq!(all(TaskFilter::Open, TaskOrder::Priority), ids(&[2, 1, 4]));
+    assert_eq!(
+        all(TaskFilter::All, TaskOrder::Priority),
+        ids(&[2, 5, 1, 4])
+    );
+    assert_eq!(all(TaskFilter::Open, TaskOrder::Due), ids(&[2, 4, 1]));
+    assert_eq!(
+        all(TaskFilter::Today, TaskOrder::Added),
+        ids(&[4]),
+        "sous-tâche à part"
+    );
+    assert_eq!(all(TaskFilter::Overdue, TaskOrder::Added), ids(&[2]));
+    assert_eq!(all(TaskFilter::Done, TaskOrder::Added), ids(&[5]));
 }

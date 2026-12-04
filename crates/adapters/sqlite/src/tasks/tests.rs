@@ -1,5 +1,6 @@
+use norelly_test_support::calendar_contracts::FakeTimeZones;
 use norelly_test_support::tasks_contracts::{
-    sample_tasks, subtask_store_contract, task_import_contract, task_store_contract,
+    sample_tasks, subtask_store_contract, task_import_contract, task_store_contract, view,
 };
 
 use super::*;
@@ -12,7 +13,7 @@ async fn database() -> Result<Database, StoreError> {
 #[tokio::test]
 async fn sqlite_task_store_passes_contract() -> Result<(), TaskStoreError> {
     let db = database().await?;
-    task_store_contract(&SqliteTaskStore::new(db.clone())).await?;
+    task_store_contract(&SqliteTaskStore::new(db.clone(), FakeTimeZones)).await?;
     assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
     Ok(())
 }
@@ -20,7 +21,7 @@ async fn sqlite_task_store_passes_contract() -> Result<(), TaskStoreError> {
 #[tokio::test]
 async fn sqlite_task_store_passes_import_contract() -> Result<(), TaskStoreError> {
     let db = database().await?;
-    task_import_contract(&SqliteTaskStore::new(db.clone())).await?;
+    task_import_contract(&SqliteTaskStore::new(db.clone(), FakeTimeZones)).await?;
     assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
     Ok(())
 }
@@ -28,7 +29,7 @@ async fn sqlite_task_store_passes_import_contract() -> Result<(), TaskStoreError
 #[tokio::test]
 async fn sqlite_task_store_passes_subtask_contract() -> Result<(), TaskStoreError> {
     let db = database().await?;
-    subtask_store_contract(&SqliteTaskStore::new(db.clone())).await?;
+    subtask_store_contract(&SqliteTaskStore::new(db.clone(), FakeTimeZones)).await?;
     assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
     Ok(())
 }
@@ -38,7 +39,7 @@ async fn sqlite_task_store_passes_subtask_contract() -> Result<(), TaskStoreErro
 #[tokio::test]
 async fn corrupted_task_is_skipped_without_ending_the_pages() -> Result<(), TaskStoreError> {
     let db = database().await?;
-    let store = SqliteTaskStore::new(db.clone());
+    let store = SqliteTaskStore::new(db.clone(), FakeTimeZones);
     let list = store
         .create_task_list(
             &TaskList {
@@ -69,15 +70,30 @@ async fn corrupted_task_is_skipped_without_ending_the_pages() -> Result<(), Task
 
     assert_eq!(store.task(broken).await?, None);
     let first = store
-        .tasks(list.id, TaskFilter::Open, None, TaskPageSize::new(1))
+        .tasks(
+            list.id,
+            &view(TaskFilter::Open, TaskOrder::Added),
+            None,
+            TaskPageSize::new(1),
+        )
         .await?;
     let second = store
-        .tasks(list.id, TaskFilter::Open, first.next, TaskPageSize::new(1))
+        .tasks(
+            list.id,
+            &view(TaskFilter::Open, TaskOrder::Added),
+            first.next,
+            TaskPageSize::new(1),
+        )
         .await?;
     assert_eq!(second.tasks, vec![], "ligne illisible écartée");
     assert!(second.next.is_some(), "la pagination continue");
     let third_page = store
-        .tasks(list.id, TaskFilter::Open, second.next, TaskPageSize::new(1))
+        .tasks(
+            list.id,
+            &view(TaskFilter::Open, TaskOrder::Added),
+            second.next,
+            TaskPageSize::new(1),
+        )
         .await?;
     assert_eq!(
         third_page.tasks.iter().map(|t| t.id).collect::<Vec<_>>(),

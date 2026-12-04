@@ -20,12 +20,16 @@
 use std::collections::HashMap;
 
 use super::edit::{TaskDraft, new_task};
-use super::page::{StoredTask, TaskCursor, TaskFilter, TaskId, TaskPageSize};
+use super::page::{
+    StoredTask, TaskCursor, TaskDueKey, TaskId, TaskPageSize, TaskSortKey, TaskView,
+};
+use super::priority::priority_rank;
 use super::task::{Task, TaskError};
 use crate::ports::TimeZones;
 
 /// Lien d'une tâche enregistrée vers sa parente, de quoi tracer le plan
-/// d'une liste sans relire les tâches entières.
+/// d'une liste sans relire les tâches entières, avec de quoi filtrer et
+/// trier ses tâches du premier niveau.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskLink {
     pub id: TaskId,
@@ -34,16 +38,23 @@ pub struct TaskLink {
     pub parent: Option<String>,
     /// Faite ([`Task::is_done`]).
     pub done: bool,
+    /// Rang de priorité ([`priority_rank`]).
+    pub rank: i64,
+    /// Échéance ([`TaskDueKey`]).
+    pub due: TaskDueKey,
 }
 
 impl TaskLink {
+    /// Lien de la tâche `stored`, l'échéance résolue par `zones`.
     #[must_use]
-    pub fn of(stored: &StoredTask) -> Self {
+    pub fn of(stored: &StoredTask, zones: &impl TimeZones) -> Self {
         Self {
             id: stored.id,
             uid: stored.task.uid().to_owned(),
             parent: stored.task.parent().map(str::to_owned),
             done: stored.task.is_done(),
+            rank: priority_rank(stored.task.input().priority),
+            due: TaskDueKey::of(&stored.task, zones),
         }
     }
 }
@@ -68,6 +79,8 @@ pub struct TopLevelPage {
 pub struct TaskOutline {
     /// Faite, par tâche.
     done: HashMap<TaskId, bool>,
+    /// Rang de priorité et échéance, par tâche.
+    keys: HashMap<TaskId, (i64, TaskDueKey)>,
     /// Parente affichée, par tâche (boucles rompues).
     parent: HashMap<TaskId, TaskId>,
     /// Filles, par tâche, par ordre d'ajout.
@@ -109,6 +122,10 @@ impl TaskOutline {
         }
         Self {
             done: links.iter().map(|link| (link.id, link.done)).collect(),
+            keys: links
+                .iter()
+                .map(|link| (link.id, (link.rank, link.due)))
+                .collect(),
             parent,
             children,
             order: links.iter().map(|link| link.id).collect(),
@@ -170,41 +187,39 @@ impl TaskOutline {
         self.done.get(&id).copied().unwrap_or(false)
     }
 
-    /// Page des tâches du premier niveau retenues par `filter`, par ordre
-    /// d'ajout, après `after` (même découpage que
-    /// [`super::page::TaskPage::from_fetched`]).
+    /// Page des tâches du premier niveau que lit `view` (filtre et ordre,
+    /// mêmes règles que [`TaskView::page_of`]), après `after` ; une tâche
+    /// à faire ou faite quel que soit l'état de ses sous-tâches.
     #[must_use]
     pub fn top_level_page(
         &self,
-        filter: TaskFilter,
+        view: &TaskView,
         after: Option<TaskCursor>,
         size: TaskPageSize,
     ) -> TopLevelPage {
-        let mut ids: Vec<TaskId> = self
+        let mut keyed: Vec<(TaskSortKey, TaskId)> = self
             .order
             .iter()
             .copied()
-            .filter(|id| {
-                !self.parent.contains_key(id)
-                    && after.is_none_or(|cursor| *id > cursor.last())
-                    && keeps(filter, self.is_done(*id))
+            .filter(|id| !self.parent.contains_key(id))
+            .filter_map(|id| {
+                let (rank, due) = self.keys.get(&id).copied()?;
+                view.filter
+                    .keeps(self.is_done(id), due, &view.now)
+                    .then(|| (view.order.key_of(rank, due, &view.now), id))
             })
-            .take(size.get() + 1)
+            .filter(|entry| after.is_none_or(|cursor| *entry > (cursor.key(), cursor.last())))
             .collect();
-        let more = ids.len() > size.get();
-        ids.truncate(size.get());
+        keyed.sort_unstable();
+        let more = keyed.len() > size.get();
+        keyed.truncate(size.get());
         let next = more
-            .then(|| ids.last().copied().map(TaskCursor::after))
+            .then(|| keyed.last().map(|(key, id)| TaskCursor::after(*key, *id)))
             .flatten();
-        TopLevelPage { ids, next }
-    }
-}
-
-/// Une tâche faite (`done`) est de celles que retient `filter`.
-const fn keeps(filter: TaskFilter, done: bool) -> bool {
-    match filter {
-        TaskFilter::Open => !done,
-        TaskFilter::Done => done,
+        TopLevelPage {
+            ids: keyed.into_iter().map(|(_, id)| id).collect(),
+            next,
+        }
     }
 }
 

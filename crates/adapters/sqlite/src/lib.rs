@@ -116,6 +116,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0038_envoi_par_le_serveur.sql")),
         M::up(include_str!("../migrations/0039_date_de_liaison.sql")),
         M::up(include_str!("../migrations/0040_taches.sql")),
+        M::up(include_str!("../migrations/0041_taches_filtres.sql")),
         M::up(include_str!("../migrations/0044_sous_taches.sql")),
     ])
 }
@@ -864,6 +865,11 @@ mod tests {
          '{\"title\":\"v40\",\"status\":\"NEEDS-ACTION\"}'); \
          INSERT INTO tasks (list_id, uid, done, data) VALUES (1, 'v40b@norelly', 1, \
          '{\"title\":\"v40 faite\",\"status\":\"COMPLETED\",\"completed\":40}');",
+        // v41 : une tâche prioritaire, en cours, à échéance en date seule.
+        "INSERT INTO tasks (list_id, uid, done, data, priority_rank, due_local) \
+         VALUES (1, 'v41@norelly', 0, \
+         '{\"title\":\"v41\",\"status\":\"IN-PROCESS\",\"priority\":1,\"percent\":40,\
+         \"due\":{\"d\":20000}}', 1, 1728086399);",
         // v44 : une sous-tâche de la tâche à faire.
         "INSERT INTO tasks (list_id, uid, done, data, parent_uid) VALUES (1, 'v44@norelly', 0, \
          '{\"title\":\"v44\"}', 'v40a@norelly');",

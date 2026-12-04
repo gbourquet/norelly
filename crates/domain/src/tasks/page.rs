@@ -1,14 +1,32 @@
-//! Tâches d'une liste lues par pages : les tâches à faire, ou les tâches
-//! faites (consultables à part), dans l'ordre où elles ont été ajoutées.
-//! Une page reprend après la dernière tâche de la précédente (curseur) :
-//! une tâche ajoutée, cochée ou supprimée entre deux pages ne décale pas
-//! les suivantes.
+//! Tâches d'une liste lues par pages, filtrées (à faire, aujourd'hui, en
+//! retard, faites, toutes) et triées (ordre d'ajout, échéance, priorité).
+//! Une page reprend après la dernière tâche de la précédente (curseur :
+//! sa clé de tri et son identifiant) : une tâche ajoutée, cochée ou
+//! supprimée entre deux pages ne décale pas les suivantes.
+//!
+//! « Aujourd'hui » et « en retard » dépendent de l'instant courant et du
+//! fuseau de l'utilisateur, reçus en paramètre ([`TaskNow`]) : une
+//! échéance en date seule ou à une heure flottante se lit dans ce fuseau,
+//! une échéance à une heure UTC ou d'un fuseau est un instant
+//! ([`TaskDueKey`]).
 
 use super::list::TaskListId;
+use super::priority::priority_rank;
 use super::task::Task;
+use crate::calendar::event::EventTime;
+use crate::calendar::time::{DateTime, Instant, Time, TimeZoneId};
+use crate::calendar::zone::TimeZoneError;
+use crate::ports::TimeZones;
 
 /// Tâches au plus dans une page.
 pub const MAX_TASK_PAGE: usize = 200;
+
+/// Secondes d'un jour civil.
+const DAY_SECONDS: i64 = 86_400;
+
+/// Clé de tri de l'échéance d'une tâche qui n'en a pas : après toutes
+/// les autres.
+pub const NO_DUE_SORT: i64 = i64::MAX;
 
 /// Identifiant d'une tâche enregistrée (strictement positif), croissant
 /// dans l'ordre d'ajout.
@@ -35,37 +53,316 @@ pub struct StoredTask {
     pub task: Task,
 }
 
-/// Tâches lues : à faire, ou faites ([`Task::is_done`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TaskFilter {
-    Open,
-    Done,
+/// Échéance d'une tâche en nombres comparables, de quoi la filtrer et la
+/// trier sans relire la tâche (le stockage la garde en colonnes) :
+/// - `local` : heure murale de l'utilisateur, en secondes comme si elle
+///   était en UTC ; une échéance en date seule vaut la dernière seconde
+///   de son jour (en retard le lendemain seulement), une heure flottante
+///   elle-même ;
+/// - `at` : instant d'une échéance à une heure UTC ou d'un fuseau.
+///
+/// Une heure d'un fuseau inconnu (retiré de la base) est lue comme une
+/// heure flottante.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct TaskDueKey {
+    pub local: Option<i64>,
+    pub at: Option<Instant>,
 }
 
-impl TaskFilter {
-    /// La tâche `task` est de celles-ci.
+impl TaskDueKey {
+    /// Clé de l'échéance de `task`, les fuseaux résolus par `zones`.
     #[must_use]
-    pub fn matches(self, task: &Task) -> bool {
-        match self {
-            Self::Open => !task.is_done(),
-            Self::Done => task.is_done(),
+    pub fn of(task: &Task, zones: &impl TimeZones) -> Self {
+        let local = |wall: DateTime| Self {
+            local: Some(wall.seconds_since_epoch()),
+            at: None,
+        };
+        match &task.input().due {
+            None => Self::default(),
+            Some(EventTime::Date(day)) => Self {
+                local: Some(day.days_since_epoch() * DAY_SECONDS + DAY_SECONDS - 1),
+                at: None,
+            },
+            Some(EventTime::Floating(wall)) => local(*wall),
+            Some(EventTime::Utc(utc)) => Self {
+                local: None,
+                at: Some(Instant::from_utc(*utc)),
+            },
+            Some(EventTime::Zoned { local: wall, zone }) => zones
+                .resolve(zone, *wall)
+                .ok()
+                .and_then(|resolution| resolution.instant(*wall).ok())
+                .map_or_else(
+                    || local(*wall),
+                    |at| Self {
+                        local: None,
+                        at: Some(at),
+                    },
+                ),
         }
     }
 }
 
-/// Où reprendre : après la tâche de cet identifiant.
+/// L'instant courant vu par l'utilisateur, dans son fuseau.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TaskCursor(TaskId);
+pub struct TaskNow {
+    now: Instant,
+    /// Heure murale courante, en secondes comme si elle était en UTC.
+    wall: i64,
+    /// Début du jour courant, heure murale (secondes).
+    today_wall: i64,
+    /// Début du jour courant et du lendemain, instants.
+    today_start: Instant,
+    tomorrow_start: Instant,
+    /// Décalage du fuseau à l'instant courant (secondes).
+    offset: i64,
+}
+
+impl TaskNow {
+    /// L'instant `now` dans le fuseau `zone` de l'utilisateur
+    /// (`UnknownZone` ; `OutOfRange` aux bornes du calendrier). Le jour
+    /// courant commence à minuit, ou à la première heure qui existe s'il
+    /// tombe dans un trou (RFC 5545 § 3.3.5).
+    pub fn new(
+        now: Instant,
+        zone: &TimeZoneId,
+        zones: &impl TimeZones,
+    ) -> Result<Self, TimeZoneError> {
+        let local = zones.to_local(zone, now)?;
+        let today = local.local.date();
+        let tomorrow = today.add_days(1).ok_or(TimeZoneError::OutOfRange)?;
+        let start = |day| -> Result<Instant, TimeZoneError> {
+            let midnight = DateTime::new(day, Time::MIDNIGHT);
+            zones
+                .resolve(zone, midnight)?
+                .instant(midnight)
+                .map_err(|_| TimeZoneError::OutOfRange)
+        };
+        Ok(Self {
+            now,
+            wall: local.local.seconds_since_epoch(),
+            today_wall: today.days_since_epoch() * DAY_SECONDS,
+            today_start: start(today)?,
+            tomorrow_start: start(tomorrow)?,
+            offset: i64::from(local.offset.seconds()),
+        })
+    }
+
+    /// L'instant `now` vu en UTC, sans port des fuseaux (le même que
+    /// [`Self::new`] dans le fuseau UTC) : pour une lecture où le fuseau
+    /// de l'utilisateur ne compte pas (export d'une liste).
+    #[must_use]
+    pub fn utc(now: Instant) -> Self {
+        let wall = now.unix_seconds();
+        let today_wall = wall.div_euclid(DAY_SECONDS) * DAY_SECONDS;
+        Self {
+            now,
+            wall,
+            today_wall,
+            today_start: Instant::saturating_from_unix_seconds(today_wall),
+            tomorrow_start: Instant::saturating_from_unix_seconds(today_wall + DAY_SECONDS),
+            offset: 0,
+        }
+    }
+
+    #[must_use]
+    pub const fn now(&self) -> Instant {
+        self.now
+    }
+
+    /// Heure murale courante, en secondes comme si elle était en UTC.
+    #[must_use]
+    pub const fn wall(&self) -> i64 {
+        self.wall
+    }
+
+    /// Jour courant en heure murale : de son début (inclus) au début du
+    /// lendemain (exclu), en secondes comme si elles étaient en UTC.
+    #[must_use]
+    pub const fn today_wall(&self) -> (i64, i64) {
+        (self.today_wall, self.today_wall + DAY_SECONDS)
+    }
+
+    /// Jour courant en instants : de son début (inclus) au début du
+    /// lendemain (exclu).
+    #[must_use]
+    pub const fn today(&self) -> (Instant, Instant) {
+        (self.today_start, self.tomorrow_start)
+    }
+
+    /// Décalage du fuseau à l'instant courant, en secondes.
+    #[must_use]
+    pub const fn offset(&self) -> i64 {
+        self.offset
+    }
+
+    /// Échéance `due` dans le jour courant.
+    #[must_use]
+    pub fn is_today(&self, due: TaskDueKey) -> bool {
+        let (start, end) = self.today_wall();
+        due.local.is_some_and(|local| start <= local && local < end)
+            || due
+                .at
+                .is_some_and(|at| self.today_start <= at && at < self.tomorrow_start)
+    }
+
+    /// Échéance `due` passée.
+    #[must_use]
+    pub fn is_overdue(&self, due: TaskDueKey) -> bool {
+        due.local.is_some_and(|local| local < self.wall) || due.at.is_some_and(|at| at < self.now)
+    }
+
+    /// Clé de tri de l'échéance `due` : son instant, celui d'une heure
+    /// murale pris au décalage courant ; [`NO_DUE_SORT`] sans échéance.
+    #[must_use]
+    pub fn due_sort(&self, due: TaskDueKey) -> i64 {
+        due.at.map_or_else(
+            || {
+                due.local
+                    .map_or(NO_DUE_SORT, |local| local.saturating_sub(self.offset))
+            },
+            Instant::unix_seconds,
+        )
+    }
+}
+
+/// Tâches lues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TaskFilter {
+    /// À faire ([`Task::is_done`] faux).
+    Open,
+    /// À faire, échéance dans le jour courant.
+    Today,
+    /// À faire, échéance passée.
+    Overdue,
+    /// Faites.
+    Done,
+    /// Toutes.
+    All,
+}
+
+impl TaskFilter {
+    /// La tâche `task`, d'échéance `due`, est de celles-ci à l'instant
+    /// `now`.
+    #[must_use]
+    pub fn matches(self, task: &Task, due: TaskDueKey, now: &TaskNow) -> bool {
+        self.keeps(task.is_done(), due, now)
+    }
+
+    /// Une tâche faite (`done`) ou non, d'échéance `due`, est de celles-ci
+    /// à l'instant `now`.
+    #[must_use]
+    pub fn keeps(self, done: bool, due: TaskDueKey, now: &TaskNow) -> bool {
+        match self {
+            Self::Open => !done,
+            Self::Today => !done && now.is_today(due),
+            Self::Overdue => !done && now.is_overdue(due),
+            Self::Done => done,
+            Self::All => true,
+        }
+    }
+}
+
+/// Ordre des tâches d'une page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TaskOrder {
+    /// Ordre d'ajout.
+    Added,
+    /// Échéance la plus proche d'abord, les tâches sans échéance à la fin.
+    Due,
+    /// Priorité la plus haute d'abord (valeur reçue, de 1 à 9), les tâches
+    /// sans priorité à la fin ; à priorité égale, par échéance.
+    Priority,
+}
+
+/// Clé de tri d'une tâche (puis son identifiant) : deux nombres comparés
+/// dans l'ordre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct TaskSortKey {
+    pub first: i64,
+    pub second: i64,
+}
+
+impl TaskOrder {
+    /// Clé de tri de la tâche `task`, d'échéance `due`, à l'instant `now`.
+    #[must_use]
+    pub fn key(self, task: &Task, due: TaskDueKey, now: &TaskNow) -> TaskSortKey {
+        self.key_of(priority_rank(task.input().priority), due, now)
+    }
+
+    /// Clé de tri d'une tâche de rang de priorité `rank`
+    /// ([`priority_rank`]) et d'échéance `due`, à l'instant `now`.
+    #[must_use]
+    pub fn key_of(self, rank: i64, due: TaskDueKey, now: &TaskNow) -> TaskSortKey {
+        match self {
+            Self::Added => TaskSortKey::default(),
+            Self::Due => TaskSortKey {
+                first: now.due_sort(due),
+                second: 0,
+            },
+            Self::Priority => TaskSortKey {
+                first: rank,
+                second: now.due_sort(due),
+            },
+        }
+    }
+}
+
+/// Ce qu'une page lit : filtre et ordre, à l'instant courant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TaskView {
+    pub filter: TaskFilter,
+    pub order: TaskOrder,
+    pub now: TaskNow,
+}
+
+impl TaskView {
+    /// Page de référence tirée de `tasks` (avec la clé de leur
+    /// échéance) : celles du filtre, dans l'ordre (clé de tri puis
+    /// identifiant), après `after`, au plus `size`, et le curseur après la
+    /// dernière s'il en reste.
+    #[must_use]
+    pub fn page_of(
+        &self,
+        tasks: impl IntoIterator<Item = (StoredTask, TaskDueKey)>,
+        after: Option<TaskCursor>,
+        size: TaskPageSize,
+    ) -> TaskPage {
+        let mut sorted: Vec<(TaskSortKey, StoredTask)> = tasks
+            .into_iter()
+            .filter(|(stored, due)| self.filter.matches(&stored.task, *due, &self.now))
+            .map(|(stored, due)| (self.order.key(&stored.task, due, &self.now), stored))
+            .filter(|(key, stored)| {
+                after.is_none_or(|cursor| (*key, stored.id) > (cursor.key(), cursor.last()))
+            })
+            .collect();
+        sorted.sort_by_key(|(key, stored)| (*key, stored.id));
+        TaskPage::from_fetched(sorted, size)
+    }
+}
+
+/// Où reprendre : après la tâche de cette clé de tri et de cet
+/// identifiant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TaskCursor {
+    key: TaskSortKey,
+    id: TaskId,
+}
 
 impl TaskCursor {
     #[must_use]
-    pub const fn after(id: TaskId) -> Self {
-        Self(id)
+    pub const fn after(key: TaskSortKey, id: TaskId) -> Self {
+        Self { key, id }
+    }
+
+    #[must_use]
+    pub const fn key(self) -> TaskSortKey {
+        self.key
     }
 
     #[must_use]
     pub const fn last(self) -> TaskId {
-        self.0
+        self.id
     }
 }
 
@@ -94,19 +391,23 @@ pub struct TaskPage {
 }
 
 impl TaskPage {
-    /// Page tirée de `fetched` : les tâches qui suivent le curseur, par
-    /// identifiant croissant, au plus `size` plus une (de quoi savoir s'il
-    /// en reste). Rend les `size` premières et, s'il en restait, le curseur
-    /// après la dernière rendue.
+    /// Page tirée de `fetched` : les tâches qui suivent le curseur, dans
+    /// l'ordre, avec leur clé de tri, au plus `size` plus une (de quoi
+    /// savoir s'il en reste). Rend les `size` premières et, s'il en
+    /// restait, le curseur après la dernière rendue.
     #[must_use]
-    pub fn from_fetched(mut fetched: Vec<StoredTask>, size: TaskPageSize) -> Self {
+    pub fn from_fetched(mut fetched: Vec<(TaskSortKey, StoredTask)>, size: TaskPageSize) -> Self {
         let more = fetched.len() > size.get();
         fetched.truncate(size.get());
         let next = more
-            .then(|| fetched.last().map(|last| TaskCursor::after(last.id)))
+            .then(|| {
+                fetched
+                    .last()
+                    .map(|(key, last)| TaskCursor::after(*key, last.id))
+            })
             .flatten();
         Self {
-            tasks: fetched,
+            tasks: fetched.into_iter().map(|(_, stored)| stored).collect(),
             next,
         }
     }
@@ -114,57 +415,4 @@ impl TaskPage {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use crate::tasks::task::TaskInput;
-
-    fn stored(id: i64) -> StoredTask {
-        StoredTask {
-            id: TaskId::new(id).unwrap(),
-            list: TaskListId::new(1).unwrap(),
-            task: Task::from_stored(TaskInput::new(format!("u{id}"))).unwrap(),
-        }
-    }
-
-    #[test]
-    fn identifiant_positif() {
-        assert_eq!(TaskId::new(0), None);
-        assert_eq!(TaskId::new(-1), None);
-        assert_eq!(TaskId::new(9).unwrap().get(), 9);
-    }
-
-    #[test]
-    fn taille_de_page_bornee() {
-        assert_eq!(TaskPageSize::new(0).get(), 1);
-        assert_eq!(TaskPageSize::new(50).get(), 50);
-        assert_eq!(TaskPageSize::new(usize::MAX).get(), MAX_TASK_PAGE);
-    }
-
-    #[test]
-    fn page_et_curseur() {
-        let size = TaskPageSize::new(2);
-        let page = TaskPage::from_fetched(vec![stored(3), stored(5), stored(8)], size);
-        assert_eq!(page.tasks, vec![stored(3), stored(5)]);
-        assert_eq!(page.next, Some(TaskCursor::after(TaskId::new(5).unwrap())));
-        assert_eq!(page.next.unwrap().last().get(), 5);
-
-        let last = TaskPage::from_fetched(vec![stored(8)], size);
-        assert_eq!(last.tasks, vec![stored(8)]);
-        assert_eq!(last.next, None);
-        assert_eq!(
-            TaskPage::from_fetched(vec![stored(1), stored(2)], size).next,
-            None
-        );
-        assert_eq!(TaskPage::from_fetched(vec![], size), TaskPage::default());
-    }
-
-    #[test]
-    fn filtre_a_faire_ou_faites() {
-        let open = stored(1).task;
-        let done = open.completed_at(crate::calendar::time::Instant::from_unix_seconds(1).unwrap());
-        assert!(TaskFilter::Open.matches(&open));
-        assert!(!TaskFilter::Done.matches(&open));
-        assert!(TaskFilter::Done.matches(&done));
-        assert!(!TaskFilter::Open.matches(&done));
-    }
-}
+mod tests;

@@ -61,7 +61,7 @@ use crate::sync::{
     SyncExtensions,
 };
 use crate::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
-use crate::tasks::page::{StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize};
+use crate::tasks::page::{StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView};
 use crate::tasks::subtasks::TaskLink;
 use crate::tasks::task::Task;
 
@@ -3899,13 +3899,15 @@ pub trait TaskQuery: Send + Sync {
     /// Listes : la liste par défaut d'abord, puis par ordre de création.
     fn task_lists(&self) -> impl Future<Output = Result<Vec<TaskListSummary>, StoreError>> + Send;
 
-    /// Page des tâches de la liste `list` retenues par `filter`
-    /// ([`TaskFilter::matches`]), par ordre d'ajout, après `after`
-    /// ([`TaskPage::from_fetched`]) ; page vide pour une liste inconnue.
+    /// Page des tâches de la liste `list` que lit `view` : la même que
+    /// [`TaskView::page_of`] sur toutes ses tâches (filtre, ordre, curseur
+    /// `after`), l'échéance de chacune résolue par les fuseaux du stockage
+    /// ([`crate::tasks::page::TaskDueKey::of`]) ; page vide pour une liste
+    /// inconnue.
     fn tasks(
         &self,
         list: TaskListId,
-        filter: TaskFilter,
+        view: &TaskView,
         after: Option<TaskCursor>,
         size: TaskPageSize,
     ) -> impl Future<Output = Result<TaskPage, StoreError>> + Send;

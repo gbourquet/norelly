@@ -93,6 +93,7 @@ fn query(attendees: &[&str], remote: Option<RemoteAccess>) -> AvailabilityQuery 
         attendees: attendees.iter().map(|a| address(a)).collect(),
         remote,
         request_id: "req-1".to_owned(),
+        exclude: None,
     }
 }
 
@@ -278,4 +279,21 @@ async fn agenda_illisible_signale() {
     let client = FakeFreeBusyClient::new(server(true), "u", "secret");
     let availability = read(&store, &client, &query(&[], None)).await;
     assert!(availability.own_incomplete);
+}
+
+#[tokio::test]
+async fn la_reunion_modifiee_n_occupe_pas_son_creneau() {
+    let store = store_with(vec![
+        single_event("reunion", paris(day(1), 9, 0)),
+        single_event("autre", paris(day(1), 14, 0)),
+    ])
+    .await;
+    let client = FakeFreeBusyClient::new(server(true), "u", "secret");
+    let mut request = query(&[], None);
+    request.exclude = Some("reunion".to_owned());
+    let availability = read(&store, &client, &request).await;
+    assert_eq!(
+        availability.own,
+        vec![slot(local(1, 14, 0), local(1, 15, 0))]
+    );
 }

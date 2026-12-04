@@ -64,6 +64,9 @@ pub struct AvailabilityQuery {
     /// Identifiant de la requête au serveur, tiré au hasard par
     /// l'appelant.
     pub request_id: String,
+    /// `UID` de la réunion modifiée : elle n'occupe pas son propre
+    /// créneau.
+    pub exclude: Option<String>,
 }
 
 /// D'où viennent les disponibilités des participants.
@@ -135,7 +138,8 @@ where
             period
                 .occurrences
                 .iter()
-                .map(|o| (&period.objects[o.object].object, &o.occurrence)),
+                .map(|o| (&period.objects[o.object].object, &o.occurrence))
+                .filter(|(object, _)| request.exclude.as_deref() != Some(object.uid())),
         ));
         let (source, attendees) = self.attendees(request).await;
         let busy = combined_busy(&own, &attendees);

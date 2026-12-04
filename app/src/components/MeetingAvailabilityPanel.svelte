@@ -133,8 +133,10 @@
 
       <ul class="band">
         {#each rows as row, i (i)}
+          {@const name = i === 0 ? row.label : personLabel(row.label)}
           <li class="row">
-            <span class="who" title={row.label}>{i === 0 ? row.label : personLabel(row.label)}</span
+            <span class="who" title={name === row.label ? name : `${name} <${row.label}>`}
+              >{name}</span
             >
             <span class="track" class:unknown={!row.known}>
               {#if !row.known}
@@ -248,7 +250,7 @@
 
   .row {
     display: grid;
-    grid-template-columns: 9em 1fr;
+    grid-template-columns: minmax(9em, min(14em, 35%)) minmax(0, 1fr);
     align-items: center;
     gap: var(--space-2);
   }

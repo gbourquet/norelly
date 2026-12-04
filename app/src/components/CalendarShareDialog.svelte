@@ -126,6 +126,9 @@
     color: var(--color-text-muted);
   }
 
+  /* Ligne d'invitation : champs et bouton alignés par le bas, à la même
+     hauteur, donc libellés sur la même ligne de base ; faute de place,
+     le bouton puis le droit passent à la ligne. */
   .invite {
     display: flex;
     flex-wrap: wrap;
@@ -137,11 +140,23 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+    min-width: 0;
   }
 
   .field.address {
-    flex: 1;
-    min-width: 200px;
+    flex: 1 1 12rem;
+  }
+
+  .invite .input,
+  .invite .btn {
+    height: var(--space-8);
+    margin: 0;
+  }
+
+  .invite .btn,
+  .sharees .btn {
+    flex: none;
+    white-space: nowrap;
   }
 
   h3 {

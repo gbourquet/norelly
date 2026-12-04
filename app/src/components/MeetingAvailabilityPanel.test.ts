@@ -82,7 +82,12 @@ describe("disponibilités dans le dialogue d'une réunion", () => {
       expect.objectContaining({ account: 7, attendees: ["bob@example.org"], minutes: 60 }),
     );
     await screen.findByText("Vous");
-    expect(screen.getByText("Bob", { selector: ".who" })).toBeInTheDocument();
+    // Nom tronqué à l'écran : l'infobulle donne le nom et l'adresse entiers.
+    expect(screen.getByText("Bob", { selector: ".who" })).toHaveAttribute(
+      "title",
+      "Bob <bob@example.org>",
+    );
+    expect(screen.getByText("Vous", { selector: ".who" })).toHaveAttribute("title", "Vous");
     expect(screen.getByText("inconnues")).toBeInTheDocument();
     expect(screen.getByText(/L'agenda en ligne de ce compte n'est pas relié/)).toBeInTheDocument();
 

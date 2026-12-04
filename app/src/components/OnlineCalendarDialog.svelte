@@ -355,12 +355,21 @@
     overflow-wrap: anywhere;
   }
 
+  /* Pied : les libellés ne se coupent jamais ; faute de place, les
+     boutons passent à la ligne, l'action principale restant à droite. */
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: var(--space-2);
     margin-top: var(--space-4);
+  }
+
+  .actions .btn {
+    flex: none;
+    justify-content: center;
+    white-space: nowrap;
   }
 
   .spacer {

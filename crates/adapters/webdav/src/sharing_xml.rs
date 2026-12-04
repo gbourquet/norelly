@@ -335,7 +335,11 @@ pub fn parse_shares(body: &[u8]) -> Result<RawShares, CalDavError> {
     let shared_with_me = response
         .prop(DAV, "resourcetype")
         .is_some_and(|t| t.child(CALENDARSERVER, "shared").is_some());
-    let href_of = |name: &str| response.prop(DAV, name).and_then(|p| p.text_of(DAV, "href"));
+    let href_of = |name: &str| {
+        response
+            .prop(DAV, name)
+            .and_then(|p| p.text_of(DAV, "href"))
+    };
     let mut out = RawShares {
         dialect,
         shared_with_me,

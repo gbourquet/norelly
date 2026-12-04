@@ -31,8 +31,8 @@ use tauri::State;
 use crate::calendar::events::{new_uid, user_zone};
 use crate::calendar::from_mail::{link_dto, link_of};
 use crate::ipc::{
-    CivilDateDto, CivilDateTimeDto, ErrorCodeDto, FieldDto, IpcError, TaskDraftDto, TaskDto,
-    TaskDueDto, TaskListDto, TaskPageDto, id32,
+    CivilDateDto, CivilDateTimeDto, ErrorCodeDto, FieldDto, IpcError, SubtaskDto, SubtaskGroupDto,
+    TaskDraftDto, TaskDto, TaskDueDto, TaskListDto, TaskPageDto, id32,
 };
 use crate::state::AppState;
 
@@ -277,9 +277,12 @@ pub async fn delete_task_list(state: State<'_, AppState>, list: u32) -> Result<u
     Ok(u32::try_from(deleted).unwrap_or(u32::MAX))
 }
 
-/// Page des tâches de la liste `list`, à faire (`done` faux) ou faites,
-/// par ordre d'ajout, après la tâche `after` ; au plus `limit` (borné par
-/// le domaine). Échéances rendues dans le fuseau IANA `zone`.
+/// Page des tâches du premier niveau de la liste `list`, à faire (`done`
+/// faux) ou faites, par ordre d'ajout, après la tâche `after` ; au plus
+/// `limit` (borné par le domaine). Chacune avec ses sous-tâches à plat
+/// et son avancement (plan du domaine : un seul niveau, boucles rompues,
+/// parente absente au premier niveau). Échéances rendues dans le fuseau
+/// IANA `zone`.
 #[tauri::command]
 #[specta::specta]
 pub async fn list_tasks(
@@ -318,19 +321,43 @@ pub async fn list_tasks(
     let page = ReadTasks {
         query: &state.tasks.store,
     }
-    .page(id, view, after, size)
+    .outline(id, view, after, size)
     .await
     .map_err(IpcError::storage)?;
+    let dto = |stored: &StoredTask| task_dto(stored, &zone, zones);
+    let mut subtasks = Vec::new();
+    for entry in page
+        .entries
+        .iter()
+        .filter(|entry| !entry.subtasks.is_empty())
+    {
+        subtasks.push(SubtaskGroupDto {
+            parent: id32(entry.stored.id.get())?,
+            done: u32::try_from(entry.progress.done).unwrap_or(u32::MAX),
+            total: u32::try_from(entry.progress.total).unwrap_or(u32::MAX),
+            items: entry
+                .subtasks
+                .iter()
+                .map(|sub| {
+                    Ok(SubtaskDto {
+                        task: dto(&sub.stored)?,
+                        below: u32::try_from(sub.below).unwrap_or(u32::MAX),
+                    })
+                })
+                .collect::<Result<_, IpcError>>()?,
+        });
+    }
     Ok(TaskPageDto {
         tasks: page
-            .tasks
+            .entries
             .iter()
-            .map(|stored| task_dto(stored, &zone, zones))
+            .map(|entry| dto(&entry.stored))
             .collect::<Result<_, _>>()?,
         next: page
             .next
             .map(|cursor| id32(cursor.last().get()))
             .transpose()?,
+        subtasks,
     })
 }
 
@@ -424,6 +451,62 @@ pub async fn set_task_done(
     .map_err(failure)?;
     state.task_list_changed(&[stored.list]);
     task_dto(&stored, &zone, zones)
+}
+
+/// Ajoute une sous-tâche à faire à la tâche `parent`, dans sa liste ;
+/// ajoutée à une sous-tâche, elle rejoint la tâche du premier niveau (un
+/// seul niveau affiché). Échéance avec heure : heure murale du fuseau
+/// IANA `zone`.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_subtask(
+    state: State<'_, AppState>,
+    parent: u32,
+    draft: TaskDraftDto,
+    zone: String,
+) -> Result<TaskDto, IpcError> {
+    let id = task_id(parent)?;
+    let zone = user_zone(&state, &zone)?;
+    let draft = draft_of(draft, &zone)?;
+    let uid = new_uid()?;
+    let zones = &state.calendar.zones;
+    let stored = EditTasks {
+        store: &state.tasks.store,
+        zones,
+    }
+    .create_subtask(id, &uid, draft)
+    .await
+    .map_err(failure)?;
+    state.task_list_changed(&[stored.list]);
+    task_dto(&stored, &zone, zones)
+}
+
+/// Coche la tâche `task` et ses sous-tâches encore à faire, à tous les
+/// niveaux ; rend le nombre de sous-tâches cochées.
+#[tauri::command]
+#[specta::specta]
+pub async fn complete_task_with_subtasks(
+    state: State<'_, AppState>,
+    task: u32,
+) -> Result<u32, IpcError> {
+    let id = task_id(task)?;
+    let edit = EditTasks {
+        store: &state.tasks.store,
+        zones: &state.calendar.zones,
+    };
+    let checked = edit
+        .complete_with_subtasks(id, Instant::saturating_from_unix_seconds(unix_now()))
+        .await
+        .map_err(failure)?;
+    let list = ReadTasks {
+        query: &state.tasks.store,
+    }
+    .task(id)
+    .await
+    .map_err(failure)?
+    .list;
+    state.task_list_changed(&[list]);
+    Ok(u32::try_from(checked).unwrap_or(u32::MAX))
 }
 
 /// Supprime la tâche `task` et ses sous-tâches ; `false` si elle

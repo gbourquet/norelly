@@ -752,9 +752,12 @@ export const commands = {
 	 */
 	deleteTaskList: (list: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_task_list", { list })),
 	/**
-	 *  Page des tâches de la liste `list`, à faire (`done` faux) ou faites,
-	 *  par ordre d'ajout, après la tâche `after` ; au plus `limit` (borné par
-	 *  le domaine). Échéances rendues dans le fuseau IANA `zone`.
+	 *  Page des tâches du premier niveau de la liste `list`, à faire (`done`
+	 *  faux) ou faites, par ordre d'ajout, après la tâche `after` ; au plus
+	 *  `limit` (borné par le domaine). Chacune avec ses sous-tâches à plat
+	 *  et son avancement (plan du domaine : un seul niveau, boucles rompues,
+	 *  parente absente au premier niveau). Échéances rendues dans le fuseau
+	 *  IANA `zone`.
 	 */
 	listTasks: (list: number, done: boolean, after: number | null, limit: number, zone: string) => typedError<TaskPageDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("list_tasks", { list, done, after, limit, zone })),
 	/**  Tâche `task`, échéance rendue dans le fuseau IANA `zone`. */
@@ -773,6 +776,18 @@ export const commands = {
 	 *  n'existait plus.
 	 */
 	deleteTask: (task: number) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("delete_task", { task })),
+	/**
+	 *  Ajoute une sous-tâche à faire à la tâche `parent`, dans sa liste ;
+	 *  ajoutée à une sous-tâche, elle rejoint la tâche du premier niveau (un
+	 *  seul niveau affiché). Échéance avec heure : heure murale du fuseau
+	 *  IANA `zone`.
+	 */
+	createSubtask: (parent: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("create_subtask", { parent, draft, zone })),
+	/**
+	 *  Coche la tâche `task` et ses sous-tâches encore à faire, à tous les
+	 *  niveaux ; rend le nombre de sous-tâches cochées.
+	 */
+	completeTaskWithSubtasks: (task: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("complete_task_with_subtasks", { task })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -4477,6 +4492,58 @@ export type SiteLanguageDto = "fr" | "en";
  */
 export type SitePageDto = "home" | "guide";
 
+/**
+ *  Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+ *  supprimée (niveaux plus profonds reçus, affichés à plat).
+ */
+export type SubtaskDto = SubtaskDto_Serialize | SubtaskDto_Deserialize;
+
+/**
+ *  Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+ *  supprimée (niveaux plus profonds reçus, affichés à plat).
+ */
+export type SubtaskDto_Deserialize = {
+	task: TaskDto_Deserialize,
+	below: number,
+};
+
+/**
+ *  Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+ *  supprimée (niveaux plus profonds reçus, affichés à plat).
+ */
+export type SubtaskDto_Serialize = {
+	task: TaskDto_Serialize,
+	below: number,
+};
+
+/**
+ *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »).
+ */
+export type SubtaskGroupDto = SubtaskGroupDto_Serialize | SubtaskGroupDto_Deserialize;
+
+/**
+ *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »).
+ */
+export type SubtaskGroupDto_Deserialize = {
+	parent: number,
+	done: number,
+	total: number,
+	items: SubtaskDto_Deserialize[],
+};
+
+/**
+ *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »).
+ */
+export type SubtaskGroupDto_Serialize = {
+	parent: number,
+	done: number,
+	total: number,
+	items: SubtaskDto_Serialize[],
+};
+
 /**  Événement de synchronisation relayé à l'interface. */
 export type SyncEventDto = SyncEventDto_Serialize | SyncEventDto_Deserialize;
 
@@ -4611,27 +4678,32 @@ export type TaskListDto = {
 };
 
 /**
- *  Page de tâches ; `next` : identifiant à repasser comme `after` pour la
- *  page suivante, absent à la fin.
+ *  Page de tâches du premier niveau ; `next` : identifiant à repasser
+ *  comme `after` pour la page suivante, absent à la fin. `subtasks` : les
+ *  sous-tâches de celles qui en ont, à plat (un seul niveau affiché).
  */
 export type TaskPageDto = TaskPageDto_Serialize | TaskPageDto_Deserialize;
 
 /**
- *  Page de tâches ; `next` : identifiant à repasser comme `after` pour la
- *  page suivante, absent à la fin.
+ *  Page de tâches du premier niveau ; `next` : identifiant à repasser
+ *  comme `after` pour la page suivante, absent à la fin. `subtasks` : les
+ *  sous-tâches de celles qui en ont, à plat (un seul niveau affiché).
  */
 export type TaskPageDto_Deserialize = {
 	tasks: TaskDto_Deserialize[],
 	next?: number | null,
+	subtasks: SubtaskGroupDto_Deserialize[],
 };
 
 /**
- *  Page de tâches ; `next` : identifiant à repasser comme `after` pour la
- *  page suivante, absent à la fin.
+ *  Page de tâches du premier niveau ; `next` : identifiant à repasser
+ *  comme `after` pour la page suivante, absent à la fin. `subtasks` : les
+ *  sous-tâches de celles qui en ont, à plat (un seul niveau affiché).
  */
 export type TaskPageDto_Serialize = {
 	tasks: TaskDto_Serialize[],
 	next: number | null,
+	subtasks: SubtaskGroupDto_Serialize[],
 };
 
 /**  Période, en heures locales (`AAAA-MM-JJTHH:MM:SS`) du fuseau demandé. */

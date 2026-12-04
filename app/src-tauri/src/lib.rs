@@ -201,6 +201,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             tasks::update_task,
             tasks::set_task_done,
             tasks::delete_task,
+            tasks::create_subtask,
+            tasks::complete_task_with_subtasks,
             updates::update_status,
             updates::install_update,
         ])

@@ -163,6 +163,8 @@ permissions = [
   "allow-update-task",
   "allow-set-task-done",
   "allow-delete-task",
+  "allow-create-subtask",
+  "allow-complete-task-with-subtasks",
   "allow-update-status",
   "allow-install-update",
 ]

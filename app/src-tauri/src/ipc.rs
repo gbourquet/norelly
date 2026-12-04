@@ -3976,10 +3976,30 @@ pub struct TaskDraftDto {
     pub mail: Option<MailLinkDto>,
 }
 
-/// Page de tâches ; `next` : identifiant à repasser comme `after` pour la
-/// page suivante, absent à la fin.
+/// Page de tâches du premier niveau ; `next` : identifiant à repasser
+/// comme `after` pour la page suivante, absent à la fin. `subtasks` : les
+/// sous-tâches de celles qui en ont, à plat (un seul niveau affiché).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct TaskPageDto {
     pub tasks: Vec<TaskDto>,
     pub next: Option<u32>,
+    pub subtasks: Vec<SubtaskGroupDto>,
+}
+
+/// Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
+/// avancement : `done` faites sur `total` (« 2 sur 5 »).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SubtaskGroupDto {
+    pub parent: u32,
+    pub done: u32,
+    pub total: u32,
+    pub items: Vec<SubtaskDto>,
+}
+
+/// Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+/// supprimée (niveaux plus profonds reçus, affichés à plat).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SubtaskDto {
+    pub task: TaskDto,
+    pub below: u32,
 }

@@ -86,6 +86,8 @@ import {
   type TaskDueDto,
   type TaskDraftDto_Deserialize,
   type TaskPageDto_Serialize,
+  type SubtaskDto_Serialize,
+  type SubtaskGroupDto_Serialize,
   type PrimaryCalendarNamesDto,
   type CalendarEventDto_Serialize,
   type CalendarEventRefDto,
@@ -325,6 +327,11 @@ export type TaskDto = TaskDto_Serialize;
 export type TaskDraftDto = TaskDraftDto_Deserialize;
 /** Page de tâches ; `next` : identifiant à repasser pour la suite. */
 export type TaskPageDto = TaskPageDto_Serialize;
+/** Sous-tâches d'une tâche de la page et son avancement. */
+export type SubtaskGroupDto = SubtaskGroupDto_Serialize;
+/** Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+ * supprimée. */
+export type SubtaskDto = SubtaskDto_Serialize;
 
 export { IpcFailure } from "../errors";
 
@@ -834,7 +841,7 @@ export const api = {
     calendars: string[],
     fallbackName: string,
     taskLists: string[] = [],
-    taskListFallbackName = '',
+    taskListFallbackName = "",
   ): Promise<OnlineCalendarStatus> =>
     unwrap(
       commands.linkOnlineCalendars(
@@ -1150,6 +1157,10 @@ export const api = {
   setTaskDone: (task: number, done: boolean, zone: string): Promise<TaskDto> =>
     unwrap(commands.setTaskDone(task, done, zone)),
   deleteTask: (task: number): Promise<boolean> => unwrap(commands.deleteTask(task)),
+  createSubtask: (parent: number, draft: TaskDraftDto, zone: string): Promise<TaskDto> =>
+    unwrap(commands.createSubtask(parent, draft, zone)),
+  completeTaskWithSubtasks: (task: number): Promise<number> =>
+    unwrap(commands.completeTaskWithSubtasks(task)),
 
   /** Installe la mise à jour trouvée (l'installateur ferme l'application). */
   installUpdate: (): Promise<void> => unwrap(commands.installUpdate()).then(() => undefined),

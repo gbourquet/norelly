@@ -449,3 +449,80 @@ async fn une_tache_creee_depuis_un_mail_garde_son_lien() {
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Account))
     );
 }
+
+#[tokio::test]
+async fn sous_taches_ajoutees_cochees_et_supprimees() {
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    let parent = ok(create_task(t.state(), list, draft("Déménager"), ZONE.into()).await);
+    let a = ok(create_subtask(t.state(), parent.id, draft(" Cartons "), ZONE.into()).await);
+    assert_eq!((a.list, a.title.as_str()), (list, "Cartons"));
+    let b = ok(create_subtask(t.state(), parent.id, draft("Adresse"), ZONE.into()).await);
+    let b = ok(set_task_done(t.state(), b.id, true, ZONE.into()).await);
+
+    let open = ok(list_tasks(t.state(), list, false, None, 50, ZONE.into()).await);
+    assert_eq!(
+        open.tasks,
+        vec![parent.clone()],
+        "sous-tâches sous leur tâche"
+    );
+    assert_eq!(
+        open.subtasks,
+        vec![SubtaskGroupDto {
+            parent: parent.id,
+            done: 1,
+            total: 2,
+            items: vec![
+                SubtaskDto {
+                    task: a.clone(),
+                    below: 0
+                },
+                SubtaskDto { task: b, below: 0 },
+            ],
+        }]
+    );
+
+    assert_eq!(
+        ok(complete_task_with_subtasks(t.state(), parent.id).await),
+        1
+    );
+    assert_eq!(page(&t, list, false).await, vec![]);
+    assert!(ok(get_task(t.state(), a.id, ZONE.into()).await).done);
+    let done = ok(list_tasks(t.state(), list, true, None, 50, ZONE.into()).await);
+    assert_eq!(done.tasks.len(), 1);
+    assert_eq!(
+        done.subtasks.first().map(|group| (group.done, group.total)),
+        Some((2, 2))
+    );
+
+    assert!(ok(delete_task(t.state(), parent.id).await));
+    assert_eq!(
+        code(get_task(t.state(), a.id, ZONE.into()).await),
+        (ErrorCodeDto::NotFound, Some(FieldDto::Task))
+    );
+    assert_eq!(
+        code(create_subtask(t.state(), parent.id, draft("X"), ZONE.into()).await),
+        (ErrorCodeDto::NotFound, Some(FieldDto::Task))
+    );
+    assert_eq!(
+        code(create_subtask(t.state(), 0, draft("X"), ZONE.into()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Task))
+    );
+    assert_eq!(
+        code(complete_task_with_subtasks(t.state(), parent.id).await),
+        (ErrorCodeDto::NotFound, Some(FieldDto::Task))
+    );
+}
+
+#[tokio::test]
+async fn sous_taches_marquent_leur_liste_a_synchroniser() {
+    let t = test_app().await;
+    let (g, h) = (new_list(&t, "G").await, new_list(&t, "H").await);
+    let in_g = seeded(&t, g, "g").await;
+    let in_h = seeded(&t, h, "h").await;
+    assert_eq!(changed(&t), Vec::<u32>::new());
+    ok(create_subtask(t.state(), in_g, draft("g1"), ZONE.into()).await);
+    assert_eq!(changed(&t), vec![g]);
+    ok(complete_task_with_subtasks(t.state(), in_h).await);
+    assert_eq!(changed(&t), vec![g, h]);
+}

@@ -161,6 +161,8 @@ const APP_COMMANDS: &[&str] = &[
     "update_task",
     "set_task_done",
     "delete_task",
+    "create_subtask",
+    "complete_task_with_subtasks",
     "update_status",
     "install_update",
 ];

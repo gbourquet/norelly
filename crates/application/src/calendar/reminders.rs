@@ -15,14 +15,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use norelly_domain::calendar::cost::{ExpansionBudget, expansion_cost};
+use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::expansion::{Expansion, ExpansionRange, OccurrenceLimit};
 use norelly_domain::calendar::reminder::{
     DueReminder, PendingReminder, REMINDER_LOOKAHEAD_SECONDS, ReminderKey, ReminderSource,
-    SnoozeDelay,
-    catch_up_from, due_reminders, next_reminder, next_wake, oldest_presented, presented,
-    reminder_scan_range,
+    SnoozeDelay, catch_up_from, due_reminders, next_reminder, next_wake, oldest_presented,
+    presented, reminder_scan_range,
 };
-use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::time::{Instant, TimeZoneId};
 use norelly_domain::ports::{
     CalendarEntry, CalendarQuery, RecurrenceExpander, ReminderStore, StoreError, TaskQuery,
@@ -155,13 +154,7 @@ impl<
             ));
         }
         for (stored, at) in self.tasks_due(range, zone).await? {
-            due.extend(task_due_reminder(
-                stored.id,
-                &stored.task,
-                at,
-                after,
-                until,
-            ));
+            due.extend(task_due_reminder(stored.id, &stored.task, at, after, until));
         }
         Ok(due)
     }

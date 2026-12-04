@@ -26,9 +26,9 @@ use norelly_domain::calendar::reminder::{
 };
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{StoreError, TimeZones};
+use norelly_domain::tasks::page::TaskId;
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_sqlite::reminders::SqliteReminderStore;
-use norelly_domain::tasks::page::TaskId;
 use norelly_sqlite::tasks::SqliteTaskStore;
 use tauri::State;
 
@@ -197,12 +197,7 @@ fn user_zone(raw: &str) -> Result<TimeZoneId, IpcError> {
 
 /// Clé d'un rappel reçue de l'interface, revalidée : la tâche `task` si
 /// elle n'est pas 0, l'agenda `calendar` sinon.
-fn key_of(
-    calendar: u32,
-    task: u32,
-    uid: &str,
-    occurrence: &str,
-) -> Result<ReminderKey, IpcError> {
+fn key_of(calendar: u32, task: u32, uid: &str, occurrence: &str) -> Result<ReminderKey, IpcError> {
     let invalid = || IpcError::invalid(FieldDto::Reminder);
     check_uid(uid).map_err(|_| invalid())?;
     let source = if task == 0 {

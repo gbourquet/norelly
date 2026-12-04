@@ -365,8 +365,7 @@ async fn rappel_d_une_tache_presente_reporte_et_ignore() {
             .unwrap_or_else(|e| panic!("{e:?}")),
     ];
     let task = Task::new(input, &JiffTimeZones).unwrap_or_else(|e| panic!("{e}"));
-    let stored =
-        crate::calendar::agenda_tasks::tests::add_task(&t, task).await;
+    let stored = crate::calendar::agenda_tasks::tests::add_task(&t, task).await;
     let id = id32(stored.id.get()).unwrap_or_else(|e| panic!("{e:?}"));
 
     let list = start_with(&t.state(), "UTC", |_| {})
@@ -422,16 +421,7 @@ async fn rappel_d_une_tache_presente_reporte_et_ignore() {
     );
     // Ni tâche ni agenda : refusé.
     assert_eq!(
-        code(
-            dismiss_reminder(
-                t.state(),
-                0,
-                0,
-                alert.uid.clone(),
-                alert.occurrence.clone()
-            )
-            .await
-        ),
+        code(dismiss_reminder(t.state(), 0, 0, alert.uid.clone(), alert.occurrence.clone()).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Reminder))
     );
 }

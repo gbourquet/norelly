@@ -857,6 +857,12 @@ mod tests {
         // v39 : l'agenda relié de la v37 (date de liaison inconnue, 0)
         // reçoit une date de liaison.
         "UPDATE caldav_calendars SET linked_at = 39 WHERE linked_at = 0 AND calendar_id = 1;",
+        // v40 : la liste par défaut, une tâche à faire et une tâche faite.
+        "INSERT INTO task_lists (name, is_default) VALUES ('Mes tâches', 1); \
+         INSERT INTO tasks (list_id, uid, done, data) VALUES (1, 'v40a@norelly', 0, \
+         '{\"title\":\"v40\",\"status\":\"NEEDS-ACTION\"}'); \
+         INSERT INTO tasks (list_id, uid, done, data) VALUES (1, 'v40b@norelly', 1, \
+         '{\"title\":\"v40 faite\",\"status\":\"COMPLETED\",\"completed\":40}');",
     ];
 
     /// Montée vers la version 37 : les objets déjà présents valent 0

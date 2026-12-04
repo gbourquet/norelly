@@ -3717,6 +3717,41 @@ pub trait ServerSchedulingStore: Send + Sync {
     > + Send;
 }
 
+// ---------------------------------------------------------------------------
+// Disponibilités des participants (RFC 6638)
+// ---------------------------------------------------------------------------
+
+/// Disponibilités demandées au serveur d'agenda en ligne du compte
+/// (adaptateur `webdav`) : même politique de transport que
+/// [`CalDavClient`] (HTTPS seulement, HTTP Basic, secret envoyé à la seule
+/// origine validée par le domaine, adresses citées revalidées).
+pub trait FreeBusyClient: Send + Sync {
+    /// Boîte d'envoi du compte (`schedule-outbox-URL`, RFC 6638 § 2.1),
+    /// trouvée depuis l'adresse `server` (`current-user-principal`, puis
+    /// le principal) ; `None` si le serveur n'en annonce pas. L'adresse
+    /// citée n'est retenue que si `origin` l'admet
+    /// ([`crate::calendar::remote::SecretOrigin::cite`]).
+    fn schedule_outbox(
+        &self,
+        server: &crate::calendar::remote::DavUrl,
+        origin: &crate::calendar::remote::SecretOrigin,
+        credentials: &crate::calendar::remote::DavCredentials,
+    ) -> impl Future<Output = Result<Option<crate::calendar::remote::DavUrl>, CalDavError>> + Send;
+
+    /// Poste `request` sur la boîte d'envoi `outbox` (`POST`,
+    /// `text/calendar`) et rend la réponse de chaque destinataire
+    /// (`schedule-response`), brute : le domaine la revalide
+    /// ([`crate::calendar::freebusy::read_answers`]). Réponse de plus de
+    /// [`crate::calendar::freebusy::MAX_SCHEDULE_RESPONSE_BYTES`] :
+    /// `TooLarge` ; destinataires au-delà de ceux de la requête ignorés.
+    fn query(
+        &self,
+        outbox: &crate::calendar::remote::DavUrl,
+        credentials: &crate::calendar::remote::DavCredentials,
+        request: &crate::calendar::freebusy::FreeBusyRequest,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::freebusy::FreeBusyAnswer>, CalDavError>> + Send;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

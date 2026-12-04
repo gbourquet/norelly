@@ -21,6 +21,8 @@
 //! - [`contact_dismissals_contracts`] : groupes de doublons écartés ;
 //! - [`contact_import_contracts`] : import du carnet (NFC, fichiers) ;
 //! - [`caldav_sharing`] : partage d'un agenda en ligne (faux, contrats) ;
+//! - [`freebusy_contracts`] : disponibilités des participants (modèle du
+//!   serveur, faux client, suite de contrat) ;
 //! - [`carddav_server`] et [`carddav_contracts`] : faux serveur CardDAV,
 //!   faux client et état de synchronisation, suites de contrat ;
 //! - [`contact_photo_contracts`] : photos de contact (réencodage, magasin) ;
@@ -56,6 +58,7 @@ pub mod fake_imap;
 pub mod fake_server;
 pub mod fakes;
 pub mod feed_server;
+pub mod freebusy_contracts;
 pub mod imap_control;
 pub mod imip_contracts;
 pub mod labels_contracts;

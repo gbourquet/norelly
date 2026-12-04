@@ -17,6 +17,7 @@ use crate::calendar::recurrence::RecurrenceRule;
 use crate::calendar::time::Instant;
 use crate::calendar::zone::TimeZoneError;
 use crate::ports::TimeZones;
+use crate::tasks::import::next_sequence;
 use crate::tasks::priority::{PriorityLevel, TaskPercent, TaskPriority, level_of, priority_for};
 
 /// Longueur maximale d'un titre, en caractères.
@@ -231,6 +232,7 @@ impl Task {
             input.completed = Some(at);
         }
         input.status = Some(TaskStatus::Completed);
+        input.extra = next_sequence(&input.extra);
         Self(input)
     }
 
@@ -302,6 +304,7 @@ impl Task {
         let mut input = self.0.clone();
         input.status = Some(TaskStatus::NeedsAction);
         input.completed = None;
+        input.extra = next_sequence(&input.extra);
         Self(input)
     }
 }

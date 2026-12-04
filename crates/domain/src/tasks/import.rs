@@ -24,6 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::calendar::event::OpaqueProperties;
 use crate::calendar::freebusy::parse_utc;
 use crate::calendar::import::{CalendarImportCounts, ImportSource, without_revision_stamps};
 use crate::calendar::itip::updates::Revision;
@@ -37,13 +38,18 @@ use super::task::Task;
 /// une version zéro, sans horodatage.
 #[must_use]
 pub fn task_revision(task: &Task) -> Revision {
+    revision_of(task.input().extra.as_str())
+}
+
+/// Version lue dans les propriétés gardées `extra` ([`task_revision`]).
+fn revision_of(extra: &str) -> Revision {
     let mut revision = Revision {
         sequence: 0,
         stamp: None,
     };
     let mut sequence_seen = false;
     let mut stamp_seen = false;
-    for line in top_level_lines(task.input().extra.as_str()) {
+    for line in top_level_lines(extra) {
         let Some((head, value)) = line.split_once(':') else {
             continue;
         };
@@ -88,6 +94,61 @@ fn top_level_lines(extra: &str) -> Vec<String> {
         }
     }
     lines
+}
+
+/// Propriétés gardées `extra` d'une tâche modifiée ici : sa `SEQUENCE` de
+/// premier niveau (repliée ou non) remplacée par la suivante, écrite en
+/// dernier ; le reste, rappels compris, tel quel. Une modification locale
+/// est ainsi plus récente que toute sauvegarde déjà faite (réimport). Au
+/// delà de la taille permise, `extra` est rendu tel quel.
+#[must_use]
+pub(crate) fn next_sequence(extra: &OpaqueProperties) -> OpaqueProperties {
+    let raw = extra.as_str();
+    let next = revision_of(raw).sequence.saturating_add(1);
+    let starts = |line: &str, prefix: &str| {
+        line.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    // Lignes logiques : une ligne et ses suites repliées.
+    let mut groups: Vec<Vec<&str>> = Vec::new();
+    for physical in raw.split_inclusive('\n') {
+        if physical.starts_with([' ', '\t'])
+            && let Some(group) = groups.last_mut()
+        {
+            group.push(physical);
+        } else {
+            groups.push(vec![physical]);
+        }
+    }
+    let mut kept = String::with_capacity(raw.len() + 24);
+    let mut depth = 0_usize;
+    for group in groups {
+        let logical: String = group
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let line = line.trim_end_matches(['\r', '\n']);
+                if i == 0 { line } else { &line[1..] }
+            })
+            .collect();
+        let mut drop = false;
+        if starts(&logical, "BEGIN:") {
+            depth += 1;
+        } else if starts(&logical, "END:") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 {
+            let name = logical.split([':', ';']).next().unwrap_or_default();
+            drop = name.eq_ignore_ascii_case("SEQUENCE");
+        }
+        if !drop {
+            group.iter().for_each(|line| kept.push_str(line));
+        }
+    }
+    if !kept.is_empty() && !kept.ends_with('\n') {
+        kept.push_str("\r\n");
+    }
+    kept.push_str(&format!("SEQUENCE:{next}\r\n"));
+    OpaqueProperties::new(kept).unwrap_or_else(|_| extra.clone())
 }
 
 /// Deux tâches de même contenu : tout ce qu'elles portent, hormis leurs

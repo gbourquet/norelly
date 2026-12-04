@@ -6,6 +6,7 @@
 //! d'aléa) ou celui de la tâche modifiée, dont il garde l'état et les
 //! propriétés inconnues.
 
+use super::import::next_sequence;
 use super::task::{Task, TaskError, TaskInput, TaskStatus};
 use crate::calendar::edit::EventEditError;
 use crate::calendar::event::{EventError, EventTime};
@@ -114,13 +115,16 @@ fn repeat_rule(
 
 /// La tâche `task` modifiée par le brouillon (mêmes règles que
 /// [`new_task`]) : son `UID`, son état, l'instant de sa fin, son lien vers
-/// un mail et ses propriétés inconnues restent.
+/// un mail et ses propriétés inconnues restent ; sa `SEQUENCE` augmente
+/// ([`next_sequence`]).
 pub fn edited_task(
     task: &Task,
     draft: TaskDraft,
     zones: &impl TimeZones,
 ) -> Result<Task, TaskError> {
-    apply(task.input().clone(), draft, zones)
+    let mut input = task.input().clone();
+    input.extra = next_sequence(&input.extra);
+    apply(input, draft, zones)
 }
 
 #[cfg(test)]
@@ -226,7 +230,11 @@ mod tests {
         assert_eq!(edited.input().notes, "Notes");
         assert_eq!(edited.input().status, input.status);
         assert_eq!(edited.input().completed, input.completed);
-        assert_eq!(edited.input().extra, input.extra);
+        // Propriétés inconnues gardées, version suivante en dernier.
+        assert_eq!(
+            edited.input().extra.as_str(),
+            format!("{}SEQUENCE:1\r\n", input.extra.as_str())
+        );
         assert_eq!(
             edited_task(&task, TaskDraft::new(""), &ZoneTable),
             Err(TaskError::NoTitle)

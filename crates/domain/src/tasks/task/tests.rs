@@ -130,9 +130,9 @@ fn cocher_puis_decocher() {
     assert!(done.is_done());
     assert_eq!(done.input().status, Some(TaskStatus::Completed));
     assert_eq!(done.input().completed, Some(at(1000)));
-    // Le reste (titre, propriétés inconnues) ne bouge pas.
+    // Le titre et les propriétés inconnues restent ; la version augmente.
     assert_eq!(done.input().title, "Ranger");
-    assert_eq!(done.input().extra, open.input().extra);
+    assert_eq!(done.input().extra.as_str(), "PRIORITY:1\r\nSEQUENCE:1\r\n");
 
     // Recocher une tâche faite garde l'instant de sa fin.
     assert_eq!(
@@ -144,7 +144,7 @@ fn cocher_puis_decocher() {
     assert!(!reopened.is_done());
     assert_eq!(reopened.input().status, Some(TaskStatus::NeedsAction));
     assert_eq!(reopened.input().completed, None);
-    assert_eq!(reopened.input().extra, open.input().extra);
+    assert_eq!(reopened.input().extra.as_str(), "PRIORITY:1\r\nSEQUENCE:2\r\n");
 }
 
 #[test]

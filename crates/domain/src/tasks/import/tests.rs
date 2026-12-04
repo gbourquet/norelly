@@ -191,3 +191,45 @@ fn fichier_de_taches_seules_importable() {
         Err(CalendarImportError::NotAnAgenda)
     );
 }
+
+/// Une modification locale (saisie, case cochée ou décochée) augmente la
+/// version : un réimport d'une sauvegarde plus ancienne ne l'écrase pas.
+#[test]
+fn modification_locale_incremente_la_sequence() {
+    use crate::calendar::event::tests::ZoneTable;
+    use crate::tasks::edit::{TaskDraft, edited_task};
+
+    let saved = task("a", "A", 3, "20250601T100000Z");
+    let edited = edited_task(&saved, TaskDraft::new("A modifiée"), &ZoneTable).unwrap();
+    assert_eq!(task_revision(&edited).sequence, 4);
+    let extra = edited.input().extra.as_str();
+    assert_eq!(extra.matches("SEQUENCE").count(), 1, "{extra}");
+    assert!(extra.contains("X-AUTRE:garde") && extra.contains("DTSTAMP:20250601T100000Z"));
+    let at = Instant::saturating_from_unix_seconds(1_750_000_000);
+    let done = edited.completed_at(at);
+    assert_eq!(task_revision(&done).sequence, 5);
+    assert_eq!(task_revision(&done.reopened()).sequence, 6);
+    // Le vieux fichier (version 3) n'écrase plus la tâche modifiée.
+    assert!(task_revision(&saved) < task_revision(&edited));
+
+    // Sans version : la première modification donne la version 1 ; la
+    // SEQUENCE d'un rappel n'est pas celle de la tâche.
+    let bare = task_with("b", "B", "BEGIN:VALARM\r\nSEQUENCE:9\r\nEND:VALARM\r\n");
+    let bare = edited_task(&bare, TaskDraft::new("B"), &ZoneTable).unwrap();
+    assert_eq!(task_revision(&bare).sequence, 1);
+    assert!(
+        bare.input()
+            .extra
+            .as_str()
+            .contains("BEGIN:VALARM\r\nSEQUENCE:9\r\nEND:VALARM")
+    );
+
+    // Une SEQUENCE repliée sur deux lignes est remplacée en entier.
+    let folded = task_with("c", "C", "SEQ\r\n UENCE:9\r\nX-AUTRE:garde\r\n");
+    let folded = edited_task(&folded, TaskDraft::new("C"), &ZoneTable).unwrap();
+    assert_eq!(task_revision(&folded).sequence, 10);
+    assert_eq!(
+        folded.input().extra.as_str(),
+        "X-AUTRE:garde\r\nSEQUENCE:10\r\n"
+    );
+}

@@ -85,6 +85,9 @@ pub struct CalDavModel {
     pub outbox: Option<String>,
     /// Adresses du compte (`calendar-user-address-set`), telles quelles.
     pub addresses: Vec<String>,
+    /// Texte placé au début des ETag, `getctag` et jetons de
+    /// synchronisation (vide d'office) : valeurs piégées des tests.
+    pub tag_prefix: String,
     next: u64,
 }
 
@@ -174,7 +177,7 @@ impl CalDavModel {
     pub fn put(&mut self, path: &str, data: &str) -> Option<String> {
         let calendar = self.calendar_of(path)?;
         self.bump(&calendar, path);
-        let etag = format!("\"e{}\"", self.next);
+        let etag = format!("\"{}e{}\"", self.tag_prefix, self.next);
         self.calendars.get_mut(&calendar)?.objects.insert(
             path.to_owned(),
             StoredObject {
@@ -254,7 +257,7 @@ impl CalDavModel {
     pub fn ctag(&self, calendar: &str) -> Option<String> {
         self.calendars
             .get(calendar)
-            .map(|c| format!("\"c{}\"", c.version))
+            .map(|c| format!("\"{}c{}\"", self.tag_prefix, c.version))
     }
 
     /// Jeton actuel de l'agenda.
@@ -262,19 +265,20 @@ impl CalDavModel {
     pub fn token(&self, calendar: &str) -> Option<String> {
         self.calendars
             .get(calendar)
-            .map(|_| format!("{TOKEN_PREFIX}{}", self.next))
+            .map(|_| format!("{TOKEN_PREFIX}{}{}", self.tag_prefix, self.next))
     }
 
     /// Changements de l'agenda depuis `token`.
     pub fn changes_since(&self, calendar: &str, token: &str) -> Result<ModelChanges, InvalidToken> {
         let since: u64 = token
             .strip_prefix(TOKEN_PREFIX)
+            .and_then(|n| n.strip_prefix(self.tag_prefix.as_str()))
             .and_then(|n| n.parse().ok())
             .filter(|n| *n >= self.token_floor && *n <= self.next)
             .ok_or(InvalidToken)?;
         let c = self.calendars.get(calendar).ok_or(InvalidToken)?;
         let mut out = ModelChanges {
-            token: format!("{TOKEN_PREFIX}{}", self.next),
+            token: format!("{TOKEN_PREFIX}{}{}", self.tag_prefix, self.next),
             ..ModelChanges::default()
         };
         for (path, at) in &c.history {

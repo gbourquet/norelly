@@ -1577,7 +1577,12 @@ serveur CalDAV, `crates/adapters/webdav/tests/caldav.rs`),
 `sqlite_calendar_sync_store_passes_contract`),
 `crates/application/src/calendar/online/tests.rs`,
 `crates/application/src/accounts/tests.rs` (secret effacé avec le
-compte), `app/src-tauri/src/calendar/online/tests.rs`,
+compte), `crates/application/tests/hostile_message_sql.rs`
+(`trapped_online_calendar_cannot_alter_the_database` : adresses, ETag,
+`getctag`, jetons, `UID`, noms, boîte de réception d'agenda,
+`calendar-user-address-set` et agenda partagé accepté piégés, dans
+`caldav_accounts`, `caldav_calendars`, `caldav_resources`,
+`caldav_scheduling`), `app/src-tauri/src/calendar/online/tests.rs`,
 `online-calendar.test.ts`, `visible-actions.test.ts`, `errors.test.ts`,
 scénario `app/e2e/specs/online-calendar.e2e.mjs`.
 

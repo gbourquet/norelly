@@ -18,7 +18,10 @@
 //! carte, et d'un fichier d'agenda joint à un mail (`UID`, nom de fichier,
 //! titres, textes, propriétés `X-`) importé dans un nouvel agenda puis
 //! réimporté ; enfin d'un abonnement à un agenda par lien (lien, nom,
-//! validateurs, causes d'échec, événements du flux). Elles doivent être
+//! validateurs, causes d'échec, événements du flux), et d'un agenda en
+//! ligne CalDAV (adresses des agendas et des objets, ETag, `getctag`,
+//! jetons de synchronisation, `UID`, noms d'agenda, boîte de réception
+//! d'agenda, `calendar-user-address-set`, agenda partagé accepté). Elles doivent être
 //! stockées comme de
 //! simples données : schéma inchangé, base intègre, aucune autre ligne touchée, valeurs relues à
 //! l'identique (une fois assainies pour l'affichage).
@@ -2681,6 +2684,423 @@ async fn trapped_subscriptions_cannot_alter_the_database() -> Result<(), Box<dyn
         Some(witness),
         "témoin modifié"
     );
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    Ok(())
+}
+
+/// Charge sans espace, valable dans une ETag, un `getctag`, un jeton de
+/// synchronisation et un `UID` d'invitation de partage.
+const TAG_PAYLOAD: &str =
+    "x');DROP-TABLE-caldav_resources;UPDATE-caldav_calendars-SET-writable=1;--";
+
+/// Dossier des agendas de l'utilisateur sur le faux serveur.
+const DAV_HOME: &str = "/dav/calendars/it@example.com/";
+
+/// Chemin piégé sous le dossier des agendas (espaces encodés).
+fn trapped_path(segment: &str) -> String {
+    format!("{DAV_HOME}{}", segment.replace(' ', "%20"))
+}
+
+/// Chemin piégé de l'objet `n` de l'agenda `calendar`.
+fn trapped_resource_path(calendar: &str, n: usize) -> String {
+    format!("{calendar}objet-{n}'%29%3B%20DELETE%20FROM%20calendar_objects;--.ics")
+}
+
+/// `UID` piégé de l'objet `n` du serveur.
+fn server_uid(n: usize) -> String {
+    format!(
+        "serveur-{n}{}@piege",
+        ITIP_PAYLOADS[n % ITIP_PAYLOADS.len()]
+    )
+}
+
+/// Objet d'agenda du serveur d'`UID` `uid`, titre et propriété inconnue
+/// piégés par `payload`.
+fn trapped_resource(uid: &str, payload: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\n\
+         VERSION:2.0\r\n\
+         PRODID:-//Piege//FR\r\n\
+         BEGIN:VEVENT\r\n\
+         UID:{uid}\r\n\
+         DTSTAMP:20261101T090000Z\r\n\
+         LAST-MODIFIED:20261101T090000Z\r\n\
+         DTSTART:20261120T100000Z\r\n\
+         DTEND:20261120T110000Z\r\n\
+         SUMMARY:{payload}\r\n\
+         X-PIEGE:{payload}\r\n\
+         END:VEVENT\r\n\
+         END:VCALENDAR\r\n"
+    )
+}
+
+/// Agenda en ligne (CalDAV) piégé : le faux client CalDAV de
+/// `test-support` rend des valeurs piégées dans les adresses des agendas
+/// et des objets, les ETag, `getctag` et jetons de synchronisation, les
+/// `UID`, les noms d'agenda, la boîte de réception d'agenda et
+/// `calendar-user-address-set`, puis un agenda partagé accepté
+/// (invitation, nom, propriétaire). Découverte, liaison, synchronisations
+/// (liste complète, changements par jeton, jeton refusé), boîte de
+/// réception, partage et déliaison les rangent dans `caldav_accounts`,
+/// `caldav_calendars`, `caldav_resources`, `caldav_scheduling` et
+/// `calendar_objects` comme de simples données.
+#[tokio::test]
+async fn trapped_online_calendar_cannot_alter_the_database()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use norelly_application::calendar::online::{
+        OnlineCalendars, PasswordChoice, ServerSchedulingSupport,
+    };
+    use norelly_application::calendar::sharing::{CalendarSharingUseCases, ReplyOutcome};
+    use norelly_calendar::ICalendarCodec;
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::calendar::remote::sharing::{ShareAccess, ShareDialect, ShareStatus};
+    use norelly_domain::calendar::remote::{DavUrl, DavUsername};
+    use norelly_domain::calendar::time::Instant;
+    use norelly_domain::credentials::Secret;
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{
+        CalendarCodec, CalendarQuery, CalendarStore, CalendarSyncStore, ServerSchedulingStore,
+    };
+    use norelly_sqlite::calendar::SqliteCalendarStore;
+    use norelly_test_support::caldav_server::CalDavModel;
+    use norelly_test_support::caldav_sharing::{FakeCalendarSharing, ModelInvite};
+    use norelly_test_support::calendar_sync_contracts::FakeCalDavClient;
+    use norelly_test_support::fakes::FakeSrvResolver;
+
+    const PASSWORD: &str = "secret-de-l-agenda";
+    let l = local("sql-injection-caldav").await;
+    let schema_before = l.db.schema().await?;
+    let accounts = SqliteAccountRepository::new(l.db.clone());
+    let accounts_before = accounts.list().await?;
+    let at = |s: i64| Instant::saturating_from_unix_seconds(NOW + s);
+    let codec = ICalendarCodec;
+    let model = Arc::new(Mutex::new(CalDavModel::new()));
+    let server = || model.lock().unwrap_or_else(PoisonError::into_inner);
+
+    // Agenda principal du compte avec un objet à l'`UID` piégé, à envoyer ;
+    // agenda local avec un témoin qui ne doit pas bouger.
+    let calendars = SqliteCalendarStore::new(l.db.clone());
+    let calendar = |name: &str, owner| -> Result<Calendar, Box<dyn std::error::Error>> {
+        Ok(Calendar {
+            name: CalendarName::new(name)?,
+            color: LabelColor::new(0x33, 0x66, 0xcc),
+            visible: true,
+            owner,
+        })
+    };
+    let primary = calendars
+        .create_calendar(
+            &calendar("Compte", CalendarOwner::Account(l.account))?,
+            true,
+        )
+        .await?
+        .id;
+    let local_calendar = calendars
+        .create_calendar(&calendar("Local", CalendarOwner::ThisComputer)?, false)
+        .await?
+        .id;
+    let object = |uid: &str, payload: &str| -> Result<_, Box<dyn std::error::Error>> {
+        codec
+            .decode(trapped_resource(uid, payload).as_bytes())?
+            .objects
+            .into_iter()
+            .next()
+            .ok_or_else(|| "objet absent".into())
+    };
+    let witness = object("temoin@piege", PAYLOADS[0])?;
+    calendars.create_object(local_calendar, &witness).await?;
+    let pushed_uid = "envoye'); DELETE FROM caldav_resources; --@piege";
+    calendars
+        .create_object(primary, &object(pushed_uid, PAYLOADS[3])?)
+        .await?;
+
+    // Serveur : agendas aux chemins et noms piégés, objets aux adresses
+    // et `UID` piégés, ETag, `getctag` et jetons piégés, boîte de
+    // réception d'agenda et adresses du compte piégées.
+    let home = trapped_path("maison'); DROP TABLE caldav_calendars; --/");
+    let read_only = trapped_path("lecture\" OR 1=1 --/");
+    let inbox = trapped_path("inbox'); DROP TABLE caldav_scheduling; --/");
+    let invitation_path = format!("{inbox}invitation'%3B--.ics");
+    let unreadable_path = format!("{inbox}illisible'%3B--.ics");
+    {
+        let mut m = server();
+        m.tag_prefix = TAG_PAYLOAD.to_owned();
+        m.add_calendar(&home, PAYLOADS[1], true, true);
+        m.add_calendar(&read_only, PAYLOADS[4], true, false);
+        m.default_calendar = Some(home.clone());
+        for (n, payload) in PAYLOADS.iter().take(3).enumerate() {
+            m.put(
+                &trapped_resource_path(&home, n),
+                &trapped_resource(&server_uid(n), payload),
+            );
+        }
+        m.put(
+            &trapped_resource_path(&read_only, 9),
+            &trapped_resource(&server_uid(9), PAYLOADS[5]),
+        );
+        m.add_calendar(&inbox, "Inbox", true, true);
+        if let Some(c) = m.calendars.get_mut(&inbox) {
+            c.schedule_inbox = true;
+        }
+        m.auto_schedule = true;
+        m.inbox = Some(inbox.clone());
+        m.outbox = Some(trapped_path("outbox\"; DROP TABLE accounts; --/"));
+        m.addresses = vec![
+            format!("mailto:{OWN}"),
+            "mailto:o'reilly@example.com".to_owned(),
+            "mailto:x'); DROP TABLE caldav_scheduling; --@example.com".to_owned(),
+            "/dav/principals/it'); DROP TABLE accounts; --/".to_owned(),
+            "urn:uuid:'; DELETE FROM caldav_accounts; --".to_owned(),
+        ];
+        // Invitation déposée par le serveur, appliquée puis supprimée ;
+        // message illisible laissé sur le serveur.
+        m.put(
+            &invitation_path,
+            &trapped_ics(
+                "REQUEST",
+                &itip_uid(0),
+                "orga@example.net",
+                OWN,
+                "NEEDS-ACTION",
+                ITIP_PAYLOADS[0],
+            ),
+        );
+        m.put(&unreadable_path, PAYLOADS[6]);
+    }
+
+    let own = EmailAddress::parse(OWN)?;
+    let online = OnlineCalendars::new(
+        FakeCalDavClient::new(Arc::clone(&model), OWN, PASSWORD),
+        SqliteCalendarStore::new(l.db.clone()),
+        FeedKeyring::default(),
+        FakeSrvResolver::default(),
+        ICalendarCodec,
+    )
+    .with_server_scheduling(ServerSchedulingSupport {
+        addresses: Arc::new(move |_| {
+            let own = own.clone();
+            Box::pin(async move { vec![own] })
+        }),
+        codec: Arc::new(ICalendarCodec),
+    });
+
+    // Découverte et liaison de tous les agendas proposés.
+    let fallback = CalendarName::new(PAYLOADS[2])?;
+    let proposed = online
+        .discover(
+            l.account,
+            &DavUrl::parse("https://dav.example.com/")?,
+            &DavUsername::parse(OWN)?,
+            PasswordChoice::Typed(Secret::new(PASSWORD.into())),
+        )
+        .await?;
+    assert_eq!(proposed.len(), 2, "{proposed:?}");
+    let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();
+    assert_eq!(online.link(l.account, &urls, &fallback).await?.len(), 2);
+
+    // Première synchronisation (liste complète), puis par changements,
+    // puis jeton refusé : liste complète de nouveau.
+    let first = online
+        .sync(l.account, at(0))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(first.pulled >= 4 && first.pushed >= 1, "{first:?}");
+    {
+        let mut m = server();
+        m.put(
+            &trapped_resource_path(&home, 0),
+            &trapped_resource(&server_uid(0), PAYLOADS[7]),
+        );
+        m.remove(&trapped_resource_path(&home, 1));
+        m.put(
+            &trapped_resource_path(&home, 3),
+            &trapped_resource(&server_uid(3), PAYLOADS[3]),
+        );
+    }
+    online
+        .sync(l.account, at(60))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    server().expire_tokens();
+    online
+        .sync(l.account, at(120))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+
+    // Agenda partagé accepté : invitation, nom et propriétaire piégés.
+    {
+        let mut m = server();
+        m.sharing.dialect = Some(ShareDialect::CalendarServer);
+        m.sharing.inbox = true;
+        m.sharing.invites.push(ModelInvite {
+            uid: TAG_PAYLOAD.to_owned(),
+            host: "/dav/calendars/anne/partage'%29%3B%20DROP%20TABLE%20calendars;--/".to_owned(),
+            sharee: format!("mailto:{OWN}"),
+            owner: "mailto:anne@example.com".to_owned(),
+            owner_name: PAYLOADS[1].to_owned(),
+            name: PAYLOADS[3].to_owned(),
+            access: ShareAccess::ReadWrite,
+            status: ShareStatus::Pending,
+        });
+    }
+    let sharing = FakeCalendarSharing::new(Arc::clone(&model), OWN, PASSWORD);
+    let outcome = CalendarSharingUseCases {
+        caldav: &online.client,
+        sharing: &sharing,
+        store: &online.store,
+        accounts: &accounts,
+        secrets: &online.secrets,
+    }
+    .reply(l.account, TAG_PAYLOAD, true, &fallback)
+    .await?;
+    let ReplyOutcome::Linked(shared) = outcome else {
+        return Err(format!("agenda partagé non relié : {outcome:?}").into());
+    };
+    let shared_path = server()
+        .sharing
+        .shared_with_me
+        .iter()
+        .next()
+        .cloned()
+        .ok_or("agenda partagé absent du serveur")?;
+    server().put(
+        &trapped_resource_path(&shared_path, 7),
+        &trapped_resource(&server_uid(7), PAYLOADS[2]),
+    );
+    online
+        .sync(l.account, at(180))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert_eq!(
+        calendars.object(local_calendar, "temoin@piege").await?,
+        Some(witness.clone()),
+        "témoin modifié"
+    );
+    // Agendas : local, principal, lecture seule, partagé ; nom du
+    // partagé relu tel quel.
+    let all = calendars.calendars().await?;
+    assert_eq!(all.len(), 4, "agendas modifiés");
+    let shared_name = all
+        .iter()
+        .find(|c| c.stored.id == shared)
+        .map(|c| c.stored.calendar.name.as_str().to_owned());
+    assert_eq!(shared_name.as_deref(), Some(PAYLOADS[3]));
+
+    // Liens relus à l'identique : adresses, droits, état piégé.
+    let links = online.store.remote_calendars(l.account).await?;
+    assert_eq!(links.len(), 3, "{links:?}");
+    let link_of = |path: &str| {
+        links
+            .iter()
+            .find(|link| link.url.path() == path)
+            .cloned()
+            .ok_or_else(|| format!("lien {path} absent"))
+    };
+    let home_link = link_of(&home)?;
+    assert_eq!(home_link.calendar, primary);
+    assert!(home_link.writable);
+    assert!(!link_of(&read_only)?.writable);
+    assert_eq!(link_of(&shared_path)?.calendar, shared);
+    for link in &links {
+        let token = link.state.sync_token.as_ref().ok_or("jeton absent")?;
+        assert!(token.as_str().contains(TAG_PAYLOAD), "{token:?}");
+        let ctag = link.state.ctag.as_ref().ok_or("getctag absent")?;
+        assert!(ctag.as_str().contains(TAG_PAYLOAD), "{ctag:?}");
+    }
+
+    // Ressources : adresses, ETag et `UID` piégés relus tels quels.
+    let resources = online.store.resources(primary).await?;
+    for n in [0, 2, 3] {
+        let href = trapped_resource_path(&home, n);
+        let resource = resources
+            .iter()
+            .find(|r| r.href.as_str() == href)
+            .ok_or_else(|| format!("ressource {href} absente : {resources:?}"))?;
+        assert!(resource.etag.as_str().contains(TAG_PAYLOAD));
+        assert_eq!(resource.uid.as_deref(), Some(server_uid(n).as_str()));
+    }
+    assert!(
+        resources
+            .iter()
+            .all(|r| r.href.as_str() != trapped_resource_path(&home, 1)),
+        "ressource supprimée sur le serveur encore connue"
+    );
+    assert!(
+        resources
+            .iter()
+            .any(|r| r.uid.as_deref() == Some(pushed_uid)),
+        "objet envoyé non suivi"
+    );
+    // Objets relus tels que le serveur les donne (texte iCalendar
+    // déséchappé), une charge par titre.
+    let title = |o: &norelly_domain::calendar::object::CalendarObject| {
+        o.master().map(|e| e.input().title.clone())
+    };
+    for (calendar, uid, payload) in [
+        (primary, server_uid(0), PAYLOADS[7]),
+        (primary, server_uid(3), PAYLOADS[3]),
+        (link_of(&read_only)?.calendar, server_uid(9), PAYLOADS[5]),
+        (shared, server_uid(7), PAYLOADS[2]),
+    ] {
+        let stored = calendars
+            .object(calendar, &uid)
+            .await?
+            .ok_or_else(|| format!("objet {uid} absent"))?;
+        let expected = object(&uid, payload)?;
+        assert_eq!(title(&stored), title(&expected));
+        assert!(title(&stored).is_some_and(|t| t.contains('\'') || t.contains('"')));
+    }
+    assert_eq!(calendars.object(primary, &server_uid(1)).await?, None);
+
+    // Envoi par le serveur : boîte de réception et adresses mail du
+    // compte relues telles quelles.
+    let scheduling = ServerSchedulingStore::scheduling(&online.store, l.account)
+        .await?
+        .ok_or("envoi par le serveur non mémorisé")?;
+    assert_eq!(scheduling.inbox().map(|u| u.path()), Some(inbox.as_str()));
+    assert!(
+        scheduling
+            .addresses()
+            .iter()
+            .any(|a| a.to_string() == "o'reilly@example.com"),
+        "{scheduling:?}"
+    );
+    // Boîte de réception : l'invitation appliquée en est retirée, le
+    // message illisible y reste.
+    let entry = calendars
+        .account_object(l.account, &itip_uid(0))
+        .await?
+        .ok_or("invitation de la boîte absente de l'agenda")?;
+    assert_eq!(title(&entry.object).as_deref(), Some(ITIP_PAYLOADS[0]));
+    let left: Vec<String> = server()
+        .list(&inbox)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(left, [unreadable_path]);
+
+    // Déliaison : les liens partent, les agendas et leurs objets restent.
+    online.unlink(l.account).await?;
+    assert!(online.store.remote_calendars(l.account).await?.is_empty());
+    assert_eq!(
+        ServerSchedulingStore::scheduling(&online.store, l.account).await?,
+        None
+    );
+    assert_eq!(calendars.calendars().await?.len(), 4);
+    assert_eq!(
+        calendars.object(local_calendar, "temoin@piege").await?,
+        Some(witness),
+        "témoin modifié"
+    );
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
     assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
     assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
     Ok(())

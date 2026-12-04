@@ -112,7 +112,8 @@ export class OnlineCalendarState {
       : (this.choices ?? []).map((c) => c.url).filter((u) => u === url || this.chosen.includes(u));
   }
 
-  /** Cherche les agendas du serveur ; tous sont cochés. */
+  /** Cherche les agendas du serveur ; tous sont cochés. Un résultat arrivé
+   * après l'ouverture de la fenêtre pour un autre compte est ignoré. */
   async search(): Promise<void> {
     const account = this.account;
     if (!this.canSearch || account === null) return;
@@ -126,12 +127,14 @@ export class OnlineCalendarState {
         this.sameAsMail,
         this.sameAsMail ? "" : this.password,
       );
-      this.#found(found);
+      if (this.account === account) this.#found(found);
     } catch (e) {
-      this.error = errorText(e);
-      this.edited();
+      if (this.account === account) {
+        this.error = errorText(e);
+        this.edited();
+      }
     } finally {
-      this.busy = false;
+      if (this.account === account) this.busy = false;
     }
   }
 
@@ -154,7 +157,9 @@ export class OnlineCalendarState {
   /** Réponse à l'hôte montré ; l'étape et l'hôte accompagnent la réponse
    * pour que Rust les compare à ceux qu'il a gardés (jamais une adresse).
    * Réponse refusée comme expirée : Rust a pu garder la recherche (étape
-   * ou hôte différent), elle est oubliée comme l'interface l'annonce. */
+   * ou hôte différent), elle est oubliée comme l'interface l'annonce. Une
+   * réponse arrivée après l'ouverture de la fenêtre pour un autre compte
+   * ne change rien à celle-ci. */
   async #answerHost(
     answer: (account: number, step: string, host: string) => Promise<OnlineCalendarSearchDto>,
   ): Promise<void> {
@@ -165,14 +170,17 @@ export class OnlineCalendarState {
     this.busy = true;
     this.error = null;
     try {
-      this.#found(await answer(account, step, host));
+      const found = await answer(account, step, host);
+      if (this.account === account) this.#found(found);
     } catch (e) {
-      this.error = errorText(e);
-      this.edited();
+      if (this.account === account) {
+        this.error = errorText(e);
+        this.edited();
+      }
       if (e instanceof IpcFailure && e.code === "online_calendar_search_expired")
         await this.#forget(account);
     } finally {
-      this.busy = false;
+      if (this.account === account) this.busy = false;
     }
   }
 

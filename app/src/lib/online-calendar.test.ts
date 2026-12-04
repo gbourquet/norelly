@@ -245,6 +245,78 @@ describe("agenda en ligne d'un compte", () => {
     await answering;
     expect(api.forgetOnlineCalendarSearch).toHaveBeenCalledWith(1);
     expect(api.forgetOnlineCalendarSearch).not.toHaveBeenCalledWith(2);
+    // La fenêtre du compte 2 ne montre pas l'échec du compte 1.
+    expect(state.error).toBeNull();
+  });
+
+  it("résultat d'une recherche arrivé après l'ouverture d'un autre compte : ignoré", async () => {
+    for (const outcome of ["found", "host", "failed"] as const) {
+      const api = fakeApi();
+      let settle: (found: OnlineCalendarSearchDto | Error) => void = () => {};
+      api.findOnlineCalendars.mockImplementationOnce(
+        () =>
+          new Promise<OnlineCalendarSearchDto>((resolve, reject) => {
+            settle = (v) => (v instanceof Error ? reject(v) : resolve(v));
+          }),
+      );
+      const state = new OnlineCalendarState(api);
+      await state.open(1);
+      const searching = state.search();
+      await state.open(2);
+      // Le compte 2 a sa propre recherche en cours, montrant un hôte.
+      api.findOnlineCalendars.mockImplementationOnce(() => new Promise(() => {}));
+      void state.search();
+      expect(state.busy).toBe(true);
+      settle(
+        outcome === "found"
+          ? { confirm_host: null, confirm_step: null, calendars: choices }
+          : outcome === "host"
+            ? { confirm_host: "dav.evil.net", confirm_step: "9", calendars: [] }
+            : new IpcFailure("online_calendar_unauthorized"),
+      );
+      await searching;
+      expect(state.account).toBe(2);
+      expect(state.choices).toBeNull();
+      expect(state.hostToConfirm).toBeNull();
+      expect(state.error).toBeNull();
+      expect(state.busy).toBe(true);
+    }
+  });
+
+  it("réponse à un hôte arrivée après l'ouverture d'un autre compte : ignorée", async () => {
+    for (const outcome of ["found", "failed"] as const) {
+      const api = fakeApi();
+      api.findOnlineCalendars.mockResolvedValue({
+        confirm_host: "example.com",
+        confirm_step: "4",
+        calendars: [],
+      });
+      let settle: (found: OnlineCalendarSearchDto | Error) => void = () => {};
+      api.confirmOnlineCalendarHost.mockImplementationOnce(
+        () =>
+          new Promise<OnlineCalendarSearchDto>((resolve, reject) => {
+            settle = (v) => (v instanceof Error ? reject(v) : resolve(v));
+          }),
+      );
+      const state = new OnlineCalendarState(api);
+      await state.open(1);
+      await state.search();
+      const answering = state.confirmHost();
+      await state.open(2);
+      // Le compte 2 montre son propre hôte à confirmer.
+      await state.search();
+      expect(state.hostToConfirm).toBe("example.com");
+      settle(
+        outcome === "found"
+          ? { confirm_host: null, confirm_step: null, calendars: choices }
+          : new IpcFailure("online_calendar_unauthorized"),
+      );
+      await answering;
+      expect(state.hostToConfirm).toBe("example.com");
+      expect(state.choices).toBeNull();
+      expect(state.error).toBeNull();
+      expect(api.forgetOnlineCalendarSearch).not.toHaveBeenCalled();
+    }
   });
 
   it("autre échec d'une réponse : rien à oublier, Rust a déjà fini la recherche", async () => {

@@ -50,6 +50,8 @@ use norelly_domain::ports::{
 use super::scheduling::{ProcessServerInbox, RefreshServerScheduling};
 use tokio::sync::{Mutex, Notify};
 
+use super::availability::RemoteAccess;
+
 #[cfg(test)]
 mod tests;
 
@@ -431,6 +433,26 @@ where
             out.push((account, next_sync_at(last, local_change)));
         }
         out
+    }
+
+    /// Accès au serveur de l'agenda en ligne du compte (adresse et
+    /// identifiants du trousseau), pour demander les disponibilités des
+    /// participants ; aucun s'il n'est pas relié ou si le mot de passe
+    /// manque.
+    pub async fn remote_access(&self, account: AccountId) -> Option<RemoteAccess> {
+        let settings = self.store.settings(account).await.ok()??;
+        let password = self
+            .secrets
+            .get(&SecretKey::for_caldav(account))
+            .await
+            .ok()??;
+        Some(RemoteAccess {
+            credentials: DavCredentials {
+                username: settings.username().clone(),
+                password,
+            },
+            settings,
+        })
     }
 
     /// Synchronise les agendas reliés du compte à l'heure `now` ; le bilan

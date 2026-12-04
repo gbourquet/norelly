@@ -577,3 +577,32 @@ async fn a_running_sync_is_visible() {
     let _held = guard.lock().await;
     assert!(w.online.is_syncing(w.account));
 }
+
+#[tokio::test]
+async fn the_remote_access_serves_the_free_busy_query() {
+    let w = world().await;
+    // Pas relié : rien.
+    assert!(w.online.remote_access(w.account).await.is_none());
+    linked(&w).await;
+    let access = w
+        .online
+        .remote_access(w.account)
+        .await
+        .unwrap_or_else(|| panic!("accès absent"));
+    // Adresse retenue à la liaison (point de départ de la découverte).
+    assert!(
+        access
+            .settings
+            .server()
+            .same_origin(&dav_url("https://dav.example.com/"))
+    );
+    assert_eq!(access.credentials.username, username());
+    assert_eq!(access.credentials.password.expose(), PASSWORD);
+    // Mot de passe disparu du trousseau : rien.
+    w.online
+        .secrets
+        .delete(&SecretKey::for_caldav(w.account))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(w.online.remote_access(w.account).await.is_none());
+}

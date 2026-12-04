@@ -8,7 +8,8 @@ Noter les choses à faire au même endroit que son courrier et son agenda :
 une liste de tâches simple, qu'on remplit en tapant un titre, qu'on coche
 quand c'est fait, et qu'on range dans plusieurs listes (courses, travail,
 association). Une tâche peut porter des notes, une échéance et des
-rappels ; une tâche à échéance paraît aussi dans l'agenda.
+rappels, et se répéter (sortir les poubelles chaque mardi, payer le
+loyer chaque mois) ; une tâche à échéance paraît aussi dans l'agenda.
 
 Les tâches restent sur cet ordinateur.
 
@@ -66,6 +67,12 @@ Les tâches restent sur cet ordinateur.
   - **Échéance (facultatif)** : un jour ; **Heure (facultatif)** : une
     heure ce jour-là. Sans heure, l'échéance est la journée.
     **Retirer l'échéance** l'efface.
+  - **Répéter**, le même choix que pour un événement de l'agenda : **Ne
+    se répète pas**, chaque jour, chaque semaine le jour de l'échéance,
+    chaque mois, chaque année, ou **Personnalisée…** (toutes les N
+    périodes, jours de la semaine, fin jamais, à une date ou après un
+    nombre de fois). La répétition part de l'échéance : sans échéance, le
+    champ est grisé et la fenêtre invite à en choisir une.
   - **Rappels**, une fois l'échéance choisie : comme pour un événement,
     **Ajouter un rappel** en ajoute un (jusqu'à dix), une liste le règle
     (« À l'échéance », « 15 minutes avant », « 1 jour avant » ; pour une
@@ -74,7 +81,8 @@ Les tâches restent sur cet ordinateur.
     une.
   - **Enregistrer** garde les changements ; **Annuler** les abandonne.
 - Sous le titre d'une tâche, son échéance (« Échéance : 3 juin 2025 à
-  18:00 ») et le début de ses notes.
+  18:00 »), sa répétition (« Se répète : Chaque semaine le mardi ») et le
+  début de ses notes.
 - **Supprimer** supprime aussitôt une tâche sans sous-tâche ; avec des
   sous-tâches, il demande confirmation (voir **Sous-tâches**).
 
@@ -130,6 +138,16 @@ Les tâches restent sur cet ordinateur.
   lancement, avec ceux des événements.
 - Une tâche faite ou annulée ne sonne plus ; une tâche supprimée n'a plus
   de rappel. Une tâche dont l'échéance change sonne à la nouvelle.
+
+### Tâche répétée
+
+- Cocher une tâche répétée la marque faite pour cette fois : elle reste
+  dans les tâches à faire, à l'échéance suivante (le mardi suivant, le
+  mois suivant). La fois cochée rejoint les tâches faites, à sa date.
+- Après la dernière fois prévue (date de fin atteinte, nombre de fois
+  épuisé), la tâche cochée est faite pour de bon, sans suite.
+- Pour arrêter la répétition, ouvrir la tâche et choisir **Ne se répète
+  pas**.
 
 ### Ranger dans des listes
 
@@ -228,6 +246,11 @@ Les tâches restent sur cet ordinateur.
   reste sous sa tâche, cochée, au lieu de passer dans les tâches faites.
 - Supprimer une tâche supprime toutes ses sous-tâches, y compris les
   étapes plus profondes reçues d'un autre logiciel.
+- Une tâche répétée a toujours une échéance : la répétition se compte à
+  partir d'elle. Retirer l'échéance d'une tâche répétée est refusé.
+- La répétition d'une tâche reçue d'un autre agenda est gardée telle
+  quelle quand elle part de l'échéance ; une répétition que le choix ne
+  sait pas dire s'affiche résumée et n'est pas réécrite.
 - Les tâches s'échangent avec les autres agendas au format standard
   (iCalendar) : une tâche reçue garde ce que Norelly ne sait pas encore
   afficher, qui est réécrit tel quel. Ses rappels qui affichent un
@@ -243,6 +266,10 @@ Les tâches restent sur cet ordinateur.
   créé ni renommé.
 - Titre vide dans la fenêtre **Tâche** : **Enregistrer** reste grisé ;
   date impossible : la fenêtre l'explique, rien n'est changé.
+- Répétition impossible (date de fin illisible, intervalle nul) : la
+  fenêtre l'explique, rien n'est changé.
+- Échéance suivante introuvable dans un délai raisonnable (plusieurs
+  années) : la série est tenue pour finie, la tâche cochée est faite.
 - Tâche supprimée entre-temps : l'action est refusée avec un message.
 - Sous-tâches reçues d'un autre logiciel sur plusieurs niveaux : elles
   sont gardées telles quelles et affichées à plat sous la tâche du
@@ -280,6 +307,9 @@ Les tâches restent sur cet ordinateur.
   elles aussi. »
 - « Liste « Courses » exportée dans « Courses.ics » (3 tâche(s)). »
 - « Cette liste n'a aucune tâche à exporter. »
+- « Valeur refusée : répétition de la tâche. »
+- « Choisissez une échéance pour répéter la tâche : elle repart de
+  l'échéance chaque fois qu'elle est cochée. »
 
 ## Raccourcis
 

@@ -62,6 +62,21 @@ fenêtre s'ouvre :
 Cliquez sur **Enregistrer**. L'échéance s'affiche sous le titre de la
 tâche.
 
+## Répéter une tâche
+
+Une tâche qui revient (sortir les poubelles le mardi, payer le loyer)
+se répète : ouvrez-la avec **Modifier**, donnez-lui une **Échéance**,
+puis choisissez dans **Répéter** : chaque jour, chaque semaine, chaque
+mois, chaque année, ou **Personnalisée…** pour choisir l'intervalle, les
+jours de la semaine et la fin. Sous le titre, « Se répète : … » le
+rappelle.
+
+Quand vous cochez une tâche répétée, la fois faite rejoint les tâches
+faites et la tâche reste à faire, à sa prochaine échéance. Après la
+dernière fois prévue, elle est faite pour de bon.
+
+Pour arrêter, choisissez **Ne se répète pas** dans **Répéter**.
+
 ![La fenêtre d'une tâche : titre, notes et échéance](captures/tasks-dialog.png)
 
 ## Priorité et tâche en cours

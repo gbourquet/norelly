@@ -98,6 +98,11 @@ en tête et à chaque table.
   l'écriture du message (déclencheurs) ; les messages ne sont jamais
   remplacés par `INSERT OR REPLACE`.
 - Suppression d'un compte : cascade sur toutes ses données.
+- Tâche répétée : sa règle (`RRULE`, appliquée à l'échéance) est gardée
+  dans le JSON de la tâche, sous la forme de celle d'un événement, sans
+  colonne. Cochée, la tâche avancée (même ligne) et l'occurrence faite
+  (nouvelle ligne) s'écrivent dans une seule transaction
+  (`advance_task`), colonnes de tri et de filtre comprises.
 - Dossier renommé ou déplacé sur le serveur (`MailStore::rename_mailboxes`) :
   dans **une seule transaction**, la ligne de `mailboxes` et celles de ses
   sous-dossiers changent de `name` (identifiant, état de synchronisation et

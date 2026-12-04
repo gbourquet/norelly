@@ -57,6 +57,20 @@ opens:
 
 Click **Save**. The due date appears under the task's title.
 
+## Repeating a task
+
+A task that comes back (taking the bins out on Tuesdays, paying the
+rent) can repeat: open it with **Edit**, give it a **Due date**, then
+pick an option in **Repeat**: every day, every week, every month, every
+year, or **Custom…** to choose the interval, the days of the week and
+when it ends. "Repeats: …" under the title reminds you.
+
+When you tick a repeating task, the occurrence you did joins the
+completed tasks and the task stays on your list, at its next due date.
+After the last planned occurrence, it is done for good.
+
+To stop, choose **Does not repeat** in **Repeat**.
+
 ![A task's window: title, notes and due date](captures/tasks-dialog.png)
 
 ## Priority and tasks in progress

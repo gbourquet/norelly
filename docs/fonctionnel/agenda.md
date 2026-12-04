@@ -231,18 +231,24 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   dans Norelly ; chaque autre agenda coché devient un agenda du compte,
   avec son nom et sa couleur. Une première synchronisation suit aussitôt :
   les événements du serveur arrivent, ceux de l'agenda du compte partent
-  sur le serveur.
+  sur le serveur. Quand le serveur envoie lui-même les invitations, il
+  ne le fait jamais pour les réunions déjà présentes avant de relier :
+  leurs participants ne reçoivent pas une seconde invitation.
 - Un agenda que le serveur ne laisse pas modifier est en lecture seule
   ici aussi, comme un agenda abonné : un cadenas le signale dans la liste,
   ses événements s'ouvrent en consultation (la fiche explique pourquoi),
   et il n'est proposé ni pour un nouvel événement, ni pour déplacer un
-  événement, ni pour un import.
+  événement, ni pour un import. Les événements qu'il contenait déjà ici
+  y restent, sans être envoyés ; ceux du serveur continuent d'arriver.
 - La synchronisation se fait toute seule : au lancement, régulièrement
   pendant que Norelly est ouvert, et quelques secondes après une
-  modification (plusieurs modifications rapprochées partent ensemble).
+  modification (plusieurs modifications rapprochées partent ensemble) ;
+  seul le compte de l'agenda modifié est alors synchronisé.
   **Synchroniser maintenant**, dans la fenêtre et dans **Plus…** sous
   la liste des agendas, la lance tout de suite. Une seule synchronisation à la fois
   par compte.
+- Un événement du serveur illisible ou trop long à lire est laissé de
+  côté, sans bloquer les autres ; il est relu quand il change.
 - Un événement modifié des deux côtés garde la modification la plus
   récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
   Sans connexion, les modifications faites ici attendent la prochaine

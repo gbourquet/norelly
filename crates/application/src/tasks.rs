@@ -7,6 +7,9 @@
 //! nouvelle tâche et l'instant courant sont fournis par l'appelant (le
 //! domaine ne tire pas d'aléa et ne lit pas l'horloge).
 
+pub mod export;
+pub mod import;
+
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{
     StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError, TimeZones,

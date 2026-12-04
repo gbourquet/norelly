@@ -273,6 +273,7 @@ async fn retry_waits_between_failures_and_reports_once() {
             }
         },
         Duration::from_millis(30),
+        &mut RepeatedError::default(),
         |_| {
             reports.fetch_add(1, Ordering::SeqCst);
         },
@@ -285,6 +286,40 @@ async fn retry_waits_between_failures_and_reports_once() {
         started.elapsed() >= Duration::from_millis(90),
         "pas de boucle serrée : {:?}",
         started.elapsed()
+    );
+}
+
+/// Une erreur qui revient après un succès (connexion acceptée entre deux
+/// échecs) reste limitée à une journalisation par intervalle.
+#[tokio::test]
+async fn retry_keeps_the_rate_limit_across_successes() {
+    let reports = AtomicUsize::new(0);
+    let mut errors = RepeatedError::default();
+    for _ in 0..3 {
+        let failed = AtomicUsize::new(0);
+        retry(
+            || {
+                let first = failed.fetch_add(1, Ordering::SeqCst) == 0;
+                async move {
+                    if first {
+                        Err(io::Error::other("connexion refusée"))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+            Duration::from_millis(1),
+            &mut errors,
+            |_| {
+                reports.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+    }
+    assert_eq!(
+        reports.load(Ordering::SeqCst),
+        1,
+        "une seule journalisation dans l'intervalle"
     );
 }
 
@@ -324,6 +359,48 @@ fn startup_notices_go_to_the_log_and_nothing_else_is_created() {
         })
         .unwrap_or_default();
     assert_eq!(names, vec![crate::logs::LOG_FILE_NAME.to_owned()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le journal est celui de l'instance principale, qui le tient ouvert :
+/// un second lancement près de la borne n'y fait qu'un ajout, sans le
+/// faire tourner ni le vider.
+#[test]
+fn a_second_launch_never_rotates_the_log_of_the_running_instance() {
+    use std::io::Write;
+
+    use crate::logs::{BoundedLog, LOG_FILE_MAX_BYTES, LOG_FILE_NAME};
+    let dir = scratch("notice-full");
+    let path = dir.join(LOG_FILE_NAME);
+    let near = usize::try_from(LOG_FILE_MAX_BYTES - 40).unwrap_or_default();
+    if let Err(e) = std::fs::write(&path, vec![b'.'; near]) {
+        panic!("{e}");
+    }
+    let mut primary = match BoundedLog::open(&path, LOG_FILE_MAX_BYTES) {
+        Ok(log) => log,
+        Err(e) => panic!("{e}"),
+    };
+    let _ = primary.write_all(b"principale avant\n");
+    log_startup(&dir, &StartupNotice::NoAnswer);
+    let _ = primary.write_all(b"principale apres\n");
+    let _ = primary.flush();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(text.contains("principale avant"), "journal vidé ou tourné");
+    assert!(text.contains(NO_ANSWER_CODE), "avis ajouté au journal");
+    assert!(
+        !dir.join(format!("{LOG_FILE_NAME}.1")).exists(),
+        "archive créée par le second lancement"
+    );
+    // Journal déjà plein : le second lancement renonce à écrire.
+    let before = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    log_startup(&dir, &StartupNotice::NoAnswer);
+    assert_eq!(
+        std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+        before,
+        "rien n'est écrit au-delà de la borne"
+    );
+    assert!(!dir.join(format!("{LOG_FILE_NAME}.1")).exists());
+    drop(primary);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -386,6 +463,33 @@ mod unix {
         assert_eq!(mode(&endpoint.paths[0]), 0o600);
         drop(listener);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Socket créée mais impossible à rendre privée : supprimée avant de
+    /// passer à l'emplacement suivant.
+    #[tokio::test]
+    async fn a_socket_that_cannot_be_made_private_is_removed() {
+        let data = scratch("bind-restrict");
+        let runtime = scratch("bind-restrict-runtime");
+        let endpoint = Endpoint::with_runtime_dir(&data, Some(runtime.as_os_str()));
+        assert_eq!(endpoint.paths.len(), 2);
+        let refused = endpoint.paths[0].clone();
+        let listener = imp::bind_with(&endpoint, |path| {
+            if path == refused {
+                Err(io::Error::other("droits refusés"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(listener.is_ok(), "{:?}", listener.err());
+        assert!(
+            std::fs::symlink_metadata(&refused).is_err(),
+            "socket non privée laissée en place"
+        );
+        assert!(std::fs::symlink_metadata(&endpoint.paths[1]).is_ok());
+        drop(listener);
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&runtime);
     }
 
     #[tokio::test]
@@ -477,7 +581,10 @@ mod unix {
             Ok(r) => r,
             Err(e) => panic!("runtime : {e}"),
         };
-        let endpoint = Endpoint::for_data_dir(&data);
+        // Instance principale servie dans le répertoire de données, jamais
+        // dans le vrai `XDG_RUNTIME_DIR` ; le second lancement (`start_with`)
+        // y essaie seulement de se connecter, puis la trouve ici.
+        let endpoint = Endpoint::with_runtime_dir(&data, None);
         let (calls, server) = runtime.block_on(async { serving(&endpoint) });
         let got = start_with(&data, Duration::from_millis(200));
         assert!(

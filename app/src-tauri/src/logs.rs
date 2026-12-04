@@ -21,11 +21,27 @@ pub struct BoundedLog {
     max_bytes: u64,
     file: File,
     written: u64,
+    /// Fait tourner le fichier à la borne ; sinon, ajout seul.
+    rotates: bool,
 }
 
 impl BoundedLog {
     /// Ouvre (ou crée) le fichier `path`, en ajout.
     pub fn open(path: &Path, max_bytes: u64) -> io::Result<Self> {
+        Self::open_with(path, max_bytes, true)
+    }
+
+    /// Ouvre (ou crée) le fichier `path` en ajout seul, pour un processus
+    /// qui n'est pas l'instance principale : le fichier n'est jamais
+    /// tourné ni vidé (l'instance principale peut le tenir ouvert), et
+    /// rien n'y est écrit s'il atteint déjà `max_bytes`. Une entrée
+    /// écrite sous la borne est gardée entière : le fichier peut dépasser
+    /// la borne de cette entrée.
+    pub fn open_append_only(path: &Path, max_bytes: u64) -> io::Result<Self> {
+        Self::open_with(path, max_bytes, false)
+    }
+
+    fn open_with(path: &Path, max_bytes: u64, rotates: bool) -> io::Result<Self> {
         let file = open_private(path)?;
         let written = file.metadata()?.len();
         Ok(Self {
@@ -33,6 +49,7 @@ impl BoundedLog {
             max_bytes,
             file,
             written,
+            rotates,
         })
     }
 }
@@ -60,7 +77,9 @@ impl BoundedLog {
             }
         } else {
             // Sous Windows, un fichier ouvert en ajout ne peut pas être
-            // tronqué : on le rouvre vidé (un seul processus écrit).
+            // tronqué : on le rouvre vidé. Seule l'instance principale
+            // fait tourner le journal ; un autre lancement n'y écrit qu'en
+            // ajout ([`BoundedLog::open_append_only`]).
             self.file = open_private_truncated(&self.path)?;
         }
         self.written = 0;
@@ -109,8 +128,16 @@ fn open_private_truncated(path: &Path) -> io::Result<File> {
 
 impl Write for BoundedLog {
     /// Une entrée qui ferait dépasser la borne ouvre un nouveau fichier ;
-    /// une entrée plus grande que la borne est tronquée.
+    /// une entrée plus grande que la borne est tronquée. En ajout seul :
+    /// l'entrée est écrite entière si le fichier (taille relue, l'instance
+    /// principale y écrit aussi) est sous la borne, ignorée sinon.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !self.rotates {
+            if self.file.metadata()?.len() < self.max_bytes {
+                self.file.write_all(buf)?;
+            }
+            return Ok(buf.len());
+        }
         let len = buf.len() as u64;
         if self.written > 0 && self.written.saturating_add(len) > self.max_bytes {
             self.rotate()?;
@@ -167,10 +194,22 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedLog {
 pub fn subscriber(dir: &Path) -> io::Result<impl tracing::Subscriber + Send + Sync> {
     crate::state::create_private_dir(dir)?;
     let log = BoundedLog::open(&dir.join(LOG_FILE_NAME), LOG_FILE_MAX_BYTES)?;
-    Ok(tracing_subscriber::fmt()
+    Ok(collect_into(log))
+}
+
+/// [`subscriber`] en ajout seul ([`BoundedLog::open_append_only`]), pour
+/// un lancement qui n'est pas l'instance principale.
+pub fn append_only_subscriber(dir: &Path) -> io::Result<impl tracing::Subscriber + Send + Sync> {
+    crate::state::create_private_dir(dir)?;
+    let log = BoundedLog::open_append_only(&dir.join(LOG_FILE_NAME), LOG_FILE_MAX_BYTES)?;
+    Ok(collect_into(log))
+}
+
+fn collect_into(log: BoundedLog) -> impl tracing::Subscriber + Send + Sync {
+    tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .with_writer(SharedLog::new(log))
-        .finish())
+        .finish()
 }
 
 /// Installe le collecteur pour toute l'application ; sans fichier

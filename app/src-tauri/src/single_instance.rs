@@ -90,10 +90,12 @@ pub enum StartupNotice {
 }
 
 /// Écrit `notice` dans le journal de `data_dir`, sans installer de
-/// collecteur global ni rien ouvrir d'autre (ni base, ni fenêtre). Journal
-/// inutilisable : rien n'est écrit.
+/// collecteur global ni rien ouvrir d'autre (ni base, ni fenêtre). Ajout
+/// seul : ce journal peut être celui de l'instance principale, jamais
+/// tourné ni vidé ici. Journal inutilisable ou déjà plein : rien n'est
+/// écrit.
 pub fn log_startup(data_dir: &Path, notice: &StartupNotice) {
-    let Ok(subscriber) = crate::logs::subscriber(data_dir) else {
+    let Ok(subscriber) = crate::logs::append_only_subscriber(data_dir) else {
         return;
     };
     tracing::subscriber::with_default(subscriber, || match notice {
@@ -138,18 +140,20 @@ impl RepeatedError {
 }
 
 /// Réessaie `attempt` jusqu'au succès, avec `pause` entre deux échecs ;
-/// `report` reçoit la première erreur, puis au plus une par
-/// [`ERROR_LOG_INTERVAL`].
+/// `report` reçoit les erreurs que `errors` laisse journaliser : la
+/// première, puis au plus une par [`ERROR_LOG_INTERVAL`]. `errors` est
+/// gardé par l'appelant d'un appel à l'autre, pour que cette limite vaille
+/// aussi pour des échecs séparés par des succès.
 pub async fn retry<T, F, Fut>(
     mut attempt: F,
     pause: Duration,
+    errors: &mut RepeatedError,
     mut report: impl FnMut(&io::Error),
 ) -> T
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = io::Result<T>>,
 {
-    let mut errors = RepeatedError::default();
     loop {
         match attempt().await {
             Ok(value) => return value,
@@ -415,12 +419,21 @@ mod imp {
         }
     }
 
-    /// Crée la socket au premier emplacement possible (un chemin trop long
-    /// pour une adresse de socket passe au suivant).
+    /// Crée la socket au premier emplacement possible : toute erreur à un
+    /// emplacement (chemin trop long pour une adresse de socket, droits)
+    /// passe au suivant.
     pub(super) fn bind(endpoint: &Endpoint) -> io::Result<UnixListener> {
+        bind_with(endpoint, owner_only)
+    }
+
+    /// [`bind`], `restrict` rendant privée la socket créée.
+    pub(super) fn bind_with(
+        endpoint: &Endpoint,
+        restrict: impl Fn(&Path) -> io::Result<()>,
+    ) -> io::Result<UnixListener> {
         let mut last = io::Error::new(io::ErrorKind::NotFound, "aucun emplacement de socket");
         for path in &endpoint.paths {
-            match bind_at(path) {
+            match bind_at(path, &restrict) {
                 Ok(listener) => return Ok(listener),
                 Err(e) => last = e,
             }
@@ -428,18 +441,33 @@ mod imp {
         Err(last)
     }
 
+    /// Droits 0600 : la socket n'est accessible qu'à l'utilisateur.
+    fn owner_only(path: &Path) -> io::Result<()> {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    }
+
     /// Crée la socket `path`, accessible au seul utilisateur (son
     /// répertoire est déjà en 0700). Une socket restée d'un plantage est
     /// remplacée : le verrou, tenu, garantit qu'aucune autre instance ne
     /// l'utilise.
-    fn bind_at(path: &Path) -> io::Result<UnixListener> {
+    fn bind_at(
+        path: &Path,
+        restrict: impl Fn(&Path) -> io::Result<()>,
+    ) -> io::Result<UnixListener> {
         match std::fs::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
         let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        if let Err(e) = restrict(path) {
+            // Socket créée mais pas privée : retirée avant de passer à
+            // l'emplacement suivant (le verrou, tenu, garantit qu'elle est
+            // la nôtre).
+            drop(listener);
+            let _ = std::fs::remove_file(path);
+            return Err(e);
+        }
         Ok(listener)
     }
 
@@ -449,10 +477,12 @@ mod imp {
         show: impl Fn() -> bool + Send + Sync + 'static,
         read_timeout: Duration,
     ) {
+        let mut errors = super::RepeatedError::default();
         loop {
             let (stream, _) = super::retry(
                 || listener.accept(),
                 super::RETRY_PAUSE,
+                &mut errors,
                 |e| tracing::warn!(error = %e, "instance unique : connexion refusée"),
             )
             .await;
@@ -530,11 +560,13 @@ mod imp {
         read_timeout: Duration,
     ) -> io::Result<()> {
         let mut server = create(&endpoint.name, true)?;
+        let mut errors = super::RepeatedError::default();
         loop {
             let connected = server.connect().await;
             let next = super::retry(
                 || std::future::ready(create(&endpoint.name, false)),
                 super::RETRY_PAUSE,
+                &mut errors,
                 |e| tracing::warn!(error = %e, "instance unique : canal suivant indisponible"),
             )
             .await;

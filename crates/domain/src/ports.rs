@@ -161,6 +161,13 @@ impl SecretKey {
         Self(format!("calendar-feed-link:{}", link.get()))
     }
 
+    /// Clé du mot de passe de l'agenda en ligne d'un compte (ADR-019) :
+    /// `caldav:7:password`.
+    #[must_use]
+    pub fn for_caldav(id: AccountId) -> Self {
+        Self(format!("caldav:{}:password", id.get()))
+    }
+
     /// Clé libre : non vide, sans caractère de contrôle, 1024 octets au plus.
     pub fn parse(raw: &str) -> Result<Self, SecretKeyError> {
         if raw.is_empty() || raw.len() > 1024 || raw.chars().any(char::is_control) {
@@ -3637,6 +3644,14 @@ mod tests {
             SecretKey::for_account(id, Protocol::Smtp).as_str(),
             "account:7:smtp"
         );
+    }
+
+    #[test]
+    fn secret_key_for_caldav() {
+        let Ok(id) = AccountId::new(7) else {
+            panic!("id");
+        };
+        assert_eq!(SecretKey::for_caldav(id).as_str(), "caldav:7:password");
     }
 
     #[test]

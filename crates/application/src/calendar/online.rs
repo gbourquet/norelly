@@ -12,19 +12,24 @@
 //!
 //! Le mot de passe est rangé au trousseau sous
 //! [`SecretKey::for_caldav`] ; « le même que pour le courrier » le recopie
-//! depuis la clé IMAP du compte, sans qu'il passe par l'interface. Un
+//! depuis la clé IMAP du compte, sans qu'il passe par l'interface (refusé
+//! pour un compte OAuth, dont cette clé garde le jeton). Un hôte qui ne
+//! peut pas recevoir le secret sans question (cible SRV hors du domaine
+//! de l'adresse, mot de passe du courrier hors du fournisseur connu) est
+//! montré à l'utilisateur et ne le reçoit qu'une fois confirmé ; l'hôte
+//! confirmé est celui gardé ici, jamais une valeur de l'interface. Un
 //! agenda relié est toujours l'un de ceux de la dernière découverte,
-//! gardée ici en mémoire : jamais une adresse venue de l'interface.
-//! Une seule synchronisation à la fois par compte.
+//! gardée ici en mémoire quelques minutes au plus : jamais une adresse
+//! venue de l'interface. Une seule synchronisation à la fois par compte.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
-use norelly_domain::account::AccountId;
+use norelly_domain::account::{Account, AccountId};
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{CalendarId, CalendarName, StoredCalendar};
 use norelly_domain::calendar::remote::scheduling::{
@@ -32,16 +37,18 @@ use norelly_domain::calendar::remote::scheduling::{
 };
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncAction, CalendarSyncReport, CollectionState, DavCredentials, DavUrl,
-    DavUsername, ETag, FetchedResource, Href, LinkChoiceError, LocalObject, MAX_MULTIGET_HREFS,
-    MAX_SYNC_FETCH_BYTES, ProposedCalendar, RemoteCalendarLink, RemoteCalendarSettings,
-    RemoteResource, RemoteService, ResourceLink, ResourceState, ScheduleAgent, SecretOrigin,
-    SyncFailure, chosen_calendars, discovery_candidates, guard_actions, hrefs_to_fetch,
-    new_resource_href, next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object,
-    read_resource, server_copy, srv_server, unchanged_view, view_after_changes,
+    DavUsername, DiscoveryCandidate, ETag, FetchedResource, Href, LinkChoiceError, LocalObject,
+    MAX_MULTIGET_HREFS, MAX_SYNC_FETCH_BYTES, ProposedCalendar, RemoteCalendarLink,
+    RemoteCalendarSettings, RemoteResource, RemoteService, ResourceLink, ResourceState,
+    ScheduleAgent, SecretOrigin, SyncFailure, chosen_calendars, confirmation_host,
+    discovery_candidates, discovery_expired, guard_actions, hrefs_to_fetch, new_resource_href,
+    next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object, read_resource,
+    requires_host_confirmation, server_copy, srv_server, unchanged_view, view_after_changes,
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::credentials::Secret;
 use norelly_domain::discovery::SrvService;
+use norelly_domain::endpoint::Host;
 use norelly_domain::endpoint::Protocol;
 use norelly_domain::ports::{
     CalDavClient, CalDavError, CalendarCodec, CalendarQuery, CalendarStore, CalendarSyncRecord,
@@ -75,13 +82,52 @@ pub enum PasswordChoice {
     Typed(Secret),
 }
 
+/// Compte dont l'agenda en ligne est cherché.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnlineAccount {
+    pub id: AccountId,
+    /// Adresse mail : son domaine décide des hôtes qui reçoivent le secret
+    /// sans question.
+    pub address: EmailAddress,
+    /// Connexion par le fournisseur (OAuth) : le trousseau garde un jeton,
+    /// pas un mot de passe.
+    pub oauth: bool,
+}
+
+impl OnlineAccount {
+    #[must_use]
+    pub fn of(account: &Account) -> Self {
+        Self {
+            id: account.id(),
+            address: account.address().clone(),
+            oauth: account.oauth_provider().is_some(),
+        }
+    }
+}
+
+/// Étape de la découverte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiscoveryStep {
+    /// Agendas trouvés, à choisir.
+    Calendars(Vec<ProposedCalendar>),
+    /// Cet hôte demande le mot de passe ; il ne l'a pas reçu et ne le
+    /// recevra qu'une fois confirmé par l'utilisateur
+    /// ([`OnlineCalendars::confirm_host`]).
+    ConfirmHost(String),
+}
+
 /// Échec de la découverte, de la liaison ou de la déliaison.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OnlineCalendarError {
     /// « Le même que pour le courrier », mais le trousseau n'a pas de mot
-    /// de passe pour le courrier de ce compte (compte OAuth…).
+    /// de passe pour le courrier de ce compte.
     #[error("mot de passe du courrier indisponible")]
     MailPasswordUnavailable,
+    /// « Le même que pour le courrier » pour un compte connecté par son
+    /// fournisseur (OAuth) : son trousseau garde un jeton, qui ne part
+    /// jamais vers un serveur d'agenda.
+    #[error("compte connecté par son fournisseur : pas de mot de passe du courrier")]
+    MailPasswordOAuth,
     /// Liaison demandée sans découverte réussie pour ce compte.
     #[error("aucune découverte en cours")]
     NoDiscovery,
@@ -122,12 +168,61 @@ pub fn failure_of(error: &CalDavError) -> SyncFailure {
     }
 }
 
-/// Dernière découverte réussie d'un compte, en attente de liaison.
+/// Découverte en cours d'un compte, gardée [`DISCOVERY_TTL_SECONDS`](norelly_domain::calendar::remote::DISCOVERY_TTL_SECONDS) au
+/// plus après sa dernière étape ([`discovery_expired`]).
 #[derive(Debug)]
 struct Discovery {
-    settings: RemoteCalendarSettings,
+    /// Dernière étape (secondes Unix).
+    at: i64,
+    username: DavUsername,
     password: Secret,
-    proposed: Vec<ProposedCalendar>,
+    state: DiscoveryState,
+}
+
+#[derive(Debug)]
+enum DiscoveryState {
+    /// Hôte à confirmer : la première des adresses restantes.
+    Pending(Exploration),
+    /// Agendas trouvés, en attente de liaison.
+    Found {
+        settings: RemoteCalendarSettings,
+        proposed: Vec<ProposedCalendar>,
+    },
+}
+
+/// Adresses qu'il reste à essayer et ce qui décide des hôtes à confirmer.
+#[derive(Debug)]
+struct Exploration {
+    remaining: VecDeque<DiscoveryCandidate>,
+    mail_domain: Host,
+    reuses_mail_password: bool,
+    /// Origines confirmées par l'utilisateur.
+    confirmed: Vec<DavUrl>,
+    /// Le plus parlant des échecs rencontrés.
+    worst: CalDavError,
+}
+
+impl Exploration {
+    /// Retient l'échec `e` s'il est plus parlant que les précédents.
+    fn failed(&mut self, e: CalDavError) {
+        let keep = matches!(self.worst, CalDavError::NoCalendar | CalDavError::NotFound)
+            || matches!(e, CalDavError::Certificate(_));
+        if keep && !matches!(self.worst, CalDavError::Certificate(_)) {
+            self.worst = e;
+        }
+    }
+
+    /// Le secret ne part vers `candidate` qu'une fois son hôte confirmé.
+    fn needs_confirmation(&self, candidate: &DiscoveryCandidate) -> bool {
+        !self.confirmed.iter().any(|c| c.same_origin(&candidate.url))
+            && requires_host_confirmation(candidate, &self.mail_domain, self.reuses_mail_password)
+    }
+}
+
+/// Fin d'une exploration.
+enum Explored {
+    Found(DavUrl, CalDavService),
+    Confirm(Exploration),
 }
 
 /// Issue d'une écriture du plan.
@@ -259,28 +354,38 @@ where
     X: CalendarCodec,
 {
     /// Agendas proposés par le serveur `server` (adresse saisie ou déduite
-    /// du compte) pour l'identifiant `username`. Depuis une racine,
-    /// l'enregistrement SRV `_caldavs._tcp` du domaine est cherché, puis
-    /// les adresses du domaine ([`discovery_candidates`]) sont essayées
-    /// dans l'ordre. La découverte réussie est gardée jusqu'à la liaison.
+    /// du compte) pour l'identifiant `username`, à l'heure `now`. Depuis
+    /// une racine, l'enregistrement SRV `_caldavs._tcp` du domaine est
+    /// cherché, puis les adresses à essayer ([`discovery_candidates`]) le
+    /// sont dans l'ordre. Un hôte qui ne peut pas recevoir le secret sans
+    /// question ([`requires_host_confirmation`]) est seulement sondé, sans
+    /// identifiants : s'il répond, la découverte s'arrête sur
+    /// [`DiscoveryStep::ConfirmHost`] et reprend par
+    /// [`Self::confirm_host`]. La découverte est gardée jusqu'à la
+    /// liaison, [`DISCOVERY_TTL_SECONDS`](norelly_domain::calendar::remote::DISCOVERY_TTL_SECONDS) au plus après sa dernière étape ;
+    /// une nouvelle découverte du compte remplace la précédente.
     pub async fn discover(
         &self,
-        account: AccountId,
+        account: &OnlineAccount,
         server: &DavUrl,
         username: &DavUsername,
         password: PasswordChoice,
-    ) -> Result<Vec<ProposedCalendar>, OnlineCalendarError> {
+        now: Instant,
+    ) -> Result<DiscoveryStep, OnlineCalendarError> {
+        self.forget_discovery(account.id);
+        let reuses_mail_password = matches!(password, PasswordChoice::SameAsMail);
         let password = match password {
             PasswordChoice::Typed(secret) => secret,
+            // Le trousseau d'un compte OAuth garde son jeton de
+            // rafraîchissement sous la clé du courrier : il ne part jamais.
+            PasswordChoice::SameAsMail if account.oauth => {
+                return Err(OnlineCalendarError::MailPasswordOAuth);
+            }
             PasswordChoice::SameAsMail => self
                 .secrets
-                .get(&SecretKey::for_account(account, Protocol::Imap))
+                .get(&SecretKey::for_account(account.id, Protocol::Imap))
                 .await?
                 .ok_or(OnlineCalendarError::MailPasswordUnavailable)?,
-        };
-        let credentials = DavCredentials {
-            username: username.clone(),
-            password: password.clone(),
         };
         let srv = if server.path() == "/" {
             // Un enregistrement SRV illisible n'empêche pas d'essayer le
@@ -293,79 +398,188 @@ where
         } else {
             None
         };
-        let (start, service) = self
-            .first_service(server, srv.as_ref(), &credentials)
-            .await?;
-        let proposed = proposed_calendars(&service);
-        let settings = RemoteCalendarSettings::new(RemoteService::CalDav, start, username.clone());
+        let exploration = Exploration {
+            remaining: discovery_candidates(server, srv.as_ref()).into(),
+            mail_domain: account.address.domain().clone(),
+            reuses_mail_password,
+            confirmed: Vec::new(),
+            worst: CalDavError::NoCalendar,
+        };
+        let discovery = Discovery {
+            at: now.unix_seconds(),
+            username: username.clone(),
+            password,
+            state: DiscoveryState::Pending(exploration),
+        };
+        self.advance(account.id, discovery, now).await
+    }
+
+    /// L'utilisateur confirme l'hôte que la découverte en cours du compte
+    /// lui a montré ([`DiscoveryStep::ConfirmHost`]), tel que Rust l'a
+    /// gardé : il reçoit le mot de passe et la découverte continue.
+    /// `NoDiscovery` sans hôte à confirmer (découverte échue, oubliée ou
+    /// déjà aboutie).
+    pub async fn confirm_host(
+        &self,
+        account: AccountId,
+        now: Instant,
+    ) -> Result<DiscoveryStep, OnlineCalendarError> {
+        let mut discovery = self
+            .take_discovery(account, now)
+            .ok_or(OnlineCalendarError::NoDiscovery)?;
+        let DiscoveryState::Pending(exploration) = &mut discovery.state else {
+            return Err(OnlineCalendarError::NoDiscovery);
+        };
+        let Some(host) = exploration.remaining.front() else {
+            return Err(OnlineCalendarError::NoDiscovery);
+        };
+        exploration.confirmed.push(host.url.clone());
+        self.advance(account, discovery, now).await
+    }
+
+    /// Oublie la découverte en cours du compte, mot de passe compris
+    /// (fenêtre fermée).
+    pub fn forget_discovery(&self, account: AccountId) {
         self.discoveries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                account,
-                Discovery {
-                    settings,
-                    password,
-                    proposed: proposed.clone(),
-                },
-            );
-        Ok(proposed)
+            .remove(&account);
     }
 
-    /// Premier service trouvé parmi les adresses à essayer. Identifiants
-    /// refusés : arrêt (le serveur a demandé le mot de passe et l'a
-    /// refusé) ; autre échec : adresse suivante, le plus parlant des
-    /// échecs est rendu.
-    async fn first_service(
+    /// Découverte en cours du compte, retirée de la mémoire ; celles qui
+    /// sont échues à `now` sont oubliées, pour tous les comptes.
+    fn take_discovery(&self, account: AccountId, now: Instant) -> Option<Discovery> {
+        let mut discoveries = self
+            .discoveries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        discoveries.retain(|_, d| !discovery_expired(d.at, now.unix_seconds()));
+        discoveries.remove(&account)
+    }
+
+    /// Poursuit l'exploration de `discovery` ; elle n'est gardée que si
+    /// elle aboutit ou attend une confirmation : un échec l'oublie, mot de
+    /// passe compris.
+    async fn advance(
         &self,
-        server: &DavUrl,
-        srv: Option<&DavUrl>,
+        account: AccountId,
+        mut discovery: Discovery,
+        now: Instant,
+    ) -> Result<DiscoveryStep, OnlineCalendarError> {
+        let DiscoveryState::Pending(exploration) = discovery.state else {
+            return Err(OnlineCalendarError::NoDiscovery);
+        };
+        let credentials = DavCredentials {
+            username: discovery.username.clone(),
+            password: discovery.password.clone(),
+        };
+        let (state, step) = match self.explore(exploration, &credentials).await? {
+            Explored::Found(start, service) => {
+                let proposed = proposed_calendars(&service);
+                let settings = RemoteCalendarSettings::new(
+                    RemoteService::CalDav,
+                    start,
+                    discovery.username.clone(),
+                );
+                (
+                    DiscoveryState::Found {
+                        settings,
+                        proposed: proposed.clone(),
+                    },
+                    DiscoveryStep::Calendars(proposed),
+                )
+            }
+            Explored::Confirm(exploration) => {
+                let host = exploration
+                    .remaining
+                    .front()
+                    .map(|c| confirmation_host(&c.url))
+                    .unwrap_or_default();
+                (
+                    DiscoveryState::Pending(exploration),
+                    DiscoveryStep::ConfirmHost(host),
+                )
+            }
+        };
+        discovery.state = state;
+        discovery.at = now.unix_seconds();
+        self.discoveries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(account, discovery);
+        Ok(step)
+    }
+
+    /// Essaie les adresses restantes dans l'ordre. Un hôte à confirmer est
+    /// sondé sans identifiants : s'il répond, l'exploration s'arrête
+    /// devant lui. Identifiants refusés : arrêt (le serveur a demandé le
+    /// mot de passe et l'a refusé) ; autre échec : adresse suivante, le
+    /// plus parlant des échecs est rendu.
+    async fn explore(
+        &self,
+        mut exploration: Exploration,
         credentials: &DavCredentials,
-    ) -> Result<(DavUrl, CalDavService), CalDavError> {
-        let mut worst = CalDavError::NoCalendar;
-        for candidate in discovery_candidates(server, srv) {
-            let origin = SecretOrigin::of(&candidate);
-            match self.client.discover(&candidate, &origin, credentials).await {
-                Ok(service) => return Ok((candidate, service)),
-                Err(CalDavError::Unauthorized) => return Err(CalDavError::Unauthorized),
-                Err(e) => {
-                    let keep = matches!(worst, CalDavError::NoCalendar | CalDavError::NotFound)
-                        || matches!(e, CalDavError::Certificate(_));
-                    if keep && !matches!(worst, CalDavError::Certificate(_)) {
-                        worst = e;
-                    }
+    ) -> Result<Explored, CalDavError> {
+        while let Some(candidate) = exploration.remaining.front().cloned() {
+            let origin = SecretOrigin::of(&candidate.url);
+            if exploration.needs_confirmation(&candidate) {
+                match self.client.probe(&candidate.url, &origin).await {
+                    Ok(()) => return Ok(Explored::Confirm(exploration)),
+                    // Identifiants demandés autrement qu'en HTTP Basic :
+                    // ce n'est pas un refus du mot de passe.
+                    Err(CalDavError::Unauthorized) => {}
+                    Err(e) => exploration.failed(e),
                 }
+                exploration.remaining.pop_front();
+                continue;
+            }
+            exploration.remaining.pop_front();
+            match self
+                .client
+                .discover(&candidate.url, &origin, credentials)
+                .await
+            {
+                Ok(service) => return Ok(Explored::Found(candidate.url, service)),
+                Err(CalDavError::Unauthorized) => return Err(CalDavError::Unauthorized),
+                Err(e) => exploration.failed(e),
             }
         }
-        Err(match worst {
+        Err(match exploration.worst {
             CalDavError::NotFound => CalDavError::NoCalendar,
             other => other,
         })
     }
 
     /// Relie les agendas `chosen` (adresses parmi celles de la dernière
-    /// découverte du compte) : l'agenda par défaut à l'agenda principal du
-    /// compte, les autres à de nouveaux agendas (nom du serveur, ou
-    /// `fallback`). Le mot de passe est rangé au trousseau d'abord ; la
-    /// liaison refusée, il en est effacé.
+    /// découverte du compte, encore valable à `now`) : l'agenda par défaut
+    /// à l'agenda principal du compte, les autres à de nouveaux agendas
+    /// (nom du serveur, ou `fallback`). Le mot de passe est rangé au
+    /// trousseau d'abord ; la liaison refusée, il en est effacé.
     pub async fn link(
         &self,
         account: AccountId,
         chosen: &[String],
         fallback: &CalendarName,
+        now: Instant,
     ) -> Result<Vec<RemoteCalendarLink>, OnlineCalendarError> {
         let (settings, password, chosen) = {
-            let discoveries = self
+            let mut discoveries = self
                 .discoveries
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let discovery = discoveries
-                .get(&account)
-                .ok_or(OnlineCalendarError::NoDiscovery)?;
+            discoveries.retain(|_, d| !discovery_expired(d.at, now.unix_seconds()));
+            let Some(Discovery {
+                password,
+                state: DiscoveryState::Found { settings, proposed },
+                ..
+            }) = discoveries.get(&account)
+            else {
+                return Err(OnlineCalendarError::NoDiscovery);
+            };
             (
-                discovery.settings.clone(),
-                discovery.password.clone(),
-                chosen_calendars(&discovery.proposed, chosen)?,
+                settings.clone(),
+                password.clone(),
+                chosen_calendars(proposed, chosen)?,
             )
         };
         let existing: Vec<StoredCalendar> = self

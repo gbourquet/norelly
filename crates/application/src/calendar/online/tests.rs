@@ -7,7 +7,8 @@ use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::remote::{DavUsername, ScheduleAgent, SyncFailure};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::credentials::Secret;
-use norelly_domain::endpoint::Protocol;
+use norelly_domain::discovery::SrvRecord;
+use norelly_domain::endpoint::{Host, Protocol};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::ServerSchedulingStore;
 use norelly_domain::ports::{
@@ -155,23 +156,77 @@ fn username() -> DavUsername {
     DavUsername::parse(USER).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// Découvre et relie tous les agendas proposés.
+/// Compte `address`, connecté par mot de passe ou par son fournisseur.
+fn account_at(w: &World, address: &str, oauth: bool) -> OnlineAccount {
+    OnlineAccount {
+        id: w.account,
+        address: EmailAddress::parse(address).unwrap_or_else(|e| panic!("{e}")),
+        oauth,
+    }
+}
+
+fn mail_account(w: &World) -> OnlineAccount {
+    account_at(w, USER, false)
+}
+
+fn calendars(step: Result<DiscoveryStep, OnlineCalendarError>) -> Vec<ProposedCalendar> {
+    match step {
+        Ok(DiscoveryStep::Calendars(proposed)) => proposed,
+        other => panic!("agendas attendus : {other:?}"),
+    }
+}
+
+/// Découvre (mot de passe du courrier, hôte confirmé) et relie tous les
+/// agendas proposés.
 async fn linked(w: &World) -> Vec<RemoteCalendarLink> {
-    let proposed = w
+    let step = w
         .online
         .discover(
-            w.account,
+            &mail_account(w),
             &dav_url("https://dav.example.com/"),
             &username(),
             PasswordChoice::SameAsMail,
+            at(0),
         )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+        .await;
+    assert_eq!(
+        step,
+        Ok(DiscoveryStep::ConfirmHost("dav.example.com".into()))
+    );
+    let proposed = calendars(w.online.confirm_host(w.account, at(1)).await);
     let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();
     w.online
-        .link(w.account, &urls, &fallback())
+        .link(w.account, &urls, &fallback(), at(2))
         .await
         .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Découverte avec un mot de passe d'application saisi (le bon).
+async fn discover_typed(w: &World, server: &str, now: i64) -> Vec<ProposedCalendar> {
+    calendars(
+        w.online
+            .discover(
+                &mail_account(w),
+                &dav_url(server),
+                &username(),
+                PasswordChoice::Typed(Secret::new(PASSWORD.into())),
+                at(now),
+            )
+            .await,
+    )
+}
+
+fn srv_target(w: &World, domain: &str, target: &str) {
+    w.online.srv.set(
+        SrvService::Caldavs,
+        domain,
+        Ok(vec![SrvRecord {
+            priority: 0,
+            weight: 0,
+            port: 443,
+            target: Some(Host::parse(target).unwrap_or_else(|e| panic!("{e}"))),
+        }]),
+    );
 }
 
 /// Objet écrit sur le serveur, au chemin `path`.
@@ -205,21 +260,183 @@ async fn local_uids(w: &World, calendar: CalendarId) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn discovery_proposes_event_calendars_with_the_mail_password() {
+async fn discovery_proposes_event_calendars() {
     let w = world().await;
-    let proposed = w
-        .online
-        .discover(
-            w.account,
-            &dav_url("https://dav.example.com/"),
-            &username(),
-            PasswordChoice::SameAsMail,
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    // Mot de passe d'application saisi : le serveur du domaine le reçoit
+    // sans question.
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
     let names: Vec<&str> = proposed.iter().map(|p| p.remote.name.as_str()).collect();
     assert_eq!(names, ["Fériés", "Maison"]);
     assert!(proposed[1].default && !proposed[0].default);
+}
+
+#[tokio::test]
+async fn the_mail_password_waits_for_the_host_confirmation() {
+    let w = world().await;
+    let step = w
+        .online
+        .discover(
+            &mail_account(&w),
+            &dav_url("https://example.com/"),
+            &username(),
+            PasswordChoice::SameAsMail,
+            at(0),
+        )
+        .await;
+    // Hébergeur web du domaine : montré, le mot de passe n'est pas parti.
+    assert_eq!(step, Ok(DiscoveryStep::ConfirmHost("example.com".into())));
+    assert_eq!(w.online.client.take_calls(), ["probe"]);
+    let proposed = calendars(w.online.confirm_host(w.account, at(1)).await);
+    assert_eq!(proposed.len(), 2);
+    assert_eq!(w.online.client.take_calls(), ["discover"]);
+    assert!(
+        proposed
+            .iter()
+            .all(|p| p.remote.url.host().as_str() == "example.com")
+    );
+}
+
+#[tokio::test]
+async fn the_mail_password_goes_unasked_to_the_known_provider() {
+    let w = world().await;
+    // Le fournisseur connu passe avant l'enregistrement SRV.
+    srv_target(&w, "fastmail.com", "dav.evil.net");
+    let proposed = calendars(
+        w.online
+            .discover(
+                &account_at(&w, "alice@fastmail.com", false),
+                &dav_url("https://fastmail.com/"),
+                &username(),
+                PasswordChoice::SameAsMail,
+                at(0),
+            )
+            .await,
+    );
+    assert_eq!(w.online.client.take_calls(), ["discover"]);
+    assert!(
+        proposed
+            .iter()
+            .all(|p| p.remote.url.host().as_str() == "caldav.fastmail.com")
+    );
+}
+
+#[tokio::test]
+async fn an_srv_target_outside_the_mail_domain_waits_for_a_confirmation() {
+    let w = world().await;
+    srv_target(&w, "example.com", "dav.evil.net");
+    let typed = || PasswordChoice::Typed(Secret::new(PASSWORD.into()));
+    let step = w
+        .online
+        .discover(
+            &mail_account(&w),
+            &dav_url("https://example.com/"),
+            &username(),
+            typed(),
+            at(0),
+        )
+        .await;
+    assert_eq!(step, Ok(DiscoveryStep::ConfirmHost("dav.evil.net".into())));
+    // Aucune requête authentifiée vers cette cible.
+    assert_eq!(w.online.client.take_calls(), ["probe"]);
+    // Sans confirmation, rien n'est gardé.
+    w.online.forget_discovery(w.account);
+    assert_eq!(
+        w.online.confirm_host(w.account, at(1)).await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    assert_eq!(w.online.client.take_calls(), Vec::<&str>::new());
+    // Confirmée, elle reçoit le mot de passe et devient le serveur du
+    // compte.
+    w.online
+        .discover(
+            &mail_account(&w),
+            &dav_url("https://example.com/"),
+            &username(),
+            typed(),
+            at(2),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let proposed = calendars(w.online.confirm_host(w.account, at(3)).await);
+    let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();
+    w.online
+        .link(w.account, &urls, &fallback(), at(4))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let settings = w.online.store.settings(w.account).await.ok().flatten();
+    assert_eq!(
+        settings.map(|s| s.server().host().to_string()),
+        Some("dav.evil.net".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn the_mail_password_of_an_oauth_account_is_refused() {
+    let w = world().await;
+    let oauth = account_at(&w, USER, true);
+    let step = w
+        .online
+        .discover(
+            &oauth,
+            &dav_url("https://dav.example.com/"),
+            &username(),
+            PasswordChoice::SameAsMail,
+            at(0),
+        )
+        .await;
+    assert_eq!(step, Err(OnlineCalendarError::MailPasswordOAuth));
+    // Rien n'est parti.
+    assert_eq!(w.online.client.take_calls(), Vec::<&str>::new());
+    // Un mot de passe d'application saisi reste possible.
+    let typed = w
+        .online
+        .discover(
+            &oauth,
+            &dav_url("https://dav.example.com/"),
+            &username(),
+            PasswordChoice::Typed(Secret::new(PASSWORD.into())),
+            at(0),
+        )
+        .await;
+    assert!(
+        matches!(typed, Ok(DiscoveryStep::Calendars(_))),
+        "{typed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_discovery_expires_or_is_forgotten() {
+    let w = world().await;
+    let ttl = norelly_domain::calendar::remote::DISCOVERY_TTL_SECONDS;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();
+    assert_eq!(
+        w.online.link(w.account, &urls, &fallback(), at(ttl)).await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    // Hôte à confirmer, échu lui aussi.
+    w.online
+        .discover(
+            &mail_account(&w),
+            &dav_url("https://dav.example.com/"),
+            &username(),
+            PasswordChoice::SameAsMail,
+            at(0),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        w.online.confirm_host(w.account, at(ttl)).await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    // Fenêtre fermée : oubliée.
+    discover_typed(&w, "https://dav.example.com/", 0).await;
+    w.online.forget_discovery(w.account);
+    assert_eq!(
+        w.online.link(w.account, &urls, &fallback(), at(1)).await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    assert_eq!(w.online.store.settings(w.account).await, Ok(None));
 }
 
 #[tokio::test]
@@ -228,10 +445,11 @@ async fn a_wrong_password_is_reported() {
     let result = w
         .online
         .discover(
-            w.account,
+            &mail_account(&w),
             &dav_url("https://dav.example.com/"),
             &username(),
             PasswordChoice::Typed(Secret::new("faux".into())),
+            at(0),
         )
         .await;
     assert_eq!(
@@ -248,26 +466,20 @@ async fn linking_needs_a_discovery_and_a_proposed_calendar() {
             .link(
                 w.account,
                 &[format!("https://dav.example.com{HOME}")],
-                &fallback()
+                &fallback(),
+                at(0)
             )
             .await,
         Err(OnlineCalendarError::NoDiscovery)
     );
-    w.online
-        .discover(
-            w.account,
-            &dav_url("https://dav.example.com/"),
-            &username(),
-            PasswordChoice::SameAsMail,
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    discover_typed(&w, "https://dav.example.com/", 0).await;
     assert_eq!(
         w.online
             .link(
                 w.account,
                 &["https://evil.example/cal/".into()],
-                &fallback()
+                &fallback(),
+                at(1)
             )
             .await,
         Err(OnlineCalendarError::Choice(LinkChoiceError::NotProposed))

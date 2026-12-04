@@ -19,8 +19,8 @@
 // - un événement créé ici dans l'agenda du compte part sur le serveur
 //   avec « Synchroniser maintenant » (« Plus… » sous la liste des
 //   agendas) ;
-// - « Délier » : les événements restent ici, rien n'est supprimé sur le
-//   serveur.
+// - « Délier » (menu « ⋯ » du compte, dans le courrier) : les événements
+//   restent ici, rien n'est supprimé sur le serveur.
 import { $, browser, expect } from "@wdio/globals";
 import {
   accountMenu,
@@ -63,6 +63,15 @@ async function remoteObjects() {
   return response.json();
 }
 
+/** Vue du courrier : le menu « ⋯ » d'un compte n'est que dans celle-ci. */
+async function showMail() {
+  const toolbar = $('[role="toolbar"][aria-label="Navigation dans l\'agenda"]');
+  if (await toolbar.isExisting()) {
+    await $("nav").$("button=Courrier").click();
+    await toolbar.waitForExist({ reverse: true, timeout: 10000 });
+  }
+}
+
 async function openOnlineCalendar() {
   await accountMenu(address, "Agenda en ligne…");
   const window = dialog();
@@ -85,6 +94,7 @@ describe("agenda en ligne d'un compte", () => {
   // le serveur), vue semaine, puis le compte, depuis le courrier.
   after(async () => {
     await browser.keys("Escape");
+    await showMail();
     const window = await openOnlineCalendar().catch(() => null);
     if (window !== null) {
       const unlink = window.$("button=Délier");
@@ -193,12 +203,19 @@ describe("agenda en ligne d'un compte", () => {
   });
 
   it("délie l'agenda en ligne sans rien supprimer", async () => {
+    await showMail();
     const window = await openOnlineCalendar();
     await window.$("button=Délier").click();
     await window.$("button=Rechercher les agendas").waitForDisplayed({ timeout: 10000 });
     await browser.keys("Escape");
     await window.waitForDisplayed({ reverse: true, timeout: 10000 });
-    await expect(event("Rendez-vous e2e")).toBeDisplayed();
+    // Les événements restent dans l'agenda du compte : celui du serveur,
+    // demain, est toujours là.
+    await $("nav").$("button=Agenda").click();
+    await button("Jour").click();
+    await button("Aujourd'hui").click();
+    await button("Jour suivant").click();
+    await event("Rendez-vous e2e").waitForDisplayed({ timeout: 15000 });
     const remote = Object.values(await remoteObjects());
     expect(remote.some((o) => o.includes("Rendez-vous e2e"))).toBe(true);
     expect(remote.some((o) => o.includes("Créé ici e2e"))).toBe(true);

@@ -25,6 +25,10 @@
 // setServerScheduling(true) (port de contrôle) : OPTIONS annonce
 // `calendar-auto-schedule` dans l'en-tête DAV, le principal cite ses
 // boîtes de réception et d'envoi (vides) et l'adresse du compte de test.
+//
+// resetOnlineCalendar() (port de contrôle) remet cet état de départ : un
+// scénario n'hérite pas de ce qu'un autre a laissé (agenda partagé
+// accepté, objets créés, personnes invitées, envoi par le serveur).
 
 const password = process.env.NORELLY_E2E_PASSWORD ?? "";
 const accepted = ["norelly@norelly.test", "norelly"].map(
@@ -46,18 +50,11 @@ export function setServerScheduling(on) {
 }
 
 /** Collections : nom, couleur, composants acceptés, écriture permise. */
-const calendars = new Map([
-  [`${home}maison/`, { name: "Maison", color: "#3A7BD5FF", comps: ["VEVENT"], writable: true }],
-  [
-    `${home}feries/`,
-    { name: "Jours fériés", color: "#D53A3AFF", comps: ["VEVENT"], writable: false },
-  ],
-  [`${home}taches/`, { name: "Tâches", color: null, comps: ["VTODO"], writable: false }],
-]);
+const calendars = new Map();
 
 let version = 0;
 /** Étiquette (getctag) de chaque agenda, changée à chaque écriture. */
-const ctags = new Map([...calendars.keys()].map((path) => [path, "ctag-0"]));
+const ctags = new Map();
 /** Objets, par chemin : ETag et iCalendar. */
 const objects = new Map();
 
@@ -93,24 +90,59 @@ function event(uid, offset, summary) {
   ].join("\r\n");
 }
 
-store(`${home}maison/rendez-vous.ics`, event("rdv@norelly.test", 1, "Rendez-vous e2e"));
-
 /** Personnes invitées à chaque agenda : désignation, droit, réponse. */
-const sharees = new Map([[`${home}maison/`, []]]);
+const sharees = new Map();
 /** Agendas partagés avec l'utilisateur. */
 const sharedWithMe = new Set();
 /** Invitations reçues, en attente. */
-const invites = [
-  {
+const invites = [];
+
+/** Remet l'état de départ du serveur (port de contrôle) : trois
+ * collections, deux événements, une invitation en attente, rien de
+ * partagé, envoi des invitations par le serveur coupé. Les ETag et
+ * étiquettes continuent de croître : un client ne prend jamais un objet
+ * remis pour l'ancien. */
+export function resetOnlineCalendar() {
+  calendars.clear();
+  calendars.set(`${home}maison/`, {
+    name: "Maison",
+    color: "#3A7BD5FF",
+    comps: ["VEVENT"],
+    writable: true,
+  });
+  calendars.set(`${home}feries/`, {
+    name: "Jours fériés",
+    color: "#D53A3AFF",
+    comps: ["VEVENT"],
+    writable: false,
+  });
+  calendars.set(`${home}taches/`, {
+    name: "Tâches",
+    color: null,
+    comps: ["VTODO"],
+    writable: false,
+  });
+  ctags.clear();
+  for (const path of calendars.keys()) ctags.set(path, `ctag-${version}`);
+  objects.clear();
+  store(`${home}maison/rendez-vous.ics`, event("rdv@norelly.test", 1, "Rendez-vous e2e"));
+  store(`${home}feries/ferie.ics`, event("ferie-en-ligne@norelly.test", 2, "Férié en ligne e2e"));
+  sharees.clear();
+  sharees.set(`${home}maison/`, []);
+  sharedWithMe.clear();
+  invites.length = 0;
+  invites.push({
     uid: "invitation-famille-e2e",
     host: "/cal/calendars/bob/famille/",
     owner: "mailto:bob@norelly.test",
     ownerName: "Bob",
     name: "Famille",
     access: "read-write",
-  },
-];
-store(`${home}feries/ferie.ics`, event("ferie-en-ligne@norelly.test", 2, "Férié en ligne e2e"));
+  });
+  serverScheduling = false;
+}
+
+resetOnlineCalendar();
 
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const ok = (href, props) =>

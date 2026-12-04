@@ -17,7 +17,8 @@
 // GET /agenda-en-ligne sur le port de contrôle rend ses objets,
 // GET /agenda-en-ligne/partages les personnes invitées à ses agendas ;
 // POST /agenda-en-ligne/envoi-serveur/oui (ou /non) fait annoncer (ou
-// non) l'envoi des invitations par le serveur.
+// non) l'envoi des invitations par le serveur ; POST
+// /agenda-en-ligne/reinitialiser remet son état de départ.
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -25,6 +26,7 @@ import {
   handleCalDav,
   onlineCalendarObjects,
   onlineCalendarSharees,
+  resetOnlineCalendar,
   setServerScheduling,
 } from "./caldav.mjs";
 
@@ -209,6 +211,10 @@ http
   .createServer((req, res) => {
     if (req.method === "POST" && req.url === "/agendas/suivant") {
       feedVersion += 1;
+      return reply(res, 204);
+    }
+    if (req.method === "POST" && req.url === "/agenda-en-ligne/reinitialiser") {
+      resetOnlineCalendar();
       return reply(res, 204);
     }
     if (req.method === "POST" && req.url?.startsWith("/agenda-en-ligne/envoi-serveur/")) {

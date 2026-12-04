@@ -49,6 +49,10 @@ async function waitFor(check, what) {
 
 describe("partage d'un agenda en ligne", () => {
   before(async () => {
+    // État de départ du faux serveur : l'invitation à « Famille » attend,
+    // personne n'est invité à « Maison ».
+    const reset = await fetch(`${control}/agenda-en-ligne/reinitialiser`, { method: "POST" });
+    if (!reset.ok) throw new Error(`remise à zéro du faux serveur : ${reset.status}`);
     await addTestAccount();
     await accountMenu(address, "Agenda en ligne…");
     const window = dialog(ONLINE);

@@ -46,8 +46,16 @@ const event = (title) =>
     `//li[contains(concat(" ", normalize-space(@class), " "), " event ")][.//*[normalize-space()="${title}"]]`,
   );
 
-/** Agendas d'événements proposés par la recherche, tous cochés. */
-let proposed = 0;
+/** Agendas d'événements proposés par la recherche, tous cochés : « Maison »
+ * et « Jours fériés » (l'agenda des tâches n'est pas proposé), le faux
+ * serveur étant remis à son état de départ avant ce scénario. */
+const PROPOSED = 2;
+
+/** Remet le faux serveur CalDAV à son état de départ (port de contrôle). */
+async function resetServer() {
+  const response = await fetch(`${control}/agenda-en-ligne/reinitialiser`, { method: "POST" });
+  if (!response.ok) throw new Error(`remise à zéro du faux serveur : ${response.status}`);
+}
 
 /** Objets de l'agenda en ligne du faux serveur (port de contrôle). */
 async function remoteObjects() {
@@ -68,6 +76,8 @@ async function waitFor(check, what) {
 
 describe("agenda en ligne d'un compte", () => {
   before(async () => {
+    // État propre : aucun agenda partagé accepté par un autre scénario.
+    await resetServer();
     await addTestAccount();
   });
 
@@ -121,16 +131,14 @@ describe("agenda en ligne d'un compte", () => {
     await expect(choices.$("span*=agenda principal")).toBeDisplayed();
     await expect(choices.$("span*=lecture seule")).toBeDisplayed();
     const boxes = await choices.$$('input[type="checkbox"]');
+    expect(boxes.length).toBe(PROPOSED);
     for (const box of boxes) await expect(box).toBeSelected();
-    // Le faux serveur est partagé entre les scénarios : un agenda partagé
-    // accepté par le scénario du partage (« Famille ») est proposé aussi.
-    proposed = boxes.length;
   });
 
   it("relie les agendas : l'événement du serveur arrive", async () => {
     const window = dialog();
     await window.$("button=Relier").click();
-    await window.$(`p*=Relié à ${proposed} agenda(s)`).waitForDisplayed({ timeout: 20000 });
+    await window.$(`p*=Relié à ${PROPOSED} agenda(s)`).waitForDisplayed({ timeout: 20000 });
     await window.$("p*=1 en lecture seule").waitForDisplayed();
     await window.$("p*=Dernière synchronisation").waitForDisplayed({ timeout: 30000 });
     await window.$("button=Fermer").click();

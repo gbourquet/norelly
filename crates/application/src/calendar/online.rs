@@ -1,0 +1,842 @@
+//! Agenda en ligne d'un compte mail, synchronisé par CalDAV (ADR-019) :
+//! découverte des agendas du serveur ([`OnlineCalendars::discover`]),
+//! liaison ([`OnlineCalendars::link`]) et déliaison
+//! ([`OnlineCalendars::unlink`]), synchronisation dans les deux sens
+//! ([`OnlineCalendars::sync`]) et son planificateur
+//! ([`run_calendar_sync_scheduler`]).
+//!
+//! Les décisions (adresses à essayer, agendas proposés, liens, que tirer,
+//! que pousser, qui gagne un conflit, échéances) sont celles du domaine
+//! (`norelly_domain::calendar::remote`) ; ce module lit les deux côtés,
+//! applique le plan et enregistre son bilan.
+//!
+//! Le mot de passe est rangé au trousseau sous
+//! [`SecretKey::for_caldav`] ; « le même que pour le courrier » le recopie
+//! depuis la clé IMAP du compte, sans qu'il passe par l'interface. Un
+//! agenda relié est toujours l'un de ceux de la dernière découverte,
+//! gardée ici en mémoire : jamais une adresse venue de l'interface.
+//! Une seule synchronisation à la fois par compte.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::time::Duration;
+
+use norelly_domain::account::AccountId;
+use norelly_domain::calendar::agenda::{CalendarId, CalendarName, StoredCalendar};
+use norelly_domain::calendar::remote::{
+    CalDavService, CalendarSyncAction, CalendarSyncReport, CollectionState, DavCredentials, DavUrl,
+    DavUsername, ETag, FetchedResource, Href, LinkChoiceError, LocalObject, MAX_MULTIGET_HREFS,
+    MAX_SYNC_FETCH_BYTES, ProposedCalendar, RemoteCalendarLink, RemoteCalendarSettings,
+    RemoteResource, RemoteService, ResourceLink, ResourceState, SecretOrigin, SyncFailure,
+    chosen_calendars, discovery_candidates, guard_actions, hrefs_to_fetch, new_resource_href,
+    next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object, read_resource,
+    schedule_agent, server_copy, srv_server, unchanged_view, view_after_changes,
+};
+use norelly_domain::calendar::time::Instant;
+use norelly_domain::credentials::Secret;
+use norelly_domain::discovery::SrvService;
+use norelly_domain::endpoint::Protocol;
+use norelly_domain::ports::{
+    CalDavClient, CalDavError, CalendarCodec, CalendarQuery, CalendarStore, CalendarSyncRecord,
+    CalendarSyncStore, CalendarSyncStoreError, SecretKey, SecretStore, SecretStoreError,
+    SrvResolver, StoreError,
+};
+use tokio::sync::{Mutex, Notify};
+
+#[cfg(test)]
+mod tests;
+
+/// ETag retenue quand le serveur n'en rend pas après une écriture : elle
+/// ne correspond à aucune version, l'objet sera relu à la synchronisation
+/// suivante.
+const UNKNOWN_ETAG: &str = "\"norelly-inconnue\"";
+
+fn unknown_etag() -> ETag {
+    ETag::parse(UNKNOWN_ETAG).unwrap_or_else(|| unreachable!("ETag constante"))
+}
+
+/// Mot de passe de l'agenda en ligne.
+#[derive(Debug, Clone)]
+pub enum PasswordChoice {
+    /// Celui du courrier : recopié depuis le trousseau, jamais montré.
+    SameAsMail,
+    /// Mot de passe d'application saisi.
+    Typed(Secret),
+}
+
+/// Échec de la découverte, de la liaison ou de la déliaison.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OnlineCalendarError {
+    /// « Le même que pour le courrier », mais le trousseau n'a pas de mot
+    /// de passe pour le courrier de ce compte (compte OAuth…).
+    #[error("mot de passe du courrier indisponible")]
+    MailPasswordUnavailable,
+    /// Liaison demandée sans découverte réussie pour ce compte.
+    #[error("aucune découverte en cours")]
+    NoDiscovery,
+    #[error(transparent)]
+    Choice(#[from] LinkChoiceError),
+    #[error(transparent)]
+    Server(#[from] CalDavError),
+    #[error(transparent)]
+    Link(#[from] CalendarSyncStoreError),
+    #[error(transparent)]
+    Keyring(#[from] SecretStoreError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Échec d'une synchronisation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalendarSyncError {
+    /// Le compte n'a pas d'agenda en ligne.
+    NotLinked,
+    /// Échec enregistré comme dernière synchronisation.
+    Failed(SyncFailure),
+}
+
+/// Code d'échec d'une erreur du serveur.
+#[must_use]
+pub fn failure_of(error: &CalDavError) -> SyncFailure {
+    match error {
+        CalDavError::Unauthorized => SyncFailure::Unauthorized,
+        CalDavError::Network(_) | CalDavError::Timeout => SyncFailure::Network,
+        CalDavError::Certificate(_) => SyncFailure::Certificate,
+        CalDavError::NotFound | CalDavError::NoCalendar => SyncFailure::NotFound,
+        CalDavError::TooLarge => SyncFailure::TooLarge,
+        CalDavError::Server(_) => SyncFailure::Server,
+        CalDavError::Protocol(_)
+        | CalDavError::PreconditionFailed
+        | CalDavError::InvalidSyncToken => SyncFailure::Protocol,
+    }
+}
+
+/// Dernière découverte réussie d'un compte, en attente de liaison.
+#[derive(Debug)]
+struct Discovery {
+    settings: RemoteCalendarSettings,
+    password: Secret,
+    proposed: Vec<ProposedCalendar>,
+}
+
+/// Issue d'une écriture du plan.
+enum Step {
+    Done,
+    /// Remise à la prochaine synchronisation (objet changé entre-temps,
+    /// écriture refusée…).
+    Skipped,
+}
+
+/// Ordre d'application : suppressions ici d'abord, puis reprises, puis
+/// écritures sur le serveur.
+fn rank(action: &CalendarSyncAction) -> u8 {
+    match action {
+        CalendarSyncAction::DeleteLocal { .. } => 0,
+        CalendarSyncAction::PullUpdate { .. } => 1,
+        CalendarSyncAction::PullCreate { .. } => 2,
+        CalendarSyncAction::Link { .. }
+        | CalendarSyncAction::Refresh { .. }
+        | CalendarSyncAction::Ignore { .. }
+        | CalendarSyncAction::Forget { .. }
+        | CalendarSyncAction::Defer { .. } => 3,
+        CalendarSyncAction::PushUpdate { .. } => 4,
+        CalendarSyncAction::PushCreate { .. } => 5,
+        CalendarSyncAction::DeleteRemote { .. } => 6,
+    }
+}
+
+/// Erreur du serveur pendant une écriture : un objet changé ou disparu
+/// entre-temps, ou une écriture refusée, est remis à plus tard ; le reste
+/// arrête tout.
+fn remote_step(error: CalDavError) -> Result<Step, SyncFailure> {
+    match error {
+        CalDavError::PreconditionFailed | CalDavError::NotFound | CalDavError::Unauthorized => {
+            Ok(Step::Skipped)
+        }
+        CalDavError::Server(code) if (400..500).contains(&code) => Ok(Step::Skipped),
+        other => Err(failure_of(&other)),
+    }
+}
+
+fn storage<E>(_: E) -> SyncFailure {
+    SyncFailure::Storage
+}
+
+/// Agenda en ligne des comptes : client CalDAV, stockage de l'agenda et
+/// du suivi, trousseau, résolveur SRV, traducteur iCalendar.
+#[derive(Debug)]
+pub struct OnlineCalendars<C, S, K, R, X> {
+    pub client: C,
+    pub store: S,
+    pub secrets: K,
+    pub srv: R,
+    pub codec: X,
+    discoveries: StdMutex<HashMap<AccountId, Discovery>>,
+    running: StdMutex<HashMap<AccountId, Arc<Mutex<()>>>>,
+}
+
+impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
+    #[must_use]
+    pub fn new(client: C, store: S, secrets: K, srv: R, codec: X) -> Self {
+        Self {
+            client,
+            store,
+            secrets,
+            srv,
+            codec,
+            discoveries: StdMutex::new(HashMap::new()),
+            running: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    /// Verrou de synchronisation du compte.
+    fn guard(&self, account: AccountId) -> Arc<Mutex<()>> {
+        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(running.entry(account).or_default())
+    }
+}
+
+impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X>
+where
+    C: CalDavClient,
+    S: CalendarSyncStore + CalendarStore + CalendarQuery,
+    K: SecretStore,
+    R: SrvResolver,
+    X: CalendarCodec,
+{
+    /// Agendas proposés par le serveur `server` (adresse saisie ou déduite
+    /// du compte) pour l'identifiant `username`. Depuis une racine,
+    /// l'enregistrement SRV `_caldavs._tcp` du domaine est cherché, puis
+    /// les adresses du domaine ([`discovery_candidates`]) sont essayées
+    /// dans l'ordre. La découverte réussie est gardée jusqu'à la liaison.
+    pub async fn discover(
+        &self,
+        account: AccountId,
+        server: &DavUrl,
+        username: &DavUsername,
+        password: PasswordChoice,
+    ) -> Result<Vec<ProposedCalendar>, OnlineCalendarError> {
+        let password = match password {
+            PasswordChoice::Typed(secret) => secret,
+            PasswordChoice::SameAsMail => self
+                .secrets
+                .get(&SecretKey::for_account(account, Protocol::Imap))
+                .await?
+                .ok_or(OnlineCalendarError::MailPasswordUnavailable)?,
+        };
+        let credentials = DavCredentials {
+            username: username.clone(),
+            password: password.clone(),
+        };
+        let srv = if server.path() == "/" {
+            // Un enregistrement SRV illisible n'empêche pas d'essayer le
+            // domaine lui-même.
+            self.srv
+                .lookup(SrvService::Caldavs, server.host())
+                .await
+                .ok()
+                .and_then(|records| srv_server(&records))
+        } else {
+            None
+        };
+        let (start, service) = self
+            .first_service(server, srv.as_ref(), &credentials)
+            .await?;
+        let proposed = proposed_calendars(&service);
+        let settings = RemoteCalendarSettings::new(RemoteService::CalDav, start, username.clone());
+        self.discoveries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                account,
+                Discovery {
+                    settings,
+                    password,
+                    proposed: proposed.clone(),
+                },
+            );
+        Ok(proposed)
+    }
+
+    /// Premier service trouvé parmi les adresses à essayer. Identifiants
+    /// refusés : arrêt (le serveur a demandé le mot de passe et l'a
+    /// refusé) ; autre échec : adresse suivante, le plus parlant des
+    /// échecs est rendu.
+    async fn first_service(
+        &self,
+        server: &DavUrl,
+        srv: Option<&DavUrl>,
+        credentials: &DavCredentials,
+    ) -> Result<(DavUrl, CalDavService), CalDavError> {
+        let mut worst = CalDavError::NoCalendar;
+        for candidate in discovery_candidates(server, srv) {
+            let origin = SecretOrigin::of(&candidate);
+            match self.client.discover(&candidate, &origin, credentials).await {
+                Ok(service) => return Ok((candidate, service)),
+                Err(CalDavError::Unauthorized) => return Err(CalDavError::Unauthorized),
+                Err(e) => {
+                    let keep = matches!(worst, CalDavError::NoCalendar | CalDavError::NotFound)
+                        || matches!(e, CalDavError::Certificate(_));
+                    if keep && !matches!(worst, CalDavError::Certificate(_)) {
+                        worst = e;
+                    }
+                }
+            }
+        }
+        Err(match worst {
+            CalDavError::NotFound => CalDavError::NoCalendar,
+            other => other,
+        })
+    }
+
+    /// Relie les agendas `chosen` (adresses parmi celles de la dernière
+    /// découverte du compte) : l'agenda par défaut à l'agenda principal du
+    /// compte, les autres à de nouveaux agendas (nom du serveur, ou
+    /// `fallback`). Le mot de passe est rangé au trousseau d'abord ; la
+    /// liaison refusée, il en est effacé.
+    pub async fn link(
+        &self,
+        account: AccountId,
+        chosen: &[String],
+        fallback: &CalendarName,
+    ) -> Result<Vec<RemoteCalendarLink>, OnlineCalendarError> {
+        let (settings, password, chosen) = {
+            let discoveries = self
+                .discoveries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let discovery = discoveries
+                .get(&account)
+                .ok_or(OnlineCalendarError::NoDiscovery)?;
+            (
+                discovery.settings.clone(),
+                discovery.password.clone(),
+                chosen_calendars(&discovery.proposed, chosen)?,
+            )
+        };
+        let existing: Vec<StoredCalendar> = self
+            .store
+            .calendars()
+            .await?
+            .into_iter()
+            .map(|summary| summary.stored)
+            .collect();
+        let planned = plan_links(account, &chosen, &existing, fallback);
+        let key = SecretKey::for_caldav(account);
+        self.secrets.set(&key, &password).await?;
+        match self.store.link(account, &settings, &planned).await {
+            Ok(links) => {
+                self.discoveries
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&account);
+                Ok(links)
+            }
+            Err(e) => {
+                // Déjà relié : le mot de passe rangé est celui en service.
+                if e != CalendarSyncStoreError::AlreadyLinked
+                    && let Err(forget) = self.secrets.delete(&key).await
+                {
+                    tracing::warn!(error = %forget, "agenda en ligne : mot de passe non effacé");
+                }
+                Err(e.into())
+            }
+        }
+    }
+
+    /// Délie l'agenda en ligne du compte : les agendas et leurs événements
+    /// restent ici, rien n'est supprimé sur le serveur, le mot de passe est
+    /// effacé du trousseau (d'abord : s'il ne peut pas l'être, le lien
+    /// reste et la déliaison peut être reprise).
+    pub async fn unlink(&self, account: AccountId) -> Result<(), OnlineCalendarError> {
+        let guard = self.guard(account);
+        let _running = guard.lock().await;
+        self.secrets.delete(&SecretKey::for_caldav(account)).await?;
+        self.store.unlink(account).await?;
+        Ok(())
+    }
+
+    /// Comptes à synchroniser à l'heure `now` : jamais synchronisés, ou
+    /// dont l'échéance ([`next_sync_at`]) est passée, compte tenu d'une
+    /// modification locale faite à `local_change`.
+    pub async fn due_accounts(&self, now: Instant, local_change: Option<i64>) -> Vec<AccountId> {
+        self.next_wakes(local_change)
+            .await
+            .into_iter()
+            .filter(|(_, at)| *at <= now.unix_seconds())
+            .map(|(account, _)| account)
+            .collect()
+    }
+
+    /// Échéance de chaque compte relié.
+    async fn next_wakes(&self, local_change: Option<i64>) -> Vec<(AccountId, i64)> {
+        let Ok(accounts) = self.store.linked_accounts().await else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            let last = self
+                .store
+                .last_sync(account)
+                .await
+                .ok()
+                .flatten()
+                .map(|r| r.at);
+            out.push((account, next_sync_at(last, local_change)));
+        }
+        out
+    }
+
+    /// Synchronise les agendas reliés du compte à l'heure `now` ; le bilan
+    /// ou l'échec est enregistré. Une synchronisation du même compte en
+    /// cours est attendue.
+    pub async fn sync(
+        &self,
+        account: AccountId,
+        now: Instant,
+    ) -> Result<CalendarSyncReport, CalendarSyncError> {
+        let guard = self.guard(account);
+        let _running = guard.lock().await;
+        let settings = self
+            .store
+            .settings(account)
+            .await
+            .map_err(|_| CalendarSyncError::Failed(SyncFailure::Storage))?
+            .ok_or(CalendarSyncError::NotLinked)?;
+        let outcome = self.run(account, &settings, now).await;
+        let record = CalendarSyncRecord {
+            at: now.unix_seconds(),
+            outcome,
+        };
+        if let Err(e) = self.store.record_sync(account, &record).await {
+            tracing::warn!(error = %e, "bilan de synchronisation de l'agenda non enregistré");
+        }
+        outcome.map_err(CalendarSyncError::Failed)
+    }
+
+    async fn run(
+        &self,
+        account: AccountId,
+        settings: &RemoteCalendarSettings,
+        now: Instant,
+    ) -> Result<CalendarSyncReport, SyncFailure> {
+        let password = self
+            .secrets
+            .get(&SecretKey::for_caldav(account))
+            .await
+            .map_err(|_| SyncFailure::Keyring)?
+            .ok_or(SyncFailure::Keyring)?;
+        let credentials = DavCredentials {
+            username: settings.username().clone(),
+            password,
+        };
+        let links = self
+            .store
+            .remote_calendars(account)
+            .await
+            .map_err(storage)?;
+        let mut report = CalendarSyncReport::default();
+        for link in &links {
+            report.add(self.sync_calendar(link, &credentials, now).await?);
+        }
+        Ok(report)
+    }
+
+    /// Vue du serveur pour l'agenda `link` : ressources, liste sûre pour
+    /// des suppressions, état à retenir après la synchronisation.
+    async fn remote_view(
+        &self,
+        link: &RemoteCalendarLink,
+        credentials: &DavCredentials,
+        known: &[ResourceLink],
+    ) -> Result<(Vec<RemoteResource>, bool, CollectionState), SyncFailure> {
+        let state = self
+            .client
+            .collection_state(&link.url, credentials)
+            .await
+            .map_err(|e| failure_of(&e))?;
+        let synced = link.state != CollectionState::default();
+        // Étiquette inchangée : le serveur n'a rien changé.
+        if synced && state.ctag.is_some() && state.ctag == link.state.ctag {
+            return Ok((unchanged_view(known), true, state));
+        }
+        if synced
+            && link.supports_sync
+            && let Some(token) = &link.state.sync_token
+        {
+            match self.client.changes(&link.url, credentials, token).await {
+                Ok(changes) => {
+                    let view = view_after_changes(known, &changes);
+                    let next = CollectionState {
+                        ctag: state.ctag,
+                        sync_token: changes.token.clone().or(state.sync_token),
+                    };
+                    return Ok((view, changes.omitted == 0, next));
+                }
+                // Jeton refusé : liste complète.
+                Err(CalDavError::InvalidSyncToken) => {}
+                Err(e) => return Err(failure_of(&e)),
+            }
+        }
+        let listing = self
+            .client
+            .list(&link.url, credentials)
+            .await
+            .map_err(|e| failure_of(&e))?;
+        let complete = listing.omitted == 0 && !listing.entries.is_empty();
+        Ok((listing.entries, complete, state))
+    }
+
+    /// Objets du serveur nouveaux ou changés, téléchargés et lus, dans la
+    /// limite de [`MAX_SYNC_FETCH_BYTES`] ; les autres sont remis à plus
+    /// tard (renvoyés à part).
+    async fn fetch(
+        &self,
+        calendar: &DavUrl,
+        credentials: &DavCredentials,
+        known: &[ResourceLink],
+        remote: &[RemoteResource],
+    ) -> Result<(Vec<FetchedResource>, Vec<Href>), SyncFailure> {
+        let wanted = hrefs_to_fetch(known, remote);
+        let mut fetched = Vec::with_capacity(wanted.len());
+        let mut postponed = Vec::new();
+        let mut total = 0usize;
+        for chunk in wanted.chunks(MAX_MULTIGET_HREFS) {
+            if total >= MAX_SYNC_FETCH_BYTES {
+                postponed.extend_from_slice(chunk);
+                continue;
+            }
+            let objects = self
+                .client
+                .fetch(calendar, credentials, chunk)
+                .await
+                .map_err(|e| failure_of(&e))?;
+            for data in objects {
+                total = total.saturating_add(data.data.len());
+                let decoded = self.codec.decode(data.data.as_bytes()).ok();
+                fetched.push(read_resource(&data, decoded));
+            }
+        }
+        Ok((fetched, postponed))
+    }
+
+    async fn sync_calendar(
+        &self,
+        link: &RemoteCalendarLink,
+        credentials: &DavCredentials,
+        now: Instant,
+    ) -> Result<CalendarSyncReport, SyncFailure> {
+        let calendar = link.calendar;
+        let known = self.store.resources(calendar).await.map_err(storage)?;
+        let local = self.store.local_objects(calendar).await.map_err(storage)?;
+        let (remote, complete, next) = self.remote_view(link, credentials, &known).await?;
+        let (fetched, postponed) = self.fetch(&link.url, credentials, &known, &remote).await?;
+        let plan = plan_sync(
+            &known,
+            &local,
+            &remote,
+            &fetched,
+            &postponed,
+            now.unix_seconds(),
+        );
+        let mut plan = guard_actions(plan, &known, &link.url, complete, link.writable);
+        plan.sort_by_key(rank);
+        let mut report = CalendarSyncReport::default();
+        // L'état du serveur n'est retenu que si tout est réglé : une
+        // ressource remise à plus tard doit être revue.
+        let mut settled = postponed.is_empty();
+        for action in &plan {
+            if matches!(action, CalendarSyncAction::Defer { .. }) {
+                settled = false;
+            }
+            match self.apply(link, credentials, action, now).await? {
+                Step::Done => report.count(action),
+                Step::Skipped => {
+                    settled = false;
+                    report.skipped += 1;
+                }
+            }
+        }
+        if settled {
+            self.store
+                .save_collection_state(calendar, &next)
+                .await
+                .map_err(storage)?;
+        }
+        Ok(report)
+    }
+
+    async fn save(&self, calendar: CalendarId, link: ResourceLink) -> Result<Step, SyncFailure> {
+        self.store
+            .save_resource(calendar, &link)
+            .await
+            .map_err(storage)?;
+        Ok(Step::Done)
+    }
+
+    /// Ressource reliée à l'objet local `local` tel qu'il est.
+    async fn link_to(
+        &self,
+        calendar: CalendarId,
+        href: Href,
+        etag: ETag,
+        local: &LocalObject,
+    ) -> Result<Step, SyncFailure> {
+        self.save(
+            calendar,
+            ResourceLink {
+                href,
+                etag,
+                uid: Some(local.object.uid().to_owned()),
+                state: ResourceState::Linked,
+                synced_revision: local.revision,
+            },
+        )
+        .await
+    }
+
+    /// Texte iCalendar d'un objet local écrit sur le serveur.
+    fn encode(
+        &self,
+        link: &RemoteCalendarLink,
+        local: &LocalObject,
+        now: Instant,
+    ) -> Result<String, SyncFailure> {
+        let bytes = self
+            .codec
+            .encode_resource(&server_copy(&local.object), now, schedule_agent(link))
+            .map_err(storage)?;
+        String::from_utf8(bytes).map_err(storage)
+    }
+
+    async fn apply(
+        &self,
+        link: &RemoteCalendarLink,
+        credentials: &DavCredentials,
+        action: &CalendarSyncAction,
+        now: Instant,
+    ) -> Result<Step, SyncFailure> {
+        let calendar = link.calendar;
+        let url = &link.url;
+        match action {
+            CalendarSyncAction::PullCreate { resource } => {
+                let Some(object) = &resource.object else {
+                    return Ok(Step::Skipped);
+                };
+                let object = pulled_object(object, None);
+                let written = self
+                    .store
+                    .pull(calendar, &object, None, &resource.entry)
+                    .await
+                    .map_err(storage)?;
+                Ok(if written { Step::Done } else { Step::Skipped })
+            }
+            CalendarSyncAction::PullUpdate { resource, local } => {
+                let Some(object) = &resource.object else {
+                    return Ok(Step::Skipped);
+                };
+                // Écrit seulement si l'objet n'a pas changé depuis sa
+                // lecture : une saisie faite pendant la synchronisation
+                // n'est jamais écrasée.
+                let object = pulled_object(object, Some(&local.object));
+                let written = self
+                    .store
+                    .pull(calendar, &object, Some(local.revision), &resource.entry)
+                    .await
+                    .map_err(storage)?;
+                Ok(if written { Step::Done } else { Step::Skipped })
+            }
+            CalendarSyncAction::Link { resource, local }
+            | CalendarSyncAction::Refresh { resource, local } => {
+                self.link_to(
+                    calendar,
+                    resource.entry.href.clone(),
+                    resource.entry.etag.clone(),
+                    local,
+                )
+                .await
+            }
+            CalendarSyncAction::Ignore { resource } => {
+                self.save(
+                    calendar,
+                    ResourceLink {
+                        href: resource.entry.href.clone(),
+                        etag: resource.entry.etag.clone(),
+                        uid: None,
+                        state: ResourceState::Ignored,
+                        synced_revision: 0,
+                    },
+                )
+                .await
+            }
+            CalendarSyncAction::Defer { .. } => Ok(Step::Done),
+            CalendarSyncAction::Forget { href } => {
+                self.store
+                    .forget_resource(calendar, href)
+                    .await
+                    .map_err(storage)?;
+                Ok(Step::Done)
+            }
+            CalendarSyncAction::DeleteLocal { href, local } => {
+                let removed = self
+                    .store
+                    .remove_pulled(calendar, local.object.uid(), local.revision, href)
+                    .await
+                    .map_err(storage)?;
+                Ok(if removed { Step::Done } else { Step::Skipped })
+            }
+            CalendarSyncAction::PushCreate { local } => {
+                let name = self.client.new_resource_name();
+                let Some(href) = new_resource_href(url, local.object.uid(), &name) else {
+                    return Ok(Step::Skipped);
+                };
+                let body = self.encode(link, local, now)?;
+                match self.client.create(url, credentials, &href, &body).await {
+                    Ok(etag) => {
+                        self.link_to(calendar, href, etag.unwrap_or_else(unknown_etag), local)
+                            .await
+                    }
+                    Err(e) => remote_step(e),
+                }
+            }
+            CalendarSyncAction::PushUpdate { href, etag, local } => {
+                let body = self.encode(link, local, now)?;
+                match self
+                    .client
+                    .update(url, credentials, href, etag, &body)
+                    .await
+                {
+                    Ok(etag) => {
+                        self.link_to(
+                            calendar,
+                            href.clone(),
+                            etag.unwrap_or_else(unknown_etag),
+                            local,
+                        )
+                        .await
+                    }
+                    Err(e) => remote_step(e),
+                }
+            }
+            CalendarSyncAction::DeleteRemote { href, etag } => {
+                match self.client.delete(url, credentials, href, etag).await {
+                    Ok(()) => {
+                        self.store
+                            .forget_resource(calendar, href)
+                            .await
+                            .map_err(storage)?;
+                        Ok(Step::Done)
+                    }
+                    Err(e) => remote_step(e),
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Planificateur
+// ---------------------------------------------------------------------------
+
+/// Attente maximale entre deux regards sur l'horloge : une mise en veille
+/// ou une horloge changée est rattrapée au plus tard après ce délai.
+pub const MAX_CALENDAR_SYNC_SLEEP: Duration = Duration::from_secs(300);
+
+/// Réveil du planificateur : agenda modifié ici, compte relié.
+#[derive(Debug, Default)]
+pub struct CalendarSyncControl {
+    changed: Notify,
+    local_change: StdMutex<Option<i64>>,
+}
+
+impl CalendarSyncControl {
+    /// Un agenda a été modifié ici à `at` (secondes Unix) : une
+    /// synchronisation suit quelques secondes après, les modifications
+    /// rapprochées étant regroupées.
+    pub fn local_change(&self, at: i64) {
+        *self
+            .local_change
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(at);
+        self.changed.notify_one();
+    }
+
+    /// Les comptes reliés ont changé : les échéances sont relues.
+    pub fn changed(&self) {
+        self.changed.notify_one();
+    }
+
+    fn last_local_change(&self) -> Option<i64> {
+        *self
+            .local_change
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Planificateur de la synchronisation de l'agenda en ligne, sans fin :
+/// chaque compte relié est synchronisé au démarrage, puis à son échéance
+/// ([`next_sync_at`] : toutes les quinze minutes, ou peu après une
+/// modification locale) ; le résultat est passé à `emit`. Attente par
+/// tranches d'au plus [`MAX_CALENDAR_SYNC_SLEEP`], interrompue par
+/// [`CalendarSyncControl`]. Un échec est journalisé par son seul code.
+pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
+    online: Arc<OnlineCalendars<C, S, K, R, X>>,
+    control: Arc<CalendarSyncControl>,
+    now: impl Fn() -> Instant + Send,
+    mut emit: impl FnMut(AccountId, Result<CalendarSyncReport, CalendarSyncError>) + Send,
+) where
+    C: CalDavClient + 'static,
+    S: CalendarSyncStore + CalendarStore + CalendarQuery + 'static,
+    K: SecretStore + 'static,
+    R: SrvResolver + 'static,
+    X: CalendarCodec + 'static,
+{
+    let mut started: HashSet<AccountId> = HashSet::new();
+    loop {
+        let start = now();
+        let local_change = control.last_local_change();
+        let mut due = online.due_accounts(start, local_change).await;
+        // Synchronisés au démarrage, même si la dernière est récente.
+        if let Ok(accounts) = online.store.linked_accounts().await {
+            for account in accounts {
+                if !started.contains(&account) && !due.contains(&account) {
+                    due.push(account);
+                }
+            }
+        }
+        for account in due {
+            started.insert(account);
+            let result = online.sync(account, now()).await;
+            if let Err(CalendarSyncError::Failed(failure)) = result {
+                tracing::info!(
+                    account = account.get(),
+                    failure = failure.as_str(),
+                    "agenda en ligne : synchronisation impossible"
+                );
+            }
+            emit(account, result);
+        }
+        let wake = online
+            .next_wakes(control.last_local_change())
+            .await
+            .into_iter()
+            .map(|(_, at)| at)
+            .min()
+            .unwrap_or(i64::MAX)
+            // Au moins une seconde : une échéance passée qui échoue n'est
+            // pas reprise en boucle.
+            .max(now().unix_seconds().saturating_add(1));
+        loop {
+            let remaining = wake.saturating_sub(now().unix_seconds());
+            if remaining <= 0 {
+                break;
+            }
+            let pause = Duration::from_secs(remaining.unsigned_abs()).min(MAX_CALENDAR_SYNC_SLEEP);
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                () = control.changed.notified() => break,
+            }
+        }
+    }
+}

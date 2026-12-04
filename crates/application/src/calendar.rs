@@ -22,6 +22,7 @@ pub mod imip;
 pub mod import;
 pub mod invitations;
 pub mod notices;
+pub mod online;
 pub mod proposal;
 pub mod reminders;
 pub mod reply;

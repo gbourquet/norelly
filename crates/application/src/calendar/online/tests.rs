@@ -1,0 +1,495 @@
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner, StoredCalendar};
+use norelly_domain::calendar::codec::DecodedCalendar;
+use norelly_domain::calendar::remote::{DavUsername, SyncFailure};
+use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
+use norelly_domain::credentials::Secret;
+use norelly_domain::endpoint::Protocol;
+use norelly_domain::labels::LabelColor;
+use norelly_domain::ports::{
+    CalendarCodec, CalendarQuery, CalendarStore, CalendarSyncStore, SecretKey, SecretStore,
+    SecretStoreError,
+};
+use norelly_test_support::caldav_server::CalDavModel;
+use norelly_test_support::calendar_contracts::FakeCalendarCodec;
+use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris, single_event};
+use norelly_test_support::calendar_sync_contracts::{FakeCalDavClient, dav_url};
+use norelly_test_support::fakes::FakeSrvResolver;
+
+use super::*;
+
+const USER: &str = "alice@example.com";
+const PASSWORD: &str = "secret-du-courrier";
+const HOME: &str = "/dav/calendars/alice/home/";
+const HOLIDAYS: &str = "/dav/calendars/alice/holidays/";
+
+#[derive(Debug, Default, Clone)]
+struct Keyring {
+    secrets: Arc<Mutex<BTreeMap<String, String>>>,
+}
+
+impl Keyring {
+    fn get_sync(&self, key: &SecretKey) -> Option<String> {
+        self.secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key.as_str())
+            .cloned()
+    }
+}
+
+impl SecretStore for Keyring {
+    async fn get(&self, key: &SecretKey) -> Result<Option<Secret>, SecretStoreError> {
+        Ok(self.get_sync(key).map(Secret::new))
+    }
+    async fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretStoreError> {
+        self.secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.as_str().to_owned(), secret.expose().to_owned());
+        Ok(())
+    }
+    async fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
+        self.secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key.as_str());
+        Ok(())
+    }
+}
+
+type Online = OnlineCalendars<
+    FakeCalDavClient,
+    InMemoryCalendarStore,
+    Keyring,
+    FakeSrvResolver,
+    FakeCalendarCodec,
+>;
+
+struct World {
+    online: Online,
+    model: Arc<Mutex<CalDavModel>>,
+    account: AccountId,
+    primary: StoredCalendar,
+}
+
+fn model(m: &Arc<Mutex<CalDavModel>>) -> std::sync::MutexGuard<'_, CalDavModel> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn at(seconds: i64) -> Instant {
+    Instant::from_utc(DateTime::new(
+        Date::new(2026, 6, 1).unwrap_or_else(|e| panic!("{e}")),
+        Time::MIDNIGHT,
+    ))
+    .checked_add(seconds)
+    .unwrap_or_else(|| panic!("instant"))
+}
+
+fn day(d: u8) -> Date {
+    Date::new(2026, 6, d).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn fallback() -> CalendarName {
+    CalendarName::new("Agenda en ligne").unwrap_or_else(|e| panic!("{e}"))
+}
+
+async fn world() -> World {
+    let m = Arc::new(Mutex::new(CalDavModel::new()));
+    {
+        let mut m = model(&m);
+        m.add_calendar(HOME, "Maison", true, true);
+        m.add_calendar(HOLIDAYS, "Fériés", true, false);
+        m.add_calendar("/dav/calendars/alice/tasks/", "Tâches", false, true);
+        m.default_calendar = Some(HOME.into());
+    }
+    let account = AccountId::new(1).unwrap_or_else(|e| panic!("{e}"));
+    let store = InMemoryCalendarStore::default();
+    let primary = store
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Agenda").unwrap_or_else(|e| panic!("{e}")),
+                color: LabelColor::new(1, 2, 3),
+                visible: true,
+                owner: CalendarOwner::Account(account),
+            },
+            true,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let secrets = Keyring::default();
+    secrets
+        .set(
+            &SecretKey::for_account(account, Protocol::Imap),
+            &Secret::new(PASSWORD.into()),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let online = OnlineCalendars::new(
+        FakeCalDavClient::new(Arc::clone(&m), USER, PASSWORD),
+        store,
+        secrets,
+        FakeSrvResolver::default(),
+        FakeCalendarCodec::new(
+            Vec::new(),
+            DecodedCalendar {
+                method: None,
+                objects: Vec::new(),
+                skipped: 0,
+            },
+        ),
+    );
+    World {
+        online,
+        model: m,
+        account,
+        primary,
+    }
+}
+
+fn username() -> DavUsername {
+    DavUsername::parse(USER).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Découvre et relie tous les agendas proposés.
+async fn linked(w: &World) -> Vec<RemoteCalendarLink> {
+    let proposed = w
+        .online
+        .discover(
+            w.account,
+            &dav_url("https://dav.example.com/"),
+            &username(),
+            PasswordChoice::SameAsMail,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let urls: Vec<String> = proposed.iter().map(|p| p.remote.url.to_string()).collect();
+    w.online
+        .link(w.account, &urls, &fallback())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Objet écrit sur le serveur, au chemin `path`.
+fn put_remote(w: &World, path: &str, uid: &str, d: u8) {
+    let bytes = w
+        .online
+        .codec
+        .encode(&[single_event(uid, paris(day(d), 9, 0))])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let data = String::from_utf8(bytes).unwrap_or_else(|e| panic!("{e}"));
+    model(&w.model).put(path, &data);
+}
+
+fn remote_paths(w: &World, calendar: &str) -> Vec<String> {
+    model(&w.model)
+        .list(calendar)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
+}
+
+async fn local_uids(w: &World, calendar: CalendarId) -> Vec<String> {
+    w.online
+        .store
+        .calendar_objects(calendar, 100)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .iter()
+        .map(|o| o.uid().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn discovery_proposes_event_calendars_with_the_mail_password() {
+    let w = world().await;
+    let proposed = w
+        .online
+        .discover(
+            w.account,
+            &dav_url("https://dav.example.com/"),
+            &username(),
+            PasswordChoice::SameAsMail,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let names: Vec<&str> = proposed.iter().map(|p| p.remote.name.as_str()).collect();
+    assert_eq!(names, ["Fériés", "Maison"]);
+    assert!(proposed[1].default && !proposed[0].default);
+}
+
+#[tokio::test]
+async fn a_wrong_password_is_reported() {
+    let w = world().await;
+    let result = w
+        .online
+        .discover(
+            w.account,
+            &dav_url("https://dav.example.com/"),
+            &username(),
+            PasswordChoice::Typed(Secret::new("faux".into())),
+        )
+        .await;
+    assert_eq!(
+        result.map(|_| ()),
+        Err(OnlineCalendarError::Server(CalDavError::Unauthorized))
+    );
+}
+
+#[tokio::test]
+async fn linking_needs_a_discovery_and_a_proposed_calendar() {
+    let w = world().await;
+    assert_eq!(
+        w.online
+            .link(
+                w.account,
+                &[format!("https://dav.example.com{HOME}")],
+                &fallback()
+            )
+            .await,
+        Err(OnlineCalendarError::NoDiscovery)
+    );
+    w.online
+        .discover(
+            w.account,
+            &dav_url("https://dav.example.com/"),
+            &username(),
+            PasswordChoice::SameAsMail,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        w.online
+            .link(
+                w.account,
+                &["https://evil.example/cal/".into()],
+                &fallback()
+            )
+            .await,
+        Err(OnlineCalendarError::Choice(LinkChoiceError::NotProposed))
+    );
+    assert_eq!(w.online.store.settings(w.account).await, Ok(None));
+}
+
+#[tokio::test]
+async fn linking_keeps_the_password_in_the_keyring_and_the_default_on_the_primary() {
+    let w = world().await;
+    let links = linked(&w).await;
+    assert_eq!(links.len(), 2);
+    let home = links
+        .iter()
+        .find(|l| l.url.path() == HOME)
+        .unwrap_or_else(|| panic!("Maison"));
+    assert_eq!(home.calendar, w.primary.id);
+    assert_eq!(
+        w.online.secrets.get_sync(&SecretKey::for_caldav(w.account)),
+        Some(PASSWORD.to_owned())
+    );
+    assert!(
+        w.online
+            .store
+            .settings(w.account)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn a_first_sync_pulls_the_server_and_pushes_local_events() {
+    let w = world().await;
+    w.online
+        .store
+        .create_object(
+            w.primary.id,
+            &single_event("ici@example.com", paris(day(3), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let links = linked(&w).await;
+    put_remote(&w, &format!("{HOME}serveur.ics"), "serveur@example.com", 2);
+    put_remote(&w, &format!("{HOLIDAYS}ferie.ics"), "ferie@example.com", 14);
+    let report = w
+        .online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(report.pulled, 2);
+    assert_eq!(report.pushed, 1);
+    let mut uids = local_uids(&w, w.primary.id).await;
+    uids.sort();
+    assert_eq!(uids, ["ici@example.com", "serveur@example.com"]);
+    let holidays = links
+        .iter()
+        .find(|l| l.url.path() == HOLIDAYS)
+        .unwrap_or_else(|| panic!("Fériés"));
+    assert_eq!(
+        local_uids(&w, holidays.calendar).await,
+        ["ferie@example.com"]
+    );
+    assert_eq!(remote_paths(&w, HOME).len(), 2);
+    // Rien de nouveau : rien n'est écrit.
+    let again = w
+        .online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(again, CalendarSyncReport::default());
+    let record = w.online.store.last_sync(w.account).await.ok().flatten();
+    assert_eq!(record.map(|r| r.at), Some(at(60).unix_seconds()));
+}
+
+#[tokio::test]
+async fn changes_and_deletions_follow_in_both_directions() {
+    let w = world().await;
+    linked(&w).await;
+    put_remote(&w, &format!("{HOME}a.ics"), "a@example.com", 2);
+    put_remote(&w, &format!("{HOME}b.ics"), "b@example.com", 3);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    // Modifiée ici, supprimée là-bas.
+    w.online
+        .store
+        .replace_object(
+            w.primary.id,
+            &single_event("a@example.com", paris(day(5), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    model(&w.model).remove(&format!("{HOME}b.ics"));
+    let report = w
+        .online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((report.pulled, report.pushed), (1, 1));
+    assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
+    let written = model(&w.model)
+        .object(&format!("{HOME}a.ics"))
+        .map(|o| o.data.clone())
+        .unwrap_or_default();
+    let decoded = w
+        .online
+        .codec
+        .decode(written.as_bytes())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        decoded.objects,
+        [single_event("a@example.com", paris(day(5), 9, 0))]
+    );
+    // Supprimé ici : supprimé là-bas.
+    w.online
+        .store
+        .delete_object(w.primary.id, "a@example.com")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .sync(w.account, at(120))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(remote_paths(&w, HOME).is_empty());
+}
+
+#[tokio::test]
+async fn offline_changes_wait_for_the_server() {
+    let w = world().await;
+    linked(&w).await;
+    w.online.client.set_offline(true);
+    w.online
+        .store
+        .create_object(
+            w.primary.id,
+            &single_event("x@example.com", paris(day(4), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        w.online.sync(w.account, at(0)).await,
+        Err(CalendarSyncError::Failed(SyncFailure::Network))
+    );
+    let record = w.online.store.last_sync(w.account).await.ok().flatten();
+    assert_eq!(record.map(|r| r.outcome), Some(Err(SyncFailure::Network)));
+    w.online.client.set_offline(false);
+    let report = w
+        .online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(report.pushed, 1);
+}
+
+#[tokio::test]
+async fn read_only_calendars_are_never_written() {
+    let w = world().await;
+    let links = linked(&w).await;
+    put_remote(&w, &format!("{HOLIDAYS}ferie.ics"), "ferie@example.com", 14);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let holidays = links
+        .iter()
+        .find(|l| l.url.path() == HOLIDAYS)
+        .unwrap_or_else(|| panic!("Fériés"));
+    assert!(
+        w.online
+            .store
+            .create_object(
+                holidays.calendar,
+                &single_event("y@example.com", paris(day(4), 9, 0))
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(remote_paths(&w, HOLIDAYS).len(), 1);
+}
+
+#[tokio::test]
+async fn unlinking_keeps_events_and_forgets_the_password() {
+    let w = world().await;
+    linked(&w).await;
+    put_remote(&w, &format!("{HOME}a.ics"), "a@example.com", 2);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    w.online
+        .unlink(w.account)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        w.online.secrets.get_sync(&SecretKey::for_caldav(w.account)),
+        None
+    );
+    assert_eq!(w.online.store.settings(w.account).await, Ok(None));
+    assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
+    assert_eq!(remote_paths(&w, HOME).len(), 1);
+    assert_eq!(
+        w.online.sync(w.account, at(60)).await,
+        Err(CalendarSyncError::NotLinked)
+    );
+}
+
+#[tokio::test]
+async fn accounts_are_due_at_start_then_periodically_or_after_a_local_change() {
+    let w = world().await;
+    linked(&w).await;
+    assert_eq!(w.online.due_accounts(at(0), None).await, vec![w.account]);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(w.online.due_accounts(at(60), None).await.is_empty());
+    assert_eq!(
+        w.online
+            .due_accounts(at(65), Some(at(60).unix_seconds()))
+            .await,
+        vec![w.account]
+    );
+    assert_eq!(w.online.due_accounts(at(900), None).await, vec![w.account]);
+}

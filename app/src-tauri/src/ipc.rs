@@ -295,6 +295,29 @@ pub enum ErrorCodeDto {
     /// Proposition d'horaire déjà acceptée ou refusée, dépassée par une
     /// modification de la réunion, ou sur une réunion qui se répète.
     CounterNotPending,
+    /// Agenda en ligne : identifiant ou mot de passe refusé par le serveur.
+    OnlineCalendarUnauthorized,
+    /// Serveur de l'agenda en ligne injoignable (`detail` : erreur brute).
+    OnlineCalendarUnreachable,
+    /// Certificat du serveur de l'agenda en ligne refusé (`detail` : raison
+    /// brute).
+    OnlineCalendarCertificate,
+    /// Aucun agenda trouvé à cette adresse (ou agenda disparu).
+    OnlineCalendarNotFound,
+    /// Agenda en ligne trop grand (objets, taille des réponses).
+    OnlineCalendarTooLarge,
+    /// Réponse refusée du serveur de l'agenda en ligne (`detail` : erreur
+    /// brute).
+    OnlineCalendarServerError,
+    /// Le compte n'a pas d'agenda en ligne relié.
+    OnlineCalendarNotLinked,
+    /// Le compte a déjà un agenda en ligne relié.
+    OnlineCalendarAlreadyLinked,
+    /// Choix d'agendas sans recherche récente : la recherche est à refaire.
+    OnlineCalendarSearchExpired,
+    /// « Même mot de passe que pour le courrier » : le compte n'en a pas
+    /// (connexion par le fournisseur) ou le trousseau ne le rend pas.
+    OnlineCalendarMailPasswordUnavailable,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -365,6 +388,10 @@ pub enum FieldDto {
     CardDavServer,
     /// Carnet distant choisi (pas proposé par la recherche).
     CardDavBook,
+    /// Adresse du serveur de l'agenda en ligne.
+    OnlineCalendarServer,
+    /// Agendas en ligne choisis (aucun, ou pas proposés par la recherche).
+    OnlineCalendarChoice,
     /// Agenda (identifiant).
     Calendar,
     /// Nom d'un agenda.
@@ -2765,6 +2792,94 @@ pub struct CalendarSubscriptionDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
 pub struct CalendarSubscriptionEventDto {
     pub calendars: Vec<u32>,
+}
+
+/// Proposition pour relier l'agenda en ligne d'un compte : adresse du
+/// serveur et identifiant déduits du compte, modifiables.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarProposalDto {
+    pub server: String,
+    pub username: String,
+    /// Le compte se connecte par son fournisseur (OAuth) : il n'a pas de
+    /// mot de passe de courrier à reprendre.
+    pub oauth: bool,
+}
+
+/// Agenda proposé par le serveur.
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct OnlineCalendarChoiceDto {
+    /// Adresse de l'agenda, rendue telle quelle pour le relier.
+    pub url: String,
+    /// Nom donné par le serveur (nettoyé ; vide s'il n'en donne pas).
+    pub name: String,
+    pub color: Option<LabelColorDto>,
+    /// Modifiable ici ; sinon relié en lecture seule.
+    pub writable: bool,
+    /// Agenda par défaut du serveur, relié à l'agenda principal du compte.
+    pub default: bool,
+}
+
+/// Bilan d'une synchronisation de l'agenda en ligne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarReportDto {
+    /// Événements créés, modifiés ou supprimés dans Norelly.
+    pub pulled: u32,
+    /// Événements créés, modifiés ou supprimés sur le serveur.
+    pub pushed: u32,
+    /// Événements laissés de côté ou remis à la prochaine fois.
+    pub skipped: u32,
+}
+
+/// Raison de l'échec de la dernière synchronisation de l'agenda en ligne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OnlineCalendarFailureDto {
+    Unauthorized,
+    Network,
+    Certificate,
+    NotFound,
+    TooLarge,
+    Server,
+    Storage,
+    Keyring,
+}
+
+/// Dernière synchronisation de l'agenda en ligne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarSyncDto {
+    /// Date (secondes Unix).
+    pub at: u32,
+    pub report: Option<OnlineCalendarReportDto>,
+    pub failure: Option<OnlineCalendarFailureDto>,
+}
+
+/// Agenda en ligne relié d'un compte (sans mot de passe).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarLinkDto {
+    pub server: String,
+    pub username: String,
+    /// Agendas reliés (identifiants des agendas de Norelly).
+    pub calendars: Vec<u32>,
+    /// Parmi eux, ceux en lecture seule.
+    pub read_only: Vec<u32>,
+}
+
+/// État de l'agenda en ligne d'un compte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OnlineCalendarStatusDto {
+    pub account: u32,
+    /// Absent : aucun agenda en ligne relié.
+    pub link: Option<OnlineCalendarLinkDto>,
+    pub last_sync: Option<OnlineCalendarSyncDto>,
+    /// Une synchronisation est en cours.
+    pub syncing: bool,
+}
+
+/// Agenda en ligne d'un compte synchronisé en arrière-plan : la liste des
+/// agendas, la période affichée et l'état du compte sont à relire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
+pub struct OnlineCalendarEventDto {
+    pub account: u32,
 }
 
 /// Bilan d'un import d'agenda : objets (événements et séries) ajoutés,

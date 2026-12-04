@@ -1,0 +1,526 @@
+//! Agenda en ligne d'un compte mail (ADR-019) : proposer l'adresse du
+//! serveur, chercher les agendas, relier ceux choisis, voir l'état,
+//! synchroniser maintenant, délier ; démarrage du planificateur de la
+//! synchronisation, qui émet [`OnlineCalendarEventDto`] après chaque
+//! synchronisation.
+//!
+//! Toute entrée est revalidée par le domaine. Les agendas reliés sont
+//! choisis parmi ceux de la dernière recherche, gardée en Rust : l'interface
+//! ne peut pas désigner une autre adresse. Le mot de passe va au
+//! trousseau ; « le même que pour le courrier » est recopié en Rust depuis
+//! le trousseau, sans jamais passer par l'interface. Les refus deviennent
+//! des codes (ADR-011).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use norelly_application::calendar::online::{
+    CalendarSyncControl, CalendarSyncError, OnlineCalendarError, OnlineCalendars, PasswordChoice,
+    run_calendar_sync_scheduler,
+};
+use norelly_calendar::ICalendarCodec;
+use norelly_domain::account::AccountId;
+use norelly_domain::calendar::agenda::CalendarName;
+use norelly_domain::calendar::remote::{
+    CalDavService, CalendarSyncReport, CollectionState, DavCredentials, DavUrl, DavUsername, ETag,
+    Href, ProposedCalendar, RemoteObjectData, ResourceChanges, ResourceListing, ResourceName,
+    SecretOrigin, SyncFailure, SyncToken, link_proposal,
+};
+use norelly_domain::carddav::validate_password;
+use norelly_domain::credentials::Secret;
+use norelly_domain::ports::{
+    AccountRepository, CalDavClient, CalDavError, CalendarSyncRecord, CalendarSyncStore,
+    CalendarSyncStoreError, StoreError,
+};
+use norelly_sqlite::calendar::SqliteCalendarStore;
+use norelly_webdav::WebDavClient;
+use tauri::State;
+
+use super::reminders::system_now;
+use crate::compose::account_of;
+use crate::ipc::{
+    ErrorCodeDto, FieldDto, IpcError, LabelColorDto, OnlineCalendarChoiceDto,
+    OnlineCalendarEventDto, OnlineCalendarFailureDto, OnlineCalendarLinkDto,
+    OnlineCalendarProposalDto, OnlineCalendarReportDto, OnlineCalendarStatusDto,
+    OnlineCalendarSyncDto, date_dto, id32,
+};
+use crate::state::{AppSecrets, AppSrvResolver, AppState};
+
+/// Client CalDAV : HTTPS, ou la raison de son absence (TLS indisponible),
+/// rendue comme un serveur injoignable.
+#[derive(Debug)]
+pub enum AppCalDavClient {
+    Https(WebDavClient),
+    Unavailable(String),
+}
+
+impl AppCalDavClient {
+    fn https(&self) -> Result<&WebDavClient, CalDavError> {
+        match self {
+            Self::Https(client) => Ok(client),
+            Self::Unavailable(reason) => Err(CalDavError::Network(reason.clone())),
+        }
+    }
+}
+
+impl CalDavClient for AppCalDavClient {
+    async fn discover(
+        &self,
+        start: &DavUrl,
+        origin: &SecretOrigin,
+        credentials: &DavCredentials,
+    ) -> Result<CalDavService, CalDavError> {
+        self.https()?.discover(start, origin, credentials).await
+    }
+
+    async fn collection_state(
+        &self,
+        calendar: &DavUrl,
+        credentials: &DavCredentials,
+    ) -> Result<CollectionState, CalDavError> {
+        self.https()?.collection_state(calendar, credentials).await
+    }
+
+    async fn list(
+        &self,
+        calendar: &DavUrl,
+        credentials: &DavCredentials,
+    ) -> Result<ResourceListing, CalDavError> {
+        self.https()?.list(calendar, credentials).await
+    }
+
+    async fn changes(
+        &self,
+        calendar: &DavUrl,
+        credentials: &DavCredentials,
+        token: &SyncToken,
+    ) -> Result<ResourceChanges, CalDavError> {
+        self.https()?.changes(calendar, credentials, token).await
+    }
+
+    async fn fetch(
+        &self,
+        calendar: &DavUrl,
+        credentials: &DavCredentials,
+        hrefs: &[Href],
+    ) -> Result<Vec<RemoteObjectData>, CalDavError> {
+        self.https()?.fetch(calendar, credentials, hrefs).await
+    }
+
+    async fn create(
+        &self,
+        calendar: &DavUrl,
+        credentials: &DavCredentials,
+        href: &Href,
+        body: &str,
+    ) -> Result<Option<ETag>, CalDavError> {
+        self.https()?
+            .create(calendar, credentials, href, body)
+            .await
+    }
+
+    async fn update(
+        &self,
+        calendar: &DavUrl,
+        credentials: &DavCredentials,
+        href: &Href,
+        etag: &ETag,
+        body: &str,
+    ) -> Result<Option<ETag>, CalDavError> {
+        self.https()?
+            .update(calendar, credentials, href, etag, body)
+            .await
+    }
+
+    async fn delete(
+        &self,
+        calendar: &DavUrl,
+        credentials: &DavCredentials,
+        href: &Href,
+        etag: &ETag,
+    ) -> Result<(), CalDavError> {
+        self.https()?
+            .delete(calendar, credentials, href, etag)
+            .await
+    }
+
+    fn new_resource_name(&self) -> ResourceName {
+        match self {
+            Self::Https(client) => client.new_resource_name(),
+            // Jamais utilisé : toute écriture échoue avant.
+            Self::Unavailable(_) => {
+                ResourceName::parse("norelly").unwrap_or_else(|| unreachable!("nom constant"))
+            }
+        }
+    }
+}
+
+/// Agenda en ligne de l'application : client HTTPS, stockage SQLite,
+/// trousseau, résolveur SRV du système, traducteur iCalendar réel.
+pub type AppOnlineCalendars = OnlineCalendars<
+    AppCalDavClient,
+    SqliteCalendarStore,
+    AppSecrets,
+    AppSrvResolver,
+    ICalendarCodec,
+>;
+
+/// Agenda en ligne et pilotage de son planificateur.
+#[derive(Debug)]
+pub struct OnlineCalendarServices {
+    online: Arc<AppOnlineCalendars>,
+    pub control: Arc<CalendarSyncControl>,
+    started: AtomicBool,
+}
+
+impl OnlineCalendarServices {
+    #[must_use]
+    pub fn new(
+        client: Result<WebDavClient, String>,
+        store: SqliteCalendarStore,
+        secrets: AppSecrets,
+        srv: AppSrvResolver,
+    ) -> Self {
+        let client = match client {
+            Ok(client) => AppCalDavClient::Https(client),
+            Err(reason) => AppCalDavClient::Unavailable(reason),
+        };
+        Self {
+            online: Arc::new(OnlineCalendars::new(
+                client,
+                store,
+                secrets,
+                srv,
+                ICalendarCodec,
+            )),
+            control: Arc::new(CalendarSyncControl::default()),
+            started: AtomicBool::new(false),
+        }
+    }
+
+    /// Un agenda a été modifié ici : synchronisation quelques secondes
+    /// après.
+    pub fn local_change(&self) {
+        self.control.local_change(system_now().unix_seconds());
+    }
+
+    /// Lance le planificateur (une fois) ; chaque synchronisation passe
+    /// par `emit`.
+    pub fn start(
+        &self,
+        emit: impl FnMut(AccountId, Result<CalendarSyncReport, CalendarSyncError>) + Send + 'static,
+    ) {
+        if self.started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        tauri::async_runtime::spawn(run_calendar_sync_scheduler(
+            Arc::clone(&self.online),
+            Arc::clone(&self.control),
+            system_now,
+            emit,
+        ));
+    }
+}
+
+/// Événement d'une synchronisation faite en arrière-plan.
+pub(crate) fn event_dto(account: AccountId) -> Option<OnlineCalendarEventDto> {
+    Some(OnlineCalendarEventDto {
+        account: id32(account.get()).ok()?,
+    })
+}
+
+/// Échec d'un échange avec le serveur, en code.
+pub(crate) fn remote_error(e: CalDavError) -> IpcError {
+    match e {
+        CalDavError::Unauthorized => IpcError::new(ErrorCodeDto::OnlineCalendarUnauthorized),
+        CalDavError::Network(detail) => {
+            IpcError::new(ErrorCodeDto::OnlineCalendarUnreachable).with_detail(detail)
+        }
+        CalDavError::Timeout => IpcError::new(ErrorCodeDto::OnlineCalendarUnreachable),
+        CalDavError::Certificate(detail) => {
+            IpcError::new(ErrorCodeDto::OnlineCalendarCertificate).with_detail(detail)
+        }
+        CalDavError::NotFound | CalDavError::NoCalendar => {
+            IpcError::new(ErrorCodeDto::OnlineCalendarNotFound)
+        }
+        CalDavError::TooLarge => IpcError::new(ErrorCodeDto::OnlineCalendarTooLarge),
+        other => IpcError::new(ErrorCodeDto::OnlineCalendarServerError).with_detail(other),
+    }
+}
+
+/// Refus de la recherche, de la liaison ou de la déliaison, en code.
+pub(crate) fn online_error(e: OnlineCalendarError) -> IpcError {
+    match e {
+        OnlineCalendarError::MailPasswordUnavailable => {
+            IpcError::new(ErrorCodeDto::OnlineCalendarMailPasswordUnavailable)
+        }
+        OnlineCalendarError::NoDiscovery => {
+            IpcError::new(ErrorCodeDto::OnlineCalendarSearchExpired)
+        }
+        OnlineCalendarError::Choice(_) => IpcError::invalid(FieldDto::OnlineCalendarChoice),
+        OnlineCalendarError::Server(e) => remote_error(e),
+        OnlineCalendarError::Link(CalendarSyncStoreError::AlreadyLinked) => {
+            IpcError::new(ErrorCodeDto::OnlineCalendarAlreadyLinked)
+        }
+        OnlineCalendarError::Link(CalendarSyncStoreError::UnknownAccount) => {
+            IpcError::new(ErrorCodeDto::CalendarNoPrimary)
+        }
+        OnlineCalendarError::Link(CalendarSyncStoreError::NotLinked) => {
+            IpcError::new(ErrorCodeDto::OnlineCalendarNotLinked)
+        }
+        OnlineCalendarError::Link(CalendarSyncStoreError::Store(e))
+        | OnlineCalendarError::Store(e) => IpcError::storage(e),
+        OnlineCalendarError::Keyring(e) => {
+            tracing::warn!(error = %e, "trousseau");
+            IpcError::new(ErrorCodeDto::SecretStore)
+        }
+    }
+}
+
+/// Échec d'une synchronisation, en code.
+pub(crate) fn sync_error(e: CalendarSyncError) -> IpcError {
+    let failure = match e {
+        CalendarSyncError::NotLinked => {
+            return IpcError::new(ErrorCodeDto::OnlineCalendarNotLinked);
+        }
+        CalendarSyncError::Failed(failure) => failure,
+    };
+    IpcError::new(match failure {
+        SyncFailure::Unauthorized => ErrorCodeDto::OnlineCalendarUnauthorized,
+        SyncFailure::Network => ErrorCodeDto::OnlineCalendarUnreachable,
+        SyncFailure::Certificate => ErrorCodeDto::OnlineCalendarCertificate,
+        SyncFailure::NotFound => ErrorCodeDto::OnlineCalendarNotFound,
+        SyncFailure::TooLarge => ErrorCodeDto::OnlineCalendarTooLarge,
+        SyncFailure::Server | SyncFailure::Protocol => ErrorCodeDto::OnlineCalendarServerError,
+        SyncFailure::Storage => ErrorCodeDto::Storage,
+        SyncFailure::Keyring => ErrorCodeDto::SecretStore,
+    })
+}
+
+pub(crate) fn failure_dto(failure: SyncFailure) -> OnlineCalendarFailureDto {
+    match failure {
+        SyncFailure::Unauthorized => OnlineCalendarFailureDto::Unauthorized,
+        SyncFailure::Network => OnlineCalendarFailureDto::Network,
+        SyncFailure::Certificate => OnlineCalendarFailureDto::Certificate,
+        SyncFailure::NotFound => OnlineCalendarFailureDto::NotFound,
+        SyncFailure::TooLarge => OnlineCalendarFailureDto::TooLarge,
+        SyncFailure::Server | SyncFailure::Protocol => OnlineCalendarFailureDto::Server,
+        SyncFailure::Storage => OnlineCalendarFailureDto::Storage,
+        SyncFailure::Keyring => OnlineCalendarFailureDto::Keyring,
+    }
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+pub(crate) fn report_dto(report: CalendarSyncReport) -> OnlineCalendarReportDto {
+    OnlineCalendarReportDto {
+        pulled: count(report.pulled),
+        pushed: count(report.pushed),
+        skipped: count(report.skipped),
+    }
+}
+
+pub(crate) fn sync_dto(record: &CalendarSyncRecord) -> OnlineCalendarSyncDto {
+    OnlineCalendarSyncDto {
+        at: date_dto(record.at),
+        report: record.outcome.ok().map(report_dto),
+        failure: record.outcome.err().map(failure_dto),
+    }
+}
+
+pub(crate) fn choice_dto(proposed: &ProposedCalendar) -> OnlineCalendarChoiceDto {
+    OnlineCalendarChoiceDto {
+        url: proposed.remote.url.to_string(),
+        name: proposed.remote.name.clone(),
+        color: proposed.remote.color.map(|c| LabelColorDto {
+            background: c.to_hex(),
+            text: c.text().color().to_hex(),
+        }),
+        writable: proposed.remote.writable,
+        default: proposed.default,
+    }
+}
+
+/// Compte existant d'un identifiant de l'interface.
+async fn existing_account(
+    state: &AppState,
+    raw: u32,
+) -> Result<norelly_domain::account::Account, IpcError> {
+    let id = account_of(raw)?;
+    state
+        .accounts
+        .get(id)
+        .await
+        .map_err(|e| IpcError::storage(StoreError(e.to_string())))?
+        .ok_or_else(|| IpcError::invalid(FieldDto::Account))
+}
+
+async fn status(state: &AppState, account: AccountId) -> Result<OnlineCalendarStatusDto, IpcError> {
+    let online = &state.online.online;
+    let store = &online.store;
+    let link = match store.settings(account).await.map_err(IpcError::storage)? {
+        None => None,
+        Some(settings) => {
+            let calendars = store
+                .remote_calendars(account)
+                .await
+                .map_err(IpcError::storage)?;
+            let ids = |read_only: bool| {
+                calendars
+                    .iter()
+                    .filter(|l| !read_only || !l.writable)
+                    .filter_map(|l| id32(l.calendar.get()).ok())
+                    .collect()
+            };
+            Some(OnlineCalendarLinkDto {
+                server: settings.server().to_string(),
+                username: settings.username().as_str().to_owned(),
+                calendars: ids(false),
+                read_only: ids(true),
+            })
+        }
+    };
+    let last_sync = store
+        .last_sync(account)
+        .await
+        .map_err(IpcError::storage)?
+        .as_ref()
+        .map(sync_dto);
+    Ok(OnlineCalendarStatusDto {
+        account: id32(account.get())?,
+        link,
+        last_sync,
+        syncing: online.is_syncing(account),
+    })
+}
+
+/// Adresse du serveur et identifiant proposés pour le compte : déduits de
+/// son adresse (fournisseur connu, sinon son domaine).
+#[tauri::command]
+#[specta::specta]
+pub async fn propose_online_calendar(
+    state: State<'_, AppState>,
+    account: u32,
+) -> Result<OnlineCalendarProposalDto, IpcError> {
+    let account = existing_account(&state, account).await?;
+    let proposal = link_proposal(account.address());
+    Ok(OnlineCalendarProposalDto {
+        server: proposal.server,
+        username: proposal.username,
+        oauth: account.oauth_provider().is_some(),
+    })
+}
+
+/// Agendas du serveur `server` pour l'identifiant `username`, avec le mot
+/// de passe du courrier (`same_as_mail`) ou `password`. La recherche est
+/// gardée pour la liaison.
+#[tauri::command]
+#[specta::specta]
+pub async fn find_online_calendars(
+    state: State<'_, AppState>,
+    account: u32,
+    server: String,
+    username: String,
+    same_as_mail: bool,
+    password: String,
+) -> Result<Vec<OnlineCalendarChoiceDto>, IpcError> {
+    let account = existing_account(&state, account).await?.id();
+    let server = DavUrl::parse(server.trim())
+        .map_err(|_| IpcError::invalid(FieldDto::OnlineCalendarServer))?;
+    let username =
+        DavUsername::parse(username.trim()).map_err(|_| IpcError::invalid(FieldDto::Username))?;
+    let password = if same_as_mail {
+        PasswordChoice::SameAsMail
+    } else {
+        let secret = Secret::new(password);
+        validate_password(&secret).map_err(|_| IpcError::invalid(FieldDto::Password))?;
+        PasswordChoice::Typed(secret)
+    };
+    let proposed = state
+        .online
+        .online
+        .discover(account, &server, &username, password)
+        .await
+        .map_err(online_error)?;
+    Ok(proposed.iter().map(choice_dto).collect())
+}
+
+/// Relie les agendas `calendars` (adresses proposées par la dernière
+/// recherche) ; `fallback_name` nomme un agenda que le serveur ne nomme
+/// pas. Une première synchronisation suit aussitôt.
+#[tauri::command]
+#[specta::specta]
+pub async fn link_online_calendars(
+    state: State<'_, AppState>,
+    account: u32,
+    calendars: Vec<String>,
+    fallback_name: String,
+) -> Result<OnlineCalendarStatusDto, IpcError> {
+    let account = existing_account(&state, account).await?.id();
+    let fallback = CalendarName::new(fallback_name.trim())
+        .map_err(|_| IpcError::invalid(FieldDto::CalendarName))?;
+    state
+        .online
+        .online
+        .link(account, &calendars, &fallback)
+        .await
+        .map_err(online_error)?;
+    state.online.control.changed();
+    status(&state, account).await
+}
+
+/// État de l'agenda en ligne du compte.
+#[tauri::command]
+#[specta::specta]
+pub async fn online_calendar_status(
+    state: State<'_, AppState>,
+    account: u32,
+) -> Result<OnlineCalendarStatusDto, IpcError> {
+    let account = existing_account(&state, account).await?.id();
+    status(&state, account).await
+}
+
+/// Synchronise maintenant (après une synchronisation en cours du même
+/// compte).
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_online_calendar(
+    state: State<'_, AppState>,
+    account: u32,
+) -> Result<OnlineCalendarReportDto, IpcError> {
+    let account = existing_account(&state, account).await?.id();
+    let report = state
+        .online
+        .online
+        .sync(account, system_now())
+        .await
+        .map_err(sync_error)?;
+    if report.pulled > 0 {
+        state.reminders.changed();
+    }
+    Ok(report_dto(report))
+}
+
+/// Délie l'agenda en ligne : agendas et événements gardés ici, rien de
+/// supprimé sur le serveur, mot de passe effacé du trousseau.
+#[tauri::command]
+#[specta::specta]
+pub async fn unlink_online_calendar(
+    state: State<'_, AppState>,
+    account: u32,
+) -> Result<(), IpcError> {
+    let account = existing_account(&state, account).await?.id();
+    state
+        .online
+        .online
+        .unlink(account)
+        .await
+        .map_err(online_error)?;
+    state.online.control.changed();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

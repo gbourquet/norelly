@@ -139,6 +139,10 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_calendar_color();
     case "calendar_feed_url":
       return m.field_calendar_feed_url();
+    case "online_calendar_server":
+      return m.field_online_calendar_server();
+    case "online_calendar_choice":
+      return m.field_online_calendar_choice();
     case "period":
       return m.field_period();
     case "time_zone":
@@ -344,6 +348,26 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_carddav_not_configured();
     case "card_dav_sync_busy":
       return m.err_carddav_sync_busy();
+    case "online_calendar_unauthorized":
+      return m.err_online_calendar_unauthorized();
+    case "online_calendar_unreachable":
+      return m.err_online_calendar_unreachable();
+    case "online_calendar_certificate":
+      return m.err_online_calendar_certificate();
+    case "online_calendar_not_found":
+      return m.err_online_calendar_not_found();
+    case "online_calendar_too_large":
+      return m.err_online_calendar_too_large();
+    case "online_calendar_server_error":
+      return m.err_online_calendar_server_error();
+    case "online_calendar_not_linked":
+      return m.err_online_calendar_not_linked();
+    case "online_calendar_already_linked":
+      return m.err_online_calendar_already_linked();
+    case "online_calendar_search_expired":
+      return m.err_online_calendar_search_expired();
+    case "online_calendar_mail_password_unavailable":
+      return m.err_online_calendar_mail_password_unavailable();
     case "calendar_exists":
       return m.err_calendar_exists();
     case "calendar_primary":

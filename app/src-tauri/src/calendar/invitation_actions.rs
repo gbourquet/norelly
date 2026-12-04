@@ -59,7 +59,7 @@ pub async fn add_invitation_to_calendar(
     .execute(id)
     .await
     .map_err(failure)?;
-    state.reminders.changed();
+    state.calendar_changed();
     id32(calendar.get())
 }
 
@@ -81,7 +81,7 @@ pub async fn remove_cancelled_event(
     .execute(id)
     .await
     .map_err(failure)?;
-    state.reminders.changed();
+    state.calendar_changed();
     Ok(())
 }
 

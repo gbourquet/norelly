@@ -27,6 +27,7 @@ pub mod invitation_actions;
 pub mod invitation_reply;
 pub mod invitations;
 pub mod notices;
+pub mod online;
 pub mod occurrences;
 pub mod reminders;
 pub mod search;
@@ -429,7 +430,7 @@ pub async fn set_calendar_visible(
     .await
     .map_err(change_error)?;
     // Un agenda masqué ne sonne plus.
-    state.reminders.changed();
+    state.calendar_changed();
     Ok(())
 }
 
@@ -462,7 +463,7 @@ pub async fn delete_calendar(state: State<'_, AppState>, id: u32) -> Result<u32,
     .await
     .map_err(change_error)?;
     state.subscriptions.forget_links_later();
-    state.reminders.changed();
+    state.calendar_changed();
     count(n)
 }
 

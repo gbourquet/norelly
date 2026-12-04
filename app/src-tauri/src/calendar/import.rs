@@ -219,7 +219,7 @@ pub async fn apply_calendar_import(
     .await;
     match outcome {
         Ok(outcome) => {
-            state.reminders.changed();
+            state.calendar_changed();
             Ok(CalendarImportOutcomeDto {
                 calendar: id32(outcome.calendar.get())?,
                 counts: counts_dto(outcome.counts),

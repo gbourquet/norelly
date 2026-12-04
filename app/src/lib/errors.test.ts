@@ -254,6 +254,16 @@ describe("traduction des erreurs IPC", () => {
       calendar_feed_server_error: true,
       calendar_feed_invalid: true,
       counter_not_pending: true,
+      online_calendar_unauthorized: true,
+      online_calendar_unreachable: true,
+      online_calendar_certificate: true,
+      online_calendar_not_found: true,
+      online_calendar_too_large: true,
+      online_calendar_server_error: true,
+      online_calendar_not_linked: true,
+      online_calendar_already_linked: true,
+      online_calendar_search_expired: true,
+      online_calendar_mail_password_unavailable: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {
@@ -315,6 +325,8 @@ describe("traduction des erreurs IPC", () => {
       event_reminders: true,
       reminder: true,
       invitation_comment: true,
+      online_calendar_server: true,
+      online_calendar_choice: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

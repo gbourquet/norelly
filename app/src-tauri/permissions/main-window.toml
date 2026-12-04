@@ -133,6 +133,12 @@ permissions = [
   "allow-subscribe-calendar",
   "allow-refresh-calendar-subscription",
   "allow-unsubscribe-calendar",
+  "allow-propose-online-calendar",
+  "allow-find-online-calendars",
+  "allow-link-online-calendars",
+  "allow-online-calendar-status",
+  "allow-sync-online-calendar",
+  "allow-unlink-online-calendar",
   "allow-update-status",
   "allow-install-update",
 ]

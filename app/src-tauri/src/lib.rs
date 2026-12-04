@@ -168,6 +168,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::subscriptions::subscribe_calendar,
             calendar::subscriptions::refresh_calendar_subscription,
             calendar::subscriptions::unsubscribe_calendar,
+            calendar::online::propose_online_calendar,
+            calendar::online::find_online_calendars,
+            calendar::online::link_online_calendars,
+            calendar::online::online_calendar_status,
+            calendar::online::sync_online_calendar,
+            calendar::online::unlink_online_calendar,
             updates::update_status,
             updates::install_update,
         ])
@@ -176,7 +182,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::ComposeEventDto,
             ipc::UpdateEventDto,
             ipc::ReminderEventDto,
-            ipc::CalendarSubscriptionEventDto
+            ipc::CalendarSubscriptionEventDto,
+            ipc::OnlineCalendarEventDto
         ])
         // Borne du domaine reprise telle quelle par l'interface (cases
         // cochées du carnet) : Rust reste seul juge.
@@ -273,6 +280,18 @@ pub fn run() {
                     handle.state::<state::AppState>().reminders.changed();
                     let event = calendar::subscriptions::event_dto(&updated);
                     let _ = tauri_specta::Event::emit(&event, &handle);
+                });
+            // Synchronisation de l'agenda en ligne des comptes reliés.
+            let handle = app.handle().clone();
+            app.state::<state::AppState>()
+                .online
+                .start(move |account, result| {
+                    if result.is_ok_and(|report| report.pulled > 0) {
+                        handle.state::<state::AppState>().reminders.changed();
+                    }
+                    if let Some(event) = calendar::online::event_dto(account) {
+                        let _ = tauri_specta::Event::emit(&event, &handle);
+                    }
                 });
             // Ménage des photos de contact qu'aucun contact ne porte plus.
             let handle = app.handle().clone();

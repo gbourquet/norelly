@@ -113,6 +113,12 @@ import {
   type CalendarFeedFailureDto,
   type CalendarSubscriptionDto,
   type CalendarSubscriptionEventDto,
+  type OnlineCalendarChoiceDto_Serialize,
+  type OnlineCalendarEventDto,
+  type OnlineCalendarFailureDto,
+  type OnlineCalendarProposalDto,
+  type OnlineCalendarReportDto,
+  type OnlineCalendarStatusDto_Serialize,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -261,6 +267,16 @@ export type {
   ReminderNotificationDto,
 };
 export type { CalendarFeedFailureDto, CalendarSubscriptionDto, CalendarSubscriptionEventDto };
+export type {
+  OnlineCalendarEventDto,
+  OnlineCalendarFailureDto,
+  OnlineCalendarProposalDto,
+  OnlineCalendarReportDto,
+};
+/** Agenda trouvé sur le serveur, proposé à la liaison. */
+export type OnlineCalendarChoiceDto = OnlineCalendarChoiceDto_Serialize;
+/** Agenda en ligne d'un compte : liaison et dernière synchronisation. */
+export type OnlineCalendarStatus = OnlineCalendarStatusDto_Serialize;
 
 export { IpcFailure } from "../errors";
 
@@ -711,6 +727,41 @@ export const api = {
    * renvoie leur nombre. */
   unsubscribeCalendar: (id: number): Promise<number> => unwrap(commands.unsubscribeCalendar(id)),
 
+  /** Adresse du serveur et identifiant de l'agenda en ligne, déduits du
+   * compte. */
+  proposeOnlineCalendar: (account: number): Promise<OnlineCalendarProposalDto> =>
+    unwrap(commands.proposeOnlineCalendar(account)),
+
+  /** Agendas du serveur ; `sameAsMail` : Rust reprend le mot de passe du
+   * courrier au trousseau (`password` est alors ignoré). */
+  findOnlineCalendars: (
+    account: number,
+    server: string,
+    username: string,
+    sameAsMail: boolean,
+    password: string,
+  ): Promise<OnlineCalendarChoiceDto[]> =>
+    unwrap(commands.findOnlineCalendars(account, server, username, sameAsMail, password)),
+
+  /** Relie les agendas choisis parmi ceux de la dernière recherche. */
+  linkOnlineCalendars: (
+    account: number,
+    calendars: string[],
+    fallbackName: string,
+  ): Promise<OnlineCalendarStatus> =>
+    unwrap(commands.linkOnlineCalendars(account, calendars, fallbackName)),
+
+  onlineCalendarStatus: (account: number): Promise<OnlineCalendarStatus> =>
+    unwrap(commands.onlineCalendarStatus(account)),
+
+  /** Synchronise maintenant l'agenda en ligne du compte. */
+  syncOnlineCalendar: (account: number): Promise<OnlineCalendarReportDto> =>
+    unwrap(commands.syncOnlineCalendar(account)),
+
+  /** Délie l'agenda en ligne : les événements restent ici. */
+  unlinkOnlineCalendar: (account: number): Promise<null> =>
+    unwrap(commands.unlinkOnlineCalendar(account)),
+
   /** Une page du planning : au plus `limit` occurrences à partir du jour
    * `from`, ou après le curseur `after` rendu par la page précédente,
    * dans le fuseau IANA `zone` de l'utilisateur. */
@@ -910,6 +961,11 @@ export const api = {
   onCalendarSubscriptionEvent: async (
     listener: (event: CalendarSubscriptionEventDto) => void,
   ): Promise<() => void> => events.calendarSubscriptionEventDto.listen((e) => listener(e.payload)),
+
+  /** Agenda en ligne synchronisé en arrière-plan ; renvoie le retrait. */
+  onOnlineCalendarEvent: async (
+    listener: (event: OnlineCalendarEventDto) => void,
+  ): Promise<() => void> => events.onlineCalendarEventDto.listen((e) => listener(e.payload)),
 
   onComposeEvent: async (listener: (event: ComposeEventDto) => void): Promise<() => void> =>
     events.composeEventDto.listen((e) => listener(e.payload)),

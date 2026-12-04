@@ -624,6 +624,35 @@ export const commands = {
 	 *  ensuite, sans attendre.
 	 */
 	unsubscribeCalendar: (id: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("unsubscribe_calendar", { id })),
+	/**
+	 *  Adresse du serveur et identifiant proposés pour le compte : déduits de
+	 *  son adresse (fournisseur connu, sinon son domaine).
+	 */
+	proposeOnlineCalendar: (account: number) => typedError<OnlineCalendarProposalDto, IpcError_Serialize>(__TAURI_INVOKE("propose_online_calendar", { account })),
+	/**
+	 *  Agendas du serveur `server` pour l'identifiant `username`, avec le mot
+	 *  de passe du courrier (`same_as_mail`) ou `password`. La recherche est
+	 *  gardée pour la liaison.
+	 */
+	findOnlineCalendars: (account: number, server: string, username: string, sameAsMail: boolean, password: string) => typedError<OnlineCalendarChoiceDto_Serialize[], IpcError_Serialize>(__TAURI_INVOKE("find_online_calendars", { account, server, username, sameAsMail, password })),
+	/**
+	 *  Relie les agendas `calendars` (adresses proposées par la dernière
+	 *  recherche) ; `fallback_name` nomme un agenda que le serveur ne nomme
+	 *  pas. Une première synchronisation suit aussitôt.
+	 */
+	linkOnlineCalendars: (account: number, calendars: string[], fallbackName: string) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("link_online_calendars", { account, calendars, fallbackName })),
+	/**  État de l'agenda en ligne du compte. */
+	onlineCalendarStatus: (account: number) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("online_calendar_status", { account })),
+	/**
+	 *  Synchronise maintenant (après une synchronisation en cours du même
+	 *  compte).
+	 */
+	syncOnlineCalendar: (account: number) => typedError<OnlineCalendarReportDto, IpcError_Serialize>(__TAURI_INVOKE("sync_online_calendar", { account })),
+	/**
+	 *  Délie l'agenda en ligne : agendas et événements gardés ici, rien de
+	 *  supprimé sur le serveur, mot de passe effacé du trousseau.
+	 */
+	unlinkOnlineCalendar: (account: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("unlink_online_calendar", { account })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -637,6 +666,7 @@ export const commands = {
 export const events = {
 	calendarSubscriptionEventDto: makeEvent<CalendarSubscriptionEventDto, CalendarSubscriptionEventDto>("calendar-subscription-event-dto"),
 	composeEventDto: makeEvent<ComposeEventDto, ComposeEventDto>("compose-event-dto"),
+	onlineCalendarEventDto: makeEvent<OnlineCalendarEventDto, OnlineCalendarEventDto>("online-calendar-event-dto"),
 	reminderEventDto: makeEvent<ReminderEventDto, ReminderEventDto>("reminder-event-dto"),
 	syncEventDto: makeEvent<SyncEventDto_Serialize, SyncEventDto_Deserialize>("sync-event-dto"),
 	updateEventDto: makeEvent<UpdateEventDto, UpdateEventDto>("update-event-dto"),
@@ -2561,6 +2591,35 @@ export type ErrorCodeDto =
  *  modification de la réunion, ou sur une réunion qui se répète.
  */
 "counter_not_pending" | 
+/**  Agenda en ligne : identifiant ou mot de passe refusé par le serveur. */
+"online_calendar_unauthorized" | 
+/**  Serveur de l'agenda en ligne injoignable (`detail` : erreur brute). */
+"online_calendar_unreachable" | 
+/**
+ *  Certificat du serveur de l'agenda en ligne refusé (`detail` : raison
+ *  brute).
+ */
+"online_calendar_certificate" | 
+/**  Aucun agenda trouvé à cette adresse (ou agenda disparu). */
+"online_calendar_not_found" | 
+/**  Agenda en ligne trop grand (objets, taille des réponses). */
+"online_calendar_too_large" | 
+/**
+ *  Réponse refusée du serveur de l'agenda en ligne (`detail` : erreur
+ *  brute).
+ */
+"online_calendar_server_error" | 
+/**  Le compte n'a pas d'agenda en ligne relié. */
+"online_calendar_not_linked" | 
+/**  Le compte a déjà un agenda en ligne relié. */
+"online_calendar_already_linked" | 
+/**  Choix d'agendas sans recherche récente : la recherche est à refaire. */
+"online_calendar_search_expired" | 
+/**
+ *  « Même mot de passe que pour le courrier » : le compte n'en a pas
+ *  (connexion par le fournisseur) ou le trousseau ne le rend pas.
+ */
+"online_calendar_mail_password_unavailable" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -2778,6 +2837,10 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 "card_dav_server" | 
 /**  Carnet distant choisi (pas proposé par la recherche). */
 "card_dav_book" | 
+/**  Adresse du serveur de l'agenda en ligne. */
+"online_calendar_server" | 
+/**  Agendas en ligne choisis (aucun, ou pas proposés par la recherche). */
+"online_calendar_choice" | 
 /**  Agenda (identifiant). */
 "calendar" | 
 /**  Nom d'un agenda. */
@@ -3362,6 +3425,122 @@ export type OAuthSignInStepDto =
 export type OccurrenceScopeDto = {
 	occurrence: EventTimeDto,
 	scope: EditScopeDto,
+};
+
+/**  Agenda proposé par le serveur. */
+export type OnlineCalendarChoiceDto = OnlineCalendarChoiceDto_Serialize | OnlineCalendarChoiceDto_Deserialize;
+
+/**  Agenda proposé par le serveur. */
+export type OnlineCalendarChoiceDto_Deserialize = {
+	/**  Adresse de l'agenda, rendue telle quelle pour le relier. */
+	url: string,
+	/**  Nom donné par le serveur (nettoyé ; vide s'il n'en donne pas). */
+	name: string,
+	color?: LabelColorDto | null,
+	/**  Modifiable ici ; sinon relié en lecture seule. */
+	writable: boolean,
+	/**  Agenda par défaut du serveur, relié à l'agenda principal du compte. */
+	default: boolean,
+};
+
+/**  Agenda proposé par le serveur. */
+export type OnlineCalendarChoiceDto_Serialize = {
+	/**  Adresse de l'agenda, rendue telle quelle pour le relier. */
+	url: string,
+	/**  Nom donné par le serveur (nettoyé ; vide s'il n'en donne pas). */
+	name: string,
+	color: LabelColorDto | null,
+	/**  Modifiable ici ; sinon relié en lecture seule. */
+	writable: boolean,
+	/**  Agenda par défaut du serveur, relié à l'agenda principal du compte. */
+	default: boolean,
+};
+
+/**
+ *  Agenda en ligne d'un compte synchronisé en arrière-plan : la liste des
+ *  agendas, la période affichée et l'état du compte sont à relire.
+ */
+export type OnlineCalendarEventDto = {
+	account: number,
+};
+
+/**  Raison de l'échec de la dernière synchronisation de l'agenda en ligne. */
+export type OnlineCalendarFailureDto = "unauthorized" | "network" | "certificate" | "not_found" | "too_large" | "server" | "storage" | "keyring";
+
+/**  Agenda en ligne relié d'un compte (sans mot de passe). */
+export type OnlineCalendarLinkDto = {
+	server: string,
+	username: string,
+	/**  Agendas reliés (identifiants des agendas de Norelly). */
+	calendars: number[],
+	/**  Parmi eux, ceux en lecture seule. */
+	read_only: number[],
+};
+
+/**
+ *  Proposition pour relier l'agenda en ligne d'un compte : adresse du
+ *  serveur et identifiant déduits du compte, modifiables.
+ */
+export type OnlineCalendarProposalDto = {
+	server: string,
+	username: string,
+	/**
+	 *  Le compte se connecte par son fournisseur (OAuth) : il n'a pas de
+	 *  mot de passe de courrier à reprendre.
+	 */
+	oauth: boolean,
+};
+
+/**  Bilan d'une synchronisation de l'agenda en ligne. */
+export type OnlineCalendarReportDto = {
+	/**  Événements créés, modifiés ou supprimés dans Norelly. */
+	pulled: number,
+	/**  Événements créés, modifiés ou supprimés sur le serveur. */
+	pushed: number,
+	/**  Événements laissés de côté ou remis à la prochaine fois. */
+	skipped: number,
+};
+
+/**  État de l'agenda en ligne d'un compte. */
+export type OnlineCalendarStatusDto = OnlineCalendarStatusDto_Serialize | OnlineCalendarStatusDto_Deserialize;
+
+/**  État de l'agenda en ligne d'un compte. */
+export type OnlineCalendarStatusDto_Deserialize = {
+	account: number,
+	/**  Absent : aucun agenda en ligne relié. */
+	link?: OnlineCalendarLinkDto | null,
+	last_sync?: OnlineCalendarSyncDto_Deserialize | null,
+	/**  Une synchronisation est en cours. */
+	syncing: boolean,
+};
+
+/**  État de l'agenda en ligne d'un compte. */
+export type OnlineCalendarStatusDto_Serialize = {
+	account: number,
+	/**  Absent : aucun agenda en ligne relié. */
+	link: OnlineCalendarLinkDto | null,
+	last_sync: OnlineCalendarSyncDto_Serialize | null,
+	/**  Une synchronisation est en cours. */
+	syncing: boolean,
+};
+
+/**  Dernière synchronisation de l'agenda en ligne. */
+export type OnlineCalendarSyncDto = OnlineCalendarSyncDto_Serialize | OnlineCalendarSyncDto_Deserialize;
+
+/**  Dernière synchronisation de l'agenda en ligne. */
+export type OnlineCalendarSyncDto_Deserialize = {
+	/**  Date (secondes Unix). */
+	at: number,
+	report?: OnlineCalendarReportDto | null,
+	failure?: OnlineCalendarFailureDto | null,
+};
+
+/**  Dernière synchronisation de l'agenda en ligne. */
+export type OnlineCalendarSyncDto_Serialize = {
+	/**  Date (secondes Unix). */
+	at: number,
+	report: OnlineCalendarReportDto | null,
+	failure: OnlineCalendarFailureDto | null,
 };
 
 /**

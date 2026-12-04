@@ -131,6 +131,12 @@ const APP_COMMANDS: &[&str] = &[
     "subscribe_calendar",
     "refresh_calendar_subscription",
     "unsubscribe_calendar",
+    "propose_online_calendar",
+    "find_online_calendars",
+    "link_online_calendars",
+    "online_calendar_status",
+    "sync_online_calendar",
+    "unlink_online_calendar",
     "update_status",
     "install_update",
 ];

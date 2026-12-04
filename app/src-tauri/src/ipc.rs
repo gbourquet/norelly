@@ -337,8 +337,12 @@ pub enum ErrorCodeDto {
     CalendarShareUnknown,
     /// Partage : mot de passe de l'agenda en ligne absent du trousseau.
     CalendarShareNoPassword,
-    /// Partage : identifiants refusés ou accès interdit par le serveur.
+    /// Partage : identifiants refusés par le serveur.
     CalendarShareRefused,
+    /// Partage : changement refusé par le serveur alors que les
+    /// identifiants sont bons (souvent un agenda partagé avec
+    /// l'utilisateur, que seul son propriétaire peut partager).
+    CalendarShareForbidden,
     /// Partage : serveur injoignable ou trop lent (`detail` : cause brute).
     CalendarShareUnreachable,
     /// Partage : certificat du serveur refusé (`detail` : cause brute).

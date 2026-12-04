@@ -1556,6 +1556,7 @@
   "err_calendar_share_unknown": "The server no longer knows this share: the list was read again.",
   "err_calendar_share_no_password": "The online calendar's password is missing: link the account's online calendar again.",
   "err_calendar_share_refused": "The calendar server refused access: check the username and password.",
+  "err_calendar_share_forbidden": "The server refused to share this calendar. If it was shared with you, only its owner can share it.",
   "err_calendar_share_unreachable": "The calendar server isn't responding. Try again later.",
   "err_calendar_share_certificate": "The calendar server's certificate isn't valid.",
   "err_calendar_share_server_error": "The calendar server answered with an error.",

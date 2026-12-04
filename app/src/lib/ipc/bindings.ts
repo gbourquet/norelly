@@ -2831,8 +2831,14 @@ export type ErrorCodeDto =
 "calendar_share_unknown" | 
 /**  Partage : mot de passe de l'agenda en ligne absent du trousseau. */
 "calendar_share_no_password" | 
-/**  Partage : identifiants refusés ou accès interdit par le serveur. */
+/**  Partage : identifiants refusés par le serveur. */
 "calendar_share_refused" | 
+/**
+ *  Partage : changement refusé par le serveur alors que les
+ *  identifiants sont bons (souvent un agenda partagé avec
+ *  l'utilisateur, que seul son propriétaire peut partager).
+ */
+"calendar_share_forbidden" | 
 /**  Partage : serveur injoignable ou trop lent (`detail` : cause brute). */
 "calendar_share_unreachable" | 
 /**  Partage : certificat du serveur refusé (`detail` : cause brute). */

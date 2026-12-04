@@ -230,6 +230,53 @@ pub fn sharing_available(link: Option<&RemoteCalendarLink>) -> Result<(), Sharin
     }
 }
 
+/// L'agenda `calendar` appartient à un autre que l'utilisateur : son
+/// propriétaire (`DAV:owner`, RFC 3744) et l'utilisateur
+/// (`DAV:current-user-principal`, RFC 5397), cités par le serveur dans sa
+/// réponse sur l'agenda, désignent deux principaux différents. C'est la
+/// seule marque d'un agenda partagé avec l'utilisateur en lecture-écriture
+/// sur Nextcloud, qui ne le marque pas `shared`. Chemins comparés décodés,
+/// sans `/` final ; l'un des deux absent ou illisible (hors de l'origine
+/// de l'agenda) : non, rien ne le montre.
+#[must_use]
+pub fn owned_by_someone_else(calendar: &DavUrl, owner: Option<&str>, me: Option<&str>) -> bool {
+    let principal = |href: Option<&str>| {
+        href.and_then(|h| calendar.join(h))
+            .map(|u| decoded(u.path()))
+    };
+    match (principal(owner), principal(me)) {
+        (Some(owner), Some(me)) => owner != me,
+        _ => false,
+    }
+}
+
+/// Chemin décodé (`%XX`), sans `/` final : deux écritures d'un même
+/// principal se comparent égales.
+fn decoded(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out)
+        .trim_end_matches('/')
+        .to_owned()
+}
+
 /// Contrôle du serveur : extension annoncée, agenda qui n'est pas partagé
 /// avec l'utilisateur.
 pub fn server_sharing(shares: &CalendarShares) -> Result<ShareDialect, SharingUnavailable> {

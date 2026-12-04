@@ -318,6 +318,22 @@ async fn server_errors_are_reported() {
     ));
 }
 
+/// Le serveur refuse le changement alors que le partage se lisait avec les
+/// mêmes identifiants (agenda partagé avec l'utilisateur, sans marque) :
+/// refus du partage, pas un mot de passe faux.
+#[tokio::test]
+async fn a_change_refused_by_the_server_is_not_a_wrong_password() {
+    let w = world(Some(ShareDialect::OwnCloud)).await;
+    lock(&w.model).sharing.refused.insert(HOME.to_owned());
+    let uc = w.use_cases();
+    assert_eq!(
+        uc.share(w.primary, &address("bob@example.com"), ShareAccess::Read)
+            .await,
+        Err(SharingError::Refused)
+    );
+    assert!(lock(&w.model).sharing.sharees.is_empty(), "rien de changé");
+}
+
 #[tokio::test]
 async fn pending_invitations_are_listed_per_account() {
     let w = world(Some(ShareDialect::CalendarServer)).await;

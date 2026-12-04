@@ -34,11 +34,12 @@ pub const OWNCLOUD: &str = "http://owncloud.org/ns";
 pub const MAX_XML_NODES: usize = 50_000;
 
 /// Partage d'un agenda : type, modes permis, personnes invitées (dans les
-/// deux formes).
+/// deux formes), propriétaire et utilisateur (agenda partagé avec lui sans
+/// marque `shared`, comme sur Nextcloud).
 pub const SHARES_PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <d:propfind xmlns:d=\"DAV:\" xmlns:cs=\"http://calendarserver.org/ns/\" \
 xmlns:oc=\"http://owncloud.org/ns\"><d:prop><d:resourcetype/><cs:allowed-sharing-modes/>\
-<cs:invite/><oc:invite/></d:prop></d:propfind>";
+<cs:invite/><oc:invite/><d:owner/><d:current-user-principal/></d:prop></d:propfind>";
 
 /// Principal : boîte de notifications et dossier des agendas.
 pub const INBOX_PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
@@ -302,6 +303,10 @@ pub struct RawSharee {
 pub struct RawShares {
     pub dialect: Option<ShareDialect>,
     pub shared_with_me: bool,
+    /// Propriétaire de l'agenda (`DAV:owner`), tel que cité.
+    pub owner: Option<String>,
+    /// Utilisateur (`DAV:current-user-principal`), tel que cité.
+    pub me: Option<String>,
     pub sharees: Vec<RawSharee>,
     /// Personnes illisibles (sans désignation ni droit).
     pub unreadable: usize,
@@ -330,9 +335,12 @@ pub fn parse_shares(body: &[u8]) -> Result<RawShares, CalDavError> {
     let shared_with_me = response
         .prop(DAV, "resourcetype")
         .is_some_and(|t| t.child(CALENDARSERVER, "shared").is_some());
+    let href_of = |name: &str| response.prop(DAV, name).and_then(|p| p.text_of(DAV, "href"));
     let mut out = RawShares {
         dialect,
         shared_with_me,
+        owner: href_of("owner"),
+        me: href_of("current-user-principal"),
         ..RawShares::default()
     };
     let invite = match dialect {
@@ -600,6 +608,31 @@ mod tests {
             parse_shares(shared.as_bytes()).map(|s| s.shared_with_me),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn owner_and_current_user_are_read() {
+        assert!(SHARES_PROPFIND.contains("<d:owner/>"));
+        assert!(SHARES_PROPFIND.contains("<d:current-user-principal/>"));
+        let xml = r#"<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+<d:response><d:href>/remote.php/dav/calendars/moi/famille_shared_by_anne/</d:href>
+<d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype><oc:invite/>
+<d:owner><d:href>/remote.php/dav/principals/users/anne</d:href></d:owner>
+<d:current-user-principal><d:href>/remote.php/dav/principals/users/moi/</d:href>
+</d:current-user-principal></d:prop>
+<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
+        let shares = parse_shares(xml.as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            shares.owner.as_deref(),
+            Some("/remote.php/dav/principals/users/anne")
+        );
+        assert_eq!(
+            shares.me.as_deref(),
+            Some("/remote.php/dav/principals/users/moi/")
+        );
+        // Absents (ou refusés) : rien.
+        let shares = parse_shares(CS_SHARES.as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((shares.owner, shares.me), (None, None));
     }
 
     #[test]

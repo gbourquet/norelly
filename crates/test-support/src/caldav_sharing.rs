@@ -78,6 +78,10 @@ pub struct SharingModel {
     pub inbox: bool,
     /// Agendas partagés avec l'utilisateur (chemins).
     pub shared_with_me: BTreeSet<String>,
+    /// Agendas dont le serveur refuse tout changement de partage sans le
+    /// dire dans leurs propriétés (partagés avec l'utilisateur en
+    /// lecture-écriture, comme sur Nextcloud).
+    pub refused: BTreeSet<String>,
     /// Personnes invitées, par chemin d'agenda.
     pub sharees: BTreeMap<String, Vec<ModelSharee>>,
     /// Invitations reçues par l'utilisateur.
@@ -133,7 +137,10 @@ impl CalDavModel {
         change: &ShareChange,
     ) -> Result<(), SharingModelError> {
         self.own_calendar(path)?;
-        if self.sharing.dialect != Some(dialect) || self.sharing.shared_with_me.contains(path) {
+        if self.sharing.dialect != Some(dialect)
+            || self.sharing.shared_with_me.contains(path)
+            || self.sharing.refused.contains(path)
+        {
             return Err(SharingModelError::Forbidden);
         }
         let list = self.sharing.sharees.entry(path.to_owned()).or_default();

@@ -42,6 +42,12 @@ pub enum SharingError {
     /// Invitation qui n'est pas (ou plus) en attente.
     #[error("invitation inconnue")]
     UnknownInvitation,
+    /// Changement de partage refusé par le serveur, alors que le partage
+    /// se lisait avec les mêmes identifiants : l'action est interdite
+    /// (souvent un agenda partagé avec l'utilisateur, que seul son
+    /// propriétaire peut partager), le mot de passe n'est pas en cause.
+    #[error("partage refusé par le serveur")]
+    Refused,
     #[error(transparent)]
     Server(CalDavError),
     #[error(transparent)]
@@ -67,6 +73,17 @@ impl From<CalDavError> for SharingError {
 impl From<AccountStoreError> for SharingError {
     fn from(e: AccountStoreError) -> Self {
         Self::Store(StoreError(e.to_string()))
+    }
+}
+
+/// Échec d'un changement de partage envoyé juste après une lecture du
+/// partage réussie avec les mêmes identifiants : un accès refusé (401,
+/// 403) est un refus de l'action ([`SharingError::Refused`]), pas un mot
+/// de passe faux.
+fn change_refused(e: CalDavError) -> SharingError {
+    match e {
+        CalDavError::Unauthorized => SharingError::Refused,
+        other => SharingError::Server(other),
     }
 }
 
@@ -254,7 +271,8 @@ where
         let change = invite(&shares, &own, address, access).map_err(SharingError::Share)?;
         self.sharing
             .update_share(&link.url, &credentials, dialect, &change)
-            .await?;
+            .await
+            .map_err(change_refused)?;
         self.shares(calendar).await
     }
 
@@ -271,7 +289,8 @@ where
         let change = removal(&shares, sharee).map_err(SharingError::Share)?;
         self.sharing
             .update_share(&link.url, &credentials, dialect, &change)
-            .await?;
+            .await
+            .map_err(change_refused)?;
         self.shares(calendar).await
     }
 

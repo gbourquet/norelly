@@ -15,7 +15,7 @@
 
 use norelly_domain::calendar::remote::sharing::{
     CalendarShares, MAX_NOTIFICATION_BYTES, MAX_SHARE_INVITATIONS, ShareChange, ShareDialect,
-    ShareInbox, ShareInvitation, Sharee, bounded_sharees, read_invitation,
+    ShareInbox, ShareInvitation, Sharee, bounded_sharees, owned_by_someone_else, read_invitation,
 };
 use norelly_domain::calendar::remote::{
     DavCredentials, DavUrl, MAX_DISCOVERY_RESPONSE_BYTES, SecretOrigin,
@@ -125,8 +125,9 @@ impl CalendarSharing for WebDavClient {
         calendar: &DavUrl,
         credentials: &DavCredentials,
     ) -> Result<CalendarShares, CalDavError> {
+        let calendar = calendar.collection();
         let body = self
-            .sharing_propfind(&calendar.collection(), credentials, "0", SHARES_PROPFIND)
+            .sharing_propfind(&calendar, credentials, "0", SHARES_PROPFIND)
             .await?;
         let raw = parse_shares(&body)?;
         let (sharees, omitted) = bounded_sharees(
@@ -137,7 +138,8 @@ impl CalendarSharing for WebDavClient {
         );
         Ok(CalendarShares {
             dialect: raw.dialect,
-            shared_with_me: raw.shared_with_me,
+            shared_with_me: raw.shared_with_me
+                || owned_by_someone_else(&calendar, raw.owner.as_deref(), raw.me.as_deref()),
             sharees,
             omitted: omitted + raw.unreadable,
         })

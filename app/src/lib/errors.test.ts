@@ -69,6 +69,12 @@ describe("traduction des erreurs IPC", () => {
     );
   });
 
+  it("un partage refusé par le serveur n'accuse pas le mot de passe", () => {
+    expect(errorText(new IpcFailure("calendar_share_forbidden"))).toBe(
+      "Le serveur refuse de partager cet agenda. S'il vous a été partagé, seul son propriétaire peut le partager.",
+    );
+  });
+
   it("explique les refus de l'agenda", () => {
     expect(errorText(new IpcFailure("invalid_input", "time_zone"))).toBe(
       "Valeur refusée : fuseau horaire.",
@@ -273,6 +279,7 @@ describe("traduction des erreurs IPC", () => {
       calendar_share_unknown: true,
       calendar_share_no_password: true,
       calendar_share_refused: true,
+      calendar_share_forbidden: true,
       calendar_share_unreachable: true,
       calendar_share_certificate: true,
       calendar_share_server_error: true,

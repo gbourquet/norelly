@@ -165,6 +165,47 @@ fn server_must_announce_sharing_for_own_calendar() {
 }
 
 #[test]
+fn a_calendar_of_another_principal_is_shared_with_me() {
+    // Agenda partagé en lecture-écriture sur Nextcloud : sans marque
+    // `shared`, mais son propriétaire n'est pas l'utilisateur.
+    let calendar =
+        url("https://cloud.example.com/remote.php/dav/calendars/alice/famille_shared_by_anne/");
+    let alice = Some("/remote.php/dav/principals/users/alice/");
+    assert!(owned_by_someone_else(
+        &calendar,
+        Some("/remote.php/dav/principals/users/anne"),
+        alice
+    ));
+    // Même principal, écrit autrement : chemin complet, `/` final, `@`
+    // encodé ou non, adresse complète.
+    for owner in [
+        "/remote.php/dav/principals/users/alice",
+        "https://cloud.example.com/remote.php/dav/principals/users/alice/",
+        "/remote.php/dav/principals/users/%61lice/",
+    ] {
+        assert!(
+            !owned_by_someone_else(&calendar, Some(owner), alice),
+            "{owner}"
+        );
+    }
+    let fastmail = url("https://caldav.fastmail.com/dav/calendars/user/moi@fastmail.com/perso/");
+    assert!(!owned_by_someone_else(
+        &fastmail,
+        Some("/dav/principals/user/moi%40fastmail.com/"),
+        Some("/dav/principals/user/moi@fastmail.com/"),
+    ));
+    // Rien ne le montre : l'un des deux absent ou illisible.
+    assert!(!owned_by_someone_else(&calendar, None, alice));
+    assert!(!owned_by_someone_else(&calendar, Some("/p/anne/"), None));
+    assert!(!owned_by_someone_else(&calendar, Some(""), alice));
+    assert!(!owned_by_someone_else(
+        &calendar,
+        Some("https://evil.example/p/anne/"),
+        alice
+    ));
+}
+
+#[test]
 fn inviting_new_person_sets_access_by_address() {
     let s = shares(Vec::new());
     assert_eq!(

@@ -152,6 +152,7 @@ fn errors_become_codes() {
             SharingError::Server(CalDavError::Unauthorized),
             ErrorCodeDto::CalendarShareRefused,
         ),
+        (SharingError::Refused, ErrorCodeDto::CalendarShareForbidden),
         (
             SharingError::Server(CalDavError::Timeout),
             ErrorCodeDto::CalendarShareUnreachable,

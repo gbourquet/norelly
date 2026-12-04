@@ -1556,6 +1556,7 @@
   "err_calendar_share_unknown": "Le serveur ne connaît plus ce partage : la liste a été relue.",
   "err_calendar_share_no_password": "Le mot de passe de l'agenda en ligne est introuvable : reliez de nouveau l'agenda en ligne du compte.",
   "err_calendar_share_refused": "Le serveur de l'agenda a refusé l'accès : vérifiez l'identifiant et le mot de passe.",
+  "err_calendar_share_forbidden": "Le serveur refuse de partager cet agenda. S'il vous a été partagé, seul son propriétaire peut le partager.",
   "err_calendar_share_unreachable": "Le serveur de l'agenda ne répond pas. Réessayez plus tard.",
   "err_calendar_share_certificate": "Le certificat du serveur de l'agenda n'est pas valide.",
   "err_calendar_share_server_error": "Le serveur de l'agenda a répondu par une erreur.",

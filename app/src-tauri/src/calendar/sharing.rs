@@ -101,6 +101,7 @@ pub(crate) fn sharing_error(e: SharingError) -> IpcError {
             IpcError::new(ErrorCodeDto::CalendarShareUnknown)
         }
         SharingError::NoPassword => IpcError::new(ErrorCodeDto::CalendarShareNoPassword),
+        SharingError::Refused => IpcError::new(ErrorCodeDto::CalendarShareForbidden),
         SharingError::Server(CalDavError::Unauthorized) => {
             IpcError::new(ErrorCodeDto::CalendarShareRefused)
         }

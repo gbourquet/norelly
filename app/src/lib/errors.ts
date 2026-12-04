@@ -440,6 +440,8 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_calendar_share_no_password();
     case "calendar_share_refused":
       return m.err_calendar_share_refused();
+    case "calendar_share_forbidden":
+      return m.err_calendar_share_forbidden();
     case "calendar_share_unreachable":
       return m.err_calendar_share_unreachable();
     case "calendar_share_certificate":

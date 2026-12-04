@@ -210,3 +210,43 @@ async fn hostile_answers_are_refused() {
         "adresse hors serveur ignorée"
     );
 }
+
+/// Agenda partagé avec l'utilisateur en lecture-écriture, à la manière de
+/// Nextcloud : sans marque `shared`, mais d'un propriétaire (`DAV:owner`)
+/// qui n'est pas l'utilisateur (`current-user-principal`).
+#[tokio::test]
+async fn a_calendar_owned_by_another_principal_is_shared_with_me() {
+    let (_ca, server, client) = setup().await;
+    let calendar = at(&server, HOME);
+    let ok = credentials(USER, PASSWORD);
+    let answer = |owner: &str| {
+        xml(
+            207,
+            &format!(
+                "<d:multistatus xmlns:d=\"DAV:\" xmlns:oc=\"http://owncloud.org/ns\">\
+                 <d:response><d:href>{HOME}</d:href><d:propstat><d:prop>\
+                 <d:resourcetype><d:collection/></d:resourcetype><oc:invite/>\
+                 <d:owner><d:href>{owner}</d:href></d:owner>\
+                 <d:current-user-principal><d:href>/dav/principals/alice/</d:href>\
+                 </d:current-user-principal>\
+                 </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>\
+                 </d:multistatus>"
+            ),
+        )
+    };
+    server.override_response("PROPFIND", HOME, answer("/dav/principals/anne"));
+    let shares = client
+        .shares(&calendar, &ok)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(shares.shared_with_me, "{shares:?}");
+
+    // Son propre agenda : même principal.
+    server.override_response("PROPFIND", HOME, answer("/dav/principals/alice"));
+    let shares = client
+        .shares(&calendar, &ok)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!shares.shared_with_me, "{shares:?}");
+    assert_eq!(shares.dialect, Some(ShareDialect::OwnCloud));
+}

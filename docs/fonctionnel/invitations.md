@@ -351,6 +351,12 @@ plus par mail depuis Norelly.
 
 - Un message sans date lisible (fuseau inconnu, répétition refusée) montre
   la carte avec « Date illisible », sans conflit.
+- Le nom d'un organisateur, d'un participant ou de qui propose un autre
+  horaire n'est pas affiché s'il imite une adresse mail ou contient un nom
+  de domaine : son adresse réelle s'affiche à sa place, sur la carte comme
+  dans l'agenda. Les caractères invisibles qui pourraient maquiller un nom
+  sont retirés ; ceux qu'exigent certaines écritures et les émojis
+  composés sont gardés.
 - Une invitation trop volumineuse, illisible ou qui décrit plusieurs
   réunions à la fois est traitée comme un mail ordinaire.
 - Un compte sans agenda principal garde ses invitations en attente : elles

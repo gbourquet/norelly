@@ -37,6 +37,9 @@ donne accès, sur tous ses appareils.
 - La fenêtre liste les **personnes qui ont accès**, relues sur le serveur
   à l'ouverture : nom (ou adresse), droit, et où en est l'invitation (en
   attente de réponse, acceptée, refusée, adresse inconnue du serveur).
+  Un nom qui imite une adresse mail n'est pas affiché ; un nom qui
+  contient un nom de domaine ne l'est qu'à côté de l'adresse qui le
+  dément.
 - **Retirer** en face d'une personne lui retire l'accès ; elle disparaît
   de la liste.
 - Inviter de nouveau une personne déjà dans la liste change son droit.

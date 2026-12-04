@@ -1,10 +1,21 @@
 // Tâches (runes Svelte 5) : listes (« Mes tâches » créée d'office, créer,
 // renommer, supprimer), tâches de la liste choisie lues par pages, à
 // faire puis faites dans une section dépliable ; ajouter, modifier,
-// cocher, décocher, supprimer. Rust revalide tout (titre, notes,
-// échéance, nom de liste libre, liste par défaut) ; aucune décision ici.
+// cocher, décocher, supprimer. Sous-tâches affichées sous leur tâche
+// (un seul niveau, à plat), avec l'avancement ; cocher une tâche aux
+// sous-tâches à faire, ou supprimer une tâche qui en a, passe par une
+// confirmation. Rust revalide tout (titre, notes, échéance, nom de liste
+// libre, liste par défaut, plan des sous-tâches) ; aucune décision ici.
 
-import type { Api, TaskDraftDto, TaskDto, TaskDueDto, TaskListDto } from "./ipc/api";
+import type {
+  Api,
+  SubtaskDto,
+  SubtaskGroupDto,
+  TaskDraftDto,
+  TaskDto,
+  TaskDueDto,
+  TaskListDto,
+} from "./ipc/api";
 import { errorText } from "./errors";
 import { systemTimeZone } from "./calendar-format";
 
@@ -20,6 +31,8 @@ export type TasksApi = Pick<
   | "updateTask"
   | "setTaskDone"
   | "deleteTask"
+  | "createSubtask"
+  | "completeTaskWithSubtasks"
 >;
 
 /** Tâches demandées par page. */
@@ -93,6 +106,12 @@ export class TasksState {
   done = $state<TaskDto[]>([]);
   showDone = $state(false);
   error = $state<string | null>(null);
+  /** Sous-tâches des tâches lues, par tâche du premier niveau. */
+  groups = $state<Record<number, SubtaskGroupDto>>({});
+  /** Tâche à cocher dont des sous-tâches sont encore à faire (dialogue). */
+  pendingComplete = $state<{ task: TaskDto; open: number } | null>(null);
+  /** Tâche à supprimer avec ses sous-tâches (dialogue). */
+  pendingRemove = $state<{ task: TaskDto; count: number } | null>(null);
   #openNext = $state<number | null>(null);
   #doneNext = $state<number | null>(null);
   readonly #api: TasksApi;
@@ -142,7 +161,7 @@ export class TasksState {
 
   async #page(done: boolean, after: number | null) {
     const id = this.selectedId;
-    if (id === null) return { tasks: [], next: null };
+    if (id === null) return { tasks: [], next: null, subtasks: [] };
     return this.#api.listTasks(id, done, after, TASK_PAGE, this.#zone());
   }
 
@@ -153,6 +172,8 @@ export class TasksState {
       const open = await this.#page(false, null);
       this.open = open.tasks;
       this.#openNext = open.next;
+      this.groups = {};
+      this.#keep(open.subtasks);
       if (this.showDone) await this.#loadDone();
       else {
         this.done = [];
@@ -168,6 +189,7 @@ export class TasksState {
     const done = await this.#page(true, null);
     this.done = done.tasks;
     this.#doneNext = done.next;
+    this.#keep(done.subtasks);
   }
 
   /** Page suivante : tâches à faire d'abord, puis faites. */
@@ -177,10 +199,12 @@ export class TasksState {
         const page = await this.#page(false, this.#openNext);
         this.open = [...this.open, ...page.tasks];
         this.#openNext = page.next;
+        this.#keep(page.subtasks);
       } else if (this.showDone && this.#doneNext !== null) {
         const page = await this.#page(true, this.#doneNext);
         this.done = [...this.done, ...page.tasks];
         this.#doneNext = page.next;
+        this.#keep(page.subtasks);
       }
     } catch (e) {
       this.error = errorText(e);
@@ -233,8 +257,127 @@ export class TasksState {
     }
   }
 
+  /** Sous-tâches lues de chaque tâche de la page. */
+  #keep(groups: SubtaskGroupDto[]): void {
+    const next = { ...this.groups };
+    for (const group of groups) next[group.parent] = group;
+    this.groups = next;
+  }
+
+  /** Relit la liste choisie (après une écriture qui touche des
+   * sous-tâches : avancement et plan recalculés par Rust). */
+  async #reload(): Promise<void> {
+    if (this.selectedId !== null) await this.select(this.selectedId);
+    await this.#refreshCounts();
+  }
+
+  /** Sous-tâches de `task`, à plat, par ordre d'ajout. */
+  subtasksOf(task: TaskDto): SubtaskDto[] {
+    return this.groups[task.id]?.items ?? [];
+  }
+
+  /** Avancement de `task` : sous-tâches faites sur leur nombre. */
+  progress(task: TaskDto): { done: number; total: number } {
+    const group = this.groups[task.id];
+    return { done: group?.done ?? 0, total: group?.total ?? 0 };
+  }
+
+  /** La sous-tâche `task`, si c'en est une. */
+  #asSubtask(task: TaskDto): SubtaskDto | undefined {
+    for (const group of Object.values(this.groups)) {
+      const found = group.items.find((item) => item.task.id === task.id);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+
+  /** Sous-tâches qui partent avec `task` si elle est supprimée. */
+  removalCount(task: TaskDto): number {
+    return this.groups[task.id]?.total ?? this.#asSubtask(task)?.below ?? 0;
+  }
+
+  /** Ajoute la sous-tâche `title` à `parent` ; titre vide : rien. */
+  async addSubtask(parent: TaskDto, title: string): Promise<boolean> {
+    if (title.trim() === "") return false;
+    try {
+      await this.#api.createSubtask(
+        parent.id,
+        { title: title.trim(), notes: "", due: null },
+        this.#zone(),
+      );
+      await this.#reload();
+      return true;
+    } catch (e) {
+      this.error = errorText(e);
+      return false;
+    }
+  }
+
+  /** Case de `task` : la cocher alors que des sous-tâches sont encore à
+   * faire ouvre le dialogue ; sinon la coche ou la décoche. */
+  async requestDone(task: TaskDto): Promise<void> {
+    const open = task.done ? 0 : this.subtasksOf(task).filter((s) => !s.task.done).length;
+    if (open > 0) {
+      this.pendingComplete = { task, open };
+      return;
+    }
+    await this.setDone(task, !task.done);
+  }
+
+  /** Réponse au dialogue : cocher aussi les sous-tâches (`all`), ou
+   * seulement la tâche. */
+  async confirmComplete(all: boolean): Promise<void> {
+    const pending = this.pendingComplete;
+    this.pendingComplete = null;
+    if (pending === null) return;
+    if (!all) {
+      await this.setDone(pending.task, true);
+      return;
+    }
+    try {
+      await this.#api.completeTaskWithSubtasks(pending.task.id);
+      await this.#reload();
+    } catch (e) {
+      this.error = errorText(e);
+    }
+  }
+
+  cancelComplete(): void {
+    this.pendingComplete = null;
+  }
+
+  /** « Supprimer » : une tâche qui emporte des sous-tâches ouvre le
+   * dialogue ; sinon elle est supprimée tout de suite. */
+  async requestRemove(task: TaskDto): Promise<void> {
+    const count = this.removalCount(task);
+    if (count > 0) {
+      this.pendingRemove = { task, count };
+      return;
+    }
+    await this.remove(task);
+  }
+
+  async confirmRemove(): Promise<void> {
+    const pending = this.pendingRemove;
+    this.pendingRemove = null;
+    if (pending !== null) await this.remove(pending.task);
+  }
+
+  cancelRemove(): void {
+    this.pendingRemove = null;
+  }
+
   /** Coche (`done`) ou décoche `task`, rangée dans sa section. */
   async setDone(task: TaskDto, done: boolean): Promise<void> {
+    if (this.#asSubtask(task) !== undefined) {
+      try {
+        await this.#api.setTaskDone(task.id, done, this.#zone());
+        await this.#reload();
+      } catch (e) {
+        this.error = errorText(e);
+      }
+      return;
+    }
     try {
       const updated = await this.#api.setTaskDone(task.id, done, this.#zone());
       this.open = this.open.filter((t) => t.id !== task.id);
@@ -251,6 +394,15 @@ export class TasksState {
   }
 
   async remove(task: TaskDto): Promise<void> {
+    if (this.#asSubtask(task) !== undefined || this.groups[task.id] !== undefined) {
+      try {
+        await this.#api.deleteTask(task.id);
+        await this.#reload();
+      } catch (e) {
+        this.error = errorText(e);
+      }
+      return;
+    }
     try {
       await this.#api.deleteTask(task.id);
       this.open = this.open.filter((t) => t.id !== task.id);
@@ -269,6 +421,16 @@ export class TasksState {
       const replace = (tasks: TaskDto[]) => tasks.map((t) => (t.id === id ? updated : t));
       this.open = replace(this.open);
       this.done = replace(this.done);
+      const groups: Record<number, SubtaskGroupDto> = {};
+      for (const [key, group] of Object.entries(this.groups)) {
+        groups[Number(key)] = {
+          ...group,
+          items: group.items.map((item) =>
+            item.task.id === id ? { ...item, task: updated } : item,
+          ),
+        };
+      }
+      this.groups = groups;
       return null;
     } catch (e) {
       return errorText(e);

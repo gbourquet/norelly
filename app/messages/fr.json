@@ -1644,5 +1644,22 @@
   "tasks_list_rename": "Renommer",
   "tasks_delete_list_title": "Supprimer la liste « {name} » ?",
   "tasks_delete_list_body": "Ses tâches ({count}) seront supprimées aussi.",
-  "tasks_delete_list_confirm": "Supprimer la liste"
+  "tasks_delete_list_confirm": "Supprimer la liste",
+  "tasks_subtasks_progress": "{done} sur {total}",
+  "tasks_subtasks_progress_label": "Sous-tâches faites : {done} sur {total}",
+  "tasks_subtasks_of": "Sous-tâches de « {title} »",
+  "tasks_add_subtask": "Ajouter une sous-tâche",
+  "tasks_add_subtask_to": "Ajouter une sous-tâche à « {title} »",
+  "tasks_subtask_label": "Nouvelle sous-tâche de « {title} »",
+  "tasks_subtask_placeholder": "Titre de la sous-tâche, puis Entrée",
+  "tasks_subtask_cancel": "Fermer",
+  "tasks_complete_title": "Marquer « {title} » comme faite ?",
+  "tasks_complete_body_one": "Une de ses sous-tâches est encore à faire.",
+  "tasks_complete_body_many": "{count} de ses sous-tâches sont encore à faire.",
+  "tasks_complete_all": "Cocher aussi les sous-tâches",
+  "tasks_complete_only": "Cocher seulement la tâche",
+  "tasks_delete_title": "Supprimer « {title} » ?",
+  "tasks_delete_subtasks_one": "Sa sous-tâche sera supprimée elle aussi.",
+  "tasks_delete_subtasks_many": "Ses {count} sous-tâches seront supprimées elles aussi.",
+  "tasks_delete_confirm": "Supprimer la tâche"
 }

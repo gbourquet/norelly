@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { TaskDraftDto, TaskDto, TaskListDto } from "./ipc/api";
+import type { SubtaskGroupDto, TaskDraftDto, TaskDto, TaskListDto } from "./ipc/api";
 import { IpcFailure } from "./errors";
 import { TASK_PAGE, TasksState, dueFields, dueOf, dueText, type TasksApi } from "./tasks.svelte";
 
@@ -22,7 +22,36 @@ function chosen(state: TasksState): TaskListDto {
 function fakeApi() {
   let lists: TaskListDto[] = [];
   let tasks: TaskDto[] = [];
+  /** Tâche du premier niveau de chaque sous-tâche (un seul niveau). */
+  const parents = new Map<number, number>();
   let nextId = 1;
+  const below = (id: number) => tasks.filter((t) => parents.get(t.id) === id);
+  const group = (parent: TaskDto): SubtaskGroupDto[] => {
+    const items = below(parent.id);
+    if (items.length === 0) return [];
+    return [
+      {
+        parent: parent.id,
+        done: items.filter((t) => t.done).length,
+        total: items.length,
+        items: items.map((task) => ({ task, below: 0 })),
+      },
+    ];
+  };
+  const newTask = (list: number, draft: TaskDraftDto): TaskDto => {
+    if (draft.title.trim() === "") throw new IpcFailure("invalid_input", "task_title", null);
+    const task: TaskDto = {
+      id: nextId++,
+      list,
+      title: draft.title.trim(),
+      notes: draft.notes,
+      due: draft.due ?? null,
+      done: false,
+      mail: draft.mail ?? null,
+    };
+    tasks.push(task);
+    return task;
+  };
   const counts = () =>
     lists.map((l) => ({
       ...l,
@@ -62,25 +91,35 @@ function fakeApi() {
     listTasks: vi.fn(
       async (list: number, done: boolean, after: number | null, limit: number, zone: string) => {
         void zone;
-        const all = tasks.filter((t) => t.list === list && t.done === done && t.id > (after ?? 0));
+        const all = tasks.filter(
+          (t) => t.list === list && t.done === done && t.id > (after ?? 0) && !parents.has(t.id),
+        );
         const page = all.slice(0, limit);
-        return { tasks: page, next: all.length > limit ? (page.at(-1)?.id ?? null) : null };
+        return {
+          tasks: page,
+          next: all.length > limit ? (page.at(-1)?.id ?? null) : null,
+          subtasks: page.flatMap(group),
+        };
       },
     ),
     createTask: vi.fn(async (list: number, draft: TaskDraftDto, zone: string) => {
       void zone;
-      if (draft.title.trim() === "") throw new IpcFailure("invalid_input", "task_title", null);
-      const task: TaskDto = {
-        id: nextId++,
-        list,
-        title: draft.title.trim(),
-        notes: draft.notes,
-        due: draft.due ?? null,
-        done: false,
-        mail: draft.mail ?? null,
-      };
-      tasks.push(task);
+      return newTask(list, draft);
+    }),
+    createSubtask: vi.fn(async (parent: number, draft: TaskDraftDto, zone: string) => {
+      void zone;
+      const root = parents.get(parent) ?? find(parent).id;
+      const task = newTask(find(root).list, draft);
+      parents.set(task.id, root);
       return task;
+    }),
+    completeTaskWithSubtasks: vi.fn(async (id: number) => {
+      find(id);
+      const open = below(id).filter((t) => !t.done).length;
+      tasks = tasks.map((t) =>
+        t.id === id || parents.get(t.id) === id ? { ...t, done: true } : t,
+      );
+      return open;
     }),
     updateTask: vi.fn(async (id: number, draft: TaskDraftDto, zone: string) => {
       void zone;
@@ -98,7 +137,7 @@ function fakeApi() {
     }),
     deleteTask: vi.fn(async (id: number) => {
       const before = tasks.length;
-      tasks = tasks.filter((t) => t.id !== id);
+      tasks = tasks.filter((t) => t.id !== id && parents.get(t.id) !== id);
       return tasks.length < before;
     }),
   } satisfies TasksApi;
@@ -226,6 +265,97 @@ describe("tâches", () => {
     await state.show("Mes tâches");
     expect(state.error).not.toBe(null);
     expect(state.lists).toEqual([]);
+  });
+});
+
+describe("sous-tâches", () => {
+  async function withSubtasks() {
+    const { api, state } = await opened();
+    await state.add("Déménager");
+    const parent = nth(state.open, 0);
+    expect(await state.addSubtask(parent, " Cartons ")).toBe(true);
+    expect(await state.addSubtask(parent, "Adresse")).toBe(true);
+    return { api, state, parent };
+  }
+
+  it("ajoute une sous-tâche sous sa tâche ; un titre vide n'ajoute rien", async () => {
+    const { api, state, parent } = await withSubtasks();
+    expect(api.createSubtask).toHaveBeenCalledWith(
+      parent.id,
+      { title: "Cartons", notes: "", due: null },
+      "Europe/Paris",
+    );
+    expect(await state.addSubtask(parent, "  ")).toBe(false);
+    expect(api.createSubtask).toHaveBeenCalledTimes(2);
+    expect(state.open.map((t) => t.title)).toEqual(["Déménager"]);
+    expect(state.subtasksOf(parent).map((s) => s.task.title)).toEqual(["Cartons", "Adresse"]);
+    expect(state.progress(parent)).toEqual({ done: 0, total: 2 });
+  });
+
+  it("cocher une sous-tâche fait avancer sa tâche", async () => {
+    const { state, parent } = await withSubtasks();
+    await state.setDone(nth(state.subtasksOf(parent), 0).task, true);
+    expect(state.progress(parent)).toEqual({ done: 1, total: 2 });
+    expect(state.subtasksOf(parent).map((s) => s.task.done)).toEqual([true, false]);
+    expect(state.open.map((t) => t.title)).toEqual(["Déménager"]);
+  });
+
+  it("cocher une tâche aux sous-tâches à faire demande s'il faut les cocher aussi", async () => {
+    const { api, state, parent } = await withSubtasks();
+    await state.requestDone(parent);
+    expect(api.setTaskDone).not.toHaveBeenCalled();
+    expect(state.pendingComplete).toEqual({ task: parent, open: 2 });
+    await state.confirmComplete(true);
+    expect(api.completeTaskWithSubtasks).toHaveBeenCalledWith(parent.id);
+    expect(state.pendingComplete).toBeNull();
+    expect(state.open).toEqual([]);
+
+    // Sans sous-tâche à faire : cochée tout de suite.
+    const other = await withSubtasks();
+    await other.state.requestDone(other.parent);
+    await other.state.confirmComplete(false);
+    expect(other.api.setTaskDone).toHaveBeenCalledWith(other.parent.id, true, "Europe/Paris");
+    expect(other.api.completeTaskWithSubtasks).not.toHaveBeenCalled();
+    await other.state.add("Seule");
+    const alone = nth(other.state.open, 0);
+    await other.state.requestDone(alone);
+    expect(other.state.pendingComplete).toBeNull();
+    expect(other.api.setTaskDone).toHaveBeenCalledWith(alone.id, true, "Europe/Paris");
+  });
+
+  it("supprimer une tâche dit combien de sous-tâches disparaissent", async () => {
+    const { api, state, parent } = await withSubtasks();
+    expect(state.removalCount(parent)).toBe(2);
+    expect(state.removalCount(nth(state.subtasksOf(parent), 0).task)).toBe(0);
+    await state.requestRemove(parent);
+    expect(api.deleteTask).not.toHaveBeenCalled();
+    expect(state.pendingRemove).toEqual({ task: parent, count: 2 });
+    state.cancelRemove();
+    expect(state.pendingRemove).toBeNull();
+    await state.requestRemove(parent);
+    await state.confirmRemove();
+    expect(api.deleteTask).toHaveBeenCalledWith(parent.id);
+    expect(state.open).toEqual([]);
+    expect(state.subtasksOf(parent)).toEqual([]);
+
+    // Sans sous-tâche : supprimée tout de suite.
+    await state.add("Seule");
+    const alone = nth(state.open, 0);
+    await state.requestRemove(alone);
+    expect(state.pendingRemove).toBeNull();
+    expect(state.open).toEqual([]);
+  });
+
+  it("modifier une sous-tâche la met à jour sous sa tâche", async () => {
+    const { state, parent } = await withSubtasks();
+    const sub = nth(state.subtasksOf(parent), 1).task;
+    expect(
+      await state.save(sub.id, { title: "Nouvelle adresse", notes: "", due: null }),
+    ).toBeNull();
+    expect(state.subtasksOf(parent).map((s) => s.task.title)).toEqual([
+      "Cartons",
+      "Nouvelle adresse",
+    ]);
   });
 });
 

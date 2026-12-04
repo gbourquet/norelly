@@ -1644,5 +1644,22 @@
   "tasks_list_rename": "Rename",
   "tasks_delete_list_title": "Delete the list “{name}”?",
   "tasks_delete_list_body": "Its tasks ({count}) will be deleted too.",
-  "tasks_delete_list_confirm": "Delete list"
+  "tasks_delete_list_confirm": "Delete list",
+  "tasks_subtasks_progress": "{done} of {total}",
+  "tasks_subtasks_progress_label": "Subtasks done: {done} of {total}",
+  "tasks_subtasks_of": "Subtasks of “{title}”",
+  "tasks_add_subtask": "Add a subtask",
+  "tasks_add_subtask_to": "Add a subtask to “{title}”",
+  "tasks_subtask_label": "New subtask of “{title}”",
+  "tasks_subtask_placeholder": "Subtask title, then Enter",
+  "tasks_subtask_cancel": "Close",
+  "tasks_complete_title": "Mark “{title}” as done?",
+  "tasks_complete_body_one": "One of its subtasks is still to do.",
+  "tasks_complete_body_many": "{count} of its subtasks are still to do.",
+  "tasks_complete_all": "Also check the subtasks",
+  "tasks_complete_only": "Check only the task",
+  "tasks_delete_title": "Delete “{title}”?",
+  "tasks_delete_subtasks_one": "Its subtask will be deleted too.",
+  "tasks_delete_subtasks_many": "Its {count} subtasks will be deleted too.",
+  "tasks_delete_confirm": "Delete task"
 }

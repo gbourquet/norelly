@@ -1,7 +1,9 @@
 // Tâches à la souris : listes du panneau (nombre à faire, menu « ⋯ »
 // sans suppression pour la liste par défaut, « Nouvelle liste »), vue de
 // la liste (case, Modifier, Supprimer, échéance, tâches faites
-// dépliables), fenêtre de la tâche.
+// dépliables, sous-tâches avec leur avancement, « Ajouter une
+// sous-tâche », confirmations de la case et de la suppression), fenêtre
+// de la tâche.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import TaskLists from "./TaskLists.svelte";
@@ -43,9 +45,24 @@ function fakeApi() {
     renameTaskList: vi.fn(async () => undefined),
     deleteTaskList: vi.fn(async () => 0),
     listTasks: vi.fn(async (_list: number, done: boolean) => ({
-      tasks: done ? [task(3, "Lait", { done: true })] : open,
+      tasks: done ? [task(3, "Lait", { done: true })] : [...open, task(6, "Déménager")],
       next: null,
+      subtasks: done
+        ? []
+        : [
+            {
+              parent: 6,
+              done: 1,
+              total: 2,
+              items: [
+                { task: task(4, "Plan", { done: true }), below: 0 },
+                { task: task(5, "Chiffres clés"), below: 1 },
+              ],
+            },
+          ],
     })),
+    createSubtask: vi.fn(async (_parent: number, draft: { title: string }) => task(9, draft.title)),
+    completeTaskWithSubtasks: vi.fn(async () => 1),
     createTask: vi.fn(async (list: number, draft: { title: string }) => ({
       ...task(9, draft.title),
       list,
@@ -127,6 +144,73 @@ describe("vue de la liste", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await fireEvent.click(toggle);
     await waitFor(() => expect(screen.getByLabelText("Remettre « Lait » à faire")).toBeChecked());
+  });
+});
+
+describe("sous-tâches", () => {
+  it("sous sa tâche, avec l'avancement, leur case, Modifier et Supprimer", async () => {
+    const { api, tasks } = await shown();
+    const onOpen = vi.fn();
+    render(TasksView, { props: { tasks, onOpen } });
+    const items = screen.getByRole("list", { name: "Sous-tâches de « Déménager »" });
+    expect(items).toBeInTheDocument();
+    expect(screen.getByText("1 sur 2")).toBeInTheDocument();
+    expect(screen.getByText("Sous-tâches faites : 1 sur 2")).toBeInTheDocument();
+    expect(screen.getByLabelText("Remettre « Plan » à faire")).toBeChecked();
+    await fireEvent.click(screen.getByLabelText("Marquer « Chiffres clés » comme faite"));
+    expect(api.setTaskDone).toHaveBeenCalledWith(5, true, "Europe/Paris");
+    await fireEvent.click(screen.getByRole("button", { name: "Modifier « Plan »" }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 4 }));
+  });
+
+  it("« Ajouter une sous-tâche » ouvre un champ, Entrée l'ajoute", async () => {
+    const { api, tasks } = await shown();
+    render(TasksView, { props: { tasks, onOpen: vi.fn() } });
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Ajouter une sous-tâche à « Pain »" }),
+    );
+    const field = screen.getByLabelText("Nouvelle sous-tâche de « Pain »");
+    await fireEvent.input(field, { target: { value: " Farine " } });
+    await fireEvent.submit(field);
+    expect(api.createSubtask).toHaveBeenCalledWith(
+      1,
+      { title: "Farine", notes: "", due: null },
+      "Europe/Paris",
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+    expect(screen.queryByLabelText("Nouvelle sous-tâche de « Pain »")).not.toBeInTheDocument();
+  });
+
+  it("cocher une tâche aux sous-tâches à faire demande ; supprimer dit combien", async () => {
+    const { api, tasks } = await shown();
+    render(TasksView, { props: { tasks, onOpen: vi.fn() } });
+    await fireEvent.click(screen.getByLabelText("Marquer « Déménager » comme faite"));
+    expect(api.setTaskDone).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText("Une de ses sous-tâches est encore à faire."),
+    ).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Cocher aussi les sous-tâches" }));
+    expect(api.completeTaskWithSubtasks).toHaveBeenCalledWith(6);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Supprimer « Déménager »" }));
+    expect(api.deleteTask).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText("Ses 2 sous-tâches seront supprimées elles aussi."),
+    ).toBeInTheDocument();
+    // Boutons inactifs tant que la coche précédente se termine.
+    const confirm = screen.getByRole("button", { name: "Supprimer la tâche" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await fireEvent.click(confirm);
+    expect(api.deleteTask).toHaveBeenCalledWith(6);
+
+    // Une sous-tâche qui en emporte une autre (niveau reçu plus profond).
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Supprimer « Chiffres clés »" }),
+      ).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Supprimer « Chiffres clés »" }));
+    expect(await screen.findByText("Sa sous-tâche sera supprimée elle aussi.")).toBeInTheDocument();
   });
 });
 

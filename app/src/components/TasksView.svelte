@@ -2,7 +2,10 @@
   // Tâches de la liste choisie : champ « Ajouter une tâche » (Entrée ou
   // bouton « Ajouter »), tâches à faire avec leur case, leur échéance et
   // les boutons « Modifier » et « Supprimer » ; un clic sur le titre
-  // ouvre aussi la tâche. Les tâches faites se consultent en dépliant
+  // ouvre aussi la tâche. Sous chaque tâche, ses sous-tâches et
+  // « Ajouter une sous-tâche » (TaskSubtasks) ; cocher ou supprimer une
+  // tâche qui a des sous-tâches passe par une confirmation
+  // (TaskConfirmDialogs). Les tâches faites se consultent en dépliant
   // leur section, sous la liste. Textes affichés échappés.
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
@@ -15,6 +18,8 @@
   import { activeLocale } from "../lib/i18n";
   import type { TaskDto } from "../lib/ipc/api";
   import { dueText, type TasksState } from "../lib/tasks.svelte";
+  import TaskSubtasks from "./TaskSubtasks.svelte";
+  import TaskConfirmDialogs from "./TaskConfirmDialogs.svelte";
 
   interface Props {
     tasks: TasksState;
@@ -49,7 +54,11 @@
       checked={task.done}
       title={checkLabel}
       aria-label={checkLabel}
-      onchange={() => void tasks.setDone(task, !task.done)}
+      onchange={(e) => {
+        // La case suit l'état lu : un dialogue peut encore l'annuler.
+        e.currentTarget.checked = task.done;
+        void tasks.requestDone(task);
+      }}
     />
     <button
       class="title"
@@ -90,7 +99,7 @@
       type="button"
       title={m.tasks_delete_task({ title: task.title })}
       aria-label={m.tasks_delete_task({ title: task.title })}
-      onclick={() => void tasks.remove(task)}
+      onclick={() => void tasks.requestRemove(task)}
     >
       <TrashIcon size={16} aria-hidden="true" />
       <span class="row-label">{m.tasks_delete()}</span>
@@ -140,6 +149,7 @@
     <ul class="list">
       {#each tasks.open as task (task.id)}
         {@render row(task)}
+        <TaskSubtasks {tasks} {task} {onOpen} />
       {/each}
     </ul>
   {/if}
@@ -166,6 +176,7 @@
         <ul class="list">
           {#each tasks.done as task (task.id)}
             {@render row(task)}
+            <TaskSubtasks {tasks} {task} {onOpen} />
           {/each}
         </ul>
       {/if}
@@ -178,6 +189,8 @@
     </button>
   {/if}
 </section>
+
+<TaskConfirmDialogs {tasks} />
 
 <style>
   .tasks-view {
@@ -229,6 +242,11 @@
     gap: var(--space-2);
     padding: var(--space-2) var(--space-1);
     border-bottom: 1px solid var(--color-border);
+  }
+
+  /* Le trait de séparation passe sous les sous-tâches de la tâche. */
+  .task:has(+ :global(.subtasks)) {
+    border-bottom: none;
   }
 
   .task:hover {

@@ -97,7 +97,7 @@ fn lien_vers_le_mail_jamais_ecrit_ni_lu() {
     input.title = "Relire".to_owned();
     input.mail_link =
         Some(MailLink::new(AccountId::new(3).unwrap(), "secret.42@example.org").unwrap());
-    let task = Task::from_stored(input).unwrap();
+    let task = Task::new(input, &norelly_calendar::JiffTimeZones).unwrap();
     let written = String::from_utf8(
         ICalendarCodec
             .encode_task(&task, Instant::from_unix_seconds(0).unwrap())

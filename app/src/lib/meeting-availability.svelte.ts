@@ -7,12 +7,7 @@
 // Les heures reçues sont des heures murales du fuseau de l'utilisateur
 // (`AAAA-MM-JJTHH:MM:SS`).
 
-import type {
-  Api,
-  AvailabilityDto,
-  AvailabilitySourceDto,
-  TimeSlotDto,
-} from "./ipc/api";
+import type { Api, AvailabilityDto, AvailabilitySourceDto, TimeSlotDto } from "./ipc/api";
 import { clockMinutes, type EventForm } from "./event-editor.svelte";
 import { daysBetween, parseIsoDate } from "./calendar-dates";
 import { formatDay, formatTime } from "./calendar-format";
@@ -134,21 +129,23 @@ export function availabilityMail(
   locale: string,
   zone = "",
 ): { subject: string; text: string } {
-  const days = new Map<string, string[]>();
+  // Dates « AAAA-MM-JJ » : clés non numériques, gardées dans l'ordre.
+  const days: Record<string, string[]> = {};
   for (const slot of free) {
     const day = slot.start.slice(0, 10);
     const range = m.availability_mail_range({
       start: formatTime(slot.start, locale),
       end: formatTime(slot.end, locale),
     });
-    days.set(day, [...(days.get(day) ?? []), range]);
+    days[day] = [...(days[day] ?? []), range];
   }
   const lines: string[] = [];
-  if (days.size === 0) {
+  const entries = Object.entries(days);
+  if (entries.length === 0) {
     lines.push(m.availability_mail_none());
   } else {
     lines.push(m.availability_mail_intro(), "");
-    for (const [day, ranges] of days) {
+    for (const [day, ranges] of entries) {
       const label = formatDay(day, locale, { weekday: "long", day: "numeric", month: "long" });
       lines.push(m.availability_mail_line({ day: label, times: ranges.join(", ") }));
     }
@@ -177,7 +174,11 @@ export class MeetingAvailability {
   /** Demande les disponibilités de la réunion saisie `form` (participants,
    * durée), sur la semaine qui commence le jour de la réunion, pour le
    * compte `account` qui organise. Rien si la date est illisible. */
-  async load(form: EventForm, account: number | null, exclude: string | null = null): Promise<void> {
+  async load(
+    form: EventForm,
+    account: number | null,
+    exclude: string | null = null,
+  ): Promise<void> {
     let first;
     try {
       first = parseIsoDate(form.startDate);

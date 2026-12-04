@@ -134,7 +134,8 @@
       <ul class="band">
         {#each rows as row, i (i)}
           <li class="row">
-            <span class="who" title={row.label}>{i === 0 ? row.label : personLabel(row.label)}</span>
+            <span class="who" title={row.label}>{i === 0 ? row.label : personLabel(row.label)}</span
+            >
             <span class="track" class:unknown={!row.known}>
               {#if !row.known}
                 <span class="unknown-text">{m.availability_unknown()}</span>

@@ -83,9 +83,7 @@ describe("disponibilités dans le dialogue d'une réunion", () => {
     await screen.findByText("Vous");
     expect(screen.getByText("Bob", { selector: ".who" })).toBeInTheDocument();
     expect(screen.getByText("inconnues")).toBeInTheDocument();
-    expect(
-      screen.getByText(/L'agenda en ligne de ce compte n'est pas relié/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/L'agenda en ligne de ce compte n'est pas relié/)).toBeInTheDocument();
 
     await fireEvent.click(screen.getByRole("button", { name: /8 décembre/ }));
     expect(editor.form).toMatchObject({

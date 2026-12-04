@@ -135,9 +135,7 @@ describe("textes", () => {
     expect(monday).toContain("12:00");
     expect(monday).toContain("14:00");
     expect(lines.filter((l) => l.includes("2 juin"))).toHaveLength(1);
-    expect(lines.indexOf(monday ?? "")).toBeLessThan(
-      lines.findIndex((l) => l.includes("2 juin")),
-    );
+    expect(lines.indexOf(monday ?? "")).toBeLessThan(lines.findIndex((l) => l.includes("2 juin")));
   });
 
   it("mail des disponibilités sans moment libre", () => {

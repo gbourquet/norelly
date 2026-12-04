@@ -292,8 +292,15 @@ async fn chaque_ecriture_marque_sa_liste_a_synchroniser() {
     assert_eq!(changed(&t).len(), 5);
 }
 
-#[tokio::test]
-async fn supprimer_une_liste_reliee_oublie_son_lien() {
+/// Liste reliée à une liste du serveur (`writable` : droit d'écriture),
+/// pour un nouveau compte relié ; son compte et ses liens.
+async fn linked_list(
+    t: &TestApp,
+    writable: bool,
+) -> (
+    norelly_domain::account::AccountId,
+    Vec<norelly_domain::calendar::remote::tasks::RemoteTaskListLink>,
+) {
     use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
     use norelly_domain::calendar::remote::tasks::PlannedTaskListLink;
     use norelly_domain::calendar::remote::{DavUrl, RemoteCalendar};
@@ -303,7 +310,6 @@ async fn supprimer_une_liste_reliee_oublie_son_lien() {
     };
     use norelly_domain::tasks::list::TaskList;
 
-    let t = test_app().await;
     let account = t
         .state()
         .accounts
@@ -349,7 +355,7 @@ async fn supprimer_une_liste_reliee_oublie_son_lien() {
                     color: None,
                     events: false,
                     tasks: true,
-                    writable: true,
+                    writable,
                     supports_sync: true,
                 },
                 list: TaskList {
@@ -359,21 +365,48 @@ async fn supprimer_une_liste_reliee_oublie_son_lien() {
         )
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
+    (account.id(), links)
+}
+
+#[tokio::test]
+async fn supprimer_une_liste_reliee_oublie_son_lien() {
+    use norelly_domain::ports::TaskSyncStore;
+
+    let t = test_app().await;
+    let (account, links) = linked_list(&t, true).await;
+    let store = &t.state().tasks.store;
     assert_eq!(links.len(), 1);
     let list = ok(id32(links[0].list.get()));
 
     let linked = store
-        .remote_task_lists(account.id())
+        .remote_task_lists(account)
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(linked, links);
 
     assert_eq!(ok(delete_task_list(t.state(), list).await), 0);
     let left = store
-        .remote_task_lists(account.id())
+        .remote_task_lists(account)
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(left, vec![]);
+}
+
+#[tokio::test]
+async fn une_liste_en_lecture_seule_refuse_les_modifications() {
+    let t = test_app().await;
+    let (_, links) = linked_list(&t, false).await;
+    let list = ok(id32(links[0].list.get()));
+    let local = new_list(&t, "Maison").await;
+    let lists = ok(list_task_lists(t.state()).await);
+    assert!(lists.iter().any(|l| l.id == list && l.read_only));
+    assert!(lists.iter().any(|l| l.id == local && !l.read_only));
+    assert_eq!(
+        code(create_task(t.state(), list, draft("Pain"), ZONE.into()).await),
+        (ErrorCodeDto::TaskListReadOnly, Some(FieldDto::TaskList))
+    );
+    // La liste elle-même reste à soi : renommée ici.
+    ok(rename_task_list(t.state(), list, "Lecture".into()).await);
 }
 
 #[tokio::test]

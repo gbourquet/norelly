@@ -3033,6 +3033,11 @@ export type ErrorCodeDto =
 "task_list_export_empty" | 
 /**  Liste trop grosse pour un fichier qui se réimporte. */
 "task_list_export_too_large" | 
+/**
+ *  Liste de tâches reliée à une liste du serveur en lecture seule :
+ *  ses tâches ne s'écrivent pas ici.
+ */
+"task_list_read_only" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -4792,6 +4797,11 @@ export type TaskListDto = {
 	default: boolean,
 	open: number,
 	done: number,
+	/**
+	 *  Reliée à une liste du serveur en lecture seule : ses tâches se
+	 *  lisent sans se créer, se modifier, se cocher ni se supprimer ici.
+	 */
+	read_only: boolean,
 };
 
 /**  Liste de tâches exportée. */

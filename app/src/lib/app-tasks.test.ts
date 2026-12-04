@@ -16,7 +16,7 @@ vi.mock("./ipc/api", () => ({
       return ensured.names.length === 1;
     }),
     listTaskLists: vi.fn(async () => [
-      { id: 1, name: ensured.names[0], default: true, open: 0, done: 0 },
+      { id: 1, name: ensured.names[0], default: true, open: 0, done: 0, read_only: false },
     ]),
     listTasks: vi.fn(async () => ({ tasks: [], next: null })),
   },

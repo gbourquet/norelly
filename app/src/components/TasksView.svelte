@@ -16,6 +16,7 @@
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import NotesIcon from "@lucide/svelte/icons/notebook-pen";
   import ClockIcon from "@lucide/svelte/icons/calendar-clock";
+  import LockIcon from "@lucide/svelte/icons/lock";
   import { m } from "../lib/paraglide/messages.js";
   import { activeLocale } from "../lib/i18n";
   import type { TaskDto, TaskFilterDto, TaskOrderDto } from "../lib/ipc/api";
@@ -33,6 +34,8 @@
   let title = $state("");
   let adding = $state(false);
   const list = $derived(tasks.selected);
+  /** Liste reliée en lecture seule : ses tâches se consultent seulement. */
+  const readOnly = $derived(list?.read_only ?? false);
 
   const FILTERS: { value: TaskFilterDto; label: () => string }[] = [
     { value: "open", label: m.tasks_filter_open },
@@ -67,20 +70,16 @@
       class="check"
       type="checkbox"
       checked={task.done}
-      title={checkLabel}
+      title={readOnly ? m.tasks_list_read_only() : checkLabel}
       aria-label={checkLabel}
+      disabled={readOnly}
       onchange={(e) => {
         // La case suit l'état lu : un dialogue peut encore l'annuler.
         e.currentTarget.checked = task.done;
         void tasks.requestDone(task);
       }}
     />
-    <button
-      class="title"
-      type="button"
-      title={m.tasks_edit_task({ title: task.title })}
-      onclick={() => onOpen(task)}
-    >
+    {#snippet content()}
       <span class="heading">
         <span class="text">{task.title}</span>
         {#if task.priority !== null}
@@ -110,27 +109,41 @@
           {/if}
         </span>
       {/if}
-    </button>
-    <button
-      class="btn btn-ghost row-action"
-      type="button"
-      title={m.tasks_edit_task({ title: task.title })}
-      aria-label={m.tasks_edit_task({ title: task.title })}
-      onclick={() => onOpen(task)}
-    >
-      <PencilIcon size={16} aria-hidden="true" />
-      <span class="row-label">{m.tasks_edit()}</span>
-    </button>
-    <button
-      class="btn btn-ghost row-action"
-      type="button"
-      title={m.tasks_delete_task({ title: task.title })}
-      aria-label={m.tasks_delete_task({ title: task.title })}
-      onclick={() => void tasks.requestRemove(task)}
-    >
-      <TrashIcon size={16} aria-hidden="true" />
-      <span class="row-label">{m.tasks_delete()}</span>
-    </button>
+    {/snippet}
+    {#if readOnly}
+      <div class="title">{@render content()}</div>
+    {:else}
+      <button
+        class="title"
+        type="button"
+        title={m.tasks_edit_task({ title: task.title })}
+        onclick={() => onOpen(task)}
+      >
+        {@render content()}
+      </button>
+    {/if}
+    {#if !readOnly}
+      <button
+        class="btn btn-ghost row-action"
+        type="button"
+        title={m.tasks_edit_task({ title: task.title })}
+        aria-label={m.tasks_edit_task({ title: task.title })}
+        onclick={() => onOpen(task)}
+      >
+        <PencilIcon size={16} aria-hidden="true" />
+        <span class="row-label">{m.tasks_edit()}</span>
+      </button>
+      <button
+        class="btn btn-ghost row-action"
+        type="button"
+        title={m.tasks_delete_task({ title: task.title })}
+        aria-label={m.tasks_delete_task({ title: task.title })}
+        onclick={() => void tasks.requestRemove(task)}
+      >
+        <TrashIcon size={16} aria-hidden="true" />
+        <span class="row-label">{m.tasks_delete()}</span>
+      </button>
+    {/if}
   </li>
 {/snippet}
 
@@ -139,32 +152,39 @@
     <h1>{list?.name ?? ""}</h1>
   </header>
 
-  <form
-    class="add"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void add();
-    }}
-  >
-    <label class="add-field">
-      <span class="visually-hidden">{m.tasks_add_label()}</span>
-      <input
-        class="input"
-        type="text"
-        bind:value={title}
-        placeholder={m.tasks_add_placeholder()}
-        disabled={list === null}
-      />
-    </label>
-    <button
-      class="btn btn-primary"
-      type="submit"
-      disabled={list === null || adding || title.trim() === ""}
+  {#if readOnly}
+    <p class="read-only" role="note">
+      <LockIcon size={16} aria-hidden="true" />
+      <span>{m.tasks_read_only_note()}</span>
+    </p>
+  {:else}
+    <form
+      class="add"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void add();
+      }}
     >
-      <PlusIcon size={16} aria-hidden="true" />
-      <span>{m.tasks_add_button()}</span>
-    </button>
-  </form>
+      <label class="add-field">
+        <span class="visually-hidden">{m.tasks_add_label()}</span>
+        <input
+          class="input"
+          type="text"
+          bind:value={title}
+          placeholder={m.tasks_add_placeholder()}
+          disabled={list === null}
+        />
+      </label>
+      <button
+        class="btn btn-primary"
+        type="submit"
+        disabled={list === null || adding || title.trim() === ""}
+      >
+        <PlusIcon size={16} aria-hidden="true" />
+        <span>{m.tasks_add_button()}</span>
+      </button>
+    </form>
+  {/if}
 
   {#if tasks.error}
     <p class="error" role="alert">{tasks.error}</p>
@@ -249,6 +269,14 @@
 <TaskConfirmDialogs {tasks} />
 
 <style>
+  .read-only {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+    color: var(--color-text-muted);
+  }
+
   .tasks-view {
     display: flex;
     flex-direction: column;

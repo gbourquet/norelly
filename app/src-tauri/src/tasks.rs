@@ -243,12 +243,14 @@ fn list_dto(summary: &TaskListSummary) -> Result<TaskListDto, IpcError> {
         default: summary.stored.default,
         open: u32::try_from(summary.open).unwrap_or(u32::MAX),
         done: u32::try_from(summary.done).unwrap_or(u32::MAX),
+        read_only: summary.read_only,
     })
 }
 
 /// Refus en code : saisie refusée (titre, notes, échéance, dont celle
 /// qu'une tâche répétée ne peut perdre), nom de liste
-/// pris ou invalide, liste par défaut, liste ou tâche inconnues ; le reste
+/// pris ou invalide, liste par défaut, liste en lecture seule, liste ou
+/// tâche inconnues ; le reste
 /// est une erreur de stockage.
 pub(crate) fn failure(e: TaskFailure) -> IpcError {
     match e {
@@ -276,6 +278,10 @@ pub(crate) fn failure(e: TaskFailure) -> IpcError {
         TaskFailure::Store(TaskStoreError::DefaultList) => IpcError {
             field: Some(FieldDto::TaskList),
             ..IpcError::new(ErrorCodeDto::TaskListDefault)
+        },
+        TaskFailure::Store(TaskStoreError::ReadOnlyList) => IpcError {
+            field: Some(FieldDto::TaskList),
+            ..IpcError::new(ErrorCodeDto::TaskListReadOnly)
         },
         TaskFailure::Store(e) => IpcError::storage(e),
     }
@@ -349,6 +355,7 @@ pub async fn create_task_list(
         stored,
         open: 0,
         done: 0,
+        read_only: false,
     })
 }
 

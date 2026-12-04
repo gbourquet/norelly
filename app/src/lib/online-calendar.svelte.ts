@@ -55,6 +55,11 @@ export class OnlineCalendarState {
   choices = $state<OnlineCalendarChoiceDto[] | null>(null);
   /** Adresses des agendas cochés. */
   chosen = $state<string[]>([]);
+  /** Listes de tâches trouvées (une collection mixte figure aussi parmi
+   * les agendas) ; `null` tant qu'aucune recherche n'a abouti. */
+  listChoices = $state<OnlineCalendarChoiceDto[] | null>(null);
+  /** Adresses des listes de tâches cochées. */
+  chosenLists = $state<string[]>([]);
   busy = $state(false);
   error = $state<string | null>(null);
   readonly linked = $derived(this.status?.link != null);
@@ -66,7 +71,9 @@ export class OnlineCalendarState {
       this.hostToConfirm === null &&
       (this.sameAsMail || this.password !== ""),
   );
-  readonly canLink = $derived(!this.busy && this.choices !== null && this.chosen.length > 0);
+  readonly canLink = $derived(
+    !this.busy && this.choices !== null && (this.chosen.length > 0 || this.chosenLists.length > 0),
+  );
   /** Numéro de l'ouverture en cours : une réponse arrivée après une
    * ouverture suivante (autre compte, ou le même rouvert) ne touche ni
    * l'affichage, ni `busy`, ni `status`. */
@@ -87,6 +94,8 @@ export class OnlineCalendarState {
     this.#stepToConfirm = null;
     this.choices = null;
     this.chosen = [];
+    this.listChoices = null;
+    this.chosenLists = [];
     this.error = null;
     this.busy = false;
     try {
@@ -111,6 +120,17 @@ export class OnlineCalendarState {
     this.#stepToConfirm = null;
     this.choices = null;
     this.chosen = [];
+    this.listChoices = null;
+    this.chosenLists = [];
+  }
+
+  /** Coche ou décoche une liste de tâches trouvée. */
+  toggleList(url: string): void {
+    this.chosenLists = this.chosenLists.includes(url)
+      ? this.chosenLists.filter((u) => u !== url)
+      : (this.listChoices ?? [])
+          .map((c) => c.url)
+          .filter((u) => u === url || this.chosenLists.includes(u));
   }
 
   /** Coche ou décoche un agenda trouvé. */
@@ -202,12 +222,16 @@ export class OnlineCalendarState {
       this.#stepToConfirm = found.confirm_step;
       this.choices = null;
       this.chosen = [];
+      this.listChoices = null;
+      this.chosenLists = [];
       return;
     }
     this.hostToConfirm = null;
     this.#stepToConfirm = null;
     this.choices = found.calendars;
     this.chosen = found.calendars.map((c) => c.url);
+    this.listChoices = found.task_lists;
+    this.chosenLists = found.task_lists.map((c) => c.url);
   }
 
   /** Rust oublie la recherche en cours du compte `account` (mot de passe
@@ -220,17 +244,24 @@ export class OnlineCalendarState {
     }
   }
 
-  /** Relie les agendas cochés (Rust synchronise aussitôt) ; `fallbackName`
-   * nomme un agenda que le serveur ne nomme pas. Vrai si relié et si la
-   * fenêtre n'a pas été rouverte entre-temps. */
-  async link(fallbackName: string): Promise<boolean> {
+  /** Relie les agendas et les listes de tâches cochés (Rust synchronise
+   * aussitôt) ; `fallbackName` nomme un agenda que le serveur ne nomme
+   * pas, `listFallbackName` une liste. Vrai si relié et si la fenêtre n'a
+   * pas été rouverte entre-temps. */
+  async link(fallbackName: string, listFallbackName: string): Promise<boolean> {
     const account = this.account;
     const opening = this.#opening;
     if (!this.canLink || account === null) return false;
     this.busy = true;
     this.error = null;
     try {
-      const status = await this.#api.linkOnlineCalendars(account, this.chosen, fallbackName);
+      const status = await this.#api.linkOnlineCalendars(
+        account,
+        this.chosen,
+        fallbackName,
+        this.chosenLists,
+        listFallbackName,
+      );
       if (opening !== this.#opening) return false;
       this.status = status;
       this.password = "";

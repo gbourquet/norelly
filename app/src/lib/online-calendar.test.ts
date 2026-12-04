@@ -46,6 +46,23 @@ const choices: OnlineCalendarChoiceDto[] = [
   },
 ];
 
+const lists: OnlineCalendarChoiceDto[] = [
+  {
+    url: "https://dav.example.com/cal/home/",
+    name: "Maison",
+    color: null,
+    writable: true,
+    default: false,
+  },
+  {
+    url: "https://dav.example.com/cal/courses/",
+    name: "Courses",
+    color: null,
+    writable: false,
+    default: false,
+  },
+];
+
 function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
   let status = start;
   const api = {
@@ -59,19 +76,19 @@ function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
       confirm_host: null,
       confirm_step: null,
       calendars: choices,
-      task_lists: [],
+      task_lists: lists,
     })),
     confirmOnlineCalendarHost: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
       confirm_host: null,
       confirm_step: null,
       calendars: choices,
-      task_lists: [],
+      task_lists: lists,
     })),
     skipOnlineCalendarHost: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
       confirm_host: null,
       confirm_step: null,
       calendars: choices,
-      task_lists: [],
+      task_lists: lists,
     })),
     forgetOnlineCalendarSearch: vi.fn(async () => null),
     linkOnlineCalendars: vi.fn(async () => {
@@ -130,8 +147,14 @@ describe("agenda en ligne d'un compte", () => {
     expect(state.chosen).toEqual(choices.map((c) => c.url));
     state.toggle(choices[1]?.url ?? "");
     expect(state.chosen).toEqual([choices[0]?.url]);
-    expect(await state.link("Agenda en ligne")).toBe(true);
-    expect(api.linkOnlineCalendars).toHaveBeenCalledWith(1, [choices[0]?.url], "Agenda en ligne");
+    expect(await state.link("Agenda en ligne", "Tâches")).toBe(true);
+    expect(api.linkOnlineCalendars).toHaveBeenCalledWith(
+      1,
+      [choices[0]?.url],
+      "Agenda en ligne",
+      lists.map((l) => l.url),
+      "Tâches",
+    );
     expect(state.linked).toBe(true);
     expect(state.choices).toBeNull();
     expect(state.password).toBe("");
@@ -410,7 +433,7 @@ describe("agenda en ligne d'un compte", () => {
       await state.search();
       const running =
         action === "link"
-          ? state.link("Agenda")
+          ? state.link("Agenda", "Tâches")
           : action === "sync"
             ? state.sync()
             : state.unlink();
@@ -444,7 +467,7 @@ describe("agenda en ligne d'un compte", () => {
     const state = new OnlineCalendarState(api);
     await state.open(1);
     await state.search();
-    const linking = state.link("Agenda");
+    const linking = state.link("Agenda", "Tâches");
     api.onlineCalendarStatus.mockResolvedValue({ ...none, account: 2 });
     await state.open(2);
     await state.search();
@@ -496,7 +519,33 @@ describe("agenda en ligne d'un compte", () => {
     await state.open(1);
     await state.search();
     for (const c of choices) state.toggle(c.url);
+    expect(state.canLink).toBe(true);
+    for (const l of lists) state.toggleList(l.url);
     expect(state.canLink).toBe(false);
+  });
+
+  it("propose les listes de tâches à côté des agendas, toutes cochées ; des listes seules se relient", async () => {
+    const api = fakeApi();
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    expect(state.listChoices).toEqual(lists);
+    expect(state.chosenLists).toEqual(lists.map((l) => l.url));
+    for (const c of choices) state.toggle(c.url);
+    state.toggleList(lists[0]?.url ?? "");
+    expect(state.chosenLists).toEqual([lists[1]?.url]);
+    // Une même adresse cochée comme agenda ne touche pas la liste.
+    expect(state.chosen).toEqual([]);
+    expect(await state.link("Agenda", "Tâches")).toBe(true);
+    expect(api.linkOnlineCalendars).toHaveBeenCalledWith(
+      1,
+      [],
+      "Agenda",
+      [lists[1]?.url],
+      "Tâches",
+    );
+    expect(state.listChoices).toBeNull();
+    expect(state.chosenLists).toEqual([]);
   });
 
   it("adresse modifiée : les agendas trouvés ne valent plus", async () => {
@@ -506,6 +555,8 @@ describe("agenda en ligne d'un compte", () => {
     state.edited();
     expect(state.choices).toBeNull();
     expect(state.chosen).toEqual([]);
+    expect(state.listChoices).toBeNull();
+    expect(state.chosenLists).toEqual([]);
   });
 
   it("montre l'erreur d'une recherche refusée sans perdre la saisie", async () => {

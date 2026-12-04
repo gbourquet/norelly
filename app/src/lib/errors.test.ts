@@ -287,6 +287,7 @@ describe("traduction des erreurs IPC", () => {
       task_list_default: true,
       task_list_export_empty: true,
       task_list_export_too_large: true,
+      task_list_read_only: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {

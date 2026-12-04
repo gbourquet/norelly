@@ -9,6 +9,7 @@
   import DownloadIcon from "@lucide/svelte/icons/download";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import LockIcon from "@lucide/svelte/icons/lock";
   import { m } from "../lib/paraglide/messages.js";
   import type { TaskListDto } from "../lib/ipc/api";
   import type { CommandRegistry } from "../lib/commands/registry";
@@ -50,6 +51,12 @@
           onclick={() => void tasks.select(list.id)}
         >
           <span class="name">{list.name}</span>
+          {#if list.read_only}
+            {@const readOnly = m.tasks_list_read_only()}
+            <span class="badge" role="img" title={readOnly} aria-label={readOnly}>
+              <LockIcon size={14} aria-hidden="true" />
+            </span>
+          {/if}
           {#if list.open > 0}
             <span class="count" aria-label={m.tasks_open_count({ count: list.open })}
               >{list.open}</span
@@ -108,6 +115,12 @@
 </section>
 
 <style>
+  .badge {
+    display: inline-flex;
+    flex: none;
+    color: var(--color-text-muted);
+  }
+
   .task-lists {
     padding: 0 var(--space-2);
   }

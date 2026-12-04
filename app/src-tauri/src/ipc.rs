@@ -357,6 +357,9 @@ pub enum ErrorCodeDto {
     TaskListExportEmpty,
     /// Liste trop grosse pour un fichier qui se réimporte.
     TaskListExportTooLarge,
+    /// Liste de tâches reliée à une liste du serveur en lecture seule :
+    /// ses tâches ne s'écrivent pas ici.
+    TaskListReadOnly,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -3984,6 +3987,9 @@ pub struct TaskListDto {
     pub default: bool,
     pub open: u32,
     pub done: u32,
+    /// Reliée à une liste du serveur en lecture seule : ses tâches se
+    /// lisent sans se créer, se modifier, se cocher ni se supprimer ici.
+    pub read_only: bool,
 }
 
 /// Échéance d'une tâche : un jour, ou un jour et une heure murale du

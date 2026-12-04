@@ -15,8 +15,9 @@ import { TasksState, type TasksApi } from "../lib/tasks.svelte";
 import type { TaskDto, TaskListDto, TaskPriorityDto } from "../lib/ipc/api";
 
 const lists: TaskListDto[] = [
-  { id: 1, name: "Mes tâches", default: true, open: 2, done: 1 },
-  { id: 2, name: "Courses", default: false, open: 0, done: 0 },
+  { id: 1, name: "Mes tâches", default: true, open: 2, done: 1, read_only: false },
+  { id: 2, name: "Courses", default: false, open: 0, done: 0, read_only: false },
+  { id: 3, name: "Lectures", default: false, open: 1, done: 0, read_only: true },
 ];
 
 const task = (id: number, title: string, extra: Partial<TaskDto> = {}): TaskDto => ({
@@ -125,6 +126,8 @@ describe("panneau des listes", () => {
     expect(screen.getByLabelText("2 à faire")).toBeInTheDocument();
     expect(screen.getByLabelText("Actions de la liste Mes tâches")).toBeInTheDocument();
     expect(screen.getByLabelText("Actions de la liste Courses")).toBeInTheDocument();
+    // Seule la liste en lecture seule porte le cadenas.
+    expect(screen.getAllByLabelText("En lecture seule")).toHaveLength(1);
     await fireEvent.click(screen.getByRole("button", { name: "Nouvelle liste" }));
     expect(created).toHaveBeenCalled();
   });
@@ -154,6 +157,22 @@ describe("panneau des listes", () => {
 });
 
 describe("vue de la liste", () => {
+  it("liste en lecture seule : consultée sans ajout, case, Modifier ni Supprimer", async () => {
+    const { tasks } = await shown();
+    await tasks.select(3);
+    render(TasksView, { props: { tasks, onOpen: vi.fn() } });
+    expect(
+      screen.getByText(
+        "Liste en lecture seule sur le serveur : ses tâches se consultent ici, elles se modifient sur le serveur.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Ajouter une tâche, puis Entrée")).toBeNull();
+    expect(screen.getByLabelText("Marquer « Pain » comme faite")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Modifier « Pain »" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Supprimer « Pain »" })).toBeNull();
+    expect(screen.getByText("Pain")).toBeInTheDocument();
+  });
+
   it("case, Modifier et Supprimer visibles sur chaque tâche ; échéance et notes", async () => {
     const { api, tasks } = await shown();
     const onOpen = vi.fn();

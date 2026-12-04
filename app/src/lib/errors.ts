@@ -468,6 +468,8 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_task_list_export_empty();
     case "task_list_export_too_large":
       return m.err_task_list_export_too_large();
+    case "task_list_read_only":
+      return m.err_task_list_read_only();
     case "internal":
       return m.err_internal();
   }

@@ -87,12 +87,19 @@ function fakeApi() {
     listTaskLists: vi.fn(async () => counts()),
     ensureDefaultTaskList: vi.fn(async (name: string) => {
       if (lists.some((l) => l.default)) return false;
-      lists.push({ id: nextId++, name, default: true, open: 0, done: 0 });
+      lists.push({ id: nextId++, name, default: true, open: 0, done: 0, read_only: false });
       return true;
     }),
     createTaskList: vi.fn(async (name: string) => {
       if (taken(name, null)) throw new IpcFailure("task_list_exists", "task_list_name", null);
-      const list = { id: nextId++, name: name.trim(), default: false, open: 0, done: 0 };
+      const list = {
+        id: nextId++,
+        name: name.trim(),
+        default: false,
+        open: 0,
+        done: 0,
+        read_only: false,
+      };
       lists.push(list);
       return list;
     }),

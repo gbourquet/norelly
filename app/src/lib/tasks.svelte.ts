@@ -323,7 +323,9 @@ export class TasksState {
     if (id === null) return null;
     try {
       const task = await this.#api.createTask(id, draft, this.#zone());
-      if (this.#openNext === null) this.open = [...this.open, task];
+      // Hors vue par défaut, la vue relue la range (ou l'écarte).
+      if (!this.#isDefault) await this.#reload();
+      else if (this.#openNext === null) this.open = [...this.open, task];
       await this.#refreshCounts();
       return null;
     } catch (e) {

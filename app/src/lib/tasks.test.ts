@@ -390,6 +390,20 @@ describe("tâches", () => {
     expect(state.open.map((t) => t.title)).toEqual(["B", "A"]);
   });
 
+  it("hors vue par défaut, une tâche créée depuis la fenêtre relit la vue", async () => {
+    const { state } = await opened();
+    await state.add("A");
+    await state.setPriority(nth(state.open, 0), "low");
+    await state.setView("open", "priority");
+    expect(await state.create({ title: "B", notes: "", due: null, mail: null })).toBe(null);
+    // Sans priorité : après « A », à sa place dans le tri.
+    expect(state.open.map((t) => t.title)).toEqual(["A", "B"]);
+    await state.setView("done", "added");
+    expect(await state.create({ title: "C", notes: "", due: null, mail: null })).toBe(null);
+    // Tâche à faire : hors du filtre « Terminées ».
+    expect(state.open).toEqual([]);
+  });
+
   it("une erreur de lecture s'affiche sans rien casser", async () => {
     const api = fakeApi();
     api.listTaskLists.mockRejectedValueOnce(new IpcFailure("storage", null, null));

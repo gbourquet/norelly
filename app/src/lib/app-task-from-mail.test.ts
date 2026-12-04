@@ -86,6 +86,8 @@ const linkedTask: TaskDto = {
   notes: "",
   due: null,
   done: false,
+  priority: null,
+  in_process: false,
   mail: { account: 1, message_id: "rap.1@example.com" },
 };
 

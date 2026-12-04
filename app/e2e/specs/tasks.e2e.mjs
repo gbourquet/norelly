@@ -12,6 +12,9 @@
 //   retrait avec l'avancement (« 1 sur 2 ») ; cocher la tâche propose de
 //   cocher aussi ses sous-tâches ; la supprimer dit combien de
 //   sous-tâches partent avec elle ;
+// - la fenêtre de la tâche règle sa priorité et la marque « En cours » :
+//   étiquettes dans la liste ; les menus « Afficher » et « Trier par »
+//   filtrent (en retard, toutes) et trient (priorité) la liste ;
 // - « Nouvelle liste » crée une liste, choisie aussitôt ; un nom déjà
 //   pris est refusé ; son menu « ⋯ » la renomme puis la supprime après
 //   une confirmation qui dit combien de tâches disparaissent ; « Mes
@@ -218,6 +221,43 @@ describe("tâches", () => {
     await row(DEMENAGER).waitForExist({ reverse: true, timeout: 10000 });
     await expect(uncheck("Cartons")).not.toBeExisting();
     await view().$("button*=Masquer les tâches faites").click();
+  });
+
+  it("règle priorité et « en cours », puis filtre et trie la liste", async () => {
+    await button(`Modifier « ${RAPPORT} »`).click();
+    const form = dialog("Tâche");
+    await form.waitForDisplayed();
+    await form.$("select").selectByVisibleText("Haute");
+    await form.$("label=En cours").click();
+    await form.$("button=Enregistrer").click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await expect(row(RAPPORT).$(".badge.priority")).toHaveText("Haute");
+    await expect(row(RAPPORT).$(".badge.in-process")).toHaveText("En cours");
+
+    const show = view().$("//label[span[normalize-space()='Afficher']]//select");
+    const sort = view().$("//label[span[normalize-space()='Trier par']]//select");
+    const titles = async () =>
+      Promise.all(
+        await view()
+          .$$("li .text")
+          .map((el) => el.getText()),
+      );
+
+    await sort.selectByVisibleText("Priorité");
+    await waitFor(async () => (await titles())[0] === RAPPORT, "tâche haute en tête");
+
+    // « En retard » : aucune des deux tâches n'a d'échéance passée.
+    await show.selectByVisibleText("En retard");
+    await expect(view().$("p=Aucune tâche ici.")).toBeDisplayed();
+
+    await show.selectByVisibleText("Toutes");
+    await row(PAIN).waitForDisplayed({ timeout: 10000 });
+    await expect(view().$("button*=Afficher les tâches faites")).not.toBeExisting();
+
+    // Retour à la vue habituelle.
+    await show.selectByVisibleText("À faire");
+    await sort.selectByVisibleText("Ordre d'ajout");
+    await waitFor(async () => (await titles())[0] === PAIN, "ordre d'ajout");
   });
 
   it("crée, renomme puis supprime une liste ; « Mes tâches » reste", async () => {

@@ -71,6 +71,34 @@ Les tâches restent sur cet ordinateur.
 - **Supprimer** supprime aussitôt une tâche sans sous-tâche ; avec des
   sous-tâches, il demande confirmation (voir **Sous-tâches**).
 
+### Priorité et « en cours »
+
+- La fenêtre **Tâche** propose une **Priorité** : **Aucune**, **Haute**,
+  **Normale** ou **Basse**, et une case **En cours** pour une tâche
+  commencée mais pas finie.
+- Dans la liste, une tâche prioritaire porte une étiquette « Haute »,
+  « Normale » ou « Basse » ; une tâche commencée, l'étiquette « En
+  cours ».
+- Cocher une tâche en cours la marque faite ; décocher **En cours** la
+  remet simplement à faire.
+
+### Filtrer et trier
+
+- Au-dessus de la liste, deux menus toujours visibles :
+  - **Afficher** : **À faire** (par défaut), **Aujourd'hui** (échéance ce
+    jour), **En retard** (échéance passée, pas encore faite),
+    **Terminées**, **Toutes** ;
+  - **Trier par** : **Ordre d'ajout** (par défaut), **Échéance** (la plus
+    proche d'abord, les tâches sans échéance à la fin) ou **Priorité**
+    (haute d'abord ; à priorité égale, l'échéance la plus proche).
+- « Aujourd'hui » et « En retard » se jugent selon l'heure et le fuseau
+  de l'ordinateur : une tâche due aujourd'hui sans heure n'est en retard
+  qu'à partir de demain.
+- Avec **À faire**, les tâches faites restent dépliables sous la liste ;
+  avec **Terminées** ou **Toutes**, elles sont dans la liste, barrées.
+- Le filtre et le tri valent pour la liste affichée ; changer de liste
+  les garde.
+
 ### Ranger dans des listes
 
 - **Nouvelle liste**, sous les listes, demande un nom puis crée la liste
@@ -134,7 +162,11 @@ Les tâches restent sur cet ordinateur.
 - Le titre d'une tâche est obligatoire ; les blancs autour sont retirés.
 - Une échéance avec heure est une heure de l'endroit où se trouve
   l'utilisateur ; une échéance sans heure est un jour, le même partout.
-- Une tâche modifiée garde son état (à faire ou faite).
+- Une tâche modifiée garde son état (à faire, en cours ou faite).
+- Une tâche reçue d'un autre agenda garde sa priorité exacte (de 1 à 9) :
+  1 à 4 s'affichent « Haute », 5 « Normale », 6 à 9 « Basse ». Elle
+  n'est réécrite que si l'utilisateur choisit un autre niveau.
+- Son avancement (pourcentage) est gardé et réécrit tel quel.
 - Une sous-tâche reste dans la liste de sa tâche. Une tâche faite reste
   affichée avec ses sous-tâches, faites ou non ; une sous-tâche faite
   reste sous sa tâche, cochée, au lieu de passer dans les tâches faites.
@@ -142,7 +174,7 @@ Les tâches restent sur cet ordinateur.
   étapes plus profondes reçues d'un autre logiciel.
 - Les tâches s'échangent avec les autres agendas au format standard
   (iCalendar) : une tâche reçue garde ce que Norelly ne sait pas encore
-  afficher (priorité, rappel…), qui est réécrit tel quel.
+  afficher (rappel…), qui est réécrit tel quel.
 
 ## Cas limites
 
@@ -161,10 +193,13 @@ Les tâches restent sur cet ordinateur.
   une tâche ordinaire, les autres sous elle ; rien n'est perdu.
 - Lien vers une tâche du dessus illisible, ou vers la tâche elle-même :
   il est ignoré, la tâche est gardée.
+- Aucune tâche ne correspond au filtre : « Aucune tâche ici. » ; les
+  autres tâches de la liste ne sont pas perdues.
 
 ## Messages affichés
 
 - « Rien à faire. Tapez un titre ci-dessus pour ajouter une tâche. »
+- « Aucune tâche ici. » (filtre autre que **À faire**)
 - « Une liste de tâches porte déjà ce nom. »
 - « La liste de tâches par défaut ne peut pas être supprimée. »
 - « Supprimer la liste « Courses » ? » — « Ses tâches (3) seront

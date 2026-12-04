@@ -60,6 +60,28 @@ tâche.
 
 ![La fenêtre d'une tâche : titre, notes et échéance](captures/tasks-dialog.png)
 
+## Priorité et tâche en cours
+
+Dans la fenêtre d'une tâche (bouton **Modifier**) :
+
+- **Priorité** : choisissez **Haute**, **Normale** ou **Basse** (ou
+  **Aucune**). La priorité s'affiche dans la liste, à côté du titre.
+- **En cours** : cochez cette case pour une tâche commencée. L'étiquette
+  « En cours » s'affiche dans la liste. Cochez la tâche quand elle est
+  finie.
+
+## Voir seulement certaines tâches
+
+Au-dessus de la liste, deux menus :
+
+- **Afficher** : **À faire** (le choix habituel), **Aujourd'hui** (les
+  tâches à faire aujourd'hui), **En retard** (celles dont l'échéance est
+  passée), **Terminées** ou **Toutes**.
+- **Trier par** : **Ordre d'ajout**, **Échéance** (la plus proche
+  d'abord) ou **Priorité** (la plus haute d'abord).
+
+Ces choix restent quand vous passez d'une liste à l'autre.
+
 ## Supprimer une tâche
 
 Cliquez sur **Supprimer** à droite de la tâche. Si elle a des

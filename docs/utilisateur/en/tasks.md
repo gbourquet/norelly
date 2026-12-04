@@ -56,6 +56,28 @@ Click **Save**. The due date appears under the task's title.
 
 ![A task's window: title, notes and due date](captures/tasks-dialog.png)
 
+## Priority and tasks in progress
+
+In a task's window (**Edit** button):
+
+- **Priority**: choose **High**, **Normal** or **Low** (or **None**). The
+  priority appears in the list, next to the title.
+- **In progress**: tick this box for a task you have started. The “In
+  progress” label appears in the list. Tick the task off when it is
+  finished.
+
+## Showing only some tasks
+
+Above the list, two menus:
+
+- **Show**: **To do** (the usual choice), **Today** (tasks due today),
+  **Overdue** (tasks whose due date has passed), **Completed** or
+  **All**.
+- **Sort by**: **Date added**, **Due date** (soonest first) or
+  **Priority** (highest first).
+
+These choices stay when you switch from one list to another.
+
 ## Deleting a task
 
 Click **Delete** on the right of the task. If it has subtasks, Norelly

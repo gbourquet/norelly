@@ -1827,6 +1827,39 @@ un mail »). Décision : ADR-018 (même lien vers le mail que les
 - Scénario de bout en bout : `app/e2e/specs/tasks.e2e.mjs`
   (« crée une tâche depuis un mail »).
 
+## Tâches : priorités, état et filtres
+
+Fiche : [taches.md](../fonctionnel/taches.md).
+Décisions : ADR-018 (agenda, types civils, instant courant reçu en
+paramètre).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Priorité (`PRIORITY`, 0 à 9) gardée telle que reçue ; trois niveaux à l'affichage : haute (1 à 4), normale (5), basse (6 à 9), aucun pour 0 ou absente (`TaskPriority::level`) ; un niveau choisi écrit 1, 5 ou 9, sauf si la priorité reçue est déjà de ce niveau (`priority_for`, `Task::with_priority`) ; rang de tri 1 à 9, puis 10 sans priorité (`priority_rank`) | `crates/domain/src/tasks/priority.rs`, `crates/domain/src/tasks/task.rs` |
+| « En cours » (`STATUS:IN-PROCESS`) : marquer retire l'instant de fin ; démarquer remet à faire une tâche en cours, sans effet sur une autre (`Task::in_process`) ; avancement (`PERCENT-COMPLETE`, 0 à 100) gardé tel que reçu (`TaskPercent`) | `crates/domain/src/tasks/task.rs`, `crates/domain/src/tasks/priority.rs` |
+| Traducteur : `PRIORITY` et `PERCENT-COMPLETE` lus et écrits par le modèle ; hors bornes, gardés parmi les propriétés inconnues et réécrits, remplacés sans doublon quand l'utilisateur choisit un niveau | `crates/adapters/calendar/src/todo.rs` |
+| Échéance en nombres comparables (`TaskDueKey::of`) : date seule = dernière seconde de son jour en heure murale, heure flottante = heure murale, heure UTC ou d'un fuseau = instant (fuseau inconnu : lue flottante) ; instant courant dans le fuseau de l'utilisateur reçu en paramètre (`TaskNow::new`, jour courant de minuit à minuit, `TaskNow::utc` pour l'export) ; aujourd'hui (`is_today`), en retard (`is_overdue`), clé de tri d'échéance au décalage courant (`due_sort`) | `crates/domain/src/tasks/page.rs` |
+| Filtres (`TaskFilter` : à faire, aujourd'hui et en retard parmi les tâches à faire, faites, toutes) et ordres (`TaskOrder` : ajout, échéance puis sans échéance, priorité puis échéance) ; curseur portant la clé de tri et l'identifiant (`TaskCursor`) ; page de référence (`TaskView::page_of`) ; même vue pour les tâches de premier niveau d'un arbre de sous-tâches (`TaskOutline::top_level_page`) | `crates/domain/src/tasks/page.rs`, `crates/domain/src/tasks/subtasks.rs` |
+| Stockage : rang de priorité et clé d'échéance rangés à chaque écriture (création, remplacement, import), fuseaux résolus par le port `TimeZones` ; filtre, ordre, instant courant et curseur en paramètres liés d'une seule requête (`TASK_PAGE_SQL`) ; contrat : chaque filtre et chaque ordre, pages de toute taille, égal à la page de référence | `crates/adapters/sqlite/src/tasks.rs`, `crates/adapters/sqlite/migrations/0041_taches_filtres.sql`, `crates/test-support/src/tasks_contracts.rs` (`task_store_contract`, `task_import_contract`) |
+| Cas d'usage : régler la priorité (`EditTasks::set_priority`), marquer en cours (`EditTasks::set_in_process`), page selon une vue (`ReadTasks::page`, `ReadTasks::outline`) | `crates/application/src/tasks.rs` |
+| Commandes : page filtrée et triée (`view_tasks`, instant courant pris à l'horloge, fuseau revalidé, curseur opaque revalidé : clé de tri et identifiant), niveau de priorité (`set_task_priority`), en cours (`set_task_in_process`) ; synchronisation demandée après chaque écriture (`AppState::task_list_changed`) ; niveau de priorité et « en cours » dans `TaskDto` | `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs` |
+| Interface : menus **Afficher** et **Trier par** toujours visibles au-dessus de la liste, gardés d'une liste à l'autre ; vue par défaut (à faire, ordre d'ajout) avec la section des tâches faites, autre vue relue après chaque changement ; étiquettes de priorité et « En cours » dans la liste ; **Priorité** et **En cours** dans la fenêtre **Tâche** | `app/src/lib/tasks.svelte.ts`, `app/src/components/TasksView.svelte`, `app/src/components/TaskDialog.svelte` |
+
+Vérifications : `crates/domain/src/tasks/priority.rs`,
+`crates/domain/src/tasks/task/tests.rs`,
+`crates/domain/src/tasks/page/tests.rs`,
+`crates/domain/src/tasks/subtasks.rs`,
+`crates/adapters/calendar/tests/tasks.rs`
+(`priorite_et_avancement_lus_valeur_recue_gardee`),
+`crates/adapters/sqlite/src/tasks/tests.rs`,
+`crates/adapters/sqlite/src/tasks/record.rs`,
+`crates/application/src/tasks/tests.rs`,
+`app/src-tauri/src/tasks/tests.rs` (`priorite_et_en_cours_reglables`,
+`vue_filtree_et_triee_par_pages`), `app/src/lib/tasks.test.ts`,
+`app/src/components/Tasks.test.ts`, `app/e2e/specs/tasks.e2e.mjs`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

@@ -785,8 +785,9 @@ where
     /// Essaie les adresses restantes dans l'ordre, sauf celles d'une
     /// origine écartée par l'utilisateur. Un hôte à confirmer est sondé
     /// sans identifiants : s'il répond, l'exploration s'arrête devant lui.
-    /// Identifiants refusés : arrêt (le serveur a demandé le mot de passe
-    /// et l'a refusé) ; autre échec : adresse suivante, le plus parlant
+    /// Refus (`401` ou `403`, `Unauthorized`) d'une adresse qui n'est pas
+    /// à confirmer : arrêt, même reçu avant tout envoi du secret ; autre
+    /// échec (`404`, `5xx`, réponse sans agenda) : adresse suivante, le plus parlant
     /// des échecs est rendu. Avant chaque requête, la découverte
     /// `generation` doit être toujours celle du compte : sinon (fenêtre
     /// fermée, recherche relancée, échéance), l'exploration s'arrête sans

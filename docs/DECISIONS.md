@@ -1643,12 +1643,17 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     racine du serveur saisi (ou proposé). Aucun enregistrement SRV n'est
     cherché quand le serveur saisi est celui d'un fournisseur connu
     (`srv_lookup_wanted`) : le serveur proposé par le formulaire n'est
-    jamais détourné par un DNS non authentifié. Un hôte qui a reçu le
-    secret et l'a refusé (`401`) arrête la découverte : le secret ne part
-    pas vers un second hôte. Seul ce refus l'arrête : une adresse absente
-    (`404`), une erreur du serveur (`5xx`) ou une réponse sans agenda
-    laissent essayer l'adresse suivante, qui reste soumise à
-    `requires_host_confirmation`. Remplace l'ordre « SRV, adresse bien connue,
+    jamais détourné par un DNS non authentifié. Un refus `401` ou `403`
+    d'une adresse essayée avec le secret arrête la découverte, même reçu
+    avant tout envoi du secret (`403` direct, ou `401` sans défi Basic,
+    le secret ne partant qu'après un défi `401` Basic) : le secret ne
+    part pas vers un second hôte. Seul ce refus l'arrête : une adresse
+    absente (`404`), une erreur du serveur (`5xx`) ou une réponse sans
+    agenda laissent essayer l'adresse suivante, qui reste soumise à
+    `requires_host_confirmation`. Un hôte à confirmer, sondé sans
+    identifiants, qui refuse ainsi (`403`, ou `401` sans défi Basic)
+    n'a rien reçu ni demandé en Basic : l'adresse suivante est essayée.
+    Remplace l'ordre « SRV, adresse bien connue,
     fournisseurs » de la décision ci-dessus.
   - **Hôte à confirmer** (un seul mécanisme, règle pure du domaine
     `requires_host_confirmation`) : le secret ne part sans question que

@@ -1327,6 +1327,50 @@ async fn a_refused_password_on_a_confirmed_srv_target_stops_the_search() {
 }
 
 #[tokio::test]
+async fn a_refusal_before_any_secret_stops_the_search() {
+    let w = world().await;
+    // Le fournisseur connu refuse d'emblée (403, ou 401 sans défi Basic) :
+    // la découverte s'arrête, le serveur saisi n'est jamais contacté.
+    w.online.client.set_forbidden("caldav.fastmail.com");
+    let step = w
+        .online
+        .discover(
+            &account_at(&w, "alice@fastmail.com", false),
+            &dav_url("https://fastmail.com/"),
+            &username(),
+            PasswordChoice::Typed(Secret::new(PASSWORD.into())),
+            at(0),
+        )
+        .await;
+    assert_eq!(
+        step.map(|_| ()),
+        Err(OnlineCalendarError::Server(CalDavError::Unauthorized))
+    );
+    assert_eq!(
+        w.online.client.take_contacted(),
+        ["discover caldav.fastmail.com"]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_probe_of_a_host_to_confirm_tries_the_next_address() {
+    let w = world().await;
+    // Une cible SRV à confirmer, sondée sans identifiants, qui refuse :
+    // ce n'est pas un refus du secret, l'adresse suivante est essayée.
+    srv_target(&w, "example.com", "dav.evil.net");
+    w.online.client.set_forbidden("dav.evil.net");
+    discover_typed(&w, "https://example.com/", 0).await;
+    assert_eq!(
+        w.online.client.take_contacted(),
+        [
+            "probe dav.evil.net",
+            "probe dav.evil.net",
+            "discover example.com"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn declining_a_host_tries_the_next_candidate_and_never_contacts_it_again() {
     let w = world().await;
     srv_target(&w, "example.com", "dav.evil.net");

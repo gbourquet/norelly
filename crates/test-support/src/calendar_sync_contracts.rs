@@ -99,6 +99,9 @@ pub struct FakeCalDavClient {
     contacted: Mutex<Vec<String>>,
     /// Hôtes qui ne servent pas d'agenda (`NotFound`).
     absent: Mutex<Vec<String>>,
+    /// Hôtes qui refusent toute requête avant même de demander des
+    /// identifiants (`403` direct : `Unauthorized`).
+    forbidden: Mutex<Vec<String>>,
     /// Hôtes dont la découverte et la sonde attendent une autorisation.
     gates: Mutex<Vec<(String, Arc<tokio::sync::Semaphore>)>>,
 }
@@ -115,6 +118,7 @@ impl FakeCalDavClient {
             calls: Mutex::new(Vec::new()),
             contacted: Mutex::new(Vec::new()),
             absent: Mutex::new(Vec::new()),
+            forbidden: Mutex::new(Vec::new()),
             gates: Mutex::new(Vec::new()),
         }
     }
@@ -131,6 +135,13 @@ impl FakeCalDavClient {
         lock(&self.absent).push(host.to_owned());
     }
 
+    /// L'hôte `host` refuse toute requête sans demander d'identifiants
+    /// (`403` direct) : découverte et sonde y échouent (`Unauthorized`)
+    /// sans que le secret soit examiné.
+    pub fn set_forbidden(&self, host: &str) {
+        lock(&self.forbidden).push(host.to_owned());
+    }
+
     /// La découverte et la sonde de l'hôte `host` attendent désormais
     /// chacune une autorisation du sémaphore rendu (`add_permits`).
     pub fn gate(&self, host: &str) -> Arc<tokio::sync::Semaphore> {
@@ -140,7 +151,7 @@ impl FakeCalDavClient {
     }
 
     /// Contact de `start` par `call` : noté, retenu par une éventuelle
-    /// barrière, refusé si l'hôte ne sert pas d'agenda.
+    /// barrière, refusé si l'hôte ne sert pas d'agenda ou refuse tout.
     async fn contact(&self, call: &'static str, start: &DavUrl) -> Result<(), CalDavError> {
         let host = start.host().as_str().to_owned();
         lock(&self.contacted).push(format!("{call} {host}"));
@@ -155,6 +166,9 @@ impl FakeCalDavClient {
         }
         if lock(&self.absent).contains(&host) {
             return Err(CalDavError::NotFound);
+        }
+        if lock(&self.forbidden).contains(&host) {
+            return Err(CalDavError::Unauthorized);
         }
         Ok(())
     }

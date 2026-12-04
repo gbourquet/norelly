@@ -34,7 +34,6 @@ use super::agenda::{
     PRIMARY_CALENDAR_COLORS, StoredCalendar,
 };
 use super::codec::DecodedCalendar;
-use super::event::Event;
 use super::import::same_content;
 use super::itip::without_local_marks;
 use super::object::CalendarObject;
@@ -978,26 +977,11 @@ pub fn server_copy(object: &CalendarObject) -> CalendarObject {
 
 /// L'objet du serveur `remote` tel qu'il s'enregistre ici, à la place de
 /// `local` : chaque événement garde les marques propres au poste de
-/// l'événement local de même `RECURRENCE-ID`.
+/// l'événement local de même `RECURRENCE-ID` ; celles que le serveur
+/// aurait écrites ne sont jamais reprises.
 #[must_use]
 pub fn pulled_object(remote: &CalendarObject, local: Option<&CalendarObject>) -> CalendarObject {
-    let mark = |event: &Event| {
-        let mine = local.and_then(|l| {
-            l.master()
-                .into_iter()
-                .chain(l.overrides())
-                .find(|e| e.recurrence_id() == event.recurrence_id())
-        });
-        match mine {
-            Some(mine) => event.with_local_marks_of(mine),
-            None => event.without_local_marks(),
-        }
-    };
-    CalendarObject::new(
-        remote.master().map(mark),
-        remote.overrides().iter().map(mark).collect(),
-    )
-    .unwrap_or_else(|_| remote.clone())
+    remote.with_local_marks_of(local)
 }
 
 /// Deux objets de même contenu, événement par événement

@@ -662,15 +662,7 @@ pub fn received_object(
 /// invitation reçue), tel qu'il se partage (export, message iTIP).
 #[must_use]
 pub fn without_local_marks(object: &CalendarObject) -> CalendarObject {
-    CalendarObject::new(
-        object.master().map(Event::without_local_marks),
-        object
-            .overrides()
-            .iter()
-            .map(Event::without_local_marks)
-            .collect(),
-    )
-    .unwrap_or_else(|_| object.clone())
+    object.without_local_marks()
 }
 
 /// Créneau d'une occurrence : début et fin.

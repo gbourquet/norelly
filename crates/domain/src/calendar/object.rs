@@ -98,6 +98,43 @@ impl CalendarObject {
         }
     }
 
+    /// L'objet sans aucune marque propre au poste (lien vers un mail,
+    /// invitation reçue : [`Event::without_local_marks`]).
+    #[must_use]
+    pub fn without_local_marks(&self) -> Self {
+        Self {
+            master: self.master.as_ref().map(Event::without_local_marks),
+            overrides: self
+                .overrides
+                .iter()
+                .map(Event::without_local_marks)
+                .collect(),
+        }
+    }
+
+    /// L'objet dont chaque événement prend les marques propres au poste de
+    /// l'événement de même `RECURRENCE-ID` de `other`
+    /// ([`Event::with_local_marks_of`]), et n'en garde aucune sinon.
+    #[must_use]
+    pub fn with_local_marks_of(&self, other: Option<&Self>) -> Self {
+        let mark = |event: &Event| {
+            let mine = other.and_then(|o| {
+                o.master
+                    .iter()
+                    .chain(&o.overrides)
+                    .find(|e| e.recurrence_id() == event.recurrence_id())
+            });
+            match mine {
+                Some(mine) => event.with_local_marks_of(mine),
+                None => event.without_local_marks(),
+            }
+        };
+        Self {
+            master: self.master.as_ref().map(mark),
+            overrides: self.overrides.iter().map(mark).collect(),
+        }
+    }
+
     /// L'objet dont aucun événement n'a de rappel
     /// ([`Event::without_reminders`]).
     #[must_use]

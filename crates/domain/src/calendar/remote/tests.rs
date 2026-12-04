@@ -1,5 +1,5 @@
 use super::*;
-use crate::calendar::event::EventInput;
+use crate::calendar::event::{Event, EventInput};
 use crate::calendar::event::tests::{day, paris, wall};
 use crate::calendar::mail_link::MailLink;
 
@@ -619,6 +619,62 @@ fn local_marks_never_leave_and_are_kept_on_pull() {
         pulled_object(&from_server, None)
             .master()
             .is_some_and(|m| m.input().mail_link.is_none())
+    );
+}
+
+/// Événement `uid` marqué d'un lien vers le mail `message`, occurrence
+/// modifiée du 9 mars si `moved`.
+fn marked_event(uid: &str, message: &str, moved: bool) -> Event {
+    let mut input = event(uid, "Série").into_input();
+    input.mail_link = Some(MailLink::new(account(), message).unwrap_or_else(|e| panic!("{e:?}")));
+    if moved {
+        input.recurrence_id = Some(paris(wall(day(2026, 3, 9), 9, 0)));
+        input.start = paris(wall(day(2026, 3, 9), 10, 0));
+    }
+    Event::from_stored(input).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn marks_sent_by_the_server_never_survive_a_pull() {
+    // Le serveur renvoie une série et une occurrence modifiée portant
+    // chacune une marque propre au poste ; l'objet local ne marque que
+    // la série.
+    let from_server = CalendarObject::new(
+        Some(marked_event("s", "<serveur@example.com>", false)),
+        vec![marked_event("s", "<serveur@example.com>", true)],
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let here = CalendarObject::single(marked_event("s", "<ici@example.com>", false))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ours = MailLink::new(account(), "<ici@example.com>").unwrap_or_else(|e| panic!("{e:?}"));
+
+    let pulled = pulled_object(&from_server, Some(&here));
+    assert_eq!(
+        pulled.master().and_then(|m| m.input().mail_link.clone()),
+        Some(ours)
+    );
+    assert!(
+        pulled
+            .overrides()
+            .iter()
+            .all(|o| o.input().mail_link.is_none())
+    );
+    assert_eq!(pulled.overrides().len(), 1);
+
+    let fresh = pulled_object(&from_server, None);
+    assert!(
+        fresh
+            .master()
+            .into_iter()
+            .chain(fresh.overrides())
+            .all(|e| e.input().mail_link.is_none() && e.input().invitation.is_none())
+    );
+    let copy = server_copy(&from_server);
+    assert!(
+        copy.master()
+            .into_iter()
+            .chain(copy.overrides())
+            .all(|e| e.input().mail_link.is_none())
     );
 }
 

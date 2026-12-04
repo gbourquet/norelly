@@ -13,16 +13,42 @@
 //   une confirmation qui dit combien de tâches disparaissent ; « Mes
 //   tâches » n'a pas « Supprimer la liste… » ;
 // - Ctrl+1 revient au courrier, Ctrl+3 aux tâches ; « Courrier » revient
-//   aux dossiers.
+//   aux dossiers ;
+// - « Plus… » → « Créer une tâche » sur un mail ouvert : tâches
+//   affichées, fenêtre « Nouvelle tâche » préremplie (sujet sans « Re : »,
+//   notes citant l'expéditeur), puis « Ouvrir le mail d'origine » dans la
+//   fenêtre de la tâche revient au courrier sur ce mail ; même commande
+//   au clic droit sur la conversation, « Annuler » ne crée rien.
 //
 // Le profil est commun aux scénarios : tout ce qui est créé ici est
 // supprimé à la fin (tâches de « Mes tâches », liste ajoutée).
 import { $, $$, browser, expect } from "@wdio/globals";
-import { addTestAccount, openMenu, removeTestAccount } from "./helpers.mjs";
+import {
+  address,
+  addTestAccount,
+  appendMessages,
+  barAction,
+  openContextMenu,
+  openMenu,
+  removeTestAccount,
+} from "./helpers.mjs";
 
 const PAIN = "Acheter du pain (e2e)";
 const RAPPORT = "Envoyer le rapport (e2e)";
 const LISTE = "Courses e2e";
+const RELECTURE = "Relire le devis (e2e)";
+
+/** Mail qui demande quelque chose, à transformer en tâche. */
+const quoteMail = `From: Inès Moreau <ines@norelly.test>
+To: ${address}
+Subject: Re: ${RELECTURE}
+Date: Mon, 2 Nov 2026 08:00:00 +0000
+Message-ID: <taches-devis@norelly.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Peux-tu relire le devis avant vendredi ?
+`;
 
 /** Bouton visible dont le libellé (texte ou `aria-label`) est `name`. */
 const button = (name) =>
@@ -64,6 +90,7 @@ async function deleteTask(title) {
 
 describe("tâches", () => {
   before(async () => {
+    await appendMessages([quoteMail]);
     await addTestAccount();
   });
 
@@ -187,6 +214,59 @@ describe("tâches", () => {
     await view().waitForDisplayed({ timeout: 10000 });
     await deleteTask(PAIN);
     await deleteTask(RAPPORT);
+    await $("nav").$("button=Courrier").click();
+    await waitFor(async () => !(await view().isExisting()), "courrier affiché");
+  });
+
+  it("crée une tâche depuis un mail (« Plus… »), puis rouvre le mail", async () => {
+    await $("nav").$("button*=Boîte de réception unifiée").click();
+    const conversation = $(`span=Re: ${RELECTURE}`);
+    await conversation.waitForDisplayed({ timeout: 90000 });
+    await conversation.click();
+    const reader = $('article[aria-label="Conversation"]');
+    await expect(reader.$(`h1=Re: ${RELECTURE}`)).toBeDisplayed({ wait: 30000 });
+
+    await barAction(reader.$('[role="toolbar"]'), "Créer une tâche");
+    const creation = dialog("Nouvelle tâche");
+    await creation.waitForDisplayed({ timeout: 10000 });
+    await expect(view()).toBeDisplayed();
+    // Titre : le sujet sans « Re : » ; notes : l'expéditeur, puis la
+    // citation.
+    await expect(creation.$('input[type="text"]')).toHaveValue(RELECTURE);
+    const notes = creation.$("textarea");
+    await expect(notes).toHaveValue(expect.stringContaining("Inès Moreau"));
+    await expect(notes).toHaveValue(
+      expect.stringContaining("> Peux-tu relire le devis avant vendredi ?"),
+    );
+    await creation.$("button=Enregistrer").click();
+    await creation.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await row(RELECTURE).waitForDisplayed({ timeout: 10000 });
+
+    await button(`Modifier « ${RELECTURE} »`).click();
+    const form = dialog("Tâche");
+    await form.waitForDisplayed();
+    await form.$("button=Ouvrir le mail d'origine").click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await waitFor(async () => !(await view().isExisting()), "courrier affiché");
+    await expect(reader.$(`h1=Re: ${RELECTURE}`)).toBeDisplayed({ wait: 30000 });
+
+    // La même commande au clic droit sur la conversation ; Annuler ne crée
+    // rien.
+    await openContextMenu($(`//*[@role="option"][.//*[normalize-space()="Re: ${RELECTURE}"]]`));
+    await menuItem("Créer une tâche").click();
+    const again = dialog("Nouvelle tâche");
+    await again.waitForDisplayed({ timeout: 10000 });
+    await expect(again.$('input[type="text"]')).toHaveValue(RELECTURE);
+    await again.$("button=Annuler").click();
+    await again.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await expect(
+      view().$$(
+        `//span[contains(concat(" ", @class, " "), " text ")][normalize-space()="${RELECTURE}"]`,
+      ),
+    ).toBeElementsArrayOfSize(1);
+
+    // Nettoyage : la tâche créée est supprimée.
+    await deleteTask(RELECTURE);
     await $("nav").$("button=Courrier").click();
     await waitFor(async () => !(await view().isExisting()), "courrier affiché");
   });

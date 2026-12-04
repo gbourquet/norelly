@@ -4,8 +4,9 @@
 //! (`DESCRIPTION`), son échéance (`DUE`) en date seule, en heure flottante
 //! ou à une heure UTC ou d'un fuseau, son état (`STATUS`), l'instant où
 //! elle a été faite (`COMPLETED`), sa priorité (`PRIORITY`), son
-//! avancement (`PERCENT-COMPLETE`) et sa répétition (`RRULE`, appliquée
-//! à l'échéance). Les autres propriétés et sous-composants restent
+//! avancement (`PERCENT-COMPLETE`), sa répétition (`RRULE`, appliquée
+//! à l'échéance) et ses rappels (`VALARM` rapportés à l'échéance ou à
+//! un instant fixé). Les autres propriétés et sous-composants restent
 //! opaques, réécrits tels quels.
 
 use crate::calendar::event::{
@@ -14,6 +15,9 @@ use crate::calendar::event::{
 };
 use crate::calendar::mail_link::MailLink;
 use crate::calendar::recurrence::RecurrenceRule;
+use crate::calendar::reminder::{
+    MAX_REMINDERS_PER_EVENT, Reminder, ReminderAnchor, ReminderTrigger,
+};
 use crate::calendar::time::Instant;
 use crate::calendar::zone::TimeZoneError;
 use crate::ports::TimeZones;
@@ -79,6 +83,10 @@ pub enum TaskError {
     /// Répétition saisie refusée (jours, fin, intervalle, nombre).
     #[error("répétition refusée")]
     InvalidRepeat,
+    /// Rappel qui ne se rapporte ni à l'échéance ni à un instant fixé, ou
+    /// plus de [`MAX_REMINDERS_PER_EVENT`] rappels.
+    #[error("rappels refusés")]
+    Reminder,
 }
 
 impl From<TimeZoneError> for TaskError {
@@ -115,6 +123,9 @@ pub struct TaskInput {
     /// est cochée, la tâche avance à l'échéance suivante
     /// ([`super::repeat`]).
     pub rule: Option<RecurrenceRule>,
+    /// Rappels (`VALARM` `ACTION:DISPLAY`) : décalage de l'échéance
+    /// (`RELATED=END`, RFC 5545 § 3.8.6.3) ou instant fixé.
+    pub reminders: Vec<Reminder>,
     /// Propriétés et sous-composants inconnus, réécrits tels quels.
     pub extra: OpaqueProperties,
     /// Lien vers le mail d'où la tâche a été créée, propre au poste :
@@ -137,6 +148,7 @@ impl TaskInput {
             priority: None,
             percent: None,
             rule: None,
+            reminders: Vec::new(),
             extra: OpaqueProperties::default(),
             mail_link: None,
         }
@@ -157,6 +169,9 @@ impl Task {
     ///   [`MAX_TASK_NOTES_CHARS`]) ;
     /// - parent, s'il y en a un, accepté comme un `UID` et autre que la
     ///   tâche elle-même ([`TaskError::OwnParent`]) ;
+    /// - au plus [`MAX_REMINDERS_PER_EVENT`] rappels, chacun rapporté à
+    ///   l'échéance (`RELATED=END`) ou à un instant fixé : un décalage du
+    ///   début (`DTSTART`, que le modèle ne lit pas) est refusé ;
     /// - fuseau de l'échéance connu du port `zones` ;
     /// - répétition seulement avec une échéance (`RuleWithoutDue`), à
     ///   laquelle elle s'applique ([`check_rule_fits`]).
@@ -178,6 +193,18 @@ impl Task {
         check(TaskField::Notes, &input.notes, MAX_TASK_NOTES_CHARS, true)?;
         if let Some(parent) = &input.parent {
             check_parent(&input.uid, parent)?;
+        }
+        let on_start = |reminder: &Reminder| {
+            matches!(
+                reminder.trigger(),
+                ReminderTrigger::Relative {
+                    anchor: ReminderAnchor::Start,
+                    ..
+                }
+            )
+        };
+        if input.reminders.len() > MAX_REMINDERS_PER_EVENT || input.reminders.iter().any(on_start) {
+            return Err(TaskError::Reminder);
         }
         if let (Some(EventTime::Zoned { local, zone }), Some(zones)) = (&input.due, zones) {
             zones.resolve(zone, *local)?;

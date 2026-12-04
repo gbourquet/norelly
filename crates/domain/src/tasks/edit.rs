@@ -12,6 +12,7 @@ use crate::calendar::edit::EventEditError;
 use crate::calendar::event::{EventError, EventTime};
 use crate::calendar::mail_link::MailLink;
 use crate::calendar::recurrence::RecurrenceRule;
+use crate::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
 use crate::calendar::repeat::{Repeat, RepeatView, retimed_rule, rule_repeat_view};
 use crate::ports::TimeZones;
 
@@ -29,6 +30,9 @@ pub struct TaskDraft {
     /// Répétition, appliquée à l'échéance : `Keep` garde celle de la tâche
     /// modifiée (règle personnalisée reçue d'ailleurs).
     pub repeat: Repeat,
+    /// Rappels : un décalage se rapporte à l'échéance, quel que soit
+    /// l'ancrage reçu ; ou un instant fixé.
+    pub reminders: Vec<Reminder>,
 }
 
 impl TaskDraft {
@@ -41,13 +45,15 @@ impl TaskDraft {
             due: None,
             mail: None,
             repeat: Repeat::Never,
+            reminders: Vec::new(),
         }
     }
 }
 
 /// Nouvelle tâche `uid`, à faire, tirée du brouillon : titre sans blanc de
 /// début ni de fin, obligatoire ([`TaskError::NoTitle`]) ; notes aux fins
-/// de ligne ramenées à `\n` ; lien vers le mail d'où elle est créée.
+/// de ligne ramenées à `\n` ; lien vers le mail d'où elle est créée ;
+/// décalages des rappels rapportés à l'échéance.
 pub fn new_task(uid: &str, draft: TaskDraft, zones: &impl TimeZones) -> Result<Task, TaskError> {
     let mut input = TaskInput::new(uid);
     input.status = Some(TaskStatus::NeedsAction);
@@ -70,6 +76,7 @@ fn apply(
     input.notes = draft.notes.replace("\r\n", "\n").replace('\r', "\n");
     input.rule = repeat_rule(&input, draft.due.as_ref(), draft.repeat, zones)?;
     input.due = draft.due;
+    input.reminders = draft.reminders.into_iter().map(on_due).collect();
     Task::new(input, zones)
 }
 
@@ -110,6 +117,22 @@ fn repeat_rule(
             (Some(_), _, None) => Err(TaskError::RuleWithoutDue),
             _ => Ok(None),
         },
+    }
+}
+
+/// Rappel `reminder` d'une tâche : un décalage se rapporte à son échéance
+/// (`RELATED=END`), un instant fixé reste tel quel.
+fn on_due(reminder: Reminder) -> Reminder {
+    match reminder.trigger() {
+        ReminderTrigger::Relative { offset_seconds, .. } => {
+            Reminder::new(ReminderTrigger::Relative {
+                anchor: ReminderAnchor::End,
+                offset_seconds,
+            })
+            // Même décalage, déjà accepté.
+            .unwrap_or(reminder)
+        }
+        ReminderTrigger::Absolute(_) => reminder,
     }
 }
 
@@ -211,6 +234,29 @@ mod tests {
         draft.mail = Some(other);
         let edited = edited_task(&task, draft, &ZoneTable).unwrap();
         assert_eq!(edited.input().mail_link, Some(link()));
+    }
+
+    #[test]
+    fn rappels_ramenes_a_l_echeance() {
+        let mut draft = TaskDraft::new("Rapport");
+        draft.due = Some(EventTime::Date(day()));
+        let at = Reminder::new(ReminderTrigger::Absolute(
+            Instant::from_unix_seconds(9).unwrap(),
+        ))
+        .unwrap();
+        draft.reminders = vec![Reminder::before_start(15).unwrap(), at];
+        let task = new_task("u1", draft, &ZoneTable).unwrap();
+        assert_eq!(
+            task.input().reminders,
+            vec![
+                Reminder::new(ReminderTrigger::Relative {
+                    anchor: ReminderAnchor::End,
+                    offset_seconds: -900,
+                })
+                .unwrap(),
+                at,
+            ]
+        );
     }
 
     #[test]

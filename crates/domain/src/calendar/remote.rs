@@ -1527,7 +1527,10 @@ impl<'a, O: SyncObject> Planner<'a, O> {
 }
 
 /// Reprise ici de l'objet du serveur (rien à écrire s'ils sont égaux).
-fn pull<O: SyncObject>(resource: &FetchedResource<O>, local: &LocalObject<O>) -> CalendarSyncAction<O> {
+fn pull<O: SyncObject>(
+    resource: &FetchedResource<O>,
+    local: &LocalObject<O>,
+) -> CalendarSyncAction<O> {
     let same = resource
         .object
         .as_ref()

@@ -119,7 +119,9 @@ async fn sqlite_task_sync_store_passes_contract()
     let mut ids = Vec::new();
     for address in ["alice@example.com", "bob@example.com"] {
         let account = repo
-            .insert(&norelly_test_support::contracts::sample_account(address, false))
+            .insert(&norelly_test_support::contracts::sample_account(
+                address, false,
+            ))
             .await
             .map_err(|e| StoreError(e.to_string()))?;
         calendars

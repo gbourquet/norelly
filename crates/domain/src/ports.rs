@@ -3713,8 +3713,7 @@ pub trait TaskSyncStore: Send + Sync {
     fn local_tasks(
         &self,
         list: TaskListId,
-    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::LocalObject<Task>>, StoreError>>
-    + Send;
+    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::LocalObject<Task>>, StoreError>> + Send;
 
     /// Enregistre la tâche du serveur `task`, lue à la ressource
     /// `resource`, d'un seul tenant avec son lien (reliée, à la révision

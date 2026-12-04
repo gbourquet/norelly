@@ -973,7 +973,14 @@ fn unreadable_objects_are_left_aside() {
     }];
     assert!(plan_sync::<CalendarObject>(&links, &[], &remote, &[], &[], NOW).is_empty());
     assert_eq!(
-        kinds(&plan_sync::<CalendarObject>(&links, &[], &[], &[], &[], NOW)),
+        kinds(&plan_sync::<CalendarObject>(
+            &links,
+            &[],
+            &[],
+            &[],
+            &[],
+            NOW
+        )),
         ["forget"]
     );
 }

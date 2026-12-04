@@ -1,6 +1,9 @@
 use super::*;
 use crate::calendar::event::tests::ZoneTable;
 use crate::calendar::recurrence::{Frequency, RecurrenceEnd, RecurrenceRuleInput};
+use crate::calendar::reminder::{
+    MAX_REMINDERS_PER_EVENT, Reminder, ReminderAnchor, ReminderTrigger,
+};
 use crate::calendar::time::{Date, DateTime, Time, TimeZoneId};
 use crate::tasks::priority::{PriorityLevel, TaskPercent, TaskPriority};
 
@@ -316,4 +319,37 @@ fn tache_repetee_valide_selon_la_forme_de_son_echeance() {
         Task::new(task, &ZoneTable),
         Err(TaskError::UntilKindMismatch)
     );
+}
+
+fn on_due(offset_seconds: i64) -> Reminder {
+    Reminder::new(ReminderTrigger::Relative {
+        anchor: ReminderAnchor::End,
+        offset_seconds,
+    })
+    .unwrap()
+}
+
+#[test]
+fn rappels_rapportes_a_l_echeance_ou_a_un_instant() {
+    let mut task = input("Rapport");
+    task.due = Some(EventTime::Date(day(2025, 6, 10)));
+    task.reminders = vec![
+        on_due(-900),
+        Reminder::new(ReminderTrigger::Absolute(at(1000))).unwrap(),
+    ];
+    assert_eq!(
+        Task::new(task.clone(), &ZoneTable)
+            .unwrap()
+            .input()
+            .reminders,
+        task.reminders
+    );
+    // Un décalage rapporté au début (DTSTART, hors du modèle) est refusé :
+    // le traducteur le garde parmi les propriétés inconnues.
+    task.reminders = vec![Reminder::before_start(10).unwrap()];
+    assert_eq!(Task::from_stored(task.clone()), Err(TaskError::Reminder));
+    task.reminders = vec![on_due(-60); MAX_REMINDERS_PER_EVENT + 1];
+    assert_eq!(Task::from_stored(task.clone()), Err(TaskError::Reminder));
+    task.reminders.truncate(MAX_REMINDERS_PER_EVENT);
+    assert!(Task::from_stored(task).is_ok());
 }

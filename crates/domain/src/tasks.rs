@@ -24,7 +24,8 @@
 //!   suivante.
 //!
 //! Les propriétés d'un VTODO que le modèle ne lit pas encore (rappels
-//! `VALARM`…) restent opaques et sont réécrites telles quelles.
+//! `VALARM` rapportés au début…) restent opaques et sont réécrites telles
+//! quelles.
 
 pub mod edit;
 pub mod export;

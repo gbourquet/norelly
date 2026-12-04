@@ -78,7 +78,10 @@ where
         let mut servers = DiscoveredServers::default();
         let domain = discovery.address().domain().clone();
         for service in SrvService::ALL {
-            if is_found(discovery, service.protocol()) {
+            if service
+                .protocol()
+                .is_none_or(|protocol| is_found(discovery, protocol))
+            {
                 continue;
             }
             match self.srv.lookup(service, &domain).await {

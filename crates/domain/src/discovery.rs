@@ -289,6 +289,9 @@ pub enum SrvService {
     Submissions,
     /// `_submission._tcp` : soumission avec STARTTLS.
     Submission,
+    /// `_caldavs._tcp` : agenda en ligne en HTTPS (RFC 6764), cherché par
+    /// la découverte de l'agenda, jamais par celle du courrier.
+    Caldavs,
 }
 
 impl SrvService {
@@ -303,22 +306,27 @@ impl SrvService {
             Self::Imap => "_imap._tcp",
             Self::Submissions => "_submissions._tcp",
             Self::Submission => "_submission._tcp",
+            Self::Caldavs => "_caldavs._tcp",
         }
     }
 
+    /// Protocole de courrier du service ; `None` pour l'agenda.
     #[must_use]
-    pub const fn protocol(self) -> Protocol {
+    pub const fn protocol(self) -> Option<Protocol> {
         match self {
-            Self::Imaps | Self::Imap => Protocol::Imap,
-            Self::Submissions | Self::Submission => Protocol::Smtp,
+            Self::Imaps | Self::Imap => Some(Protocol::Imap),
+            Self::Submissions | Self::Submission => Some(Protocol::Smtp),
+            Self::Caldavs => None,
         }
     }
 
+    /// Sécurité de la connexion de courrier ; `None` pour l'agenda.
     #[must_use]
-    pub const fn security(self) -> Security {
+    pub const fn security(self) -> Option<Security> {
         match self {
-            Self::Imaps | Self::Submissions => Security::Tls,
-            Self::Imap | Self::Submission => Security::StartTls,
+            Self::Imaps | Self::Submissions => Some(Security::Tls),
+            Self::Imap | Self::Submission => Some(Security::StartTls),
+            Self::Caldavs => None,
         }
     }
 }
@@ -343,9 +351,9 @@ pub fn srv_candidates(service: SrvService, records: &[SrvRecord]) -> Vec<ServerC
         .into_iter()
         .filter_map(|r| {
             let target = r.target.clone()?;
-            let endpoint = ServerEndpoint::new(target, r.port, service.security()).ok()?;
+            let endpoint = ServerEndpoint::new(target, r.port, service.security()?).ok()?;
             Some(ServerCandidate {
-                protocol: service.protocol(),
+                protocol: service.protocol()?,
                 endpoint,
                 username: UsernameTemplate::email_address(),
             })
@@ -726,8 +734,20 @@ mod tests {
     fn srv_services() {
         assert_eq!(SrvService::Imaps.label(), "_imaps._tcp");
         assert_eq!(SrvService::Submission.label(), "_submission._tcp");
-        assert_eq!(SrvService::Imap.security(), Security::StartTls);
-        assert_eq!(SrvService::Submissions.protocol(), Protocol::Smtp);
+        assert_eq!(SrvService::Imap.security(), Some(Security::StartTls));
+        assert_eq!(SrvService::Submissions.protocol(), Some(Protocol::Smtp));
+        // Agenda en ligne (RFC 6764) : ni protocole de courrier ni
+        // candidat de serveur de courrier.
+        assert_eq!(SrvService::Caldavs.label(), "_caldavs._tcp");
+        assert_eq!(SrvService::Caldavs.protocol(), None);
+        assert!(!SrvService::ALL.contains(&SrvService::Caldavs));
+        let records = [SrvRecord {
+            priority: 0,
+            weight: 0,
+            port: 443,
+            target: Some(host("dav.example.com")),
+        }];
+        assert!(srv_candidates(SrvService::Caldavs, &records).is_empty());
     }
 
     #[test]

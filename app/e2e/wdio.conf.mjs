@@ -2,6 +2,7 @@
 // conteneur e2e (voir run.sh) : tauri-driver pilote l'application via
 // WebKitWebDriver.
 import { spawn } from "node:child_process";
+import { readdir, readlink, realpath } from "node:fs/promises";
 import net from "node:net";
 
 const application = process.env.NORELLY_APP_BINARY;
@@ -27,6 +28,50 @@ async function waitForPort(port, timeoutMs) {
   throw new Error(`aucun pilote ne répond sur le port ${port}`);
 }
 
+/** Un processus de l'application tourne-t-il encore ? (Linux : `/proc`.) */
+async function applicationRunning(binary) {
+  let entries;
+  try {
+    entries = await readdir("/proc");
+  } catch {
+    return false;
+  }
+  for (const pid of entries) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      if ((await readlink(`/proc/${pid}/exe`)) === binary) return true;
+    } catch {
+      // Processus terminé entre-temps, ou d'un autre utilisateur.
+    }
+  }
+  return false;
+}
+
+/** Attend la fin de l'application de la session précédente : instance
+ * unique (ADR-006), une instance qui répond encore ramènerait sa fenêtre
+ * et la nouvelle se terminerait aussitôt. */
+async function waitForApplicationExit(timeoutMs) {
+  const binary = await realpath(application);
+  const deadline = Date.now() + timeoutMs;
+  while (await applicationRunning(binary)) {
+    if (Date.now() >= deadline)
+      throw new Error("l'application de la session précédente tourne encore");
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+/** Attend la fin d'un processus enfant, au plus `timeoutMs`. */
+function waitForChildExit(child, timeoutMs) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 export const config = {
   runner: "local",
   specs: ["./specs/**/*.e2e.mjs"],
@@ -44,6 +89,7 @@ export const config = {
   mochaOpts: { ui: "bdd", timeout: 240000 },
 
   beforeSession: async () => {
+    await waitForApplicationExit(20000);
     tauriDriver = spawn("tauri-driver", [], { stdio: ["ignore", "inherit", "inherit"] });
     await waitForPort(4444, 20000);
     // tauri-driver écoute avant que son pilote natif (WebKitWebDriver, port
@@ -67,7 +113,11 @@ export const config = {
     await dialog.waitForDisplayed({ reverse: true, timeout: 10000 });
   },
 
-  afterSession: () => {
+  // Le pilote et l'application sont attendus : le scénario suivant ne
+  // démarre qu'une fois l'instance précédente terminée.
+  afterSession: async () => {
     tauriDriver?.kill();
+    await waitForChildExit(tauriDriver, 10000);
+    await waitForApplicationExit(20000);
   },
 };

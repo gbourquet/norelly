@@ -1,6 +1,7 @@
 //! Tâche telle que stockée en JSON (colonne `tasks.data`), relue puis
 //! revalidée par le domaine ([`Task::from_stored`]). Le `UID` est dans sa
-//! propre colonne, les propriétés inconnues aussi. Les dates sont stockées
+//! propre colonne, la parente (`parent_uid`) et les propriétés inconnues
+//! aussi. Les dates sont stockées
 //! comme celles des événements ([`TimeRecord`]) ; l'instant de fin en
 //! secondes Unix.
 
@@ -117,9 +118,14 @@ pub(super) fn encode(task: &Task) -> Result<String, StoreError> {
     serde_json::to_string(&record).map_err(|e| StoreError(format!("tâche en JSON : {e}")))
 }
 
-/// Tâche `uid` relue de `data` et de ses propriétés inconnues `extra`,
-/// revalidée par le domaine.
-pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Task, TaskDefect> {
+/// Tâche `uid`, de parente `parent` (colonne `parent_uid`), relue de
+/// `data` et de ses propriétés inconnues `extra`, revalidée par le domaine.
+pub(super) fn decode(
+    uid: &str,
+    parent: Option<String>,
+    data: &str,
+    extra: String,
+) -> Result<Task, TaskDefect> {
     if data.len() > MAX_TASK_DATA_BYTES {
         return Err(TaskDefect::TooLarge);
     }
@@ -138,6 +144,7 @@ pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Task, TaskD
         .map(Instant::from_unix_seconds)
         .transpose()
         .map_err(|_| TaskDefect::Time)?;
+    input.parent = parent;
     input.extra = OpaqueProperties::new(extra).map_err(|_| TaskDefect::TooLarge)?;
     Task::from_stored(input).map_err(TaskDefect::Task)
 }
@@ -153,33 +160,39 @@ mod tests {
         for task in sample_tasks().into_iter().chain(other_tasks()) {
             let data = encode(&task).unwrap();
             let extra = task.input().extra.as_str().to_owned();
-            assert_eq!(decode(task.uid(), &data, extra).unwrap(), task);
+            let parent = task.parent().map(str::to_owned);
+            assert_eq!(decode(task.uid(), parent, &data, extra).unwrap(), task);
         }
     }
 
     #[test]
     fn json_hostile_ecarte() {
-        assert_eq!(decode("u", "{", String::new()), Err(TaskDefect::Json));
+        assert_eq!(decode("u", None, "{", String::new()), Err(TaskDefect::Json));
         assert_eq!(
-            decode("u", r#"{"title":"a\nb"}"#, String::new()),
+            decode("u", None, r#"{"title":"a\nb"}"#, String::new()),
             Err(TaskDefect::Task(TaskError::InvalidCharacter(
                 norelly_domain::tasks::task::TaskField::Title
             )))
         );
         assert_eq!(
-            decode("u", r#"{"due":{"d":99999999}}"#, String::new()),
+            decode("u", None, r#"{"due":{"d":99999999}}"#, String::new()),
             Err(TaskDefect::Time)
         );
         assert_eq!(
-            decode("u", r#"{"status":"X-INCONNU"}"#, String::new()),
+            decode("u", None, r#"{"status":"X-INCONNU"}"#, String::new()),
             Err(TaskDefect::Json)
         );
         assert_eq!(
-            decode("u", &" ".repeat(MAX_TASK_DATA_BYTES + 1), String::new()),
+            decode(
+                "u",
+                None,
+                &" ".repeat(MAX_TASK_DATA_BYTES + 1),
+                String::new()
+            ),
             Err(TaskDefect::TooLarge)
         );
         assert_eq!(
-            decode("", "{}", String::new()),
+            decode("", None, "{}", String::new()),
             Err(TaskDefect::Task(TaskError::NoUid))
         );
     }

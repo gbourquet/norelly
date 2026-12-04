@@ -1,5 +1,5 @@
 use norelly_test_support::tasks_contracts::{
-    sample_tasks, task_import_contract, task_store_contract,
+    sample_tasks, subtask_store_contract, task_import_contract, task_store_contract,
 };
 
 use super::*;
@@ -21,6 +21,14 @@ async fn sqlite_task_store_passes_contract() -> Result<(), TaskStoreError> {
 async fn sqlite_task_store_passes_import_contract() -> Result<(), TaskStoreError> {
     let db = database().await?;
     task_import_contract(&SqliteTaskStore::new(db.clone())).await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_task_store_passes_subtask_contract() -> Result<(), TaskStoreError> {
+    let db = database().await?;
+    subtask_store_contract(&SqliteTaskStore::new(db.clone())).await?;
     assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
     Ok(())
 }

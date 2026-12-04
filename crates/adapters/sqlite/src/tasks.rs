@@ -1,8 +1,8 @@
 //! Tâches (VTODO) : `TaskStore` et `TaskQuery`.
 //!
 //! Une liste est une ligne de `task_lists`, une tâche une ligne de `tasks`
-//! ([`record`] : JSON relu et revalidé par le domaine, propriétés
-//! inconnues dans leur propre colonne). Une ligne illisible (base modifiée
+//! ([`record`] : JSON relu et revalidé par le domaine, parente et
+//! propriétés inconnues dans leur propre colonne). Une ligne illisible (base modifiée
 //! à la main) est écartée de la lecture et signalée une fois dans le
 //! journal, sans son contenu ; elle se remplace et se supprime normalement.
 
@@ -16,6 +16,7 @@ use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskList
 use norelly_domain::tasks::page::{
     StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize,
 };
+use norelly_domain::tasks::subtasks::TaskLink;
 use norelly_domain::tasks::task::Task;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -183,14 +184,15 @@ impl TaskStore for SqliteTaskStore {
                     return Ok(Err(TaskStoreError::DuplicateUid));
                 }
                 tx.execute(
-                    "INSERT INTO tasks (list_id, uid, done, data, extra) \
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         list.get(),
                         task.uid(),
                         task.is_done(),
                         data,
-                        task.input().extra.as_str()
+                        task.input().extra.as_str(),
+                        task.parent()
                     ],
                 )
                 .map_err(store_error)?;
@@ -220,13 +222,15 @@ impl TaskStore for SqliteTaskStore {
                     return Ok(Err(TaskStoreError::DuplicateUid));
                 }
                 tx.execute(
-                    "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5 WHERE id = ?1",
+                    "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
+                     parent_uid = ?6 WHERE id = ?1",
                     params![
                         id.get(),
                         task.uid(),
                         task.is_done(),
                         data,
-                        task.input().extra.as_str()
+                        task.input().extra.as_str(),
+                        task.parent()
                     ],
                 )
                 .map_err(store_error)?;
@@ -234,6 +238,20 @@ impl TaskStore for SqliteTaskStore {
                 Ok(Ok(()))
             })
             .await?
+    }
+
+    async fn delete_tasks(&self, ids: &[TaskId]) -> Result<usize, TaskStoreError> {
+        let ids = id_array(ids)?;
+        Ok(self
+            .db
+            .run(move |c| {
+                c.execute(
+                    "DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?1))",
+                    [ids],
+                )
+                .map_err(store_error)
+            })
+            .await?)
     }
 
     async fn delete_task(&self, id: TaskId) -> Result<bool, TaskStoreError> {
@@ -271,14 +289,15 @@ impl TaskStore for SqliteTaskStore {
                 for (data, task) in &replace {
                     let changed = tx
                         .execute(
-                            "UPDATE tasks SET done = ?3, data = ?4, extra = ?5 \
+                            "UPDATE tasks SET done = ?3, data = ?4, extra = ?5, parent_uid = ?6 \
                              WHERE list_id = ?1 AND uid = ?2",
                             params![
                                 list.get(),
                                 task.uid(),
                                 task.is_done(),
                                 data,
-                                task.input().extra.as_str()
+                                task.input().extra.as_str(),
+                                task.parent()
                             ],
                         )
                         .map_err(store_error)?;
@@ -291,14 +310,15 @@ impl TaskStore for SqliteTaskStore {
                         return Ok(Err(TaskStoreError::DuplicateUid));
                     }
                     tx.execute(
-                        "INSERT INTO tasks (list_id, uid, done, data, extra) \
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                         params![
                             list.get(),
                             task.uid(),
                             task.is_done(),
                             data,
-                            task.input().extra.as_str()
+                            task.input().extra.as_str(),
+                            task.parent()
                         ],
                     )
                     .map_err(store_error)?;
@@ -351,6 +371,34 @@ fn max_task_data_bytes() -> i64 {
     i64::try_from(record::MAX_TASK_DATA_BYTES).unwrap_or(i64::MAX)
 }
 
+/// Lien d'une tâche vers sa parente (identifiant, `UID`, `UID` de la
+/// parente, faite) ; `None` pour une ligne aux colonnes illisibles.
+fn read_link(r: &Row<'_>) -> rusqlite::Result<Option<TaskLink>> {
+    let id: i64 = r.get(0)?;
+    let fields = (
+        TaskId::new(id),
+        tolerant(r.get::<_, String>(1))?,
+        tolerant(r.get::<_, Option<String>>(2))?,
+        tolerant(r.get::<_, bool>(3))?,
+    );
+    let (Some(task), Some(uid), Some(parent), Some(done)) = fields else {
+        skip_corrupted("tasks", id, &"type de colonne");
+        return Ok(None);
+    };
+    Ok(Some(TaskLink {
+        id: task,
+        uid,
+        parent,
+        done,
+    }))
+}
+
+/// Identifiants `ids` en tableau JSON, lié à `json_each`.
+fn id_array(ids: &[TaskId]) -> Result<String, StoreError> {
+    serde_json::to_string(&ids.iter().map(|id| id.get()).collect::<Vec<_>>())
+        .map_err(|e| StoreError(format!("identifiants de tâches : {e}")))
+}
+
 /// Une tâche lue : son identifiant, et la tâche si elle est lisible.
 fn read_task(r: &Row<'_>) -> rusqlite::Result<(i64, Option<StoredTask>)> {
     let id: i64 = r.get(0)?;
@@ -364,12 +412,13 @@ fn read_task(r: &Row<'_>) -> rusqlite::Result<(i64, Option<StoredTask>)> {
         tolerant(r.get::<_, String>(2))?,
         data,
         tolerant(r.get::<_, String>(4))?,
+        tolerant(r.get::<_, Option<String>>(6))?,
     );
-    let (Some(list), Some(uid), Some(data), Some(extra)) = fields else {
+    let (Some(list), Some(uid), Some(data), Some(extra), Some(parent)) = fields else {
         skip_corrupted("tasks", id, &"type de colonne");
         return Ok((id, None));
     };
-    let decoded = data.and_then(|data| record::decode(&uid, &data, extra));
+    let decoded = data.and_then(|data| record::decode(&uid, parent, &data, extra));
     let stored = match (TaskId::new(id), TaskListId::new(list), decoded) {
         (Some(id), Some(list), Ok(task)) => Some(StoredTask { id, list, task }),
         (_, _, Err(defect)) => {
@@ -385,6 +434,50 @@ fn read_task(r: &Row<'_>) -> rusqlite::Result<(i64, Option<StoredTask>)> {
 }
 
 impl TaskQuery for SqliteTaskStore {
+    async fn task_links(&self, list: TaskListId) -> Result<Vec<TaskLink>, StoreError> {
+        self.db
+            .read(move |c| {
+                let mut stmt = c
+                    .prepare_cached(
+                        "SELECT id, uid, parent_uid, done FROM tasks \
+                         WHERE list_id = ?1 ORDER BY id",
+                    )
+                    .map_err(store_error)?;
+                let rows = stmt
+                    .query_map([list.get()], read_link)
+                    .map_err(store_error)?;
+                let mut links = Vec::new();
+                for row in rows {
+                    links.extend(row.map_err(store_error)?);
+                }
+                Ok(links)
+            })
+            .await
+    }
+
+    async fn tasks_by_id(&self, ids: &[TaskId]) -> Result<Vec<StoredTask>, StoreError> {
+        let ids = id_array(ids)?;
+        let rows = self
+            .db
+            .read(move |c| {
+                let mut stmt = c
+                    .prepare_cached(
+                        "SELECT id, list_id, uid, \
+                         CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
+                         octet_length(data) > ?2, parent_uid \
+                         FROM tasks WHERE id IN (SELECT value FROM json_each(?1)) \
+                         ORDER BY id",
+                    )
+                    .map_err(store_error)?;
+                let rows = stmt
+                    .query_map(params![ids, max_task_data_bytes()], read_task)
+                    .map_err(store_error)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(store_error)
+            })
+            .await?;
+        Ok(rows.into_iter().filter_map(|(_, task)| task).collect())
+    }
+
     async fn task_lists(&self) -> Result<Vec<TaskListSummary>, StoreError> {
         self.db
             .read(|c| {
@@ -423,7 +516,7 @@ impl TaskQuery for SqliteTaskStore {
                     .prepare_cached(
                         "SELECT id, list_id, uid, \
                          CASE WHEN octet_length(data) <= ?5 THEN data END, extra, \
-                         octet_length(data) > ?5 \
+                         octet_length(data) > ?5, parent_uid \
                          FROM tasks WHERE list_id = ?1 AND done = ?2 AND id > ?3 \
                          ORDER BY id LIMIT ?4",
                     )
@@ -460,7 +553,7 @@ impl TaskQuery for SqliteTaskStore {
                 c.query_row(
                     "SELECT id, list_id, uid, \
                      CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
-                     octet_length(data) > ?2 \
+                     octet_length(data) > ?2, parent_uid \
                      FROM tasks WHERE id = ?1",
                     params![id.get(), max_task_data_bytes()],
                     read_task,
@@ -501,7 +594,7 @@ impl TaskQuery for SqliteTaskStore {
                         .query_row(
                             "SELECT id, list_id, uid, \
                              CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
-                             octet_length(data) > ?2 \
+                             octet_length(data) > ?2, parent_uid \
                              FROM tasks WHERE id = ?1",
                             params![id, max_task_data_bytes()],
                             read_task,

@@ -62,6 +62,7 @@ use crate::sync::{
 };
 use crate::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use crate::tasks::page::{StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize};
+use crate::tasks::subtasks::TaskLink;
 use crate::tasks::task::Task;
 
 // ---------------------------------------------------------------------------
@@ -3872,6 +3873,14 @@ pub trait TaskStore: Send + Sync {
         create: &[Task],
         replace: &[Task],
     ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
+
+    /// Supprime d'un coup les tâches `ids` (une tâche et ses sous-tâches) ;
+    /// rend le nombre de tâches supprimées, celles qui n'existaient plus
+    /// ignorées.
+    fn delete_tasks(
+        &self,
+        ids: &[TaskId],
+    ) -> impl Future<Output = Result<usize, TaskStoreError>> + Send;
 }
 
 /// Ligne de la liste des listes de tâches.
@@ -3912,6 +3921,19 @@ pub trait TaskQuery: Send + Sync {
     fn tasks_with_uids(
         &self,
         uids: &[String],
+    ) -> impl Future<Output = Result<Vec<StoredTask>, StoreError>> + Send;
+
+    /// Liens des tâches de la liste `list` vers leur parente ([`crate::tasks::subtasks::TaskOutline`]), par ordre
+    /// d'ajout ; vide pour une liste inconnue.
+    fn task_links(
+        &self,
+        list: TaskListId,
+    ) -> impl Future<Output = Result<Vec<TaskLink>, StoreError>> + Send;
+
+    /// Tâches `ids` qui existent, par ordre d'ajout.
+    fn tasks_by_id(
+        &self,
+        ids: &[TaskId],
     ) -> impl Future<Output = Result<Vec<StoredTask>, StoreError>> + Send;
 }
 

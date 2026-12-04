@@ -16,6 +16,7 @@ use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskList
 use norelly_domain::tasks::page::{
     StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize,
 };
+use norelly_domain::tasks::subtasks::TaskLink;
 use norelly_domain::tasks::task::{Task, TaskInput, TaskStatus};
 
 use crate::calendar_contracts::FakeTimeZones;
@@ -319,6 +320,13 @@ impl TaskStore for InMemoryTaskStore {
         Ok(())
     }
 
+    async fn delete_tasks(&self, ids: &[TaskId]) -> Result<usize, TaskStoreError> {
+        let mut state = self.state();
+        let before = state.tasks.len();
+        state.tasks.retain(|stored| !ids.contains(&stored.id));
+        Ok(before - state.tasks.len())
+    }
+
     async fn delete_task(&self, id: TaskId) -> Result<bool, TaskStoreError> {
         let mut state = self.state();
         let before = state.tasks.len();
@@ -373,6 +381,26 @@ impl TaskStore for InMemoryTaskStore {
 }
 
 impl TaskQuery for InMemoryTaskStore {
+    async fn task_links(&self, list: TaskListId) -> Result<Vec<TaskLink>, StoreError> {
+        Ok(self
+            .state()
+            .tasks
+            .iter()
+            .filter(|stored| stored.list == list)
+            .map(TaskLink::of)
+            .collect())
+    }
+
+    async fn tasks_by_id(&self, ids: &[TaskId]) -> Result<Vec<StoredTask>, StoreError> {
+        Ok(self
+            .state()
+            .tasks
+            .iter()
+            .filter(|stored| ids.contains(&stored.id))
+            .cloned()
+            .collect())
+    }
+
     async fn task_lists(&self) -> Result<Vec<TaskListSummary>, StoreError> {
         let state = self.state();
         let mut lists: Vec<TaskListSummary> = state
@@ -714,7 +742,9 @@ where
     let mine = store.create_task_list(&named("Mes tâches"), true).await?;
     let other = store.create_task_list(&named("Travail"), false).await?;
     let first = store.create_task(mine.id, &titled("a@t", "A")).await?;
-    let elsewhere = store.create_task(other.id, &titled("a@t", "A ailleurs")).await?;
+    let elsewhere = store
+        .create_task(other.id, &titled("a@t", "A ailleurs"))
+        .await?;
     let second = store.create_task(mine.id, &titled("b@t", "B")).await?;
 
     // Lecture par UID, dans toutes les listes, par ordre d'ajout.
@@ -767,7 +797,99 @@ where
             .await,
         Err(TaskStoreError::UnknownList)
     );
-    assert_eq!(all_pages(store, mine.id, TaskFilter::Open, 10).await?, before);
+    assert_eq!(
+        all_pages(store, mine.id, TaskFilter::Open, 10).await?,
+        before
+    );
+    Ok(())
+}
+
+fn child(uid: &str, title: &str, parent: &str) -> Task {
+    let mut input = titled(uid, title).into_input();
+    input.parent = Some(parent.to_owned());
+    task(input)
+}
+
+/// Contrat des sous-tâches du stockage (base sans liste au départ) : la
+/// parente relue telle quelle, liens d'une liste, tâches lues par
+/// identifiants, suppression groupée.
+pub async fn subtask_store_contract<S>(store: &S) -> Result<(), TaskStoreError>
+where
+    S: TaskStore + TaskQuery,
+{
+    let list = store.create_task_list(&named("Projet"), false).await?;
+    let other = store.create_task_list(&named("Ailleurs"), false).await?;
+    let mut created = Vec::new();
+    for task in [
+        titled("p@norelly.test", "Déménager"),
+        child("c1@norelly.test", "Cartons", "p@norelly.test"),
+        child("c2@norelly.test", "Adresse", "p@norelly.test"),
+        child("g@norelly.test", "Scotch", "c1@norelly.test"),
+        child("o@norelly.test", "Orpheline", "absente@norelly.test"),
+    ] {
+        created.push(store.create_task(list.id, &task).await?);
+    }
+    let elsewhere = store
+        .create_task(other.id, &child("x@norelly.test", "X", "p@norelly.test"))
+        .await?;
+    let [parent, c1, c2, grandchild, orphan] = created.as_slice() else {
+        panic!("cinq tâches");
+    };
+    assert_eq!(
+        store.task(c1.id).await?.map(|stored| stored.task),
+        Some(c1.task.clone()),
+        "parente relue"
+    );
+    assert_eq!(c1.task.parent(), Some("p@norelly.test"));
+
+    assert_eq!(
+        store.task_links(list.id).await?,
+        created.iter().map(TaskLink::of).collect::<Vec<_>>(),
+        "liens de la liste, par ordre d'ajout"
+    );
+    assert_eq!(store.task_links(unknown_list()).await?, vec![]);
+
+    assert_eq!(
+        store
+            .tasks_by_id(&[grandchild.id, parent.id, unknown_task()])
+            .await?,
+        vec![parent.clone(), grandchild.clone()],
+        "par ordre d'ajout, inconnue ignorée"
+    );
+    assert_eq!(store.tasks_by_id(&[]).await?, vec![]);
+
+    // Détachée de sa parente : le lien suit la tâche remplacée.
+    let mut detached = c2.task.clone().into_input();
+    detached.parent = None;
+    let detached = task(detached);
+    store.replace_task(c2.id, &detached).await?;
+    let links = store.task_links(list.id).await?;
+    assert_eq!(
+        links
+            .iter()
+            .find(|link| link.id == c2.id)
+            .map(|l| l.parent.clone()),
+        Some(None)
+    );
+
+    // Suppression groupée : une tâche et ses sous-tâches.
+    assert_eq!(
+        store
+            .delete_tasks(&[parent.id, c1.id, grandchild.id, unknown_task()])
+            .await?,
+        3
+    );
+    assert_eq!(store.delete_tasks(&[]).await?, 0);
+    assert_eq!(
+        store
+            .task_links(list.id)
+            .await?
+            .into_iter()
+            .map(|link| link.id)
+            .collect::<Vec<_>>(),
+        vec![c2.id, orphan.id]
+    );
+    assert_eq!(store.task(elsewhere.id).await?, Some(elsewhere.clone()));
     Ok(())
 }
 
@@ -784,6 +906,11 @@ mod tests {
     #[tokio::test]
     async fn faux_stockage_respecte_le_contrat_de_l_import() -> Result<(), TaskStoreError> {
         task_import_contract(&InMemoryTaskStore::default()).await
+    }
+
+    #[tokio::test]
+    async fn faux_stockage_respecte_le_contrat_des_sous_taches() -> Result<(), TaskStoreError> {
+        subtask_store_contract(&InMemoryTaskStore::default()).await
     }
 
     #[test]

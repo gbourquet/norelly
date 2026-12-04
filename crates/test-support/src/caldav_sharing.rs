@@ -798,6 +798,7 @@ fn remote(path: &str, writable: bool) -> RemoteCalendar {
         name: "Famille".to_owned(),
         color: None,
         events: true,
+        tasks: false,
         writable,
         supports_sync: true,
     }

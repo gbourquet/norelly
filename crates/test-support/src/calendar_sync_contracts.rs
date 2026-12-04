@@ -19,6 +19,7 @@ use norelly_domain::calendar::agenda::{
 };
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::remote::scheduling::{SchedulingProperties, ServerScheduling};
+use norelly_domain::calendar::remote::tasks::accepts_tasks;
 use norelly_domain::calendar::remote::{
     CTag, CalDavService, CalendarSyncReport, CollectionState, DavCredentials, DavUrl, ETag, Href,
     LinkTarget, LocalObject, PlannedLink, RemoteCalendar, RemoteCalendarLink,
@@ -266,6 +267,7 @@ impl CalDavClient for FakeCalDavClient {
                     name: clean_calendar_name(&c.name),
                     color: c.color.as_deref().and_then(parse_calendar_color),
                     events: accepts_events(Some(&c.components)),
+                    tasks: accepts_tasks(Some(&c.components)),
                     writable: c.writable,
                     supports_sync: model.supports_sync,
                 })
@@ -1005,6 +1007,7 @@ fn remote_calendar(path: &str, name: &str, writable: bool) -> RemoteCalendar {
         name: name.to_owned(),
         color: None,
         events: true,
+        tasks: false,
         writable,
         supports_sync: true,
     }

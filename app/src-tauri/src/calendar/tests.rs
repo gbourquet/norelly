@@ -591,6 +591,7 @@ async fn read_only_calendars_are_marked_by_rust() {
         name: name.into(),
         color: None,
         events: true,
+        tasks: false,
         writable,
         supports_sync: true,
     };

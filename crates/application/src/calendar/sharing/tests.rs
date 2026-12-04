@@ -159,6 +159,7 @@ async fn world(dialect: Option<ShareDialect>) -> World {
                     name: "Maison".into(),
                     color: None,
                     events: true,
+                    tasks: false,
                     writable: true,
                     supports_sync: true,
                 },

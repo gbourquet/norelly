@@ -605,6 +605,7 @@ async fn remote_read_only(store: &InMemoryCalendarStore, uid: &str) -> CalendarI
                     name: "Lecture".into(),
                     color: None,
                     events: true,
+                    tasks: false,
                     writable: false,
                     supports_sync: true,
                 },

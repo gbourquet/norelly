@@ -1,9 +1,10 @@
 //! Tâches (VTODO, RFC 5545 § 3.6.2) : lecture et écriture par
 //! `calcard-next`. Le modèle lit l'`UID`, le titre, les notes, l'échéance,
 //! l'état, l'instant de fin, la priorité, l'avancement, la tâche
-//! parente (`RELATED-TO;RELTYPE=PARENT`) et la répétition ; le reste
-//! (horodatage, rappels, autres liens…) est gardé en données opaques
-//! et réécrit tel quel.
+//! parente (`RELATED-TO;RELTYPE=PARENT`), la répétition et les rappels
+//! affichés rapportés à l'échéance (`RELATED=END`) ou à un instant fixé ;
+//! le reste (horodatage, rappels rapportés au début, autres liens…) est
+//! gardé en données opaques et réécrit tel quel.
 //!
 //! La répétition (`RRULE`) n'est lue que si elle part de l'échéance : une
 //! tâche sans début (`DTSTART`) et avec une échéance, que la règle accepte
@@ -24,6 +25,9 @@ use norelly_domain::calendar::event::{
     EventTime, OpaqueProperties, check_rule_fits, clean_multi_line, clean_single_line,
 };
 use norelly_domain::calendar::recurrence::{RecurrenceEnd, RecurrenceRule};
+use norelly_domain::calendar::reminder::{
+    MAX_REMINDERS_PER_EVENT, Reminder, ReminderAnchor, ReminderTrigger,
+};
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::tasks::list::TaskListName;
 use norelly_domain::tasks::priority::{TaskPercent, TaskPriority};
@@ -33,10 +37,12 @@ use norelly_domain::tasks::task::{
 
 use crate::JiffTimeZones;
 use crate::codec::{
-    CALENDAR_NAME_PROPERTY, is_mail_link, nestable, new_calendar, restamp, set_last_modified,
-    single_valued, stamp_if_missing, text_of, write_subcomponents,
+    CALENDAR_NAME_PROPERTY, is_mail_link, nestable, new_calendar, read_reminder, restamp,
+    set_last_modified, single_valued, stamp_if_missing, text_of, write_subcomponents,
 };
-use crate::convert::{normalize_until, read_rule, read_time, rule_value, time_entry};
+use crate::convert::{
+    alarm_component, normalize_until, read_rule, read_time, rule_value, time_entry,
+};
 
 // ---------------------------------------------------------------------
 // Lecture
@@ -164,6 +170,18 @@ fn completed_at(entry: &ICalendarEntry, resolver: &TzResolver<&str>) -> Option<I
     }
 }
 
+/// Rappel qu'une tâche garde dans son modèle : rapporté à l'échéance
+/// (`RELATED=END`) ou à un instant fixé, pas au début (`DTSTART`).
+fn due_anchored(reminder: &Reminder) -> bool {
+    !matches!(
+        reminder.trigger(),
+        ReminderTrigger::Relative {
+            anchor: ReminderAnchor::Start,
+            ..
+        }
+    )
+}
+
 /// Tâche lue d'un VTODO, non validée ; `None` s'il lui manque son `UID`,
 /// si c'est une occurrence modifiée, ou si son échéance est illisible. Seul
 /// le premier lien de parenté compte ; une parente que le domaine écarte
@@ -239,17 +257,25 @@ fn read_task(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opti
             None => entry.write_to(&mut extra).ok()?,
         }
     }
-    let subcomponents: Vec<u32> = component
-        .component_ids
-        .iter()
-        .copied()
-        .filter(|child| {
-            calendar
-                .component_by_id(*child)
-                .is_some_and(|c| nestable(&c.component_type))
-        })
-        .collect();
-    write_subcomponents(calendar, &subcomponents, &mut extra).ok()?;
+    // Rappels de l'échéance ou d'un instant fixé dans le modèle (au plus
+    // la borne du domaine) ; les autres sous-composants admis restent
+    // opaques.
+    let mut opaque = Vec::new();
+    for child in component.component_ids.iter().copied() {
+        let Some(sub) = calendar
+            .component_by_id(child)
+            .filter(|c| nestable(&c.component_type))
+        else {
+            continue;
+        };
+        match read_reminder(sub, resolver).filter(due_anchored) {
+            Some(reminder) if input.reminders.len() < MAX_REMINDERS_PER_EVENT => {
+                input.reminders.push(reminder);
+            }
+            _ => opaque.push(child),
+        }
+    }
+    write_subcomponents(calendar, &opaque, &mut extra).ok()?;
     input.uid = uid?;
     input.parent = parent
         .flatten()
@@ -334,6 +360,15 @@ fn push_task(calendar: &mut ICalendar, task: &Task) -> u32 {
     calendar.components.push(component);
     if let Some(root) = calendar.components.first_mut() {
         root.component_ids.push(id);
+    }
+    for reminder in &task.input().reminders {
+        let alarm = u32::try_from(calendar.components.len()).unwrap_or(u32::MAX);
+        calendar
+            .components
+            .push(alarm_component(reminder, &task.input().title));
+        if let Some(todo) = calendar.components.get_mut(id as usize) {
+            todo.component_ids.push(alarm);
+        }
     }
     if !task.input().extra.is_empty() {
         append_opaque(calendar, id, task.input().extra.as_str());

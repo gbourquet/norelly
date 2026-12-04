@@ -513,7 +513,10 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
 /// seulement un texte (`DESCRIPTION`) ou des identifiants (`UID`,
 /// `X-WR-ALARMUID`), que le modèle ne garde pas. Tout autre VALARM
 /// (courriel, son, répétition, propriété inconnue) reste opaque : `None`.
-fn read_reminder(component: &ICalendarComponent, resolver: &TzResolver<&str>) -> Option<Reminder> {
+pub(crate) fn read_reminder(
+    component: &ICalendarComponent,
+    resolver: &TzResolver<&str>,
+) -> Option<Reminder> {
     if component.component_type != ICalendarComponentType::VAlarm
         || !component.component_ids.is_empty()
     {

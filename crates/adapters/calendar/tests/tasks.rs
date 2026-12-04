@@ -372,3 +372,53 @@ fn repetition_du_modele_remplace_celle_d_un_debut() {
     assert!(!written.contains("DTSTART"), "{written}");
     assert!(written.contains("PRIORITY:1"), "{written}");
 }
+
+#[test]
+fn rappels_de_l_echeance_lus_et_reecrits() {
+    use norelly_domain::calendar::reminder::{ReminderAnchor, ReminderTrigger};
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nUID:a@t\r\nSUMMARY:Rapport\r\nDUE:20250610T090000Z\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT15M\r\n\
+             DESCRIPTION:Rapport\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20250609T180000Z\r\n\
+             DESCRIPTION:Rapport\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\n\
+             DESCRIPTION:Début\r\nEND:VALARM\r\n\
+             END:VTODO\r\n",
+        ))
+        .unwrap();
+    let [task] = decoded.tasks.tasks.as_slice() else {
+        panic!("une tâche : {decoded:?}");
+    };
+    let triggers: Vec<ReminderTrigger> =
+        task.input().reminders.iter().map(|r| r.trigger()).collect();
+    assert_eq!(
+        triggers,
+        vec![
+            ReminderTrigger::Relative {
+                anchor: ReminderAnchor::End,
+                offset_seconds: -900,
+            },
+            ReminderTrigger::Absolute(Instant::from_unix_seconds(1_749_492_000).unwrap()),
+        ]
+    );
+    // Rapporté au début (DTSTART, hors du modèle) : gardé opaque.
+    let extra = task.input().extra.as_str();
+    assert!(extra.contains("TRIGGER:-PT1H"), "{extra}");
+    assert_eq!(extra.matches("BEGIN:VALARM").count(), 1, "{extra}");
+
+    let written = String::from_utf8(
+        ICalendarCodec
+            .encode_task(task, Instant::from_unix_seconds(0).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(written.matches("BEGIN:VALARM").count(), 3, "{written}");
+    assert!(written.contains("TRIGGER;RELATED=END:-PT15M"), "{written}");
+    let again = ICalendarCodec.decode(written.as_bytes()).unwrap();
+    assert_eq!(
+        again.tasks.tasks[0].input().reminders,
+        task.input().reminders
+    );
+}

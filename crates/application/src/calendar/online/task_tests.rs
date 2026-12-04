@@ -394,7 +394,15 @@ async fn les_taches_se_synchronisent_dans_les_deux_sens() {
     let id = w
         .online
         .tasks
-        .tasks(list, TaskFilter::Open, None, TaskPageSize::new(10))
+        .tasks(
+            list,
+            &norelly_test_support::tasks_contracts::view(
+                norelly_domain::tasks::page::TaskFilter::Open,
+                norelly_domain::tasks::page::TaskOrder::Added,
+            ),
+            None,
+            TaskPageSize::new(10),
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .tasks[0]

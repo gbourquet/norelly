@@ -15,12 +15,12 @@ use norelly_domain::calendar::remote::{
     CTag, CollectionState, DavUrl, ETag, Href, LocalObject, RemoteResource, ResourceLink,
     ResourceState, SyncToken,
 };
-use norelly_domain::ports::{CalendarSyncStoreError, StoreError, TaskSyncStore};
+use norelly_domain::ports::{CalendarSyncStoreError, StoreError, TaskSyncStore, TimeZones};
 use norelly_domain::tasks::list::TaskListId;
 use norelly_domain::tasks::task::Task;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use super::{SqliteTaskStore, max_task_data_bytes, read_task, record, skip_corrupted};
+use super::{SortColumns, SqliteTaskStore, max_task_data_bytes, read_task, record, skip_corrupted};
 use crate::contact_lists::tolerant;
 use crate::store_error;
 
@@ -166,20 +166,24 @@ fn write_task(
     list: TaskListId,
     task: &Task,
     data: &str,
+    keys: SortColumns,
     id: Option<i64>,
 ) -> Result<i64, StoreError> {
     match id {
         Some(id) => {
             tx.execute(
-                "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, parent_uid = ?6 \
-                 WHERE id = ?1",
+                "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, parent_uid = ?6, \
+                 priority_rank = ?7, due_local = ?8, due_at = ?9 WHERE id = ?1",
                 params![
                     id,
                     task.uid(),
                     task.is_done(),
                     data,
                     task.input().extra.as_str(),
-                    task.parent()
+                    task.parent(),
+                    keys.priority_rank,
+                    keys.due_local,
+                    keys.due_at
                 ],
             )
             .map_err(store_error)?;
@@ -187,15 +191,18 @@ fn write_task(
         }
         None => {
             tx.execute(
-                "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, \
+                 priority_rank, due_local, due_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     list.get(),
                     task.uid(),
                     task.is_done(),
                     data,
                     task.input().extra.as_str(),
-                    task.parent()
+                    task.parent(),
+                    keys.priority_rank,
+                    keys.due_local,
+                    keys.due_at
                 ],
             )
             .map_err(store_error)?;
@@ -204,7 +211,7 @@ fn write_task(
     }
 }
 
-impl TaskSyncStore for SqliteTaskStore {
+impl<Z: TimeZones> TaskSyncStore for SqliteTaskStore<Z> {
     async fn link_task_lists(
         &self,
         account: AccountId,
@@ -385,6 +392,7 @@ impl TaskSyncStore for SqliteTaskStore {
         resource: &RemoteResource,
     ) -> Result<bool, CalendarSyncStoreError> {
         let data = record::encode(task)?;
+        let keys = self.keys(task);
         let task = task.clone();
         let resource = resource.clone();
         self.db
@@ -397,7 +405,7 @@ impl TaskSyncStore for SqliteTaskStore {
                 if current.map(|(_, r)| r) != expected {
                     return Ok(Ok(false));
                 }
-                let id = write_task(&tx, list, &task, &data, current.map(|(id, _)| id))?;
+                let id = write_task(&tx, list, &task, &data, keys, current.map(|(id, _)| id))?;
                 let synced = revision(&tx, list, task.uid())?.map_or(0, |(_, r)| r);
                 upsert_resource(
                     &tx,

@@ -386,10 +386,15 @@ async fn stored_task<S: TaskQuery>(
     list: TaskListId,
     uid: &str,
 ) -> Result<Option<StoredTask>, CalendarSyncStoreError> {
-    use norelly_domain::tasks::page::{TaskFilter, TaskPageSize};
+    use norelly_domain::tasks::page::{TaskFilter, TaskOrder, TaskPageSize};
     for filter in [TaskFilter::Open, TaskFilter::Done] {
         let page = store
-            .tasks(list, filter, None, TaskPageSize::new(1000))
+            .tasks(
+                list,
+                &crate::tasks_contracts::view(filter, TaskOrder::Added),
+                None,
+                TaskPageSize::new(1000),
+            )
             .await?;
         if let Some(found) = page.tasks.into_iter().find(|t| t.task.uid() == uid) {
             return Ok(Some(found));
@@ -526,6 +531,35 @@ where
         .await?
         .ok_or_else(|| fail("sous-tâche reprise"))?;
     assert_eq!(pulled_child.object.parent(), Some("lait"));
+    // Une tâche reprise est classée comme une tâche saisie ici.
+    let mut input = TaskInput::new("urgent");
+    input.title = "Urgent".to_owned();
+    input.priority = norelly_domain::tasks::priority::TaskPriority::new(1);
+    let urgent = Task::new(input, &FakeTimeZones).map_err(|_| fail("tâche prioritaire"))?;
+    store
+        .pull_task(
+            courses,
+            &urgent,
+            None,
+            &entry("/cal/courses/urgent.ics", "\"1\""),
+        )
+        .await?;
+    let first = store
+        .tasks(
+            courses,
+            &crate::tasks_contracts::view(
+                norelly_domain::tasks::page::TaskFilter::Open,
+                norelly_domain::tasks::page::TaskOrder::Priority,
+            ),
+            None,
+            norelly_domain::tasks::page::TaskPageSize::new(1),
+        )
+        .await?;
+    assert_eq!(
+        first.tasks.first().map(|t| t.task.uid()),
+        Some("urgent"),
+        "tâche prioritaire reprise du serveur en tête"
+    );
     // Déjà là : une création n'écrase rien.
     assert!(
         !store

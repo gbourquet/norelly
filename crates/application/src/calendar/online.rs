@@ -67,7 +67,7 @@ use norelly_domain::ports::{
 };
 use norelly_domain::tasks::list::{TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
-    StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize,
+    StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView,
 };
 use norelly_domain::tasks::task::Task;
 
@@ -391,7 +391,7 @@ impl TaskQuery for NoTaskSync {
     async fn tasks(
         &self,
         _list: TaskListId,
-        _filter: TaskFilter,
+        _view: &TaskView,
         _after: Option<TaskCursor>,
         size: TaskPageSize,
     ) -> Result<TaskPage, StoreError> {

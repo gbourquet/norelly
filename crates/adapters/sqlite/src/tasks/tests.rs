@@ -143,7 +143,7 @@ async fn sqlite_task_sync_store_passes_contract()
             .await?;
         ids.push(account.id());
     }
-    let store = SqliteTaskStore::new(db.clone());
+    let store = SqliteTaskStore::new(db.clone(), FakeTimeZones);
     store
         .create_task_list(
             &TaskList {

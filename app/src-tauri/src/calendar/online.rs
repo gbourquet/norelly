@@ -20,7 +20,7 @@ use norelly_application::calendar::online::{
     OnlineCalendarError, OnlineCalendars, PasswordChoice, ServerSchedulingSupport,
     run_calendar_sync_scheduler,
 };
-use norelly_calendar::ICalendarCodec;
+use norelly_calendar::{ICalendarCodec, JiffTimeZones};
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::agenda::CalendarName;
 use norelly_domain::calendar::freebusy::{FreeBusyAnswer, FreeBusyRequest};
@@ -196,7 +196,7 @@ pub type AppOnlineCalendars = OnlineCalendars<
     AppSecrets,
     AppSrvResolver,
     ICalendarCodec,
-    SqliteTaskStore,
+    SqliteTaskStore<JiffTimeZones>,
 >;
 
 /// Agenda en ligne et pilotage de son planificateur.
@@ -212,7 +212,7 @@ impl OnlineCalendarServices {
     pub fn new(
         client: Result<WebDavClient, String>,
         store: SqliteCalendarStore,
-        tasks: SqliteTaskStore,
+        tasks: SqliteTaskStore<JiffTimeZones>,
         secrets: AppSecrets,
         srv: AppSrvResolver,
         accounts: SqliteAccountRepository,

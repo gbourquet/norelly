@@ -691,7 +691,10 @@ impl AppState {
             online: OnlineCalendarServices::new(
                 caldav.clone(),
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
-                norelly_sqlite::tasks::SqliteTaskStore::new(db.clone()),
+                norelly_sqlite::tasks::SqliteTaskStore::new(
+                    db.clone(),
+                    norelly_calendar::JiffTimeZones,
+                ),
                 Arc::clone(&secrets),
                 online_srv,
                 SqliteAccountRepository::new(db.clone()),

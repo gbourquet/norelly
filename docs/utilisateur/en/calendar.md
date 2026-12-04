@@ -536,7 +536,8 @@ Before sending your password to a server that is not one known for your
 provider, Norelly shows you its name and waits for your approval. Click
 **Send the password to this server** if you recognise it (the one given
 by your provider or your company), otherwise **Don't send**: nothing is
-sent.
+sent to it, and Norelly tries the next address. If none is right, type
+the address given by your provider and search again.
 
 If you close the window or wait several minutes before clicking
 **Link**, find the calendars again.

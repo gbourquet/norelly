@@ -565,7 +565,9 @@ Avant d'envoyer votre mot de passe à un serveur qui n'est pas un serveur
 connu de votre fournisseur, Norelly vous montre son nom et attend votre
 accord. Cliquez sur **Envoyer le mot de passe à ce serveur** si vous le
 reconnaissez (celui indiqué par votre fournisseur ou votre entreprise),
-sinon sur **Ne pas envoyer** : rien n'est envoyé.
+sinon sur **Ne pas envoyer** : rien ne lui est envoyé, et Norelly essaie
+l'adresse suivante. Si aucune ne convient, saisissez l'adresse donnée par
+votre fournisseur et recherchez de nouveau.
 
 Si vous fermez la fenêtre ou attendez plusieurs minutes avant de cliquer
 sur **Relier**, recherchez de nouveau les agendas.

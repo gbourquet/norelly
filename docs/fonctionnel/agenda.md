@@ -216,14 +216,21 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   tâches ne sont pas proposées. Un refus (mot de passe, serveur
   injoignable, certificat non valable, aucun agenda) est expliqué ;
   rien n'est relié.
-- Les serveurs connus des grands fournisseurs sont essayés d'abord. Un
-  serveur qui pourrait ne pas être celui du fournisseur ne reçoit pas le
-  mot de passe sans question : un serveur annoncé hors du domaine de
-  l'adresse du compte, ou, quand le mot de passe du courrier est repris,
-  tout serveur qui n'est pas un serveur connu du fournisseur. La fenêtre
-  montre alors le nom du serveur qui demande le mot de passe, avec deux
-  boutons : **Envoyer le mot de passe à ce serveur** poursuit la
-  recherche, **Ne pas envoyer** l'arrête sans rien envoyer.
+- Les serveurs connus des grands fournisseurs sont essayés d'abord, puis
+  le serveur saisi (ou proposé), et seulement ensuite un serveur annoncé
+  par le domaine. Le serveur proposé pour un grand fournisseur n'est
+  jamais remplacé par un serveur annoncé. Un serveur qui pourrait ne pas
+  être celui du fournisseur ne reçoit pas le mot de passe sans
+  question : un serveur annoncé par le domaine qui n'est ni le serveur
+  saisi ni un serveur connu du fournisseur, ou, quand le mot de passe du
+  courrier est repris, tout serveur qui n'est pas un serveur connu du
+  fournisseur. La fenêtre montre alors le nom du serveur qui demande le
+  mot de passe, avec deux boutons : **Envoyer le mot de passe à ce
+  serveur** poursuit la recherche avec lui, **Ne pas envoyer** l'écarte
+  sans rien lui envoyer et la recherche continue avec l'adresse suivante
+  (ce serveur n'est plus contacté pendant cette recherche). S'il ne reste
+  aucune adresse, l'échec est expliqué et l'adresse du serveur peut être
+  corrigée.
 - La recherche n'est gardée que quelques minutes, et oubliée, mot de
   passe compris, dès que la fenêtre se ferme : il faut alors la refaire
   pour relier les agendas.

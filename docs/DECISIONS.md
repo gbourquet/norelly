@@ -1638,15 +1638,20 @@ est majoritairement écrit par Claude et relu par le mainteneur.
 - **Complément (2026-12-04, décisions du mainteneur après la revue de
   sécurité)** : l'hôte qui reçoit le secret pendant la découverte.
   - **Ordre de découverte** : la table des fournisseurs connus passe
-    **avant** l'enregistrement SRV ; viennent ensuite la cible SRV
-    (adresse bien connue, puis racine), puis l'adresse bien connue et la
-    racine du serveur saisi. Remplace l'ordre « SRV, adresse bien
-    connue, fournisseurs » de la décision ci-dessus.
+    **avant** l'enregistrement SRV ; viennent ensuite l'adresse bien
+    connue et la racine du serveur saisi (ou proposé), puis, en dernier,
+    la cible SRV (adresse bien connue, puis racine). Aucun enregistrement
+    SRV n'est cherché quand le serveur saisi est celui d'un fournisseur
+    connu (`srv_lookup_wanted`) : le serveur proposé par le formulaire
+    n'est jamais détourné par un DNS non authentifié. Remplace l'ordre
+    « SRV, adresse bien connue, fournisseurs » de la décision ci-dessus.
   - **Hôte à confirmer** (un seul mécanisme, règle pure du domaine
     `requires_host_confirmation`) : le secret ne part sans question que
-    vers un hôte sûr. Une cible SRV hors du domaine de l'adresse mail
-    (règle `host_in_domain` de la découverte du courrier) n'est retenue
-    qu'après une confirmation explicite, le DNS n'étant pas authentifié ;
+    vers un hôte sûr. Une cible SRV qui n'est ni l'hôte saisi ni un hôte
+    du fournisseur connu du domaine n'est retenue qu'après une
+    confirmation explicite, même dans le domaine de l'adresse mail (qui
+    peut héberger les sous-domaines de ses utilisateurs) et même avec un
+    mot de passe d'application saisi, le DNS n'étant pas authentifié ;
     quand le mot de passe du courrier est réutilisé, il n'est envoyé sans
     question qu'au serveur et aux hôtes autorisés du fournisseur connu du
     domaine (pas à l'hébergeur web du domaine, ni à une cible SRV du
@@ -1655,12 +1660,20 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     serveur d'agenda (défi `401` Basic ou réponse `207`), la découverte
     s'arrête sur l'état « confirmation requise (hôte) » **avant tout
     envoi du secret**, et l'interface montre cet hôte avec deux boutons
-    (« Envoyer le mot de passe à ce serveur », « Ne pas envoyer »). La
-    commande de confirmation ne prend pas d'hôte : l'hôte confirmé est
-    celui que Rust a gardé dans la découverte en cours. Sans
-    confirmation, aucune requête authentifiée vers cet hôte. Un mot de
-    passe d'application saisi part sans question vers le serveur saisi
-    (ou proposé) et vers une cible SRV du domaine.
+    (« Envoyer le mot de passe à ce serveur », « Ne pas envoyer »).
+    L'hôte confirmé est celui que Rust a gardé dans la découverte en
+    cours : les commandes de confirmation et de refus reçoivent l'hôte
+    montré seulement pour le comparer à celui-ci (refus sans rien envoyer
+    s'il diffère : rejeu, réponse hors séquence), jamais comme adresse.
+    « Ne pas envoyer » écarte cette origine pour toute la découverte et
+    continue avec l'adresse suivante (commande
+    `skip_online_calendar_host`) ; la découverte n'échoue que s'il ne
+    reste rien. Une seule étape à la fois par compte, et une étape lente
+    d'une découverte remplacée ou oubliée n'est jamais remise par-dessus
+    (numéro de découverte). Sans confirmation, aucune requête
+    authentifiée vers cet hôte. Un mot de passe d'application saisi part
+    sans question vers le serveur saisi (ou proposé) et vers une cible
+    SRV égale à l'hôte saisi.
   - **Compte OAuth** : « même mot de passe que le courrier » est refusé
     par le cas d'usage (code `online_calendar_mail_password_oauth`) et la
     case n'est pas proposée : la clé du courrier d'un compte OAuth garde
@@ -1668,6 +1681,13 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     d'agenda.
   - **Échéance** : la découverte en cours (mot de passe compris) est
     gardée en mémoire 10 minutes au plus après sa dernière étape
-    (`DISCOVERY_TTL_SECONDS`, horloge reçue en paramètre), et oubliée
-    dès la fermeture de la fenêtre (commande
-    `forget_online_calendar_search`) ou au refus de l'hôte.
+    (`DISCOVERY_TTL_SECONDS`, horloge reçue en paramètre), purgée pour
+    tous les comptes à chaque découverte et à chaque réveil du
+    planificateur de synchronisation (une fenêtre restée ouverte ne garde
+    pas le secret), et oubliée dès la fermeture de la fenêtre (commande
+    `forget_online_calendar_search`) ou quand plus aucune adresse ne
+    reste à essayer.
+  - **Lectures trop longues** : au plus `MAX_READ_TIMEOUTS_PER_SYNC`
+    objets du serveur abandonnés faute de temps par synchronisation d'un
+    compte (une lecture abandonnée ne s'interrompt pas) ; au-delà, les
+    objets restants sont remis au passage suivant, jamais supprimés.

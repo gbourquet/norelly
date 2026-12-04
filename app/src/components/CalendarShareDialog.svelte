@@ -36,6 +36,14 @@
   function who(sharee: ShareeDto): string {
     return sharee.name !== "" ? sharee.name : (sharee.address ?? sharee.id);
   }
+
+  // Libellé de « Retirer » : le nom seul ne dit pas sans ambiguïté qui
+  // perd l'accès, l'adresse l'accompagne quand elle est connue.
+  function removeLabel(sharee: ShareeDto): string {
+    return sharee.name !== "" && sharee.address
+      ? m.calendar_share_remove_named_label({ name: sharee.name, address: sharee.address })
+      : m.calendar_share_remove_label({ name: who(sharee) });
+  }
 </script>
 
 <Modal
@@ -101,8 +109,8 @@
               class="btn"
               type="button"
               disabled={dialog.busy}
-              title={m.calendar_share_remove_label({ name: who(sharee) })}
-              aria-label={m.calendar_share_remove_label({ name: who(sharee) })}
+              title={removeLabel(sharee)}
+              aria-label={removeLabel(sharee)}
               onclick={() => void sharing.remove(sharee.id)}>{m.calendar_share_remove()}</button
             >
           </li>

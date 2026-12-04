@@ -1530,6 +1530,7 @@
   "calendar_share_omitted": "{count} autres personnes ne sont pas affichées.",
   "calendar_share_remove": "Retirer",
   "calendar_share_remove_label": "Retirer l'accès de {name}",
+  "calendar_share_remove_named_label": "Retirer l'accès de {name} ({address})",
   "calendar_share_status_pending": "En attente de réponse",
   "calendar_share_status_accepted": "Acceptée",
   "calendar_share_status_declined": "Refusée",

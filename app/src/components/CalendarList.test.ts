@@ -315,7 +315,56 @@ describe("liste des agendas", () => {
     await waitFor(() => expect(api.calendarShares).toHaveBeenCalledWith(2));
     const dialog = await screen.findByRole("dialog", { name: "Partager « Agenda »" });
     expect(await within(dialog).findByText("Carol")).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: "Retirer l'accès de Carol" })).toBeTruthy();
+    // L'adresse, quand elle est connue, dit sans ambiguïté qui perd l'accès.
+    const remove = within(dialog).getByRole("button", {
+      name: "Retirer l'accès de Carol (carol@example.com)",
+    });
+    expect(remove.getAttribute("title")).toBe("Retirer l'accès de Carol (carol@example.com)");
+  });
+
+  it("« Retirer » nomme l'adresse seule, ou l'identifiant, quand le nom manque", async () => {
+    const api: CalendarSharingApi = {
+      ...fakeSharingApi(),
+      calendarShares: vi.fn(async () => ({
+        sharees: [
+          {
+            id: "mailto:carole@norelly.test",
+            address: "carole@norelly.test",
+            name: "",
+            access: "read" as const,
+            status: "pending" as const,
+          },
+          {
+            id: "principal:/principals/users/bob",
+            address: null,
+            name: "",
+            access: "read_write" as const,
+            status: "accepted" as const,
+          },
+        ],
+        omitted: 0,
+      })),
+    };
+    const share = new CalendarSharing(api, {
+      loadCalendars: async () => undefined,
+      load: async () => undefined,
+    });
+    await share.loadSupport();
+    show(fakeApi(), share);
+    render(CalendarShareDialog, { sharing: share });
+    const menu = await openMenu("Agenda");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Partager…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Partager « Agenda »" });
+    expect(
+      await within(dialog).findByRole("button", {
+        name: "Retirer l'accès de carole@norelly.test",
+      }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Retirer l'accès de principal:/principals/users/bob",
+      }),
+    ).toBeTruthy();
   });
 
   it("sans partage possible, le menu dit pourquoi au lieu de le proposer", async () => {

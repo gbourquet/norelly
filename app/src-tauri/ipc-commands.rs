@@ -137,6 +137,12 @@ const APP_COMMANDS: &[&str] = &[
     "online_calendar_status",
     "sync_online_calendar",
     "unlink_online_calendar",
+    "calendar_sharing_support",
+    "calendar_shares",
+    "share_calendar",
+    "unshare_calendar",
+    "calendar_share_invitations",
+    "reply_calendar_share",
     "update_status",
     "install_update",
 ];

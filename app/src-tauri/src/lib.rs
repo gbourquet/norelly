@@ -174,6 +174,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::online::online_calendar_status,
             calendar::online::sync_online_calendar,
             calendar::online::unlink_online_calendar,
+            calendar::sharing::calendar_sharing_support,
+            calendar::sharing::calendar_shares,
+            calendar::sharing::share_calendar,
+            calendar::sharing::unshare_calendar,
+            calendar::sharing::calendar_share_invitations,
+            calendar::sharing::reply_calendar_share,
             updates::update_status,
             updates::install_update,
         ])

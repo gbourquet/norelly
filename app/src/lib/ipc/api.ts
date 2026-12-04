@@ -119,6 +119,15 @@ import {
   type OnlineCalendarProposalDto,
   type OnlineCalendarReportDto,
   type OnlineCalendarStatusDto_Serialize,
+
+  type CalendarSharesDto_Serialize,
+  type CalendarSharingDto,
+  type CalendarSharingStateDto,
+  type ShareAccessDto,
+  type ShareInvitationDto_Serialize,
+  type ShareReplyDto_Serialize,
+  type ShareStatusDto,
+  type ShareeDto_Serialize,
 } from "./bindings";
 import { IpcFailure } from "../errors";
 
@@ -236,6 +245,15 @@ export type {
   PrimaryCalendarNamesDto,
 };
 export type { CalendarExportOutcomeDto };
+export type { CalendarSharingDto, CalendarSharingStateDto, ShareAccessDto, ShareStatusDto };
+/** Personnes qui ont accès à un agenda (textes bruts, affichés
+ * échappés). */
+export type CalendarSharesDto = CalendarSharesDto_Serialize;
+export type ShareeDto = ShareeDto_Serialize;
+/** Invitation reçue à un agenda partagé (textes bruts, affichés
+ * échappés). */
+export type ShareInvitationDto = ShareInvitationDto_Serialize;
+export type ShareReplyDto = ShareReplyDto_Serialize;
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
@@ -761,6 +779,41 @@ export const api = {
   /** Délie l'agenda en ligne : les événements restent ici. */
   unlinkOnlineCalendar: (account: number): Promise<null> =>
     unwrap(commands.unlinkOnlineCalendar(account)),
+
+  /** Possibilité de partager chaque agenda (Rust interroge le serveur de
+   * chaque agenda en ligne). */
+  calendarSharingSupport: (): Promise<CalendarSharingDto[]> =>
+    unwrap(commands.calendarSharingSupport()),
+
+  /** Personnes qui ont accès à l'agenda `id`, relues sur le serveur. */
+  calendarShares: (id: number): Promise<CalendarSharesDto> => unwrap(commands.calendarShares(id)),
+
+  /** Invite `address` à l'agenda `id` avec le droit `access` (Rust
+   * revalide l'adresse) ; personnes qui ont accès ensuite. */
+  shareCalendar: (
+    id: number,
+    address: string,
+    access: ShareAccessDto,
+  ): Promise<CalendarSharesDto> => unwrap(commands.shareCalendar(id, address, access)),
+
+  /** Retire l'accès de `sharee` (désignation reçue de `calendarShares`). */
+  unshareCalendar: (id: number, sharee: string): Promise<CalendarSharesDto> =>
+    unwrap(commands.unshareCalendar(id, sharee)),
+
+  /** Invitations reçues à un agenda partagé, de tous les comptes. */
+  calendarShareInvitations: (): Promise<ShareInvitationDto[]> =>
+    unwrap(commands.calendarShareInvitations()),
+
+  /** Accepte ou refuse l'invitation `uid` du compte `account` ; acceptée,
+   * l'agenda est ajouté au compte (nommé `fallbackName` s'il n'a pas de
+   * nom). */
+  replyCalendarShare: (
+    account: number,
+    uid: string,
+    accept: boolean,
+    fallbackName: string,
+  ): Promise<ShareReplyDto> =>
+    unwrap(commands.replyCalendarShare(account, uid, accept, fallbackName)),
 
   /** Une page du planning : au plus `limit` occurrences à partir du jour
    * `from`, ou après le curseur `after` rendu par la page précédente,

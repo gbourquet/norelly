@@ -139,6 +139,12 @@ permissions = [
   "allow-online-calendar-status",
   "allow-sync-online-calendar",
   "allow-unlink-online-calendar",
+  "allow-calendar-sharing-support",
+  "allow-calendar-shares",
+  "allow-share-calendar",
+  "allow-unshare-calendar",
+  "allow-calendar-share-invitations",
+  "allow-reply-calendar-share",
   "allow-update-status",
   "allow-install-update",
 ]

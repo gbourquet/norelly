@@ -318,6 +318,29 @@ pub enum ErrorCodeDto {
     /// « Même mot de passe que pour le courrier » : le compte n'en a pas
     /// (connexion par le fournisseur) ou le trousseau ne le rend pas.
     OnlineCalendarMailPasswordUnavailable,
+
+    /// Partage : l'agenda n'est pas un agenda en ligne.
+    CalendarShareNotOnline,
+    /// Partage : agenda partagé avec l'utilisateur ou en lecture seule.
+    CalendarShareNotOwner,
+    /// Partage : le serveur de l'agenda ne le permet pas.
+    CalendarShareNotSupported,
+    /// Partage : inviter l'adresse du compte lui-même.
+    CalendarShareOwnAddress,
+    /// Partage : trop de personnes ont déjà accès à l'agenda.
+    CalendarShareTooMany,
+    /// Partage : personne ou invitation que le serveur ne liste plus.
+    CalendarShareUnknown,
+    /// Partage : mot de passe de l'agenda en ligne absent du trousseau.
+    CalendarShareNoPassword,
+    /// Partage : identifiants refusés ou accès interdit par le serveur.
+    CalendarShareRefused,
+    /// Partage : serveur injoignable ou trop lent (`detail` : cause brute).
+    CalendarShareUnreachable,
+    /// Partage : certificat du serveur refusé (`detail` : cause brute).
+    CalendarShareCertificate,
+    /// Partage : réponse du serveur en erreur ou illisible.
+    CalendarShareServerError,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -2753,6 +2776,103 @@ pub struct CalendarDto {
     /// pour un autre agenda.
     #[specta(optional)]
     pub subscription: Option<CalendarSubscriptionDto>,
+}
+
+/// Possibilité de partager un agenda : proposée, ou la raison qui
+/// l'empêche (expliquée à la place de l'action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarSharingStateDto {
+    Available,
+    /// Agenda qui n'est pas en ligne.
+    NotOnline,
+    /// Agenda partagé avec l'utilisateur, ou en lecture seule.
+    NotOwner,
+    /// Serveur qui ne permet pas le partage.
+    NotSupported,
+    /// Serveur injoignable pour le moment.
+    Unknown,
+}
+
+/// Possibilité de partager un agenda de la liste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarSharingDto {
+    pub calendar_id: u32,
+    pub state: CalendarSharingStateDto,
+}
+
+/// Droit donné à une personne invitée à un agenda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareAccessDto {
+    Read,
+    ReadWrite,
+}
+
+/// Réponse d'une personne invitée à un agenda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareStatusDto {
+    Accepted,
+    Pending,
+    Declined,
+    /// Adresse inconnue du serveur.
+    Invalid,
+}
+
+/// Personne qui a accès à un agenda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ShareeDto {
+    /// Désignation du serveur, renvoyée pour retirer le partage.
+    pub id: String,
+    /// Adresse mail, si la personne est désignée par elle.
+    pub address: Option<String>,
+    /// Nom donné par le serveur ; vide s'il n'en donne pas.
+    pub name: String,
+    pub access: ShareAccessDto,
+    pub status: ShareStatusDto,
+}
+
+/// Personnes qui ont accès à un agenda, relues sur le serveur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarSharesDto {
+    pub sharees: Vec<ShareeDto>,
+    /// Personnes que le serveur liste mais qui ne sont pas présentées.
+    pub omitted: u32,
+}
+
+/// Invitation reçue à un agenda partagé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ShareInvitationDto {
+    /// Compte qui a reçu l'invitation.
+    pub account_id: u32,
+    /// Identifiant de l'invitation, renvoyé pour y répondre.
+    pub uid: String,
+    /// Nom de l'agenda ; vide s'il n'en a pas.
+    pub calendar_name: String,
+    /// Nom du propriétaire ; vide s'il n'en a pas.
+    pub owner_name: String,
+    pub owner_address: Option<String>,
+    pub access: ShareAccessDto,
+}
+
+/// Effet d'une réponse à une invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareReplyOutcomeDto {
+    Declined,
+    /// Agenda ajouté au compte (`calendar_id`).
+    Linked,
+    /// Acceptée ; l'agenda sera proposé en reliant de nouveau l'agenda en
+    /// ligne du compte.
+    AcceptedNotLinked,
+}
+
+/// Réponse à une invitation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ShareReplyDto {
+    pub outcome: ShareReplyOutcomeDto,
+    pub calendar_id: Option<u32>,
 }
 
 /// Cause du dernier échec du rafraîchissement d'un agenda abonné.

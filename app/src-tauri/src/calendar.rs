@@ -27,10 +27,11 @@ pub mod invitation_actions;
 pub mod invitation_reply;
 pub mod invitations;
 pub mod notices;
-pub mod online;
 pub mod occurrences;
+pub mod online;
 pub mod reminders;
 pub mod search;
+pub mod sharing;
 pub mod subscriptions;
 
 use std::sync::Arc;

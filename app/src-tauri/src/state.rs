@@ -32,6 +32,7 @@ use norelly_tls::TlsClientFactory;
 use crate::calendar::CalendarServices;
 use crate::calendar::online::OnlineCalendarServices;
 use crate::calendar::reminders::ReminderServices;
+use crate::calendar::sharing::SharingServices;
 use crate::calendar::subscriptions::SubscriptionServices;
 use crate::carddav::CardDavServices;
 use crate::contact_import::PendingImport;
@@ -494,6 +495,9 @@ pub struct AppState {
     pub subscriptions: SubscriptionServices,
     /// Agenda en ligne des comptes, synchronisé par CalDAV (ADR-019).
     pub online: OnlineCalendarServices,
+
+    /// Partage des agendas en ligne.
+    pub sharing: SharingServices,
     pub local_data: FsAccountDataStore,
     pub test: AppTestConnection,
     pub discover: AppDiscoverSettings,
@@ -685,6 +689,9 @@ impl AppState {
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 Arc::clone(&secrets),
                 online_srv,
+            ),
+            sharing: SharingServices::new(
+                norelly_webdav::WebDavClient::new(&tls).map_err(|e| e.to_string()),
             ),
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),

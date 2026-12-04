@@ -275,6 +275,9 @@ fn purge_expired(discoveries: &mut HashMap<AccountId, Discovery>, now: Instant) 
 enum Explored {
     Found(DavUrl, CalDavService),
     Confirm(Exploration),
+    /// La découverte n'est plus celle du compte (oubliée, remplacée ou
+    /// échue) : rien de plus n'a été envoyé.
+    Abandoned,
 }
 
 /// Issue d'une écriture du plan.
@@ -636,6 +639,14 @@ where
         purge_expired(&mut self.lock_discoveries(), now);
     }
 
+    /// La découverte `generation` est toujours celle du compte et poursuit
+    /// une étape.
+    fn is_current(&self, account: AccountId, generation: u64) -> bool {
+        self.lock_discoveries().get(&account).is_some_and(|d| {
+            d.generation == generation && matches!(d.state, DiscoveryState::Exploring)
+        })
+    }
+
     fn lock_discoveries(&self) -> std::sync::MutexGuard<'_, HashMap<AccountId, Discovery>> {
         self.discoveries
             .lock()
@@ -655,7 +666,9 @@ where
         exploration: Exploration,
         now: Instant,
     ) -> Result<DiscoveryStep, OnlineCalendarError> {
-        let explored = self.explore(exploration, credentials).await;
+        let explored = self
+            .explore(account, generation, exploration, credentials)
+            .await;
         let mut discoveries = self.lock_discoveries();
         let Some(discovery) = discoveries
             .get_mut(&account)
@@ -664,6 +677,9 @@ where
             return Err(OnlineCalendarError::NoDiscovery);
         };
         let (state, step) = match explored {
+            // Inatteignable : la découverte vient d'être vérifiée, et un
+            // numéro n'est jamais réutilisé.
+            Ok(Explored::Abandoned) => return Err(OnlineCalendarError::NoDiscovery),
             Err(e) => {
                 discoveries.remove(&account);
                 return Err(e.into());
@@ -705,9 +721,14 @@ where
     /// sans identifiants : s'il répond, l'exploration s'arrête devant lui.
     /// Identifiants refusés : arrêt (le serveur a demandé le mot de passe
     /// et l'a refusé) ; autre échec : adresse suivante, le plus parlant
-    /// des échecs est rendu.
+    /// des échecs est rendu. Avant chaque requête, la découverte
+    /// `generation` doit être toujours celle du compte : sinon (fenêtre
+    /// fermée, recherche relancée, échéance), l'exploration s'arrête sans
+    /// rien envoyer.
     async fn explore(
         &self,
+        account: AccountId,
+        generation: u64,
         mut exploration: Exploration,
         credentials: &DavCredentials,
     ) -> Result<Explored, CalDavError> {
@@ -715,6 +736,9 @@ where
             if exploration.is_declined(&candidate) {
                 exploration.remaining.pop_front();
                 continue;
+            }
+            if !self.is_current(account, generation) {
+                return Ok(Explored::Abandoned);
             }
             let origin = SecretOrigin::of(&candidate.url);
             if exploration.needs_confirmation(&candidate) {

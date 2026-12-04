@@ -1449,6 +1449,56 @@ async fn a_search_restarted_during_a_link_is_kept() {
 }
 
 #[tokio::test]
+async fn a_search_forgotten_while_exploring_sends_nothing_more() {
+    let w = world().await;
+    // Adresse bien connue muette : la racine viendrait ensuite.
+    w.online.client.set_absent("dav.example.com");
+    let gate = w.online.client.gate("dav.example.com");
+    let typed = PasswordChoice::Typed(Secret::new(PASSWORD.into()));
+    let account = mail_account(&w);
+    let server = dav_url("https://dav.example.com/");
+    let user = username();
+    let (step, ()) = tokio::join!(
+        w.online.discover(&account, &server, &user, typed, at(0)),
+        async {
+            // Fenêtre fermée pendant la première requête.
+            w.online.forget_discovery(w.account);
+            gate.add_permits(2);
+        }
+    );
+    assert_eq!(step, Err(OnlineCalendarError::NoDiscovery));
+    assert_eq!(
+        w.online.client.take_contacted(),
+        ["discover dav.example.com"]
+    );
+}
+
+#[tokio::test]
+async fn a_search_replaced_while_exploring_sends_nothing_more() {
+    let w = world().await;
+    w.online.client.set_absent("dav.example.com");
+    let gate = w.online.client.gate("dav.example.com");
+    let typed = PasswordChoice::Typed(Secret::new(PASSWORD.into()));
+    let account = mail_account(&w);
+    let server = dav_url("https://dav.example.com/");
+    let user = username();
+    let (step, fresh) = tokio::join!(
+        w.online.discover(&account, &server, &user, typed, at(0)),
+        async {
+            let fresh = discover_typed(&w, "https://caldav.example.com/", 0).await;
+            gate.add_permits(2);
+            fresh
+        }
+    );
+    assert_eq!(step, Err(OnlineCalendarError::NoDiscovery));
+    assert_eq!(fresh.len(), 2);
+    assert_eq!(
+        w.online.client.take_contacted(),
+        ["discover dav.example.com", "discover caldav.example.com"]
+    );
+}
+
+#[tokio::test]
 async fn expired_searches_are_purged_for_every_account() {
     let w = world().await;
     let ttl = norelly_domain::calendar::remote::DISCOVERY_TTL_SECONDS;

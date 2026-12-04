@@ -570,3 +570,17 @@ async fn sqlite_calendar_sync_store_passes_contract()
     assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
     Ok(())
 }
+
+#[tokio::test]
+async fn sqlite_calendar_share_store_passes_contract()
+-> Result<(), norelly_domain::ports::CalendarSyncStoreError> {
+    let db = database().await?;
+    let (a, _) = accounts(&db).await?;
+    norelly_test_support::caldav_sharing::calendar_share_store_contract(
+        &SqliteCalendarStore::new(db.clone()),
+        a,
+    )
+    .await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}

@@ -19,6 +19,7 @@
 mod record;
 mod remote;
 mod search;
+mod sharing;
 mod subscriptions;
 
 use std::collections::BTreeSet;

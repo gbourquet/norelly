@@ -33,9 +33,19 @@ const HOLIDAYS: &str = "/dav/calendars/alice/holidays/";
 #[derive(Debug, Default, Clone)]
 struct Keyring {
     secrets: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Barrière des écritures : chacune attend une autorisation.
+    gate: Arc<Mutex<Option<Arc<tokio::sync::Semaphore>>>>,
 }
 
 impl Keyring {
+    /// Les écritures attendent désormais chacune une autorisation du
+    /// sémaphore rendu (`add_permits`).
+    fn gate(&self) -> Arc<tokio::sync::Semaphore> {
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        *self.gate.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&gate));
+        gate
+    }
+
     fn get_sync(&self, key: &SecretKey) -> Option<String> {
         self.secrets
             .lock()
@@ -50,6 +60,16 @@ impl SecretStore for Keyring {
         Ok(self.get_sync(key).map(Secret::new))
     }
     async fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretStoreError> {
+        let gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(gate) = gate
+            && let Ok(permit) = gate.acquire().await
+        {
+            permit.forget();
+        }
         self.secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1407,6 +1427,25 @@ async fn a_search_forgotten_during_a_confirmation_stays_forgotten() {
         w.online.link(w.account, &urls, &fallback(), at(2)).await,
         Err(OnlineCalendarError::NoDiscovery)
     );
+}
+
+#[tokio::test]
+async fn a_search_restarted_during_a_link_is_kept() {
+    let w = world().await;
+    let proposed = discover_typed(&w, "https://dav.example.com/", 0).await;
+    let gate = w.online.secrets.gate();
+    let urls = urls_of(&proposed);
+    let name = fallback();
+    let (linked, fresh) = tokio::join!(w.online.link(w.account, &urls, &name, at(1)), async {
+        let fresh = discover_mail(&w, "https://example.com/", 1).await;
+        gate.add_permits(1);
+        fresh
+    });
+    assert_eq!(linked.map(|links| links.len()), Ok(2));
+    assert_eq!(fresh, Ok(DiscoveryStep::ConfirmHost("example.com".into())));
+    // La liaison achevée n'a pas oublié la nouvelle recherche.
+    let proposed = calendars(w.online.confirm_host(w.account, "example.com", at(2)).await);
+    assert_eq!(proposed.len(), 2);
 }
 
 #[tokio::test]

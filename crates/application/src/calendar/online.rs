@@ -757,10 +757,11 @@ where
         fallback: &CalendarName,
         now: Instant,
     ) -> Result<Vec<RemoteCalendarLink>, OnlineCalendarError> {
-        let (settings, password, chosen) = {
+        let (generation, settings, password, chosen) = {
             let mut discoveries = self.lock_discoveries();
             purge_expired(&mut discoveries, now);
             let Some(Discovery {
+                generation,
                 password,
                 state: DiscoveryState::Found { settings, proposed },
                 ..
@@ -769,6 +770,7 @@ where
                 return Err(OnlineCalendarError::NoDiscovery);
             };
             (
+                *generation,
                 settings.clone(),
                 password.clone(),
                 chosen_calendars(proposed, chosen)?,
@@ -786,10 +788,15 @@ where
         self.secrets.set(&key, &password).await?;
         match self.store.link(account, &settings, &planned).await {
             Ok(links) => {
-                self.discoveries
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&account);
+                // Seule la découverte reliée est oubliée : une recherche
+                // relancée pendant la liaison reste.
+                let mut discoveries = self.lock_discoveries();
+                if discoveries
+                    .get(&account)
+                    .is_some_and(|d| d.generation == generation)
+                {
+                    discoveries.remove(&account);
+                }
                 Ok(links)
             }
             Err(e) => {

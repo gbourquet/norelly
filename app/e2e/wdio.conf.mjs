@@ -28,27 +28,32 @@ async function waitForPort(port, timeoutMs) {
   throw new Error(`aucun pilote ne répond sur le port ${port}`);
 }
 
-/** Un processus de l'application tourne-t-il encore ? (Linux : `/proc`.)
- * Un binaire recompilé pendant qu'il tournait apparaît suivi de
- * « (deleted) » : c'est encore l'application. */
-async function applicationRunning(binary) {
+/** Processus de l'application encore en vie (Linux : `/proc`). Un binaire
+ * recompilé pendant qu'il tournait apparaît suivi de « (deleted) » : c'est
+ * encore l'application. */
+async function applicationPids(binary) {
   const replaced = `${binary} (deleted)`;
   let entries;
   try {
     entries = await readdir("/proc");
   } catch {
-    return false;
+    return [];
   }
+  const pids = [];
   for (const pid of entries) {
     if (!/^\d+$/.test(pid)) continue;
     try {
       const exe = await readlink(`/proc/${pid}/exe`);
-      if (exe === binary || exe === replaced) return true;
+      if (exe === binary || exe === replaced) pids.push(Number(pid));
     } catch {
       // Processus terminé entre-temps, ou d'un autre utilisateur.
     }
   }
-  return false;
+  return pids;
+}
+
+async function applicationRunning(binary) {
+  return (await applicationPids(binary)).length > 0;
 }
 
 /** Attend la fin de l'application de la session précédente : instance
@@ -61,6 +66,31 @@ async function waitForApplicationExit(timeoutMs) {
     if (Date.now() >= deadline)
       throw new Error("l'application de la session précédente tourne encore");
     await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+/** Arrête l'application restée en vie après sa session : tauri-driver ne
+ * la termine pas toujours. SIGTERM, puis SIGKILL si elle ne s'est pas
+ * arrêtée à temps ; un processus déjà terminé est ignoré. */
+async function stopApplication() {
+  const binary = await realpath(application);
+  for (const [signal, timeoutMs] of [
+    ["SIGTERM", 10000],
+    ["SIGKILL", 10000],
+  ]) {
+    const pids = await applicationPids(binary);
+    if (pids.length === 0) return;
+    for (const pid of pids) {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // Déjà terminé.
+      }
+    }
+    const deadline = Date.now() + timeoutMs;
+    while ((await applicationRunning(binary)) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
   }
 }
 
@@ -117,11 +147,13 @@ export const config = {
     await dialog.waitForDisplayed({ reverse: true, timeout: 10000 });
   },
 
-  // Le pilote et l'application sont attendus : le scénario suivant ne
-  // démarre qu'une fois l'instance précédente terminée.
+  // Le pilote est attendu, puis l'application arrêtée si elle tourne
+  // encore : le scénario suivant ne démarre qu'une fois l'instance
+  // précédente terminée (instance unique, ADR-006).
   afterSession: async () => {
     tauriDriver?.kill();
     await waitForChildExit(tauriDriver, 10000);
-    await waitForApplicationExit(20000);
+    await stopApplication();
+    await waitForApplicationExit(5000);
   },
 };

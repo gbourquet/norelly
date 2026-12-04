@@ -117,6 +117,8 @@ organisateur sans l'être. Norelly le signale clairement.
   restent personnels : ils ne sont pas envoyés.
 - En modifiant la réunion sans prévenir les participants, un participant
   ajouté reçoit à son tour l'invitation ; les autres ne reçoivent rien.
+- **Trouver un créneau** montre quand chacun est occupé et propose des
+  créneaux libres (voir [disponibilites.md](disponibilites.md)).
 - Sans compte mail, on ne peut pas inviter : la fenêtre le dit.
 - Une réunion reçue d'un autre organisateur montre ses participants en
   lecture seule, avec la mention de son organisateur.

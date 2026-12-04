@@ -212,6 +212,30 @@ n'envoie alors aucun mail : chaque participant ne reçoit l'invitation
 qu'une fois. Il en va de même pour les mises à jour, les annulations et
 vos réponses aux invitations rangées dans cet agenda.
 
+### Trouver un moment où tout le monde est libre
+
+Après avoir ajouté les participants, cliquez sur **Trouver un créneau**.
+Norelly montre le jour de la réunion, de 8 h à 19 h : une ligne pour
+vous, une ligne par participant, les moments occupés en gris et l'horaire
+de la réunion encadré.
+
+En dessous, **Créneaux libres proposés** donne des moments de la semaine
+où tout le monde est libre, pendant les heures de travail (du lundi au
+vendredi, de 9 h à 18 h). Cliquez sur un créneau : la réunion s'y place.
+
+Vos disponibilités viennent de votre agenda. Celles des participants
+viennent du serveur de votre agenda en ligne, s'il est relié à ce compte
+et s'il les donne (souvent pour les collègues de la même entreprise).
+Sinon, la ligne d'un participant indique **inconnues** et Norelly propose
+des créneaux d'après les vôtres seulement ; un message dit pourquoi.
+
+### Envoyer vos disponibilités par mail
+
+Pour proposer des moments à quelqu'un, cliquez sur **Envoyer mes
+disponibilités…** sous la liste des agendas. Un nouveau message s'ouvre
+avec, jour par jour, vos moments libres de la semaine. Modifiez-le si
+besoin, ajoutez le destinataire et envoyez.
+
 ## Une proposition d'un autre horaire
 
 Vous organisez une réunion et un participant propose un autre horaire ?

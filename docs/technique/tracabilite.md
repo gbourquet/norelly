@@ -1613,6 +1613,38 @@ CalDAV, `crates/adapters/webdav/tests/caldav_sharing.rs`),
 `calendar-sharing.test.ts`, `CalendarList.test.ts`, `errors.test.ts`,
 scénario `app/e2e/specs/calendar-sharing.e2e.mjs`.
 
+## Agenda : disponibilités et proposition de créneaux
+
+Fiche : [disponibilites.md](../fonctionnel/disponibilites.md).
+Décisions : ADR-018 (agenda), ADR-019 (agenda en ligne, transport).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Ce qui occupe : événement occupé (`TRANSP:OPAQUE`), ni annulé ni refusé par l'utilisateur ; occurrences des séries et occurrences modifiées selon leur propre événement ; la réunion modifiée (`UID` exclu) n'occupe pas son créneau ; périodes triées et fusionnées | `crates/domain/src/calendar/availability.rs` (`blocks_time`, `busy_periods`, `merge_busy`) |
+| Jours examinés : de 1 à `MAX_AVAILABILITY_DAYS`, de minuit à minuit dans le fuseau de l'utilisateur ; heures de travail par défaut du lundi au vendredi, de 9 h à 18 h ; durée de la réunion de `MIN_MEETING_MINUTES` à `MAX_MEETING_MINUTES` | `availability.rs` (`AvailabilityWindow`, `WorkingHours`, `MeetingLength`) |
+| Moments libres : hors des périodes occupées, pendant les heures de travail, jamais avant l'instant courant (reçu en paramètre), début sur le pas `SLOT_STEP_SECONDS` compté depuis le début de la journée de travail, au moins la durée de la réunion, au plus `MAX_FREE_SLOTS` ; créneaux proposés : le début de chaque moment libre assez long, au plus `MAX_SUGGESTIONS` | `availability.rs` (`free_slots`, `suggest_slots`) |
+| Requête des disponibilités (RFC 6638) : `VFREEBUSY` iTIP `REQUEST`, identifiant de requête revalidé, participants dédoublonnés sans l'organisateur, au plus `MAX_FREEBUSY_ATTENDEES`, lignes pliées à 75 octets | `crates/domain/src/calendar/freebusy.rs` (`FreeBusyRequest`) |
+| Réponses du serveur hostiles : destinataire `mailto:` revalidé, statut `2.x` seulement, `FREEBUSY` en UTC seulement (hors `FBTYPE=FREE`), période ou durée illisible refusée, au plus `MAX_FREEBUSY_DATA_BYTES` et `MAX_BUSY_PERIODS` par participant ; réponse refusée ou absente : disponibilités inconnues, jamais libres ; occupation commune des disponibilités connues | `freebusy.rs` (`read_answers`, `parse_free_busy`, `combined_busy`) |
+| Port `FreeBusyClient` : boîte d'envoi (`schedule-outbox-URL`, adresse citée revalidée par l'origine du secret) et requête postée, réponses brutes revalidées par le domaine | `crates/domain/src/ports.rs` |
+| Cas d'usage : disponibilités de l'utilisateur lues dans l'agenda local (occurrences des séries, budget du passage), puis celles des participants par le serveur du compte qui organise ; non relié, sans boîte d'envoi ou sans réponse : participants inconnus et cause rendue (`AttendeeSource`), la lecture n'échoue pas | `crates/application/src/calendar/availability.rs` (`ReadAvailability`) |
+| Bandeau par personne (de 8 h à 19 h, jour de la réunion), avis sur la provenance, créneaux proposés cliquables qui règlent l'horaire au fuseau de l'utilisateur ; relu quand les participants, l'horaire ou le compte changent ; réponse périmée ignorée | `app/src/lib/meeting-availability.svelte.ts` (`MeetingAvailability`, `busyBlocks`, `sourceNotice`), `app/src/lib/event-editor.svelte.ts` (`setSlot`), `MeetingAvailabilityPanel.svelte`, `EventDialog.svelte` |
+| « Envoyer mes disponibilités… » sous la liste des agendas (commande `calendar.send-availability`) : moments libres de la semaine, texte écrit par l'interface dans sa langue (un jour par ligne, fuseau), échappé dans un nouveau message avant la signature | `app/src/lib/visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` (`sendAvailability`), `meeting-availability.svelte.ts` (`availabilityMail`), `app/src/lib/compose.svelte.ts` (`prefill`) |
+
+Clés des messages : `availability_*`, `calendar_send_availability`,
+`cmd_calendar_send_availability*`.
+
+Vérifications : `crates/domain/src/calendar/availability/tests.rs`,
+`crates/domain/src/calendar/freebusy/tests.rs`,
+`free_busy_client_contract` (faux client,
+`crates/test-support/src/freebusy_contracts.rs`),
+`crates/application/src/calendar/availability/tests.rs`,
+`meeting-availability.test.ts`, `event-editor-meeting.test.ts`,
+`compose.test.ts`, `app-availability.test.ts`,
+`MeetingAvailabilityPanel.test.ts`, `visible-actions.test.ts`,
+`docs.test.ts`.
+
 ## Notifications des nouveaux messages
 
 Fiche : [notifications.md](../fonctionnel/notifications.md).

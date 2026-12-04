@@ -201,6 +201,28 @@ when you save**. Norelly then sends no email, so each guest receives the
 invitation only once. The same goes for updates, cancellations and your
 replies to invitations filed in that calendar.
 
+### Finding a time when everyone is free
+
+After adding the guests, click **Find a time**. Norelly shows the day of
+the meeting, from 8 AM to 7 PM: one row for you, one row per guest, busy
+times in grey and the meeting's time outlined.
+
+Below, **Suggested free times** lists times in the week when everyone is
+free, during working hours (Monday to Friday, 9 AM to 6 PM). Click a
+time: the meeting moves there.
+
+Your availability comes from your calendar. Your guests' comes from your
+online calendar's server, if it is connected to this account and shares
+it (often for colleagues in the same company). Otherwise, a guest's row
+says **unknown** and Norelly suggests times based on yours only; a
+message tells you why.
+
+### Sending your availability by email
+
+To offer times to someone, click **Send my availability…** below the list
+of calendars. A new message opens with your free times in the week, day
+by day. Change it if needed, add the recipient and send it.
+
 ## A proposal of a new time
 
 You organise a meeting and a participant proposes another time? When you

@@ -159,7 +159,7 @@ fn received(uid: &str, parent: &str) -> norelly_domain::tasks::task::Task {
     let mut input = norelly_domain::tasks::task::TaskInput::new(uid);
     input.title = uid.to_owned();
     input.parent = Some(parent.to_owned());
-    norelly_domain::tasks::task::Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"))
+    norelly_domain::tasks::task::Task::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn entry_ids(page: &TaskOutlinePage) -> Vec<(TaskId, Vec<TaskId>)> {

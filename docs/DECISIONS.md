@@ -346,8 +346,8 @@ est majoritairement écrit par Claude et relu par le mainteneur.
 - **Complément (2026-12-04, décision du mainteneur)** : une seule
   instance de Norelly par utilisateur.
   - **Origine** : la revue de sécurité de l'agenda en ligne (ADR-019) a
-    relevé que deux instances sur la même base (même répertoire de
-    données) peuvent relier en même temps le même compte (le verrou de la liaison
+    relevé que deux instances sur la même base et le même trousseau
+    peuvent relier en même temps le même compte (le verrou de la liaison
     ne vaut que dans un processus), et laisser le compte relié sans mot de
     passe. Plus généralement, deux processus sur la même base sont une
     source de courses.
@@ -382,14 +382,21 @@ est majoritairement écrit par Claude et relu par le mainteneur.
     (ou d'aucun zbus non maintenu) et sera accepté par `cargo deny` sans
     exception.
   - **Précisions factuelles** (mise en œuvre, sans changer la décision) :
-    - le verrou ne vaut que pour un même répertoire de données : deux
-      répertoires différents (autre `XDG_DATA_HOME`) ont chacun leur
-      instance et partagent le trousseau du système, dont le service est
-      une constante (comportement antérieur, hors de ce complément) ;
+    - le verrou dépend du répertoire de données, pas du trousseau : la
+      « même base » de l'origine est celle d'un même répertoire de
+      données ; deux répertoires différents (autre `XDG_DATA_HOME`) ont
+      chacun leur base et leur instance, mais partagent le trousseau du
+      système, dont le service est une constante (comportement
+      antérieur, hors de ce complément) ;
     - verrou impossible pour une autre raison qu'une instance lancée
       (montage réseau ou FUSE sans verrous, droits) : Norelly ne démarre
       pas et l'écrit dans son journal (code `instance_lock_failed`), sans
-      fenêtre ni base ouverte ; un second lancement resté sans réponse
+      fenêtre ni base ouverte ; le détail journalisé est le chemin du
+      verrou (ou du répertoire de données) de ce processus et la cause
+      système, jamais une donnée reçue par le canal local ; un second
+      lancement n'écrit dans le journal qu'en ajout, sans jamais le faire
+      tourner ni le vider : seule l'instance principale le fait
+      tourner ; un second lancement resté sans réponse
       journalise `instance_no_answer` avant de se terminer ;
     - Linux : le second lancement essaie la socket de son
       `XDG_RUNTIME_DIR` puis celle du répertoire de données ; une socket

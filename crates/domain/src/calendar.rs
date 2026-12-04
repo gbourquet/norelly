@@ -20,6 +20,8 @@
 //! - [`import`] : plan d'import d'un agenda (ajoutés, mis à jour, ignorés) ;
 //! - [`export`] : export d'un agenda dans un fichier, événement envoyé par mail ;
 //! - [`attachment`] : fichier d'agenda joint à un mail, à ajouter à l'agenda ;
+//! - [`availability`] : disponibilités, moments libres et créneaux proposés
+//!   pour une réunion ;
 //! - [`period`] : jours affichés par une vue, dans le fuseau de l'utilisateur ;
 //! - [`planning`] : prochaines occurrences, lues par pages (curseur) ;
 //! - [`agenda`] : agenda (nom, couleur, affiché, compte ou cet ordinateur) ;
@@ -38,6 +40,7 @@
 
 pub mod agenda;
 pub mod attachment;
+pub mod availability;
 pub mod codec;
 pub mod cost;
 pub mod counter;

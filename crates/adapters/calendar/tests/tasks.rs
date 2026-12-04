@@ -7,7 +7,8 @@ use norelly_calendar::ICalendarCodec;
 use norelly_domain::calendar::codec::MAX_ICALENDAR_TASKS;
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::CalendarCodec;
-use norelly_domain::tasks::task::TaskStatus;
+use norelly_domain::tasks::priority::{PriorityLevel, TaskPercent, TaskPriority};
+use norelly_domain::tasks::task::{Task, TaskStatus};
 
 fn calendar(body: &str) -> Vec<u8> {
     format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//T//T//FR\r\n{body}END:VCALENDAR\r\n")
@@ -131,6 +132,49 @@ fn lien_vers_le_mail_jamais_ecrit_ni_lu() {
     assert_eq!(read.input().mail_link, None);
     let extra = read.input().extra.as_str();
     assert!(!extra.contains("X-NORELLY-MAIL"), "{extra}");
+}
+
+#[test]
+fn priorite_et_avancement_lus_valeur_recue_gardee() {
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nUID:a@t\r\nPRIORITY:2\r\nPERCENT-COMPLETE:40\r\n\
+             STATUS:IN-PROCESS\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:b@t\r\nPRIORITY:0\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:c@t\r\nPRIORITY:15\r\nPERCENT-COMPLETE:250\r\n\
+             END:VTODO\r\n",
+        ))
+        .unwrap();
+    let [a, b, c] = decoded.tasks.tasks.as_slice() else {
+        panic!("trois tâches : {decoded:?}");
+    };
+    assert_eq!(a.input().priority, TaskPriority::new(2));
+    assert_eq!(a.priority_level(), Some(PriorityLevel::High));
+    assert_eq!(a.input().percent, TaskPercent::new(40));
+    assert!(a.is_in_process());
+    assert_eq!(a.input().extra.as_str(), "", "rien d'opaque");
+    assert_eq!(b.input().priority, TaskPriority::new(0));
+    assert_eq!(b.priority_level(), None);
+
+    // Hors bornes : gardées opaques, réécrites telles quelles.
+    assert_eq!(c.input().priority, None);
+    assert_eq!(c.input().percent, None);
+    let extra = c.input().extra.as_str();
+    assert!(extra.contains("PRIORITY:15"), "{extra}");
+    assert!(extra.contains("PERCENT-COMPLETE:250"), "{extra}");
+
+    let stamp = Instant::from_unix_seconds(0).unwrap();
+    let rewrite =
+        |task: &Task| String::from_utf8(ICalendarCodec.encode_task(task, stamp).unwrap()).unwrap();
+    let written = rewrite(a);
+    assert!(written.contains("PRIORITY:2\r\n"), "{written}");
+    assert!(written.contains("PERCENT-COMPLETE:40\r\n"), "{written}");
+    assert!(rewrite(b).contains("PRIORITY:0\r\n"));
+    // Un niveau choisi remplace la valeur hors bornes, sans la doubler.
+    let changed = rewrite(&c.with_priority(Some(PriorityLevel::Low)));
+    assert_eq!(changed.matches("PRIORITY").count(), 1, "{changed}");
+    assert!(changed.contains("PRIORITY:9\r\n"), "{changed}");
+    assert!(changed.contains("PERCENT-COMPLETE:250"), "{changed}");
 }
 
 #[test]

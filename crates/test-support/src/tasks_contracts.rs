@@ -44,7 +44,7 @@ fn opaque(raw: &str) -> OpaqueProperties {
 }
 
 /// Tâches de [`crate::calendar_contracts::SAMPLE_ICALENDAR`] : une tâche
-/// à faire (échéance à Paris, priorité et rappel gardés opaques) et une
+/// à faire (échéance à Paris, priorité haute, rappel gardé opaque) et une
 /// tâche faite (échéance en date seule).
 #[must_use]
 pub fn sample_tasks() -> Vec<Task> {
@@ -56,8 +56,9 @@ pub fn sample_tasks() -> Vec<Task> {
         zone: TimeZoneId::new("Europe/Paris").unwrap_or_else(|_| panic!("fuseau")),
     });
     report.status = Some(TaskStatus::NeedsAction);
+    report.priority = TaskPriority::new(1);
     report.extra = opaque(
-        "PRIORITY:1\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\n\
+        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\n\
          DESCRIPTION:Rappel\r\nEND:VALARM\r\n",
     );
 
@@ -1023,10 +1024,10 @@ async fn filters_and_orders_contract<S: TaskQuery>(
     assert_eq!(
         uids(all_pages(store, list, view(TaskFilter::All, TaskOrder::Priority), 50).await?),
         [
+            "rapport@norelly.test",
             "flottante@norelly.test",
             "nue@norelly.test",
             "facture@norelly.test",
-            "rapport@norelly.test",
             "utc@norelly.test",
             "datee@norelly.test",
             "etape@norelly.test",

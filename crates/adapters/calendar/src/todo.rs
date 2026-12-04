@@ -1,8 +1,8 @@
 //! Tâches (VTODO, RFC 5545 § 3.6.2) : lecture et écriture par
 //! `calcard-next`. Le modèle lit l'`UID`, le titre, les notes, l'échéance,
-//! l'état, l'instant de fin et la tâche parente
-//! (`RELATED-TO;RELTYPE=PARENT`) ; le reste (horodatage, priorité,
-//! rappels, répétition, autres liens…) est gardé en données opaques et
+//! l'état, l'instant de fin, la priorité, l'avancement et la tâche
+//! parente (`RELATED-TO;RELTYPE=PARENT`) ; le reste (horodatage, rappels,
+//! répétition, autres liens…) est gardé en données opaques et
 //! réécrit tel quel.
 
 use std::collections::{HashSet, VecDeque};
@@ -11,7 +11,7 @@ use calcard_next::icalendar::timezone::TzResolver;
 use calcard_next::icalendar::{
     ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarParameter,
     ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarRelationshipType,
-    ICalendarStatus,
+    ICalendarStatus, ICalendarValue,
 };
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedTasks, MAX_ICALENDAR_TASKS};
 use norelly_domain::calendar::event::{
@@ -19,6 +19,7 @@ use norelly_domain::calendar::event::{
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::tasks::list::TaskListName;
+use norelly_domain::tasks::priority::{TaskPercent, TaskPriority};
 use norelly_domain::tasks::task::{
     MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS, Task, TaskInput, TaskStatus, received_parent,
 };
@@ -123,6 +124,15 @@ fn read_status(entry: &ICalendarEntry) -> Option<TaskStatus> {
     }
 }
 
+/// Valeur entière d'une propriété (`PRIORITY`, `PERCENT-COMPLETE`), de 0
+/// à 255.
+fn small_integer(value: Option<&ICalendarValue>) -> Option<u8> {
+    match value? {
+        ICalendarValue::Integer(n) => u8::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
 /// Instant de fin (`COMPLETED`), s'il est en UTC comme le veut RFC 5545
 /// (§ 3.8.2.1).
 fn completed_at(entry: &ICalendarEntry, resolver: &TzResolver<&str>) -> Option<Instant> {
@@ -176,6 +186,18 @@ fn read_task(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opti
                 input.completed = completed_at(entry, resolver);
             }
             name if is_mail_link(name) => {}
+            // Priorité et avancement hors bornes : parmi les propriétés
+            // inconnues, réécrits tels quels.
+            ICalendarProperty::Priority
+                if small_integer(first).and_then(TaskPriority::new).is_some() =>
+            {
+                input.priority = small_integer(first).and_then(TaskPriority::new);
+            }
+            ICalendarProperty::PercentComplete
+                if small_integer(first).and_then(TaskPercent::new).is_some() =>
+            {
+                input.percent = small_integer(first).and_then(TaskPercent::new);
+            }
             _ => entry.write_to(&mut extra).ok()?,
         }
     }
@@ -244,6 +266,18 @@ fn task_entries(input: &TaskInput) -> Vec<ICalendarEntry> {
             ICalendarProperty::Completed,
             &EventTime::Utc(completed.to_utc()),
         ));
+    }
+    if let Some(priority) = input.priority {
+        entries.push(
+            ICalendarEntry::new(ICalendarProperty::Priority)
+                .with_value(ICalendarValue::Integer(i64::from(priority.get()))),
+        );
+    }
+    if let Some(percent) = input.percent {
+        entries.push(
+            ICalendarEntry::new(ICalendarProperty::PercentComplete)
+                .with_value(ICalendarValue::Integer(i64::from(percent.get()))),
+        );
     }
     entries
 }

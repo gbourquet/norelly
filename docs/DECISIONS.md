@@ -343,6 +343,44 @@ est majoritairement écrit par Claude et relu par le mainteneur.
   agent, ce que le mainteneur refuse. Le Flatpak, qui n'existait que pour
   Flathub, est retiré du dépôt avec ses scripts, ses contrôles et ses
   dérogations (accès au Secret Service, accès aux fichiers).
+- **Complément (2026-12-04, décision du mainteneur)** : une seule
+  instance de Norelly par utilisateur.
+  - **Origine** : la revue de sécurité de l'agenda en ligne (ADR-019) a
+    relevé que deux instances sur la même base et le même trousseau
+    peuvent relier en même temps le même compte (le verrou de la liaison
+    ne vaut que dans un processus), et laisser le compte relié sans mot de
+    passe. Plus généralement, deux processus sur la même base sont une
+    source de courses.
+  - **Verrou** : au démarrage, avant l'ouverture de la base, Norelly
+    verrouille exclusivement le fichier `norelly.lock` de son répertoire
+    de données (`std::fs::File::try_lock`), et le tient toute la vie du
+    processus. Le système le libère à la fin du processus, même après un
+    plantage : aucun fichier « pid » à nettoyer. C'est la garantie : deux
+    processus n'ouvrent jamais la même base.
+  - **Canal local** : l'instance qui tient le verrou écoute sur un point
+    propre à l'utilisateur et à son répertoire de données : socket Unix
+    0600 dans `XDG_RUNTIME_DIR` s'il est privé (répertoire de
+    l'utilisateur, 0700), sinon dans le répertoire de données (0700) ;
+    canal nommé local sous Windows (clients distants refusés). Un second
+    lancement qui ne peut pas prendre le verrou y envoie une **ligne fixe**
+    (`NORELLY SHOW 1`) et se termine sans ouvrir de fenêtre ni la base.
+    L'instance lit au plus 64 octets en 500 ms, une connexion à la fois,
+    ignore tout ce qui n'est pas exactement cette ligne, et ne fait
+    qu'une chose : restaurer, afficher et donner le focus à sa fenêtre,
+    puis renvoyer un accusé d'un octet. **Aucun argument**, chemin ni
+    donnée du second lancement n'est transmis, interprété ni journalisé.
+  - **Instance en train de se fermer** : sans accusé dans les 2 s (pas de
+    point local, instance figée ou sans fenêtre), le second lancement
+    réessaie le verrou pendant 5 s au plus, puis se termine. Cela couvre
+    la relance par l'installateur après une mise à jour et les
+    scénarios e2e lancés à la suite.
+  - **Plugin officiel écarté** : `tauri-plugin-single-instance` tire
+    zbus 5 sous Linux (avis RUSTSEC-2026-0370 à 0372), exclu par
+    l'ADR-015. Mécanisme maison, sans dépendance nouvelle (`std`,
+    `tokio`), sans commande IPC ni permission.
+  - **Réexamen** : passer au plugin officiel quand il dépendra de zbus 6
+    (ou d'aucun zbus non maintenu) et sera accepté par `cargo deny` sans
+    exception.
 
 ## ADR-007 : stratégie de tests
 

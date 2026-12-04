@@ -1701,6 +1701,7 @@ Fiche : [parametres.md](../fonctionnel/parametres.md).
 | Vérification au plus une fois par jour, sans identifiant envoyé ; mise à jour signée (minisign) vérifiée avant installation | `settings.rs` (`UPDATE_CHECK_INTERVAL_SECS`), `app/src-tauri/src/updates.rs` |
 | Jamais de préversion proposée à une version stable installée ; une préversion installée reçoit les versions plus récentes, stables ou non | `settings.rs` (`update_offer_allowed`, `a_stable_install_is_never_offered_a_prerelease`), `app/src-tauri/src/updates.rs` (`offer_accepted`, `only_newer_versions_allowed_by_the_domain_are_accepted`) |
 | Module de mise à jour compilé seulement avec la fonctionnalité `updater` (NSIS) | ADR-006, `app/src-tauri/Cargo.toml` |
+| Une seule instance : verrou du répertoire de données pris avant la base ; un second lancement envoie une ligne fixe et se termine, l'instance ramène sa fenêtre (rien d'autre n'est lu) ; sans réponse, verrou réessayé quelques secondes (relance après mise à jour) | `app/src-tauri/src/single_instance.rs` (`claim`, `answer`, `is_show_request`), `app/src-tauri/src/lib.rs` (`run`), ADR-006 (complément du 2026-12-04) |
 | Seuil de rapatriement entre 64 Kio et 64 Mio ; valeur illisible ou hors bornes remplacée par la valeur par défaut | `settings.rs`, port `SettingsStore` |
 | Langue : choix de la locale parmi les préférences du système, anglais en repli ; dates, heures, tailles par `Intl` avec la locale active | `app/src/lib/i18n.ts`, ADR-011 |
 

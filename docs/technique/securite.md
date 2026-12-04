@@ -508,6 +508,34 @@ reçus de l'interface ; types MIME recalculés.
 
 ### Application Tauri
 
+- **Instance unique** (ADR-006, complément du 2026-12-04) : un fichier
+  verrou du répertoire de données (`norelly.lock`), pris avant
+  l'ouverture de la base et tenu toute la vie du processus, empêche deux
+  processus d'ouvrir la même base et le même trousseau (`single_instance.rs`).
+  Le canal local qui ramène la fenêtre est une **surface d'entrée** :
+  - Linux : socket Unix 0600, dans `XDG_RUNTIME_DIR` seulement s'il est
+    un répertoire absolu, réel (pas un lien), à l'utilisateur et sans
+    droit pour les autres ; sinon dans le répertoire de données (0700).
+    Une socket restée d'un plantage est remplacée (le verrou est tenu).
+  - Windows : canal nommé `\\.\pipe\norelly-<empreinte>` (FNV-1a du
+    répertoire de données), clients distants refusés, première instance
+    exigée ; le second lancement s'y connecte avec le niveau
+    d'usurpation « identification » (défaut de `tokio`). La liste
+    d'accès est celle par défaut des canaux nommés (contrôle total au
+    créateur, à SYSTEM et aux administrateurs, **lecture** pour tous) :
+    une liste réservée à l'utilisateur exigerait un appel `unsafe` ou une
+    dépendance nouvelle. Risque restant accepté : un autre utilisateur de
+    la machine peut ouvrir le canal en lecture (il n'en reçoit rien :
+    seul l'accusé d'un octet part, après une demande écrite qu'il ne peut
+    pas envoyer), ou créer ce nom avant Norelly ; la fenêtre ne revient
+    alors pas au premier plan, mais le verrou protège toujours la base,
+    et le second lancement n'envoie que la ligne fixe.
+  - Une seule demande reconnue, la ligne fixe `NORELLY SHOW 1` : au plus
+    64 octets lus, en 500 ms, une connexion à la fois ; tout le reste est
+    ignoré. Aucun argument, chemin ni donnée n'est lu, interprété ou
+    journalisé. Un processus de l'utilisateur ne peut donc que ramener la
+    fenêtre ; un flot de connexions est traité en série, sans
+    consommation de ressources sans limite.
 - Liste de contrôle d'accès : les commandes ne sont accordées qu'à la
   fenêtre `main`, depuis l'origine de l'application (`ipc-commands.rs`,
   `permissions/main-window.toml`, test `acl_tests`).
@@ -971,6 +999,8 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/domain/src/contact_import.rs`, `contact_export.rs`,
   `contact_photo.rs` ; `crates/adapters/blobs/src/photos.rs` (photos
   stockées) ; `app/src-tauri/tauri.conf.json` (CSP de la fenêtre) ;
+- instance unique : `app/src-tauri/src/single_instance.rs` (verrou,
+  canal local, surface d'entrée) ;
 - `app/src-tauri/src/protocols.rs`, `remote_images.rs`, `reading.rs`
   (pièces jointes), `contact_import.rs` (fichier importé),
   `contact_export.rs` (fichier exporté), `ipc.rs`,

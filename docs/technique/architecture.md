@@ -123,6 +123,9 @@ Orchestration async des ports, sans règle métier propre :
 - `protocols.rs`, `remote_images.rs` : protocoles personnalisés (voir
   [données](donnees.md#protocoles-personnalisés)).
 - `mail.rs` : relais des événements des acteurs vers l'interface.
+- `single_instance.rs` : instance unique (ADR-006) ; verrou du répertoire
+  de données pris avant `AppState::open`, canal local qui ramène la
+  fenêtre quand Norelly est relancé.
 - `ipc-commands.rs`, `permissions/main-window.toml`,
   `capabilities/default.json` : liste de contrôle d'accès (seule la
   fenêtre `main`, depuis l'origine de l'application, peut appeler les

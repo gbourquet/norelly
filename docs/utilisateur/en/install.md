@@ -137,6 +137,10 @@ personal information is sent for this, and you can change your mind in the
 **Settings**. On Linux this question is not asked: updates come through the
 software centre.
 
+Norelly only opens once: if you launch it again while it is already
+open, even minimised or hidden behind other windows, its window comes
+back to the front.
+
 Norelly is then empty: it is waiting for your first email address. Click
 **Add an account** and follow the next page.
 

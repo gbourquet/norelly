@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner, StoredCalendar};
-use norelly_domain::calendar::codec::DecodedCalendar;
+use norelly_domain::calendar::codec::{CalendarCodecError, DecodedCalendar};
+use norelly_domain::calendar::itip::Method;
+use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::remote::{DavUsername, ScheduleAgent, SyncFailure};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::credentials::Secret;
@@ -63,16 +65,11 @@ impl SecretStore for Keyring {
     }
 }
 
-type Online = OnlineCalendars<
-    FakeCalDavClient,
-    InMemoryCalendarStore,
-    Keyring,
-    FakeSrvResolver,
-    FakeCalendarCodec,
->;
+type Online<X = FakeCalendarCodec> =
+    OnlineCalendars<FakeCalDavClient, InMemoryCalendarStore, Keyring, FakeSrvResolver, X>;
 
-struct World {
-    online: Online,
+struct World<X = FakeCalendarCodec> {
+    online: Online<X>,
     model: Arc<Mutex<CalDavModel>>,
     account: AccountId,
     primary: StoredCalendar,
@@ -99,7 +96,22 @@ fn fallback() -> CalendarName {
     CalendarName::new("Agenda en ligne").unwrap_or_else(|e| panic!("{e}"))
 }
 
+fn fake_codec() -> FakeCalendarCodec {
+    FakeCalendarCodec::new(
+        Vec::new(),
+        DecodedCalendar {
+            method: None,
+            objects: Vec::new(),
+            skipped: 0,
+        },
+    )
+}
+
 async fn world() -> World {
+    world_with(fake_codec()).await
+}
+
+async fn world_with<X: CalendarCodec>(codec: X) -> World<X> {
     let m = Arc::new(Mutex::new(CalDavModel::new()));
     {
         let mut m = model(&m);
@@ -135,14 +147,7 @@ async fn world() -> World {
         store,
         secrets,
         FakeSrvResolver::default(),
-        FakeCalendarCodec::new(
-            Vec::new(),
-            DecodedCalendar {
-                method: None,
-                objects: Vec::new(),
-                skipped: 0,
-            },
-        ),
+        codec,
     );
     World {
         online,
@@ -157,7 +162,7 @@ fn username() -> DavUsername {
 }
 
 /// Compte `address`, connecté par mot de passe ou par son fournisseur.
-fn account_at(w: &World, address: &str, oauth: bool) -> OnlineAccount {
+fn account_at<X>(w: &World<X>, address: &str, oauth: bool) -> OnlineAccount {
     OnlineAccount {
         id: w.account,
         address: EmailAddress::parse(address).unwrap_or_else(|e| panic!("{e}")),
@@ -165,7 +170,7 @@ fn account_at(w: &World, address: &str, oauth: bool) -> OnlineAccount {
     }
 }
 
-fn mail_account(w: &World) -> OnlineAccount {
+fn mail_account<X>(w: &World<X>) -> OnlineAccount {
     account_at(w, USER, false)
 }
 
@@ -178,7 +183,7 @@ fn calendars(step: Result<DiscoveryStep, OnlineCalendarError>) -> Vec<ProposedCa
 
 /// Découvre (mot de passe du courrier, hôte confirmé) et relie tous les
 /// agendas proposés.
-async fn linked(w: &World) -> Vec<RemoteCalendarLink> {
+async fn linked<X: CalendarCodec + 'static>(w: &World<X>) -> Vec<RemoteCalendarLink> {
     let step = w
         .online
         .discover(
@@ -710,7 +715,7 @@ async fn accounts_are_due_at_start_then_periodically_or_after_a_local_change() {
 
 /// Le compte d'adresse [`USER`] ; boîte de réception d'agenda traitée.
 fn scheduled(w: World) -> World {
-    let codec: Arc<dyn CalendarCodec> = Arc::new(w.online.codec.clone());
+    let codec: Arc<dyn CalendarCodec> = w.online.codec.clone();
     let addresses: AccountAddresses = Arc::new(|_| {
         Box::pin(async { vec![EmailAddress::parse(USER).unwrap_or_else(|e| panic!("{e}"))] })
     });
@@ -906,4 +911,78 @@ async fn a_read_only_calendar_with_local_events_follows_the_server_incrementally
         CollectionState::default()
     );
     assert_eq!(remote_paths(&w, HOLIDAYS).len(), 1);
+}
+
+/// Traducteur qui met `delay` à lire chaque objet.
+#[derive(Debug, Clone)]
+struct SlowCodec {
+    inner: FakeCalendarCodec,
+    delay: Duration,
+}
+
+impl CalendarCodec for SlowCodec {
+    fn decode(&self, bytes: &[u8]) -> Result<DecodedCalendar, CalendarCodecError> {
+        std::thread::sleep(self.delay);
+        self.inner.decode(bytes)
+    }
+    fn encode(&self, objects: &[CalendarObject]) -> Result<Vec<u8>, CalendarCodecError> {
+        self.inner.encode(objects)
+    }
+    fn encode_calendar(
+        &self,
+        name: &CalendarName,
+        objects: &[CalendarObject],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.inner.encode_calendar(name, objects, stamp)
+    }
+    fn encode_itip(
+        &self,
+        method: Method,
+        object: &CalendarObject,
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.inner.encode_itip(method, object, stamp)
+    }
+    fn encode_resource(
+        &self,
+        object: &CalendarObject,
+        stamp: Instant,
+        agent: ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        self.inner.encode_resource(object, stamp, agent)
+    }
+}
+
+#[tokio::test]
+async fn an_object_too_long_to_read_is_set_aside() {
+    let inner = fake_codec();
+    let bytes = inner
+        .encode(&[single_event("lent@example.com", paris(day(2), 9, 0))])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut w = world_with(SlowCodec {
+        inner,
+        delay: Duration::from_millis(300),
+    })
+    .await;
+    w.online = w.online.with_read_timeout(Duration::from_millis(20));
+    linked(&w).await;
+    model(&w.model).put(
+        &format!("{HOME}lent.ics"),
+        &String::from_utf8(bytes).unwrap_or_else(|e| panic!("{e}")),
+    );
+    let report = w
+        .online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((report.pulled, report.skipped), (0, 1));
+    assert!(
+        w.online
+            .store
+            .calendar_objects(w.primary.id, 10)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty()
+    );
 }

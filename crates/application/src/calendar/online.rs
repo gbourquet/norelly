@@ -32,6 +32,7 @@ use std::time::Duration;
 use norelly_domain::account::{Account, AccountId};
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{CalendarId, CalendarName, StoredCalendar};
+use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::remote::scheduling::{
     SeenInboxMessages, ServerScheduling, schedule_agent_for,
 };
@@ -39,8 +40,8 @@ use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncAction, CalendarSyncReport, CollectionState, DavCredentials, DavUrl,
     DavUsername, DiscoveryCandidate, ETag, FetchedResource, Href, LinkChoiceError, LocalObject,
     MAX_MULTIGET_HREFS, MAX_SYNC_FETCH_BYTES, ProposedCalendar, RemoteCalendarLink,
-    RemoteCalendarSettings, RemoteResource, RemoteService, ResourceLink, ResourceState,
-    ScheduleAgent, SecretOrigin, SyncFailure, chosen_calendars, confirmation_host,
+    RemoteCalendarSettings, RemoteObjectData, RemoteResource, RemoteService, ResourceLink,
+    ResourceState, ScheduleAgent, SecretOrigin, SyncFailure, chosen_calendars, confirmation_host,
     discovery_candidates, discovery_expired, guard_actions, hrefs_to_fetch, new_resource_href,
     next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object, read_resource,
     requires_host_confirmation, server_copy, srv_server, unchanged_view, view_after_changes,
@@ -56,6 +57,8 @@ use norelly_domain::ports::{
     ServerSchedulingStore, SrvResolver, StoreError,
 };
 
+use super::invitations::INVITATION_READ_TIMEOUT;
+use super::read_off_runtime;
 use super::scheduling::{ProcessServerInbox, RefreshServerScheduling};
 use tokio::sync::{Mutex, Notify};
 
@@ -72,6 +75,10 @@ const UNKNOWN_ETAG: &str = "\"norelly-inconnue\"";
 fn unknown_etag() -> ETag {
     ETag::parse(UNKNOWN_ETAG).unwrap_or_else(|| unreachable!("ETag constante"))
 }
+
+/// Délai maximal de la lecture d'un objet du serveur (contenu hostile) ;
+/// au-delà, il est laissé de côté.
+pub const OBJECT_READ_TIMEOUT: Duration = INVITATION_READ_TIMEOUT;
 
 /// Mot de passe de l'agenda en ligne.
 #[derive(Debug, Clone)]
@@ -276,13 +283,17 @@ pub struct OnlineCalendars<C, S, K, R, X> {
     pub store: S,
     pub secrets: K,
     pub srv: R,
-    pub codec: X,
+    /// Traducteur iCalendar, partagé avec les lectures faites hors du
+    /// runtime async.
+    pub codec: Arc<X>,
     scheduling: Option<ServerSchedulingSupport>,
     discoveries: StdMutex<HashMap<AccountId, Discovery>>,
     running: StdMutex<HashMap<AccountId, Arc<Mutex<()>>>>,
     /// Messages de la boîte de réception d'agenda laissés sur le serveur,
     /// par compte : en mémoire seulement, relus une fois au démarrage.
     inbox_seen: StdMutex<HashMap<AccountId, SeenInboxMessages>>,
+    /// Délai de lecture d'un objet du serveur ([`OBJECT_READ_TIMEOUT`]).
+    read_timeout: Duration,
 }
 
 /// Adresses mail d'un compte (celles sous lesquelles il organise et
@@ -314,12 +325,21 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
             store,
             secrets,
             srv,
-            codec,
+            codec: Arc::new(codec),
             scheduling: None,
             discoveries: StdMutex::new(HashMap::new()),
             running: StdMutex::new(HashMap::new()),
             inbox_seen: StdMutex::new(HashMap::new()),
+            read_timeout: OBJECT_READ_TIMEOUT,
         }
+    }
+
+    /// Délai de lecture d'un objet du serveur raccourci (tests).
+    #[cfg(test)]
+    #[must_use]
+    fn with_read_timeout(mut self, timeout: Duration) -> Self {
+        self.read_timeout = timeout;
+        self
     }
 
     /// Chaque synchronisation lit aussi l'envoi des invitations annoncé par
@@ -351,7 +371,7 @@ where
     S: CalendarSyncStore + CalendarStore + CalendarQuery + ServerSchedulingStore,
     K: SecretStore,
     R: SrvResolver,
-    X: CalendarCodec,
+    X: CalendarCodec + 'static,
 {
     /// Agendas proposés par le serveur `server` (adresse saisie ou déduite
     /// du compte) pour l'identifiant `username`, à l'heure `now`. Depuis
@@ -896,11 +916,23 @@ where
                 .map_err(|e| failure_of(&e))?;
             for data in objects {
                 total = total.saturating_add(data.data.len());
-                let decoded = self.codec.decode(data.data.as_bytes()).ok();
+                let decoded = self.decode(&data).await;
                 fetched.push(read_resource(&data, decoded));
             }
         }
         Ok((fetched, postponed))
+    }
+
+    /// Objet du serveur lu hors du runtime async, en au plus
+    /// [`OBJECT_READ_TIMEOUT`] ; illisible ou trop long à lire : `None`
+    /// (laissé de côté).
+    async fn decode(&self, data: &RemoteObjectData) -> Option<DecodedCalendar> {
+        let codec = Arc::clone(&self.codec);
+        let bytes = data.data.clone().into_bytes();
+        read_off_runtime(self.read_timeout, "objet de l'agenda en ligne", move || {
+            codec.decode(&bytes).ok()
+        })
+        .await
     }
 
     async fn sync_calendar(

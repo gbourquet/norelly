@@ -11,6 +11,7 @@
 //! quoi filtrer et trier en SQL ([`TaskView`]) sans relire le JSON.
 
 mod record;
+mod remote;
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};

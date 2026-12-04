@@ -103,3 +103,58 @@ async fn corrupted_task_is_skipped_without_ending_the_pages() -> Result<(), Task
     assert!(store.delete_task(broken).await?);
     Ok(())
 }
+
+/// Suivi des listes de tâches reliées à un agenda en ligne : deux comptes
+/// reliés (sans agenda), la liste par défaut créée d'office.
+#[tokio::test]
+async fn sqlite_task_sync_store_passes_contract()
+-> Result<(), norelly_domain::ports::CalendarSyncStoreError> {
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{AccountRepository, CalendarStore, CalendarSyncStore};
+
+    let db = database().await?;
+    let repo = crate::SqliteAccountRepository::new(db.clone());
+    let calendars = crate::calendar::SqliteCalendarStore::new(db.clone());
+    let mut ids = Vec::new();
+    for address in ["alice@example.com", "bob@example.com"] {
+        let account = repo
+            .insert(&norelly_test_support::contracts::sample_account(address, false))
+            .await
+            .map_err(|e| StoreError(e.to_string()))?;
+        calendars
+            .create_calendar(
+                &Calendar {
+                    name: CalendarName::new("Agenda").unwrap_or_else(|e| panic!("{e}")),
+                    color: LabelColor::new(1, 2, 3),
+                    visible: true,
+                    owner: CalendarOwner::Account(account.id()),
+                },
+                true,
+            )
+            .await
+            .map_err(|e| StoreError(e.to_string()))?;
+        calendars
+            .link(
+                account.id(),
+                &norelly_test_support::calendar_sync_contracts::sample_settings(address),
+                &[],
+            )
+            .await?;
+        ids.push(account.id());
+    }
+    let store = SqliteTaskStore::new(db.clone());
+    store
+        .create_task_list(
+            &TaskList {
+                name: TaskListName::new("Mes tâches").unwrap_or_else(|e| panic!("{e}")),
+            },
+            true,
+        )
+        .await
+        .map_err(|e| StoreError(e.to_string()))?;
+    norelly_test_support::task_sync_contracts::task_sync_store_contract(&store, ids[0], ids[1])
+        .await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}

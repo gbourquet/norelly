@@ -118,6 +118,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0040_taches.sql")),
         M::up(include_str!("../migrations/0041_taches_filtres.sql")),
         M::up(include_str!("../migrations/0044_sous_taches.sql")),
+        M::up(include_str!("../migrations/0046_taches_en_ligne.sql")),
     ])
 }
 
@@ -873,6 +874,12 @@ mod tests {
         // v44 : une sous-tâche de la tâche à faire.
         "INSERT INTO tasks (list_id, uid, done, data, parent_uid) VALUES (1, 'v44@norelly', 0, \
          '{\"title\":\"v44\"}', 'v40a@norelly');",
+        // v46 : la liste de la v40 reliée à une liste de tâches du serveur
+        // de la v37, sa tâche à faire reliée à une ressource.
+        "INSERT INTO caldav_task_lists (list_id, account_id, url, writable, supports_sync) \
+         VALUES (1, 1, 'https://dav.example.com/cal/v46/', 1, 1); \
+         INSERT INTO caldav_task_resources (list_id, href, etag, uid, task_id, synced_revision) \
+         VALUES (1, '/cal/v46/v40a.ics', '\"46\"', 'v40a@norelly', 1, 1);",
     ];
 
     /// Montée vers la version 37 : les objets déjà présents valent 0
@@ -920,6 +927,63 @@ mod tests {
             )
             .map_err(store_error)?;
         assert_eq!(object, None);
+        assert!(deleted.is_some_and(|at| at > 1_700_000_000));
+        Ok(())
+    }
+
+    /// Montée vers la version des listes de tâches en ligne (46) : les
+    /// tâches déjà présentes valent 0 (révision et date) ; chaque écriture
+    /// d'une tâche augmente sa révision et la date ; supprimer une tâche
+    /// reliée date sa ressource.
+    #[test]
+    fn upgrading_to_v46_tracks_task_writes() -> Result<(), StoreError> {
+        let mut conn = Connection::open_in_memory().map_err(store_error)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(store_error)?;
+        let m = migrations(&nfc());
+        for (version, fixture) in FIXTURES.iter().enumerate().take(40) {
+            m.to_version(&mut conn, version + 1)
+                .map_err(|e| StoreError(e.to_string()))?;
+            conn.execute_batch(fixture).map_err(store_error)?;
+        }
+        m.to_latest(&mut conn)
+            .map_err(|e| StoreError(e.to_string()))?;
+        let state = |c: &Connection, id: i64| -> Result<(i64, i64), StoreError> {
+            c.query_row(
+                "SELECT revision, modified_at FROM tasks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(store_error)
+        };
+        assert_eq!(state(&conn, 1)?, (0, 0));
+        conn.execute("UPDATE tasks SET data = data, done = 1 WHERE id = 1", [])
+            .map_err(store_error)?;
+        let (revision, modified) = state(&conn, 1)?;
+        assert_eq!(revision, 1);
+        assert!(modified > 1_700_000_000, "{modified}");
+        conn.execute(
+            "INSERT INTO caldav_task_lists (list_id, account_id, url, writable, supports_sync) \
+             VALUES (1, 1, 'https://dav.example.com/cal/t/', 1, 1)",
+            [],
+        )
+        .map_err(store_error)?;
+        conn.execute(
+            "INSERT INTO caldav_task_resources (list_id, href, etag, uid, task_id) \
+             VALUES (1, '/cal/t/a.ics', '\"1\"', 'v40a@norelly', 1)",
+            [],
+        )
+        .map_err(store_error)?;
+        conn.execute("DELETE FROM tasks WHERE id = 1", [])
+            .map_err(store_error)?;
+        let (task, deleted): (Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT task_id, deleted_at FROM caldav_task_resources WHERE href = '/cal/t/a.ics'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(store_error)?;
+        assert_eq!(task, None);
         assert!(deleted.is_some_and(|at| at > 1_700_000_000));
         Ok(())
     }

@@ -56,7 +56,7 @@ pub(crate) fn status_error(status: u16) -> CalDavError {
     }
 }
 
-fn protocol(message: &str) -> CalDavError {
+pub(crate) fn protocol(message: &str) -> CalDavError {
     CalDavError::Protocol(message.to_owned())
 }
 
@@ -141,7 +141,7 @@ impl WebDavClient {
     /// `PROPFIND` de découverte (profondeur 0) depuis `start`, en suivant
     /// les redirections que l'origine admet ; renvoie l'adresse atteinte
     /// et sa réponse.
-    async fn caldav_discover_at(
+    pub(crate) async fn caldav_discover_at(
         &self,
         start: &DavUrl,
         origin: &SecretOrigin,

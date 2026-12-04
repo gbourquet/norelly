@@ -24,13 +24,13 @@ pub const ENTRIES_PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getetag/></d:prop></d:propfind>";
 
 /// Découverte CalDAV (RFC 4791, RFC 6638, RFC 6578) : principal,
-/// dossier des agendas, agenda par défaut, type, nom, couleur,
+/// dossier des agendas, agenda par défaut, boîte d'envoi, type, nom, couleur,
 /// composants, droits, rapports, étiquette et jeton.
 pub const CALDAV_DISCOVERY_PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" \
 xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:a=\"http://apple.com/ns/ical/\"><d:prop>\
 <d:current-user-principal/><c:calendar-home-set/><c:schedule-default-calendar-URL/>\
-<d:resourcetype/><d:displayname/><a:calendar-color/><c:supported-calendar-component-set/>\
+<c:schedule-outbox-URL/><d:resourcetype/><d:displayname/><a:calendar-color/><c:supported-calendar-component-set/>\
 <d:current-user-privilege-set/><d:supported-report-set/><cs:getctag/><d:sync-token/>\
 </d:prop></d:propfind>";
 
@@ -138,6 +138,104 @@ pub struct DavResponse {
     pub schedule_outbox: Option<String>,
     /// `calendar-user-address-set`, au plus [`MAX_USER_ADDRESSES`].
     pub user_addresses: Vec<String>,
+}
+
+/// Réponse d'un destinataire dans un `schedule-response` (RFC 6638
+/// § 10.2), brute : revalidée par le domaine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScheduleAnswer {
+    pub recipient: String,
+    pub status: String,
+    pub calendar_data: Option<String>,
+}
+
+/// Lit un `schedule-response` : au plus `max_responses` destinataires
+/// (`TooLarge` au-delà).
+pub fn parse_schedule_response(
+    body: &[u8],
+    max_responses: usize,
+) -> Result<Vec<ScheduleAnswer>, CardDavError> {
+    let text = std::str::from_utf8(body).map_err(|_| invalid("encodage non UTF-8"))?;
+    let mut reader = Reader::from_str(text);
+    reader.config_mut().check_end_names = true;
+    let mut path: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    let mut seen_root = false;
+    let mut answer: Option<ScheduleAnswer> = None;
+    let mut text_buf = String::new();
+    loop {
+        match reader.read_event().map_err(|e| invalid(&e.to_string()))? {
+            Event::DocType(_) => return Err(invalid("DTD refusée")),
+            Event::Start(e) => {
+                let name = e.local_name().as_ref().to_owned();
+                if path.is_empty() {
+                    if seen_root {
+                        return Err(invalid("plusieurs éléments racines"));
+                    }
+                    seen_root = true;
+                }
+                if name == "response" && path.len() == 1 {
+                    if out.len() >= max_responses {
+                        return Err(CardDavError::TooLarge);
+                    }
+                    answer = Some(ScheduleAnswer::default());
+                }
+                path.push(name);
+                if path.len() > MAX_XML_DEPTH {
+                    return Err(invalid("imbrication trop profonde"));
+                }
+                text_buf.clear();
+            }
+            Event::Empty(_) => {
+                if path.is_empty() {
+                    return Err(invalid("document vide"));
+                }
+            }
+            Event::Text(t) => text_buf.push_str(&t.xml10_content()),
+            Event::CData(t) => text_buf.push_str(&t.into_inner()),
+            Event::GeneralRef(r) => text_buf.push(resolve_reference(&r)?),
+            Event::End(_) => {
+                let Some(name) = path.pop() else {
+                    return Err(invalid("fin d'élément inattendue"));
+                };
+                let parent = path.last().map(String::as_str);
+                let value = text_buf.trim().to_owned();
+                match (name.as_str(), parent, answer.as_mut()) {
+                    ("href", Some("recipient"), Some(a)) => a.recipient = value,
+                    ("request-status", Some("response"), Some(a)) => a.status = value,
+                    ("calendar-data", Some("response"), Some(a)) => a.calendar_data = Some(value),
+                    ("response", _, Some(_)) if path.len() == 1 => out.extend(answer.take()),
+                    _ => {}
+                }
+                text_buf.clear();
+            }
+            Event::Eof => break,
+            Event::Decl(_) | Event::PI(_) | Event::Comment(_) => {}
+        }
+    }
+    if !path.is_empty() || !seen_root {
+        return Err(invalid("document incomplet"));
+    }
+    Ok(out)
+}
+
+/// Caractère d'une référence : de caractère, ou l'une des cinq entités
+/// prédéfinies.
+fn resolve_reference(r: &quick_xml::events::BytesRef<'_>) -> Result<char, CardDavError> {
+    if r.is_char_ref() {
+        return r
+            .resolve_char_ref()
+            .map_err(|e| invalid(&e.to_string()))?
+            .ok_or_else(|| invalid("référence de caractère invalide"));
+    }
+    match r.xml10_content().as_ref() {
+        "amp" => Ok('&'),
+        "lt" => Ok('<'),
+        "gt" => Ok('>'),
+        "quot" => Ok('"'),
+        "apos" => Ok('\''),
+        _ => Err(invalid("entité inconnue")),
+    }
 }
 
 /// Lit un `207 Multi-Status` : au plus `max_responses` réponses
@@ -628,6 +726,65 @@ END:VCARD]]></card:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d
             Some("BEGIN:VCALENDAR")
         );
         assert_eq!(responses[3].components, None);
+    }
+
+    #[test]
+    fn the_schedule_outbox_is_read() {
+        let xml = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>/p/u/</d:href><d:propstat><d:prop>
+<c:schedule-outbox-URL><d:href>/cal/u/outbox/</d:href></c:schedule-outbox-URL>
+</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+</d:multistatus>"#;
+        let responses = parse(xml).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            responses[0].schedule_outbox.as_deref(),
+            Some("/cal/u/outbox/")
+        );
+        assert!(CALDAV_DISCOVERY_PROPFIND.contains("<c:schedule-outbox-URL/>"));
+    }
+
+    #[test]
+    fn a_schedule_response_is_read() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<C:schedule-response xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+<C:response><C:recipient><D:href>mailto:ana@exemple.fr</D:href></C:recipient>
+<C:request-status>2.0;Success</C:request-status>
+<C:calendar-data>BEGIN:VCALENDAR&#13;
+FREEBUSY:a&amp;b&#13;
+END:VCALENDAR</C:calendar-data></C:response>
+<C:response><C:recipient><D:href>mailto:x@exemple.fr</D:href></C:recipient>
+<C:request-status>3.7;Invalid calendar user</C:request-status></C:response>
+</C:schedule-response>"#;
+        let answers = parse_schedule_response(xml.as_bytes(), 10).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            answers,
+            vec![
+                ScheduleAnswer {
+                    recipient: "mailto:ana@exemple.fr".into(),
+                    status: "2.0;Success".into(),
+                    calendar_data: Some("BEGIN:VCALENDAR\r\nFREEBUSY:a&b\r\nEND:VCALENDAR".into()),
+                },
+                ScheduleAnswer {
+                    recipient: "mailto:x@exemple.fr".into(),
+                    status: "3.7;Invalid calendar user".into(),
+                    calendar_data: None,
+                },
+            ]
+        );
+        // Trop de destinataires, DTD, document incomplet : refusés.
+        assert_eq!(
+            parse_schedule_response(xml.as_bytes(), 1),
+            Err(CardDavError::TooLarge)
+        );
+        assert!(
+            parse_schedule_response(
+                b"<!DOCTYPE x [<!ENTITY a \"b\">]><C:schedule-response xmlns:C=\"c\"/>",
+                10
+            )
+            .is_err()
+        );
+        assert!(parse_schedule_response(b"<C:schedule-response xmlns:C=\"c\">", 10).is_err());
+        assert!(parse_schedule_response(&[0xff, 0xfe], 10).is_err());
     }
 
     #[test]

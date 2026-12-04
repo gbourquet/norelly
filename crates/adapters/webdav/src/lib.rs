@@ -1,7 +1,8 @@
 //! Adaptateur WebDAV (ADR-014, ADR-019) : client CardDAV
 //! ([`norelly_domain::ports::CardDavClient`]), client CalDAV
-//! ([`norelly_domain::ports::CalDavClient`], [`caldav`]) et client des agendas
-//! publiés par lien ([`norelly_domain::ports::CalendarFeedFetcher`],
+//! ([`norelly_domain::ports::CalDavClient`], [`caldav`]), disponibilités des
+//! participants ([`norelly_domain::ports::FreeBusyClient`], [`freebusy`]) et
+//! client des agendas publiés par lien ([`norelly_domain::ports::CalendarFeedFetcher`],
 //! [`feed`]) sur `reqwest` et `norelly-tls`.
 //!
 //! - HTTPS seulement, vérification des certificats de la plateforme,
@@ -23,6 +24,7 @@ pub mod client;
 pub mod feed;
 pub mod sharing;
 pub mod sharing_xml;
+pub mod freebusy;
 pub mod xml;
 
 pub use client::WebDavClient;

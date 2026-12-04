@@ -20,6 +20,7 @@ use crate::carddav_server::{
     Request, base64, escape, lock, prop_response, read_request, requested_hrefs, status, xml,
 };
 use crate::certs::{CertError, TestCa};
+use crate::freebusy_contracts::FreeBusyModel;
 
 /// Objet d'un faux agenda.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,6 +307,8 @@ struct Shared {
     etag_on_put: Mutex<bool>,
     overrides: Mutex<HashMap<(String, String), RawResponse>>,
     log: Mutex<Vec<LoggedRequest>>,
+    /// Boîte d'envoi et disponibilités des utilisateurs (RFC 6638).
+    free_busy: Arc<Mutex<FreeBusyModel>>,
 }
 
 /// Faux serveur CalDAV en HTTPS sur `127.0.0.1`, nommé `localhost`.
@@ -317,7 +320,9 @@ struct Shared {
 /// une boîte de réception qui désigne l'agenda par défaut. Objets par
 /// `PROPFIND`, `REPORT calendar-multiget` et `sync-collection`, `PUT`
 /// (`If-Match`, `If-None-Match: *`) et `DELETE` (`If-Match`). Identifiants
-/// en HTTP Basic, demandés par 401.
+/// en HTTP Basic, demandés par 401. Disponibilités (RFC 6638) : le
+/// principal annonce la boîte d'envoi du [`FreeBusyModel`] s'il en a une ;
+/// un `POST` `text/calendar` vers elle reçoit un `schedule-response`.
 #[derive(Debug, Clone)]
 pub struct FakeCalDavServer {
     shared: Arc<Shared>,
@@ -348,6 +353,7 @@ impl FakeCalDavServer {
             etag_on_put: Mutex::new(true),
             overrides: Mutex::new(HashMap::new()),
             log: Mutex::new(Vec::new()),
+            free_busy: Arc::new(Mutex::new(FreeBusyModel::default())),
         });
         let acceptor = TlsAcceptor::from(config);
         let server = Arc::clone(&shared);
@@ -381,6 +387,12 @@ impl FakeCalDavServer {
     #[must_use]
     pub fn model(&self) -> Arc<Mutex<CalDavModel>> {
         Arc::clone(&self.shared.model)
+    }
+
+    /// Boîte d'envoi et disponibilités servies (aucune boîte d'abord).
+    #[must_use]
+    pub fn free_busy(&self) -> Arc<Mutex<FreeBusyModel>> {
+        Arc::clone(&self.shared.free_busy)
     }
 
     /// ETag rendue (ou non) après un `PUT`.
@@ -437,6 +449,19 @@ fn scheduling_props(model: &CalDavModel) -> String {
         props.push_str("</c:calendar-user-address-set>");
     }
     props
+}
+
+/// Boîte d'envoi des disponibilités, si le modèle en annonce une.
+fn free_busy_outbox(shared: &Shared) -> String {
+    lock(&shared.free_busy)
+        .outbox
+        .as_ref()
+        .map_or_else(String::new, |o| {
+            format!(
+                "<c:schedule-outbox-URL><d:href>{}</d:href></c:schedule-outbox-URL>",
+                escape(o)
+            )
+        })
 }
 
 /// Propriétés d'un agenda du modèle.
@@ -546,7 +571,7 @@ fn handle(request: &Request, shared: &Shared) -> RawResponse {
                 &format!(
                     "<c:calendar-home-set><d:href>{home}</d:href></c:calendar-home-set>\
                      <d:resourcetype><d:principal/></d:resourcetype>{}",
-                    scheduling_props(&model)
+                    scheduling_props(&model) + &free_busy_outbox(shared)
                 ),
             ),
             None,
@@ -556,6 +581,39 @@ fn handle(request: &Request, shared: &Shared) -> RawResponse {
             headers: vec![("DAV".into(), model.dav_header())],
             body: Vec::new(),
         },
+        "POST" if lock(&shared.free_busy).outbox.as_deref() == Some(path) => {
+            if !request
+                .header("content-type")
+                .is_some_and(|t| t.starts_with("text/calendar"))
+            {
+                return status(415);
+            }
+            let answers = lock(&shared.free_busy).answer(&body);
+            let mut out = String::new();
+            for answer in answers {
+                out.push_str(&format!(
+                    "<c:response><c:recipient><d:href>{}</d:href></c:recipient>\
+                     <c:request-status>{}</c:request-status>",
+                    escape(&answer.recipient),
+                    escape(&answer.status)
+                ));
+                if let Some(data) = &answer.data {
+                    out.push_str(&format!(
+                        "<c:calendar-data>{}</c:calendar-data>",
+                        escape(data).replace('\r', "&#13;")
+                    ));
+                }
+                out.push_str("</c:response>");
+            }
+            xml(
+                200,
+                format!(
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<c:schedule-response \
+                     xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">{out}\
+                     </c:schedule-response>"
+                ),
+            )
+        }
         "PROPFIND" if path == home => {
             let mut out = prop_response(&home, "<d:resourcetype><d:collection/></d:resourcetype>");
             if depth == "1" {

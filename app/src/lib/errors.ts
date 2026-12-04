@@ -464,6 +464,10 @@ function codeText(code: ErrorCodeDto, field: FieldDto | null): string {
       return m.err_task_list_exists();
     case "task_list_default":
       return m.err_task_list_default();
+    case "task_list_export_empty":
+      return m.err_task_list_export_empty();
+    case "task_list_export_too_large":
+      return m.err_task_list_export_too_large();
     case "internal":
       return m.err_internal();
   }

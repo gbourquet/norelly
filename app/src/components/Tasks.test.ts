@@ -5,7 +5,7 @@
 // sous-tâche », confirmations de la case et de la suppression), fenêtre
 // de la tâche.
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import TaskLists from "./TaskLists.svelte";
 import TasksView from "./TasksView.svelte";
 import TaskDialog from "./TaskDialog.svelte";
@@ -95,7 +95,14 @@ describe("panneau des listes", () => {
       run: created,
     });
     render(TaskLists, {
-      props: { tasks, registry, context: {}, onRename: vi.fn(), onDelete: vi.fn() },
+      props: {
+        tasks,
+        registry,
+        context: {},
+        onRename: vi.fn(),
+        onDelete: vi.fn(),
+        onExport: vi.fn(),
+      },
     });
     expect(screen.getByRole("button", { name: /^Mes tâches/ })).toHaveAttribute(
       "aria-current",
@@ -106,6 +113,29 @@ describe("panneau des listes", () => {
     expect(screen.getByLabelText("Actions de la liste Courses")).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "Nouvelle liste" }));
     expect(created).toHaveBeenCalled();
+  });
+
+  it("le menu « ⋯ » d'une liste propose « Exporter… »", async () => {
+    const { tasks } = await shown();
+    const onExport = vi.fn();
+    render(TaskLists, {
+      props: {
+        tasks,
+        registry: new CommandRegistry<unknown>(),
+        context: {},
+        onRename: vi.fn(),
+        onDelete: vi.fn(),
+        onExport,
+      },
+    });
+    const label = "Actions de la liste Courses";
+    await fireEvent.pointerDown(screen.getByRole("button", { name: label }), {
+      button: 0,
+      pointerType: "mouse",
+    });
+    const menu = await screen.findByRole("menu", { name: label });
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Exporter…" }));
+    expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ name: "Courses" }));
   });
 });
 

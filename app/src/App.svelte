@@ -3,6 +3,7 @@
   import { m } from "./lib/paraglide/messages.js";
   import { folderLabel } from "./lib/folder-label";
   import { errorText } from "./lib/errors";
+  import { exportTaskList, importNotice } from "./lib/task-files";
   import { onMount, untrack } from "svelte";
   import InboxIcon from "@lucide/svelte/icons/inbox";
   import ThreePaneLayout from "./components/ThreePaneLayout.svelte";
@@ -582,6 +583,10 @@
           context={app.context()}
           onRename={(list) => app.openTaskList("task-list-rename", list)}
           onDelete={(list) => app.openTaskList("task-list-delete", list)}
+          onExport={(list) =>
+            void exportTaskList(api, list).then((text) => {
+              if (text !== null) mail.notice = { text, undoable: false };
+            })}
         />
       {/snippet}
     </Sidebar>
@@ -1089,14 +1094,9 @@
   onClose={() => app.close()}
   onImported={(outcome) => {
     app.close();
-    mail.notice = {
-      text: m.calendar_import_notice({
-        added: outcome.counts.added,
-        updated: outcome.counts.updated,
-      }),
-      undoable: false,
-    };
-    void calendar.loadCalendars().then(() => calendar.load());
+    mail.notice = { text: importNotice(outcome), undoable: false };
+    if (outcome.calendar !== null) void calendar.loadCalendars().then(() => calendar.load());
+    if (outcome.tasks !== null) void tasks.show(m.tasks_default_list());
   }}
 />
 <CalendarShareDialog sharing={calendarSharing} />

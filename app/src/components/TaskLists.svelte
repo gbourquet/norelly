@@ -1,11 +1,12 @@
 <script lang="ts" generics="C">
   // Listes de tâches du panneau de navigation : « Mes tâches » d'abord,
   // puis les autres, chacune avec son nombre de tâches à faire et son
-  // menu « ⋯ » (renommer ; supprimer, sauf la liste par défaut), puis
-  // « Nouvelle liste ».
+  // menu « ⋯ » (renommer, exporter ; supprimer, sauf la liste par
+  // défaut), puis « Nouvelle liste ».
   import { DropdownMenu } from "bits-ui";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import PencilIcon from "@lucide/svelte/icons/pencil";
+  import DownloadIcon from "@lucide/svelte/icons/download";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import { m } from "../lib/paraglide/messages.js";
@@ -21,9 +22,11 @@
     context: C;
     onRename: (list: TaskListDto) => void;
     onDelete: (list: TaskListDto) => void;
+    /** Exporte la liste dans un fichier .ics. */
+    onExport: (list: TaskListDto) => void;
   }
 
-  let { tasks, registry, context, onRename, onDelete }: Props = $props();
+  let { tasks, registry, context, onRename, onDelete, onExport }: Props = $props();
 
   // Le registre n'est pas réactif : relecture à chaque modification.
   const watch = new RegistryWatch(() => registry);
@@ -72,6 +75,10 @@
               <DropdownMenu.Item class="menu-item" onSelect={() => onRename(list)}>
                 <PencilIcon size={16} aria-hidden="true" />
                 <span class="menu-label">{m.tasks_rename_list()}</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item class="menu-item" onSelect={() => onExport(list)}>
+                <DownloadIcon size={16} aria-hidden="true" />
+                <span class="menu-label">{m.tasks_export_list()}</span>
               </DropdownMenu.Item>
               {#if !list.default}
                 <DropdownMenu.Separator class="menu-separator" />

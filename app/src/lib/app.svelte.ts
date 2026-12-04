@@ -749,7 +749,9 @@ export const tasks = new TasksState(api);
 export const calendarSharing = new CalendarSharing(api, calendar);
 /** Import d'un agenda : aperçu d'un fichier, agenda de destination,
  * confirmation. */
-export const calendarImport = new CalendarImportState(api);
+export const calendarImport = new CalendarImportState(api, {
+  defaultTaskList: () => m.tasks_default_list(),
+});
 /** Événement de l'agenda : création rapide, fiche, dialogue ; la grille
  * est relue après chaque enregistrement. Un nouvel événement va dans le
  * premier agenda affiché. La fiche d'un événement créé depuis un mail

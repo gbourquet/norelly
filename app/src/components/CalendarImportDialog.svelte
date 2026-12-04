@@ -1,12 +1,16 @@
 <script lang="ts">
   // Aperçu d'un import d'agenda : fichier lu, agenda de destination
-  // (existant, ou nouvel agenda : nom, propriétaire, couleur), ce que
-  // l'import va faire dans cet agenda (chiffres décidés par Rust), puis
-  // confirmation. Le nom du fichier est affiché échappé.
+  // (existant, ou nouvel agenda : nom, propriétaire, couleur) de ses
+  // événements, liste de destination de ses tâches (« Mes tâches »
+  // d'office), ce que l'import va faire de chacun (chiffres décidés par
+  // Rust), puis confirmation. Le nom du fichier est affiché échappé.
+  // Les parties sans objet (fichier sans événement, ou sans tâche) ne
+  // sont pas montrées.
   import CalendarPlusIcon from "@lucide/svelte/icons/calendar-plus";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import ListPlusIcon from "@lucide/svelte/icons/list-plus";
   import Modal from "./Modal.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import type { AccountDto, CalendarDto, CalendarImportOutcomeDto } from "../lib/ipc/api";
@@ -26,6 +30,7 @@
 
   const preview = $derived(form.preview);
   const counts = $derived(form.counts);
+  const taskCounts = $derived(form.taskCounts);
   const groups = $derived(groupCalendars(calendars, accounts));
   const owners = $derived([
     {
@@ -56,75 +61,84 @@
       }}
     >
       <p class="file">
-        {m.calendar_import_file({ name: preview.file_name, count: preview.events })}
-      </p>
-      <label class="field">
-        <span>{m.calendar_import_destination()}</span>
-        <select
-          class="input"
-          value={String(form.target)}
-          disabled={form.busy}
-          onchange={(e) => {
-            const value = e.currentTarget.value;
-            form.target = value === "new" ? "new" : Number(value);
-          }}
-        >
-          {#each groups as group (ownerKey(group.owner))}
-            <optgroup label={group.title ?? m.calendar_primary_this_computer()}>
-              {#each group.calendars as calendar (calendar.id)}
-                <option value={String(calendar.id)}>{calendar.name}</option>
-              {/each}
-            </optgroup>
-          {/each}
-          <option value="new">{m.calendar_import_new_calendar()}</option>
-        </select>
-      </label>
-      {#if form.target === "new"}
-        <label class="field">
-          <span>{m.calendar_field_name()}</span>
-          <input
-            class="input"
-            type="text"
-            bind:value={form.newName}
-            maxlength="100"
-            disabled={form.busy}
-          />
-        </label>
-        {#if accounts.length > 0}
-          <label class="field">
-            <span>{m.calendar_field_owner()}</span>
-            <select
-              class="input"
-              value={ownerKey(form.newOwner)}
-              disabled={form.busy}
-              onchange={(e) => {
-                const chosen = owners.find((o) => o.key === e.currentTarget.value);
-                if (chosen) form.newOwner = chosen.owner;
-              }}
-            >
-              {#each owners as o (o.key)}
-                <option value={o.key}>{o.label}</option>
-              {/each}
-            </select>
-          </label>
+        {#if form.hasEvents || preview.tasks === null}
+          {m.calendar_import_file({ name: preview.file_name, count: preview.events })}
+        {:else}
+          {preview.file_name}
         {/if}
-        <fieldset class="field">
-          <legend>{m.calendar_field_color()}</legend>
-          <div class="swatches">
-            {#each CALENDAR_COLORS as color (color.hex)}
-              <label class="swatch" title={color.label()} style:--swatch={color.hex}>
-                <input
-                  type="radio"
-                  name="import-calendar-color"
-                  value={color.hex}
-                  aria-label={color.label()}
-                  bind:group={form.newColor}
-                  disabled={form.busy}
-                />
-              </label>
+        {#if preview.tasks !== null}
+          <br />{m.calendar_import_tasks_file({ count: preview.tasks.tasks })}
+        {/if}
+      </p>
+      {#if form.hasEvents}
+        <label class="field">
+          <span>{m.calendar_import_destination()}</span>
+          <select
+            class="input"
+            value={String(form.target)}
+            disabled={form.busy}
+            onchange={(e) => {
+              const value = e.currentTarget.value;
+              form.target = value === "new" ? "new" : Number(value);
+            }}
+          >
+            {#each groups as group (ownerKey(group.owner))}
+              <optgroup label={group.title ?? m.calendar_primary_this_computer()}>
+                {#each group.calendars as calendar (calendar.id)}
+                  <option value={String(calendar.id)}>{calendar.name}</option>
+                {/each}
+              </optgroup>
             {/each}
-          </div>
-        </fieldset>
+            <option value="new">{m.calendar_import_new_calendar()}</option>
+          </select>
+        </label>
+        {#if form.target === "new"}
+          <label class="field">
+            <span>{m.calendar_field_name()}</span>
+            <input
+              class="input"
+              type="text"
+              bind:value={form.newName}
+              maxlength="100"
+              disabled={form.busy}
+            />
+          </label>
+          {#if accounts.length > 0}
+            <label class="field">
+              <span>{m.calendar_field_owner()}</span>
+              <select
+                class="input"
+                value={ownerKey(form.newOwner)}
+                disabled={form.busy}
+                onchange={(e) => {
+                  const chosen = owners.find((o) => o.key === e.currentTarget.value);
+                  if (chosen) form.newOwner = chosen.owner;
+                }}
+              >
+                {#each owners as o (o.key)}
+                  <option value={o.key}>{o.label}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          <fieldset class="field">
+            <legend>{m.calendar_field_color()}</legend>
+            <div class="swatches">
+              {#each CALENDAR_COLORS as color (color.hex)}
+                <label class="swatch" title={color.label()} style:--swatch={color.hex}>
+                  <input
+                    type="radio"
+                    name="import-calendar-color"
+                    value={color.hex}
+                    aria-label={color.label()}
+                    bind:group={form.newColor}
+                    disabled={form.busy}
+                  />
+                </label>
+              {/each}
+            </div>
+          </fieldset>
+        {/if}
       {/if}
       {#if counts !== null}
         <section aria-label={m.calendar_import_summary()}>
@@ -163,6 +177,51 @@
             </div>
           {/if}
         </section>
+      {/if}
+      {#if form.taskLists.length > 0 && preview.tasks !== null}
+        <label class="field">
+          <span>{m.calendar_import_tasks_destination()}</span>
+          <select
+            class="input"
+            value={String(form.taskList)}
+            disabled={form.busy}
+            onchange={(e) => {
+              form.taskList = Number(e.currentTarget.value);
+            }}
+          >
+            {#each form.taskLists as list (list.list)}
+              <option value={String(list.list)}>{list.name}</option>
+            {/each}
+          </select>
+        </label>
+        {#if taskCounts !== null}
+          <section aria-label={m.calendar_import_tasks_summary()}>
+            <ul class="summary">
+              <li>
+                <ListPlusIcon size={16} aria-hidden="true" />
+                <span>{m.calendar_import_tasks_added({ count: taskCounts.added })}</span>
+              </li>
+              {#if taskCounts.updated > 0}
+                <li>
+                  <RefreshCwIcon size={16} aria-hidden="true" />
+                  <span>{m.calendar_import_tasks_updated({ count: taskCounts.updated })}</span>
+                </li>
+              {/if}
+              {#if taskCounts.ignored > 0}
+                <li>
+                  <CopyIcon size={16} aria-hidden="true" />
+                  <span>{m.calendar_import_tasks_ignored({ count: taskCounts.ignored })}</span>
+                </li>
+              {/if}
+              {#if preview.tasks.invalid > 0}
+                <li class="warning">
+                  <TriangleAlertIcon size={16} aria-hidden="true" />
+                  <span>{m.calendar_import_tasks_invalid({ count: preview.tasks.invalid })}</span>
+                </li>
+              {/if}
+            </ul>
+          </section>
+        {/if}
       {/if}
       {#if form.nothingToImport}
         <p class="note" role="status">{m.calendar_import_nothing()}</p>

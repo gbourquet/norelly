@@ -35,6 +35,7 @@ vi.mock("./ipc/api", () => ({
       return picked.result;
     }),
     discardCalendarImport: vi.fn(async () => undefined),
+    ensureDefaultTaskList: vi.fn(async () => false),
     readCalendarPlanning: vi.fn(async (...args: unknown[]) => {
       plannings.calls.push(args);
       return { occurrences: [], failed: [], next: null };

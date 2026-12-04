@@ -285,6 +285,8 @@ describe("traduction des erreurs IPC", () => {
       calendar_share_server_error: true,
       task_list_exists: true,
       task_list_default: true,
+      task_list_export_empty: true,
+      task_list_export_too_large: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {

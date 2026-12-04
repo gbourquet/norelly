@@ -27,6 +27,7 @@ pub mod proposal;
 pub mod reminders;
 pub mod reply;
 pub mod search;
+pub mod sharing;
 pub mod subscriptions;
 
 use norelly_domain::account::{Account, AccountId};

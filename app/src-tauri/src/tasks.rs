@@ -42,7 +42,7 @@ pub struct TaskServices {
     pub store: SqliteTaskStore<JiffTimeZones>,
 }
 
-fn list_id(raw: u32) -> Result<TaskListId, IpcError> {
+pub(crate) fn list_id(raw: u32) -> Result<TaskListId, IpcError> {
     TaskListId::new(i64::from(raw)).ok_or_else(|| IpcError::invalid(FieldDto::TaskList))
 }
 
@@ -141,7 +141,7 @@ fn list_dto(summary: &TaskListSummary) -> Result<TaskListDto, IpcError> {
 /// qu'une tâche répétée ne peut perdre), nom de liste
 /// pris ou invalide, liste par défaut, liste ou tâche inconnues ; le reste
 /// est une erreur de stockage.
-fn failure(e: TaskFailure) -> IpcError {
+pub(crate) fn failure(e: TaskFailure) -> IpcError {
     match e {
         TaskFailure::Task(TaskError::NoTitle | TaskError::TooLong(TaskField::Title)) => {
             IpcError::invalid(FieldDto::TaskTitle)
@@ -537,6 +537,8 @@ pub async fn delete_task(state: State<'_, AppState>, task: u32) -> Result<bool, 
     }
     Ok(deleted)
 }
+
+pub mod export;
 
 #[cfg(test)]
 mod tests;

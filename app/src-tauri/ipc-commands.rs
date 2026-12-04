@@ -155,6 +155,7 @@ const APP_COMMANDS: &[&str] = &[
     "create_task_list",
     "rename_task_list",
     "delete_task_list",
+    "export_task_list",
     "list_tasks",
     "get_task",
     "create_task",

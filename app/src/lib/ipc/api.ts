@@ -74,14 +74,17 @@ import {
   type CalendarDto,
   type CalendarImportCountsDto,
   type CalendarImportDestinationDto,
-  type CalendarImportOutcomeDto,
-  type CalendarImportPreviewDto,
+  type CalendarImportOutcomeDto_Serialize,
+  type CalendarImportPreviewDto_Serialize,
   type CalendarOwnerDto,
   type CalendarPeriodDto_Serialize,
   type CalendarPlanningDto_Serialize,
   type CivilDateDto,
   type CivilDateTimeDto,
   type TaskListDto,
+  type TaskImportPreviewDto,
+  type TaskImportTargetDto,
+  type TaskListExportOutcomeDto,
   type TaskDto_Serialize,
   type TaskDueDto,
   type TaskDraftDto_Deserialize,
@@ -254,13 +257,15 @@ export type {
   CalendarDto,
   CalendarImportCountsDto,
   CalendarImportDestinationDto,
-  CalendarImportOutcomeDto,
-  CalendarImportPreviewDto,
   CalendarOwnerDto,
   CivilDateDto,
   PrimaryCalendarNamesDto,
 };
 export type { CalendarExportOutcomeDto };
+/** Aperçu d'un import : événements, et tâches si le fichier en porte. */
+export type CalendarImportPreviewDto = CalendarImportPreviewDto_Serialize;
+/** Bilan d'un import écrit : agenda et liste de tâches, s'il y a lieu. */
+export type CalendarImportOutcomeDto = CalendarImportOutcomeDto_Serialize;
 export type { CalendarSharingDto, CalendarSharingStateDto, ShareAccessDto, ShareStatusDto };
 /** Personnes qui ont accès à un agenda (textes bruts, affichés
  * échappés). */
@@ -321,6 +326,7 @@ export type AvailabilityDto = AvailabilityDto_Serialize;
 export type AvailabilityRequestDto = AvailabilityRequestDto_Deserialize;
 
 export type { CivilDateTimeDto, TaskListDto, TaskDueDto };
+export type { TaskImportPreviewDto, TaskImportTargetDto, TaskListExportOutcomeDto };
 /** Une tâche (textes bruts, affichés échappés). */
 export type TaskDto = TaskDto_Serialize;
 /** Saisie d'une tâche (revalidée par Rust). */
@@ -924,12 +930,15 @@ export const api = {
     part: string,
   ): Promise<CalendarImportPreviewDto | null> =>
     unwrap(commands.previewCalendarAttachmentImport(message, part)),
-  /** Importe l'aperçu `token` dans `destination` (agenda existant ou
-   * nouvel agenda), en une transaction. */
+  /** Importe l'aperçu `token` : ses événements dans `destination` (agenda
+   * existant ou nouvel agenda), ses tâches dans la liste `taskList`, en une
+   * transaction chacun ; `null` pour la partie que le fichier n'a pas. */
   applyCalendarImport: (
     token: number,
-    destination: CalendarImportDestinationDto,
-  ): Promise<CalendarImportOutcomeDto> => unwrap(commands.applyCalendarImport(token, destination)),
+    destination: CalendarImportDestinationDto | null,
+    taskList: number | null,
+  ): Promise<CalendarImportOutcomeDto> =>
+    unwrap(commands.applyCalendarImport(token, destination, taskList)),
   /** Oublie l'aperçu `token` (fenêtre fermée sans importer). */
   discardCalendarImport: (token: number): Promise<void> =>
     unwrap(commands.discardCalendarImport(token)).then(() => undefined),
@@ -1141,6 +1150,14 @@ export const api = {
     unwrap(commands.renameTaskList(list, name)).then(() => undefined),
   /** Supprime la liste et ses tâches ; renvoie leur nombre. */
   deleteTaskList: (list: number): Promise<number> => unwrap(commands.deleteTaskList(list)),
+  /** Exporte la liste `id` entière dans un fichier .ics choisi dans le
+   * sélecteur d'enregistrement (titre `title`, filtre `filter`) ; `null`
+   * si l'utilisateur annule. */
+  exportTaskList: (
+    id: number,
+    title: string,
+    filter: string,
+  ): Promise<TaskListExportOutcomeDto | null> => unwrap(commands.exportTaskList(id, title, filter)),
   /** Page des tâches à faire (`done` faux) ou faites, dans l'ordre d'ajout. */
   listTasks: (
     list: number,

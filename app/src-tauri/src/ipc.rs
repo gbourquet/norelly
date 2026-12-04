@@ -353,6 +353,10 @@ pub enum ErrorCodeDto {
     TaskListExists,
     /// La liste de tâches par défaut ne se supprime pas.
     TaskListDefault,
+    /// Aucune tâche à exporter dans cette liste.
+    TaskListExportEmpty,
+    /// Liste trop grosse pour un fichier qui se réimporte.
+    TaskListExportTooLarge,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -3094,6 +3098,30 @@ pub struct CalendarImportPreviewDto {
     pub new_calendar: CalendarImportCountsDto,
     /// Bilan dans chaque agenda existant, dans l'ordre de la liste.
     pub calendars: Vec<CalendarImportTargetDto>,
+    /// Tâches du fichier ; absent s'il n'en porte aucune.
+    pub tasks: Option<TaskImportPreviewDto>,
+}
+
+/// Bilan d'un import de tâches dans une liste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskImportTargetDto {
+    pub list: u32,
+    /// Nom de la liste (texte brut, affiché échappé).
+    pub name: String,
+    /// Liste par défaut (« Mes tâches »), proposée d'office.
+    pub is_default: bool,
+    pub counts: CalendarImportCountsDto,
+}
+
+/// Tâches d'un fichier importé : à confirmer avec ses événements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskImportPreviewDto {
+    /// Tâches lues.
+    pub tasks: u32,
+    /// Tâches illisibles écartées à la lecture.
+    pub invalid: u32,
+    /// Bilan dans chaque liste, la liste par défaut d'abord.
+    pub lists: Vec<TaskImportTargetDto>,
 }
 
 /// Agenda où importer ; revalidé par le domaine.
@@ -3113,9 +3141,23 @@ pub enum CalendarImportDestinationDto {
 /// Bilan d'un import d'agenda écrit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 pub struct CalendarImportOutcomeDto {
-    /// Agenda de destination (créé s'il était nouveau).
-    pub calendar: u32,
+    /// Agenda de destination (créé s'il était nouveau) ; absent pour un
+    /// fichier sans événement.
+    pub calendar: Option<u32>,
     pub counts: CalendarImportCountsDto,
+    /// Liste de destination des tâches et leur bilan ; absents pour un
+    /// fichier sans tâche.
+    pub task_list: Option<u32>,
+    pub tasks: Option<CalendarImportCountsDto>,
+}
+
+/// Liste de tâches exportée.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskListExportOutcomeDto {
+    /// Tâches écrites.
+    pub tasks: u32,
+    /// Nom du fichier écrit.
+    pub file_name: String,
 }
 
 /// Noms des agendas principaux, dans la langue de l'utilisateur

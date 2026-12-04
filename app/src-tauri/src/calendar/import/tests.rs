@@ -39,7 +39,7 @@ fn preview_counts_each_destination() -> Result<(), IpcError> {
             },
         ],
     };
-    let dto = preview_dto(5, "agenda\u{202e}.ics", &preview)?;
+    let dto = preview_dto(5, "agenda\u{202e}.ics", &preview, None)?;
     assert_eq!(
         dto,
         CalendarImportPreviewDto {
@@ -72,6 +72,7 @@ fn preview_counts_each_destination() -> Result<(), IpcError> {
                     updated_titles: Vec::new(),
                 },
             ],
+            tasks: None,
         }
     );
     assert_ne!(dto.file_name, "agenda\u{202e}.ics", "nom nettoyé");
@@ -240,4 +241,75 @@ fn vcalendar_file_is_decoded_like_icalendar() -> Result<(), IpcError> {
     assert_eq!(decoded.objects.len(), 1);
     assert_eq!(decoded.skipped, 0);
     Ok(())
+}
+
+fn counts_dto(added: u32, updated: u32, ignored: u32) -> CalendarImportCountsDto {
+    CalendarImportCountsDto {
+        added,
+        updated,
+        ignored,
+    }
+}
+
+/// Fichier de tâches seules : aperçu par liste (« Mes tâches » d'abord),
+/// import dans la liste choisie, aucun agenda créé.
+#[tokio::test]
+async fn a_file_of_tasks_only_goes_to_a_task_list() {
+    use crate::ipc::TaskImportTargetDto;
+    use crate::tasks::{ensure_default_task_list, list_task_lists, list_tasks};
+    use norelly_domain::ports::CalendarQuery;
+
+    let t = crate::test_app::test_app().await;
+    assert!(
+        ensure_default_task_list(t.state(), "Mes tâches".into())
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"))
+    );
+    let mine = list_task_lists(t.state())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))[0]
+        .id;
+    let calendars = t.state().calendar.store.calendars().await.map(|c| c.len());
+    let bytes = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//T//T//FR\r\n\
+                  BEGIN:VTODO\r\nUID:pain@t\r\nDTSTAMP:20250601T100000Z\r\n\
+                  SUMMARY:Pain\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    let decoded = decode_calendar(bytes).unwrap_or_else(|e| panic!("{e:?}"));
+    let preview = preview_decoded(&t.state(), CalendarImportOrigin::File, "t.ics", decoded)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(preview.events, 0);
+    let tasks = preview.tasks.clone().unwrap_or_else(|| panic!("tâches"));
+    assert_eq!(tasks.tasks, 1);
+    assert_eq!(
+        tasks.lists,
+        vec![TaskImportTargetDto {
+            list: mine,
+            name: "Mes tâches".into(),
+            is_default: true,
+            counts: counts_dto(1, 0, 0),
+        }]
+    );
+
+    // Sans liste de destination : refusé, aperçu gardé.
+    let refused = apply_calendar_import(t.state(), preview.token, None, None).await;
+    assert_eq!(
+        refused.map_err(|e| (e.code, e.field)),
+        Err((ErrorCodeDto::InvalidInput, Some(FieldDto::TaskList)))
+    );
+    let outcome = apply_calendar_import(t.state(), preview.token, None, Some(mine))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(outcome.calendar, None);
+    assert_eq!(outcome.task_list, Some(mine));
+    assert_eq!(outcome.tasks, Some(counts_dto(1, 0, 0)));
+    assert_eq!(
+        t.state().calendar.store.calendars().await.map(|c| c.len()),
+        calendars,
+        "aucun agenda créé"
+    );
+    let page = list_tasks(t.state(), mine, false, None, 50, "Europe/Paris".into())
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(page.tasks.len(), 1);
+    assert_eq!(page.tasks[0].title, "Pain");
 }

@@ -157,6 +157,7 @@ permissions = [
   "allow-create-task-list",
   "allow-rename-task-list",
   "allow-delete-task-list",
+  "allow-export-task-list",
   "allow-list-tasks",
   "allow-get-task",
   "allow-create-task",

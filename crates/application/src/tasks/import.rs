@@ -21,16 +21,18 @@ use norelly_domain::ports::{StoreError, TaskQuery, TaskStore, TaskStoreError};
 use norelly_domain::tasks::import::{
     count_task_import, plan_task_import, task_import_uids, task_plan_outdated,
 };
-use norelly_domain::tasks::list::TaskListId;
+use norelly_domain::tasks::list::{TaskListId, TaskListName};
 use norelly_domain::tasks::task::Task;
 
 use super::TaskFailure;
 use crate::calendar::import::CalendarImportOrigin;
 
 /// Ce qu'un import ferait dans une liste.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskImportTarget {
     pub list: TaskListId,
+    /// Nom de la liste, pour le choix de la destination.
+    pub name: TaskListName,
     /// Liste par défaut (« Mes tâches »), proposée d'office.
     pub default: bool,
     pub counts: CalendarImportCounts,
@@ -79,6 +81,7 @@ impl<Q: TaskQuery> PreviewTaskImport<'_, Q> {
                 let existing = by_list.get(&list).map_or(&[][..], Vec::as_slice);
                 TaskImportTarget {
                     list,
+                    name: summary.stored.list.name,
                     default: summary.stored.default,
                     counts: count_task_import(&decoded.tasks, existing, source),
                 }

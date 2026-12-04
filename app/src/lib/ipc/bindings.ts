@@ -461,12 +461,16 @@ export const commands = {
 	 *  l'interface), lit le fichier choisi et en chiffre l'import ; `None` si
 	 *  l'utilisateur annule.
 	 */
-	previewCalendarImport: (title: string, filter: string) => typedError<CalendarImportPreviewDto | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_import", { title, filter })),
+	previewCalendarImport: (title: string, filter: string) => typedError<CalendarImportPreviewDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_import", { title, filter })),
 	/**
-	 *  Importe les objets de l'aperçu `token` dans `destination`, en une
-	 *  transaction ; le plan est recalculé contre l'agenda du moment.
+	 *  Importe l'aperçu `token` : ses événements dans `destination`, ses
+	 *  tâches dans la liste `task_list`, chacun en une transaction, le plan
+	 *  recalculé contre l'agenda et la liste du moment. Chacun n'est exigé
+	 *  que si le fichier en porte (aucun agenda créé pour un fichier sans
+	 *  événement) ; un refus rend l'aperçu, qui peut être confirmé de nouveau
+	 *  (ce qui est déjà importé est alors reconnu et ignoré).
 	 */
-	applyCalendarImport: (token: number, destination: CalendarImportDestinationDto) => typedError<CalendarImportOutcomeDto, IpcError_Serialize>(__TAURI_INVOKE("apply_calendar_import", { token, destination })),
+	applyCalendarImport: (token: number, destination: CalendarImportDestinationDto | null, taskList: number | null) => typedError<CalendarImportOutcomeDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("apply_calendar_import", { token, destination, taskList })),
 	/**
 	 *  Oublie l'aperçu `token` (fenêtre fermée sans importer) : ses objets
 	 *  sont libérés. Sans effet pour un jeton périmé ou inconnu.
@@ -546,7 +550,7 @@ export const commands = {
 	 *  `message`, comme celui d'un fichier choisi (même jeton, confirmé par
 	 *  `apply_calendar_import`) ; `None` s'il ne propose rien.
 	 */
-	previewCalendarAttachmentImport: (message: number, part: string) => typedError<CalendarImportPreviewDto | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_attachment_import", { message, part })),
+	previewCalendarAttachmentImport: (message: number, part: string) => typedError<CalendarImportPreviewDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_attachment_import", { message, part })),
 	/**
 	 *  Ajoute à l'agenda principal du compte l'événement de l'invitation du
 	 *  message `message`, quand sa carte le propose ; renvoie l'agenda où il
@@ -751,6 +755,14 @@ export const commands = {
 	 *  la liste du serveur reste.
 	 */
 	deleteTaskList: (list: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_task_list", { list })),
+	/**
+	 *  Exporte la liste de tâches `id` entière (faites comprises) : prépare le
+	 *  fichier, ouvre le sélecteur d'enregistrement du système (titre et nom
+	 *  du filtre localisés par l'interface, nom proposé d'après le nom de la
+	 *  liste) et l'écrit à l'emplacement choisi ; `None` si l'utilisateur
+	 *  annule.
+	 */
+	exportTaskList: (id: number, title: string, filter: string) => typedError<TaskListExportOutcomeDto | null, IpcError_Serialize>(__TAURI_INVOKE("export_task_list", { id, title, filter })),
 	/**
 	 *  Page des tâches du premier niveau de la liste `list`, à faire (`done`
 	 *  faux) ou faites, par ordre d'ajout, après la tâche `after` ; au plus
@@ -1395,17 +1407,51 @@ export type CalendarImportDestinationDto =
 { kind: "new"; owner: CalendarOwnerDto; name: string; color: string };
 
 /**  Bilan d'un import d'agenda écrit. */
-export type CalendarImportOutcomeDto = {
-	/**  Agenda de destination (créé s'il était nouveau). */
-	calendar: number,
+export type CalendarImportOutcomeDto = CalendarImportOutcomeDto_Serialize | CalendarImportOutcomeDto_Deserialize;
+
+/**  Bilan d'un import d'agenda écrit. */
+export type CalendarImportOutcomeDto_Deserialize = {
+	/**
+	 *  Agenda de destination (créé s'il était nouveau) ; absent pour un
+	 *  fichier sans événement.
+	 */
+	calendar?: number | null,
 	counts: CalendarImportCountsDto,
+	/**
+	 *  Liste de destination des tâches et leur bilan ; absents pour un
+	 *  fichier sans tâche.
+	 */
+	task_list?: number | null,
+	tasks?: CalendarImportCountsDto | null,
+};
+
+/**  Bilan d'un import d'agenda écrit. */
+export type CalendarImportOutcomeDto_Serialize = {
+	/**
+	 *  Agenda de destination (créé s'il était nouveau) ; absent pour un
+	 *  fichier sans événement.
+	 */
+	calendar: number | null,
+	counts: CalendarImportCountsDto,
+	/**
+	 *  Liste de destination des tâches et leur bilan ; absents pour un
+	 *  fichier sans tâche.
+	 */
+	task_list: number | null,
+	tasks: CalendarImportCountsDto | null,
 };
 
 /**
  *  Aperçu d'un import d'agenda : à confirmer par
  *  `apply_calendar_import(token, …)`.
  */
-export type CalendarImportPreviewDto = {
+export type CalendarImportPreviewDto = CalendarImportPreviewDto_Serialize | CalendarImportPreviewDto_Deserialize;
+
+/**
+ *  Aperçu d'un import d'agenda : à confirmer par
+ *  `apply_calendar_import(token, …)`.
+ */
+export type CalendarImportPreviewDto_Deserialize = {
 	token: number,
 	/**  Nom du fichier (ou de la pièce jointe) importé. */
 	file_name: string,
@@ -1417,6 +1463,28 @@ export type CalendarImportPreviewDto = {
 	new_calendar: CalendarImportCountsDto,
 	/**  Bilan dans chaque agenda existant, dans l'ordre de la liste. */
 	calendars: CalendarImportTargetDto[],
+	/**  Tâches du fichier ; absent s'il n'en porte aucune. */
+	tasks?: TaskImportPreviewDto | null,
+};
+
+/**
+ *  Aperçu d'un import d'agenda : à confirmer par
+ *  `apply_calendar_import(token, …)`.
+ */
+export type CalendarImportPreviewDto_Serialize = {
+	token: number,
+	/**  Nom du fichier (ou de la pièce jointe) importé. */
+	file_name: string,
+	/**  Objets lus (événements et séries). */
+	events: number,
+	/**  Événements illisibles écartés à la lecture. */
+	invalid: number,
+	/**  Bilan dans un nouvel agenda. */
+	new_calendar: CalendarImportCountsDto,
+	/**  Bilan dans chaque agenda existant, dans l'ordre de la liste. */
+	calendars: CalendarImportTargetDto[],
+	/**  Tâches du fichier ; absent s'il n'en porte aucune. */
+	tasks: TaskImportPreviewDto | null,
 };
 
 /**  Bilan d'un import dans un agenda existant. */
@@ -2950,6 +3018,10 @@ export type ErrorCodeDto =
 "task_list_exists" | 
 /**  La liste de tâches par défaut ne se supprime pas. */
 "task_list_default" | 
+/**  Aucune tâche à exporter dans cette liste. */
+"task_list_export_empty" | 
+/**  Liste trop grosse pour un fichier qui se réimporte. */
+"task_list_export_too_large" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -4666,6 +4738,26 @@ export type TaskFromMailDto_Serialize = {
 	mail: MailLinkDto | null,
 };
 
+/**  Tâches d'un fichier importé : à confirmer avec ses événements. */
+export type TaskImportPreviewDto = {
+	/**  Tâches lues. */
+	tasks: number,
+	/**  Tâches illisibles écartées à la lecture. */
+	invalid: number,
+	/**  Bilan dans chaque liste, la liste par défaut d'abord. */
+	lists: TaskImportTargetDto[],
+};
+
+/**  Bilan d'un import de tâches dans une liste. */
+export type TaskImportTargetDto = {
+	list: number,
+	/**  Nom de la liste (texte brut, affiché échappé). */
+	name: string,
+	/**  Liste par défaut (« Mes tâches »), proposée d'office. */
+	is_default: boolean,
+	counts: CalendarImportCountsDto,
+};
+
 /**  Liste de tâches, avec ses nombres de tâches à faire et faites. */
 export type TaskListDto = {
 	id: number,
@@ -4675,6 +4767,14 @@ export type TaskListDto = {
 	default: boolean,
 	open: number,
 	done: number,
+};
+
+/**  Liste de tâches exportée. */
+export type TaskListExportOutcomeDto = {
+	/**  Tâches écrites. */
+	tasks: number,
+	/**  Nom du fichier écrit. */
+	file_name: string,
 };
 
 /**

@@ -75,11 +75,13 @@ async fn apercu_pour_chaque_liste_la_liste_par_defaut_d_abord() {
         vec![
             TaskImportTarget {
                 list: mine,
+                name: TaskListName::new("Mes tâches").unwrap(),
                 default: true,
                 counts: counts(2, 0, 0),
             },
             TaskImportTarget {
                 list: work,
+                name: TaskListName::new("Travail").unwrap(),
                 default: false,
                 counts: counts(1, 1, 0),
             },

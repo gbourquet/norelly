@@ -195,6 +195,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             tasks::create_task_list,
             tasks::rename_task_list,
             tasks::delete_task_list,
+            tasks::export::export_task_list,
             tasks::list_tasks,
             tasks::get_task,
             tasks::create_task,

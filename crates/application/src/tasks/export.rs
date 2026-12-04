@@ -5,7 +5,8 @@
 //! `norelly_domain::tasks::export` ; la mise en forme passe par le port
 //! [`CalendarCodec`], hors du runtime async. Toutes les tâches de la liste
 //! sont écrites, faites comprises, dans l'ordre où elles ont été ajoutées,
-//! avec leurs propriétés inconnues.
+//! avec leurs propriétés inconnues ; le lien vers un mail d'origine est
+//! retiré avant la mise en forme.
 
 use norelly_domain::calendar::codec::CalendarCodecError;
 use norelly_domain::calendar::export::{CalendarExportError, check_export_size};
@@ -82,7 +83,11 @@ where
             .list
             .name;
         let stored = self.all(list, stamp).await?;
-        let tasks: Vec<_> = stored.into_iter().map(|stored| stored.task).collect();
+        // Le lien vers un mail d'origine ne sort jamais du poste.
+        let tasks: Vec<_> = stored
+            .into_iter()
+            .map(|stored| stored.task.without_mail_link())
+            .collect();
         let count = check_task_list_export(&tasks)?;
         let codec = self.codec.clone();
         let file_name = task_list_file_name(&name);

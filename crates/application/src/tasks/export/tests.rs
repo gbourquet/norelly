@@ -88,3 +88,26 @@ async fn liste_vide_ou_inconnue_refusee() {
         Err(TaskExportFailure::UnknownList)
     );
 }
+
+/// Le lien vers le mail d'origine ne sort jamais du poste.
+#[tokio::test]
+async fn lien_vers_le_mail_jamais_exporte() {
+    use norelly_domain::account::AccountId;
+    use norelly_domain::calendar::mail_link::MailLink;
+
+    let store = InMemoryTaskStore::default();
+    let work = list(&store, "Travail").await;
+    let link = MailLink::new(AccountId::new(3).unwrap(), "abc@x").unwrap();
+    let task = sample_tasks()[0].with_mail_link(Some(link));
+    store.create_task(work, &task).await.unwrap();
+    let codec = codec();
+    let file = ExportTaskList {
+        query: &store,
+        codec: &codec,
+    }
+    .execute(work, stamp())
+    .await
+    .unwrap();
+    let decoded = codec.decode(&file.bytes).unwrap();
+    assert_eq!(decoded.tasks.tasks, vec![task.without_mail_link()]);
+}

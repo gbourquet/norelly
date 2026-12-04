@@ -13,7 +13,8 @@
 //!   ([`task_revision`] : `SEQUENCE`, puis `DTSTAMP`, comme un événement)
 //!   est ignorée : un vieux fichier n'efface jamais une version plus
 //!   récente ;
-//! - sinon, la tâche du fichier remplace celle de la liste ;
+//! - sinon, la tâche du fichier remplace celle de la liste, qui garde son
+//!   lien vers un mail (propre au poste ; un fichier n'en pose jamais) ;
 //! - un `UID` répété dans le fichier est ignoré.
 //!
 //! D'une pièce jointe de mail (écrite par son expéditeur, qui peut
@@ -194,11 +195,15 @@ impl TaskImportPlan {
     }
 }
 
-/// La tâche du fichier `task` telle que la liste la garde : d'une pièce
-/// jointe, sans les rappels de l'expéditeur.
-fn adopt(task: &Task, source: ImportSource) -> Task {
+/// La tâche du fichier `task` telle que la liste la garde, à la place de
+/// `known` s'il y en a une : jamais de lien vers un mail venu du fichier
+/// (celui de `known` repris) ; d'une pièce jointe, sans les rappels de
+/// l'expéditeur.
+fn adopt(task: &Task, known: Option<&Task>, source: ImportSource) -> Task {
+    let link = known.and_then(|known| known.input().mail_link.clone());
+    let task = task.with_mail_link(link);
     match source {
-        ImportSource::File => task.clone(),
+        ImportSource::File => task,
         ImportSource::MailAttachment => task.without_alarms(),
     }
 }
@@ -216,7 +221,7 @@ fn walk<'a>(
     incoming: &'a [Task],
     existing: &[&Task],
     source: ImportSource,
-    mut visit: impl FnMut(&'a Task, Fate),
+    mut visit: impl FnMut(&'a Task, Option<&Task>, Fate),
 ) {
     let known: HashMap<&str, &Task> = existing.iter().map(|t| (t.uid(), *t)).collect();
     let mut seen = HashSet::new();
@@ -228,11 +233,13 @@ fn walk<'a>(
                 None => Fate::Add,
                 Some(_) if source == ImportSource::MailAttachment => Fate::Ignore,
                 Some(known) if task_revision(task) < task_revision(known) => Fate::Ignore,
-                Some(known) if same_task_content(task, known) => Fate::Ignore,
+                Some(known) if same_task_content(&adopt(task, Some(known), source), known) => {
+                    Fate::Ignore
+                }
                 Some(_) => Fate::Update,
             }
         };
-        visit(task, fate);
+        visit(task, known.get(task.uid()).copied(), fate);
     }
 }
 
@@ -247,9 +254,9 @@ pub fn plan_task_import(
 ) -> TaskImportPlan {
     let existing: Vec<&Task> = existing.iter().collect();
     let mut plan = TaskImportPlan::default();
-    walk(incoming, &existing, source, |task, fate| match fate {
-        Fate::Add => plan.create.push(adopt(task, source)),
-        Fate::Update => plan.replace.push(adopt(task, source)),
+    walk(incoming, &existing, source, |task, known, fate| match fate {
+        Fate::Add => plan.create.push(adopt(task, None, source)),
+        Fate::Update => plan.replace.push(adopt(task, known, source)),
         Fate::Ignore => plan.ignored += 1,
     });
     plan
@@ -264,7 +271,7 @@ pub fn count_task_import(
     source: ImportSource,
 ) -> CalendarImportCounts {
     let mut counts = CalendarImportCounts::default();
-    walk(incoming, existing, source, |_, fate| match fate {
+    walk(incoming, existing, source, |_, _, fate| match fate {
         Fate::Add => counts.added += 1,
         Fate::Update => counts.updated += 1,
         Fate::Ignore => counts.ignored += 1,

@@ -233,3 +233,28 @@ fn modification_locale_incremente_la_sequence() {
         "X-AUTRE:garde\r\nSEQUENCE:10\r\n"
     );
 }
+
+/// Le lien vers le mail d'origine, propre au poste : gardé sur une tâche
+/// remplacée, jamais posé par un fichier, sans effet sur la comparaison.
+#[test]
+fn lien_vers_le_mail_garde_sur_une_tache_remplacee() {
+    use crate::account::AccountId;
+    use crate::calendar::mail_link::MailLink;
+
+    let link = MailLink::new(AccountId::new(3).unwrap(), "abc@x").unwrap();
+    let linked = |task: Task| task.with_mail_link(Some(link.clone()));
+    let known = [
+        linked(task("a", "Ancien", 1, "20250601T100000Z")),
+        linked(task("same", "Pareil", 1, "20250601T100000Z")),
+    ];
+    let incoming = [
+        task("a", "Nouveau", 2, "20250601T100000Z"),
+        task("same", "Pareil", 1, "20250601T100000Z"),
+        linked(task("b", "Lien venu du fichier", 0, "20250601T100000Z")),
+    ];
+    let plan = plan_task_import(&incoming, &known, ImportSource::File);
+    assert_eq!(plan.counts(), counts(1, 1, 1), "lien seul : même contenu");
+    assert_eq!(plan.replace[0].input().title, "Nouveau");
+    assert_eq!(plan.replace[0].input().mail_link, Some(link));
+    assert_eq!(plan.create[0].input().mail_link, None);
+}

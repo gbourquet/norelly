@@ -47,6 +47,8 @@ use crate::discovery::SrvRecord;
 use crate::endpoint::Host;
 use crate::labels::LabelColor;
 
+pub mod scheduling;
+
 #[cfg(test)]
 mod tests;
 
@@ -877,6 +879,9 @@ pub enum ScheduleAgent {
     /// Norelly, par mail (iMIP) : `SCHEDULE-AGENT=CLIENT` est écrit sur
     /// l'organisateur et les participants, le serveur n'envoie rien.
     Client,
+    /// Le serveur (RFC 6638) : aucun paramètre `SCHEDULE-AGENT` n'est
+    /// écrit, Norelly n'envoie pas de mail ([`scheduling`]).
+    Server,
 }
 
 /// Envoi des invitations des réunions enregistrées dans l'agenda : par

@@ -541,6 +541,39 @@ Pour arrêter, rouvrez **Agenda en ligne…** et cliquez sur **Délier** :
 vos rendez-vous restent dans Norelly, rien n'est supprimé sur le serveur
 et le mot de passe est oublié.
 
+### Partager un agenda
+
+Vous pouvez partager un agenda en ligne (l'agenda d'un compte relié à
+son agenda en ligne, chez Fastmail, iCloud, Nextcloud…) avec une autre
+personne, pour qu'elle le consulte ou le modifie.
+
+1. Dans la liste des agendas, ouvrez le menu **⋯** de l'agenda.
+2. Cliquez sur **Partager…**.
+3. Saisissez l'adresse mail de la personne et choisissez **Peut
+   consulter** ou **Peut modifier**.
+4. Cliquez sur **Inviter**.
+
+Le serveur de l'agenda prévient la personne. La fenêtre liste toutes les
+personnes qui ont accès, avec leur droit et leur réponse (en attente,
+acceptée, refusée). Pour retirer un accès, cliquez sur **Retirer** en
+face de la personne. Pour changer son droit, invitez-la de nouveau avec
+l'autre droit.
+
+Si **Partager…** n'apparaît pas, le menu en donne la raison à sa place :
+l'agenda n'est pas en ligne, il vous a été partagé par quelqu'un d'autre
+(seul son propriétaire peut le partager), son serveur ne permet pas le
+partage, ou le serveur ne répond pas pour le moment.
+
+### Un agenda partagé avec vous
+
+Quand quelqu'un vous partage un agenda, l'invitation apparaît sous la
+liste des agendas, dans **Invitations à un agenda**. Cliquez sur
+**Accepter** pour l'ajouter à vos agendas, ou sur **Refuser**.
+
+Une fois accepté, l'agenda apparaît sous le compte, et ses rendez-vous
+arrivent à la synchronisation suivante. S'il vous est partagé en lecture
+seule, vous pouvez le consulter mais pas le modifier.
+
 ## Importer un ancien fichier d'agenda (.vcs)
 
 Un vieil Outlook ou un ancien téléphone exporte parfois l'agenda dans un

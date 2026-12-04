@@ -946,6 +946,13 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/application/src/calendar/subscriptions.rs`,
   `app/src-tauri/src/calendar/subscriptions.rs`,
   `fuzz/fuzz_targets/feed_url.rs` ;
+- partage d'un agenda en ligne : `crates/domain/src/calendar/remote/sharing.rs`
+  (personnes et invitations revalidées, adresses citées admises par
+  l'origine du secret), `crates/adapters/webdav/src/sharing.rs` et
+  `sharing_xml.rs` (requêtes et lecture XML hostile),
+  `crates/application/src/calendar/sharing.rs`,
+  `crates/adapters/sqlite/src/calendar/sharing.rs`,
+  `app/src-tauri/src/calendar/sharing.rs` ;
 - invitations par mail : `crates/adapters/render/src/calendar_part.rs`
   (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
   `app/src-tauri/src/calendar/invitation*.rs`,

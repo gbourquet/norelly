@@ -514,6 +514,38 @@ To stop, open **Online calendar…** again and click **Unlink**: your
 appointments stay in Norelly, nothing is deleted on the server and the
 password is forgotten.
 
+### Sharing a calendar
+
+You can share an online calendar (the calendar of an account linked to
+its online calendar, at Fastmail, iCloud, Nextcloud…) with someone else,
+so that they can view or change it.
+
+1. In the list of calendars, open the calendar's **⋯** menu.
+2. Click **Share…**.
+3. Enter the person's email address and choose **Can view** or **Can
+   edit**.
+4. Click **Invite**.
+
+The calendar's server lets the person know. The window lists everyone
+who has access, with their right and their answer (pending, accepted,
+declined). To remove someone's access, click **Remove** next to them. To
+change their right, invite them again with the other right.
+
+If **Share…** does not appear, the menu gives the reason in its place:
+the calendar is not online, someone else shared it with you (only its
+owner can share it), its server does not allow sharing, or the server is
+not answering for the moment.
+
+### A calendar shared with you
+
+When someone shares a calendar with you, the invitation appears under
+the list of calendars, in **Calendar invitations**. Click **Accept** to
+add it to your calendars, or **Decline**.
+
+Once accepted, the calendar appears under the account, and its
+appointments arrive with the next synchronisation. If it is shared with
+you read-only, you can view it but not change it.
+
 ## Importing an old calendar file (.vcs)
 
 An old Outlook or an old phone sometimes exports its calendar as a `.vcs`

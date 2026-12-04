@@ -410,6 +410,7 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
     ) -> Result<StoredTask, TaskStoreError> {
         let next_data = record::encode(next)?;
         let done_data = record::encode(done)?;
+        let (next_keys, done_keys) = (self.keys(next), self.keys(done));
         let (next, done) = (next.clone(), done.clone());
         self.db
             .run(move |c| {
@@ -434,7 +435,8 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 }
                 tx.execute(
                     "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
-                     parent_uid = ?6, due_day = ?7 WHERE id = ?1",
+                     parent_uid = ?6, due_day = ?7, priority_rank = ?8, due_local = ?9, \
+                     due_at = ?10 WHERE id = ?1",
                     params![
                         id.get(),
                         next.uid(),
@@ -442,13 +444,17 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                         next_data,
                         next.input().extra.as_str(),
                         next.parent(),
-                        due_day_of(&next)
+                        due_day_of(&next),
+                        next_keys.priority_rank,
+                        next_keys.due_local,
+                        next_keys.due_at
                     ],
                 )
                 .map_err(store_error)?;
                 tx.execute(
-                    "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, due_day) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, due_day, \
+                     priority_rank, due_local, due_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
                         list,
                         done.uid(),
@@ -456,7 +462,10 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                         done_data,
                         done.input().extra.as_str(),
                         done.parent(),
-                        due_day_of(&done)
+                        due_day_of(&done),
+                        done_keys.priority_rank,
+                        done_keys.due_local,
+                        done_keys.due_at
                     ],
                 )
                 .map_err(store_error)?;

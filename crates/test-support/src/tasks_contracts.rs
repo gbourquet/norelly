@@ -749,6 +749,8 @@ where
             zone,
         },
     });
+    // Priorité changée : filtres et ordres la suivent, avec l'échéance.
+    next.priority = TaskPriority::new(1);
     let next = task(next);
     let mut done = repeating.task.input().clone();
     done.uid = "fait@norelly.test".to_owned();
@@ -803,6 +805,20 @@ where
         ids(store.tasks_due(on(due_day(old))).await?).contains(&added.id),
         "tâche faite au jour de l'ancienne échéance"
     );
+    let list = repeating.list;
+    let all = all_pages(store, list, view(TaskFilter::All, TaskOrder::Added), 50).await?;
+    let keyed = with_due_keys(&all, list);
+    for filter in FILTERS {
+        for order in ORDERS {
+            let view = view(filter, order);
+            assert_eq!(
+                all_pages(store, list, view, 50).await?,
+                view.page_of(keyed.clone(), None, TaskPageSize::new(MAX_TASK_PAGE))
+                    .tasks,
+                "{filter:?}, {order:?} après l'avance"
+            );
+        }
+    }
     Ok(())
 }
 

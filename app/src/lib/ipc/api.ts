@@ -113,6 +113,7 @@ import {
   type WeekdayDto,
   type ReminderDto,
   type ReminderAlertDto,
+  type CalendarTaskDto,
   type ReminderListDto,
   type ReminderEventDto,
   type ReminderNotificationDto,
@@ -291,6 +292,7 @@ export type {
   WeekdayDto,
 };
 export type {
+  CalendarTaskDto,
   ReminderDto,
   ReminderAlertDto,
   ReminderListDto,
@@ -718,6 +720,14 @@ export const api = {
     zone: string,
   ): Promise<CalendarPeriod> => unwrap(commands.readCalendarPeriod(first, end, zone)),
 
+  /** Tâches à échéance du jour `first` au jour `end` (exclu), faites ou
+   * non, échéances dans le fuseau IANA `zone` de l'utilisateur. */
+  readCalendarTasks: (
+    first: CivilDateDto,
+    end: CivilDateDto,
+    zone: string,
+  ): Promise<CalendarTaskDto[]> => unwrap(commands.readCalendarTasks(first, end, zone)),
+
   /** Nouvel agenda de `owner`, affiché ; nom et couleur `#rrggbb`
    * revalidés par Rust (nom libre chez ce propriétaire). */
   createCalendar: (owner: CalendarOwnerDto, name: string, color: string): Promise<CalendarDto> =>
@@ -1070,15 +1080,16 @@ export const api = {
   /** Rappels à présenter, heures dans le fuseau IANA `zone`. */
   listReminders: (zone: string): Promise<ReminderListDto> => unwrap(commands.listReminders(zone)),
 
-  /** Reporte de `minutes` minutes le rappel d'une occurrence. */
+  /** Reporte de `minutes` minutes le rappel d'une occurrence ou d'une
+   * tâche. */
   snoozeReminder: (alert: ReminderAlertDto, minutes: number): Promise<void> =>
-    unwrap(commands.snoozeReminder(alert.calendar, alert.uid, alert.occurrence, minutes)).then(
-      () => undefined,
-    ),
+    unwrap(
+      commands.snoozeReminder(alert.calendar, alert.task, alert.uid, alert.occurrence, minutes),
+    ).then(() => undefined),
 
-  /** Ignore le rappel d'une occurrence. */
+  /** Ignore le rappel d'une occurrence ou d'une tâche. */
   dismissReminder: (alert: ReminderAlertDto): Promise<void> =>
-    unwrap(commands.dismissReminder(alert.calendar, alert.uid, alert.occurrence)).then(
+    unwrap(commands.dismissReminder(alert.calendar, alert.task, alert.uid, alert.occurrence)).then(
       () => undefined,
     ),
 

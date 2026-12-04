@@ -18,6 +18,7 @@
 //! les refus deviennent des codes, aucun texte destiné à l'utilisateur
 //! (ADR-011).
 
+pub mod agenda_tasks;
 pub mod attachment;
 pub mod availability;
 pub mod events;

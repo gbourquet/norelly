@@ -3186,6 +3186,21 @@ pub struct CalendarObjectRefDto {
     pub title: String,
 }
 
+/// Tâche à échéance placée dans l'agenda (jamais copiée en événement) :
+/// la tâche et sa liste, son titre (texte brut, affiché échappé), son
+/// échéance en heure murale du fuseau de l'utilisateur
+/// (`AAAA-MM-JJTHH:MM:SS`, minuit pour une échéance en date seule, qui
+/// paraît sur la journée) et si elle est faite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarTaskDto {
+    pub id: u32,
+    pub list: u32,
+    pub title: String,
+    pub due: String,
+    pub all_day: bool,
+    pub done: bool,
+}
+
 /// Méthode iTIP d'une invitation reçue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -3818,10 +3833,15 @@ pub enum ReminderDto {
 }
 
 /// Un rappel dû, à présenter : l'occurrence (agenda, `UID`, début) et
-/// le titre de son événement (texte brut, affiché échappé).
+/// le titre de son événement (texte brut, affiché échappé) ; ou, pour une
+/// tâche, la tâche (`task`, `calendar` valant alors 0), son `UID`, son
+/// échéance et son titre. Un identifiant vaut 0 quand il ne s'applique
+/// pas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct ReminderAlertDto {
     pub calendar: u32,
+    /// Tâche dont l'échéance porte le rappel ; 0 pour un événement.
+    pub task: u32,
     pub uid: String,
     /// Début de l'occurrence, heure UTC `AAAA-MM-JJTHH:MM:SS` : la clé du
     /// rappel, rendue telle quelle pour le reporter ou l'ignorer.

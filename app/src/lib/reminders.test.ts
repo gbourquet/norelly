@@ -17,6 +17,7 @@ import { setLocale } from "./paraglide/runtime.js";
 function alert(title: string, start = "2026-12-02T10:00:00", allDay = false): ReminderAlertDto {
   return {
     calendar: 1,
+    task: 0,
     uid: `${title}@norelly`,
     occurrence: start,
     start,

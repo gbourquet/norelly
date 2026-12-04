@@ -398,6 +398,13 @@ export const commands = {
 	 */
 	readCalendarPeriod: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarPeriodDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_period", { first, end, zone })),
 	/**
+	 *  Tâches, faites ou non, dont l'échéance tombe du jour `first` (compris)
+	 *  au jour `end` (exclu), de minuit à minuit dans le fuseau IANA `zone` de
+	 *  l'utilisateur ; échéances rendues dans ce fuseau, dans l'ordre de
+	 *  l'agenda (par échéance, les journées entières d'abord).
+	 */
+	readCalendarTasks: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarTaskDto[], IpcError_Serialize>(__TAURI_INVOKE("read_calendar_tasks", { first, end, zone })),
+	/**
 	 *  Disponibilités d'une réunion : celles de l'utilisateur, celles des
 	 *  participants si le serveur du compte qui organise les donne, moments
 	 *  libres pour tous et créneaux proposés.
@@ -608,15 +615,16 @@ export const commands = {
 	 */
 	listReminders: (zone: string) => typedError<ReminderListDto, IpcError_Serialize>(__TAURI_INVOKE("list_reminders", { zone })),
 	/**
-	 *  Reporte de `minutes` minutes le rappel de l'occurrence désignée ;
-	 *  rappel inconnu (déjà ignoré) : `not_found`.
+	 *  Reporte de `minutes` minutes le rappel de l'occurrence désignée (ou de
+	 *  l'échéance de la tâche `task`, 0 pour un événement) ; rappel inconnu (déjà ignoré) :
+	 *  `not_found`.
 	 */
-	snoozeReminder: (calendar: number, uid: string, occurrence: string, minutes: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("snooze_reminder", { calendar, uid, occurrence, minutes })),
+	snoozeReminder: (calendar: number, task: number, uid: string, occurrence: string, minutes: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("snooze_reminder", { calendar, task, uid, occurrence, minutes })),
 	/**
-	 *  Ignore (acquitte) le rappel de l'occurrence désignée ; sans effet s'il
-	 *  l'est déjà.
+	 *  Ignore (acquitte) le rappel de l'occurrence désignée (ou de l'échéance
+	 *  de la tâche `task`, 0 pour un événement) ; sans effet s'il l'est déjà.
 	 */
-	dismissReminder: (calendar: number, uid: string, occurrence: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("dismiss_reminder", { calendar, uid, occurrence })),
+	dismissReminder: (calendar: number, task: number, uid: string, occurrence: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("dismiss_reminder", { calendar, task, uid, occurrence })),
 	/**
 	 *  Ignore tous les rappels présentés (pas ceux reportés) ; renvoie leur
 	 *  nombre.
@@ -1620,6 +1628,22 @@ export type CalendarSubscriptionDto_Serialize = {
  */
 export type CalendarSubscriptionEventDto = {
 	calendars: number[],
+};
+
+/**
+ *  Tâche à échéance placée dans l'agenda (jamais copiée en événement) :
+ *  la tâche et sa liste, son titre (texte brut, affiché échappé), son
+ *  échéance en heure murale du fuseau de l'utilisateur
+ *  (`AAAA-MM-JJTHH:MM:SS`, minuit pour une échéance en date seule, qui
+ *  paraît sur la journée) et si elle est faite.
+ */
+export type CalendarTaskDto = {
+	id: number,
+	list: number,
+	title: string,
+	due: string,
+	all_day: boolean,
+	done: boolean,
 };
 
 /**  Compte CardDAV relié (sans mot de passe). */
@@ -4020,10 +4044,15 @@ export type RecipientSuggestionDto_Serialize = {
 
 /**
  *  Un rappel dû, à présenter : l'occurrence (agenda, `UID`, début) et
- *  le titre de son événement (texte brut, affiché échappé).
+ *  le titre de son événement (texte brut, affiché échappé) ; ou, pour une
+ *  tâche, la tâche (`task`, `calendar` valant alors 0), son `UID`, son
+ *  échéance et son titre. Un identifiant vaut 0 quand il ne s'applique
+ *  pas.
  */
 export type ReminderAlertDto = {
 	calendar: number,
+	/**  Tâche dont l'échéance porte le rappel ; 0 pour un événement. */
+	task: number,
 	uid: string,
 	/**
 	 *  Début de l'occurrence, heure UTC `AAAA-MM-JJTHH:MM:SS` : la clé du

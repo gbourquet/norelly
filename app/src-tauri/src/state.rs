@@ -681,6 +681,7 @@ impl AppState {
             reminders: ReminderServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 norelly_sqlite::reminders::SqliteReminderStore::new(db.clone()),
+                norelly_sqlite::tasks::SqliteTaskStore::new(db.clone()),
             ),
             subscriptions: SubscriptionServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
@@ -744,6 +745,12 @@ impl AppState {
         for list in lists {
             self.online.local_task_change(*list);
         }
+    }
+
+    /// Des tâches ont été écrites (ajoutées, modifiées, cochées,
+    /// supprimées, importées) : les rappels sont recalculés.
+    pub fn tasks_changed(&self) {
+        self.reminders.changed();
     }
 
     /// Fichier des mots de passe (repli sans trousseau).

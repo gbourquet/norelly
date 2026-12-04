@@ -1120,6 +1120,23 @@ impl CalendarCodec for CountingCodec {
     ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
         self.inner.encode_resource(object, stamp, agent)
     }
+
+    fn encode_task(
+        &self,
+        task: &norelly_domain::tasks::task::Task,
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_task(task, stamp)
+    }
+
+    fn encode_task_list(
+        &self,
+        name: &norelly_domain::tasks::list::TaskListName,
+        tasks: &[norelly_domain::tasks::task::Task],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_task_list(name, tasks, stamp)
+    }
 }
 
 impl World {

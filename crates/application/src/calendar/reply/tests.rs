@@ -110,6 +110,7 @@ impl World {
             codec: Arc::new(FakeCalendarCodec::new(
                 SAMPLE_INVITATION.as_bytes().to_vec(),
                 DecodedCalendar {
+                    tasks: Default::default(),
                     method: Some(method),
                     ..sample_invitation()
                 },

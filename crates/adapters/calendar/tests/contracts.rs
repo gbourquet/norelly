@@ -779,3 +779,8 @@ BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n"
     }
     assert!(text.contains("BEGIN:VALARM\r\nACTION:AUDIO\r\n"), "{text}");
 }
+
+#[test]
+fn traducteur_calcard_respecte_le_contrat_des_taches() {
+    norelly_test_support::tasks_contracts::task_codec_contract(&ICalendarCodec);
+}

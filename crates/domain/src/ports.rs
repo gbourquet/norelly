@@ -60,6 +60,9 @@ use crate::sync::{
     FlagUpdate, LocalMailbox, MailboxSyncState, SelectRequest, SelectedMailbox, ServerQuery,
     SyncExtensions,
 };
+use crate::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
+use crate::tasks::page::{StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize};
+use crate::tasks::task::Task;
 
 // ---------------------------------------------------------------------------
 // Authentification
@@ -1938,9 +1941,13 @@ pub trait RecurrenceExpander: Send + Sync {
 /// invitations, CalDAV (ADR-018). Calcul pur, synchrone.
 pub trait CalendarCodec: Send + Sync {
     /// Objets d'agenda d'un fichier iCalendar : les VEVENT regroupés par
-    /// `UID`, les propriétés inconnues gardées en données opaques ; les
-    /// autres composants (tâches, journaux) ignorés ; un événement que le
-    /// domaine refuse est écarté et compté. Fichier de plus de
+    /// `UID`, les propriétés inconnues gardées en données opaques ; un
+    /// événement que le domaine refuse est écarté et compté. Les tâches
+    /// (VTODO) sont lues à part ([`DecodedCalendar::tasks`]) : une par
+    /// `UID`, propriétés et sous-composants inconnus gardés en données
+    /// opaques, au plus [`crate::calendar::codec::MAX_ICALENDAR_TASKS`] ;
+    /// une tâche refusée, en double ou de trop est écartée et comptée. Les
+    /// autres composants (journaux) sont ignorés. Fichier de plus de
     /// [`crate::calendar::codec::MAX_ICALENDAR_BYTES`] octets : `TooLarge`,
     /// avant toute analyse ; plus de
     /// [`crate::calendar::codec::MAX_ICALENDAR_EVENTS`] événements :
@@ -1998,6 +2005,29 @@ pub trait CalendarCodec: Send + Sync {
         object: &CalendarObject,
         stamp: Instant,
         agent: crate::calendar::remote::ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError>;
+
+    /// Ressource d'une tâche (agenda en ligne, fichier d'une tâche) : un
+    /// VCALENDAR sans méthode portant un VTODO, horodaté et daté de
+    /// modification `stamp` (`DTSTAMP`, `LAST-MODIFIED`, à la place de
+    /// ceux qu'il portait), avec la description du fuseau de son échéance.
+    /// Propriétés et sous-composants inconnus réécrits ; relu par
+    /// [`Self::decode`], il rend la même tâche (à l'horodatage près, gardé
+    /// parmi les propriétés inconnues).
+    fn encode_task(&self, task: &Task, stamp: Instant) -> Result<Vec<u8>, CalendarCodecError>;
+
+    /// Export d'une liste de tâches : un fichier iCalendar (sans méthode)
+    /// nommé `name` (`X-WR-CALNAME`), portant un VTODO par tâche de
+    /// `tasks` et la description de chaque fuseau utilisé ; une tâche sans
+    /// horodatage (`DTSTAMP`, obligatoire) reçoit `stamp`. Relu par
+    /// [`Self::decode`], il rend les mêmes tâches (à l'horodatage près).
+    /// Plus de [`crate::calendar::codec::MAX_ICALENDAR_TASKS`] tâches :
+    /// `TooManyEvents`.
+    fn encode_task_list(
+        &self,
+        name: &TaskListName,
+        tasks: &[Task],
+        stamp: Instant,
     ) -> Result<Vec<u8>, CalendarCodecError>;
 }
 
@@ -3753,6 +3783,116 @@ pub trait FreeBusyClient: Send + Sync {
         credentials: &crate::calendar::remote::DavCredentials,
         request: &crate::calendar::freebusy::FreeBusyRequest,
     ) -> impl Future<Output = Result<Vec<crate::calendar::freebusy::FreeBusyAnswer>, CalDavError>> + Send;
+}
+
+// ---------------------------------------------------------------------------
+// Tâches (VTODO)
+// ---------------------------------------------------------------------------
+
+/// Écriture de tâches refusée, sans effet.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TaskStoreError {
+    #[error("liste de tâches inconnue")]
+    UnknownList,
+    #[error("tâche inconnue")]
+    UnknownTask,
+    /// Il y a déjà une liste par défaut.
+    #[error("liste par défaut déjà présente")]
+    DuplicateDefault,
+    /// La liste par défaut ne se supprime pas
+    /// ([`crate::tasks::list::StoredTaskList::can_be_deleted`]).
+    #[error("liste par défaut non supprimable")]
+    DefaultList,
+    /// Une tâche de même `UID` est déjà dans la liste.
+    #[error("UID déjà présent dans la liste")]
+    DuplicateUid,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Écritures des listes de tâches et de leurs tâches. Une tâche est
+/// désignée par son identifiant ([`TaskId`], croissant dans l'ordre
+/// d'ajout) ; son `UID` est unique dans sa liste. Cocher ou décocher une
+/// tâche, c'est la remplacer par la tâche cochée ou décochée du domaine
+/// ([`Task::completed_at`], [`Task::reopened`]). Supprimer une liste
+/// supprime ses tâches.
+pub trait TaskStore: Send + Sync {
+    /// Enregistre une liste, par défaut si `default` (`DuplicateDefault`
+    /// s'il y en a déjà une).
+    fn create_task_list(
+        &self,
+        list: &TaskList,
+        default: bool,
+    ) -> impl Future<Output = Result<StoredTaskList, TaskStoreError>> + Send;
+
+    /// Renomme la liste `id` (`UnknownList`).
+    fn rename_task_list(
+        &self,
+        id: TaskListId,
+        name: &TaskListName,
+    ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
+
+    /// Supprime la liste et ses tâches ; renvoie le nombre de tâches
+    /// supprimées. `UnknownList` ; liste par défaut : `DefaultList`.
+    fn delete_task_list(
+        &self,
+        id: TaskListId,
+    ) -> impl Future<Output = Result<usize, TaskStoreError>> + Send;
+
+    /// Enregistre une nouvelle tâche dans la liste `list`, après toutes
+    /// les autres (`UnknownList` ; `DuplicateUid` si son `UID` y est
+    /// déjà).
+    fn create_task(
+        &self,
+        list: TaskListId,
+        task: &Task,
+    ) -> impl Future<Output = Result<StoredTask, TaskStoreError>> + Send;
+
+    /// Remplace la tâche `id` par `task` (propriétés inconnues comprises),
+    /// à sa place et dans sa liste (`UnknownTask` ; `DuplicateUid` si
+    /// `task` prend l'`UID` d'une autre tâche de la liste).
+    fn replace_task(
+        &self,
+        id: TaskId,
+        task: &Task,
+    ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
+
+    /// Supprime la tâche `id` ; `false` si elle n'existait pas.
+    fn delete_task(&self, id: TaskId) -> impl Future<Output = Result<bool, TaskStoreError>> + Send;
+}
+
+/// Ligne de la liste des listes de tâches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskListSummary {
+    pub stored: StoredTaskList,
+    /// Tâches à faire.
+    pub open: usize,
+    /// Tâches faites.
+    pub done: usize,
+}
+
+/// Lectures d'écran des tâches (CQRS léger). Une liste ou une tâche
+/// illisible (base modifiée à la main) est écartée.
+pub trait TaskQuery: Send + Sync {
+    /// Listes : la liste par défaut d'abord, puis par ordre de création.
+    fn task_lists(&self) -> impl Future<Output = Result<Vec<TaskListSummary>, StoreError>> + Send;
+
+    /// Page des tâches de la liste `list` retenues par `filter`
+    /// ([`TaskFilter::matches`]), par ordre d'ajout, après `after`
+    /// ([`TaskPage::from_fetched`]) ; page vide pour une liste inconnue.
+    fn tasks(
+        &self,
+        list: TaskListId,
+        filter: TaskFilter,
+        after: Option<TaskCursor>,
+        size: TaskPageSize,
+    ) -> impl Future<Output = Result<TaskPage, StoreError>> + Send;
+
+    /// Tâche `id`, si elle existe.
+    fn task(
+        &self,
+        id: TaskId,
+    ) -> impl Future<Output = Result<Option<StoredTask>, StoreError>> + Send;
 }
 
 #[cfg(test)]

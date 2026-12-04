@@ -26,6 +26,8 @@
 //! - [`carddav_server`] et [`carddav_contracts`] : faux serveur CardDAV,
 //!   faux client et état de synchronisation, suites de contrat ;
 //! - [`contact_photo_contracts`] : photos de contact (réencodage, magasin) ;
+//! - [`tasks_contracts`] : tâches (faux stockage, exemples, contrats du
+//!   stockage et de la lecture et de l'écriture iCalendar des tâches) ;
 //! - [`synthetic`] : générateur de boîtes synthétiques (bench) ;
 //! - [`imap_control`] et [`session_contract`] : contrat de la session IMAP
 //!   (faux serveur et Dovecot).
@@ -68,3 +70,4 @@ pub mod reminder_contracts;
 pub mod search_contracts;
 pub mod session_contract;
 pub mod synthetic;
+pub mod tasks_contracts;

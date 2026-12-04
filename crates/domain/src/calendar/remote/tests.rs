@@ -577,6 +577,7 @@ fn resource_is_taken_only_if_it_holds_one_plain_object() {
         data: "BEGIN:VEVENT\nLAST-MODIFIED:20260101T000000Z\nEND:VEVENT".into(),
     };
     let one = DecodedCalendar {
+        tasks: Default::default(),
         method: None,
         objects: vec![object("a", "A")],
         skipped: 0,
@@ -585,16 +586,19 @@ fn resource_is_taken_only_if_it_holds_one_plain_object() {
     assert_eq!(read.object, Some(object("a", "A")));
     assert_eq!(read.last_modified, parse_rev("20260101T000000Z"));
     let two = DecodedCalendar {
+        tasks: Default::default(),
         objects: vec![object("a", "A"), object("b", "B")],
         ..one.clone()
     };
     assert_eq!(read_resource(&data, Some(two)).object, None);
     let skipped = DecodedCalendar {
+        tasks: Default::default(),
         skipped: 1,
         ..one.clone()
     };
     assert_eq!(read_resource(&data, Some(skipped)).object, None);
     let itip = DecodedCalendar {
+        tasks: Default::default(),
         method: Some(crate::calendar::itip::Method::Request),
         ..one.clone()
     };

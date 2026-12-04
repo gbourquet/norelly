@@ -55,6 +55,7 @@ fn counter_calendar() -> DecodedCalendar {
     input.comment = "Plutôt l'après-midi".to_owned();
     let event = Event::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"));
     DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::Counter),
         objects: vec![CalendarObject::single(event).unwrap_or_else(|e| panic!("{e}"))],
         skipped: 0,

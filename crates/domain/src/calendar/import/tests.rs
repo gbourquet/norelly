@@ -66,6 +66,7 @@ fn single(input: EventInput) -> CalendarObject {
 
 fn file(objects: Vec<CalendarObject>) -> DecodedCalendar {
     DecodedCalendar {
+        tasks: Default::default(),
         method: None,
         objects,
         skipped: 0,

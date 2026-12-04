@@ -125,6 +125,23 @@ impl CalendarCodec for SharedCodec {
         self.0.encode_resource(object, stamp, agent)
     }
 
+    fn encode_task(
+        &self,
+        task: &norelly_domain::tasks::task::Task,
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.0.encode_task(task, stamp)
+    }
+
+    fn encode_task_list(
+        &self,
+        name: &norelly_domain::tasks::list::TaskListName,
+        tasks: &[norelly_domain::tasks::task::Task],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.0.encode_task_list(name, tasks, stamp)
+    }
+
     fn encode_calendar(
         &self,
         name: &CalendarName,
@@ -159,6 +176,7 @@ fn codec() -> SharedCodec {
     SharedCodec(Arc::new(FakeCalendarCodec::new(
         Vec::new(),
         DecodedCalendar {
+            tasks: Default::default(),
             method: None,
             objects: Vec::new(),
             skipped: 0,

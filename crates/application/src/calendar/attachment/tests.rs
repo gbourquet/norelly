@@ -20,6 +20,7 @@ fn event_at(uid: &str, hour: u8) -> CalendarObject {
 
 fn decoded(method: Option<Method>, objects: Vec<CalendarObject>) -> DecodedCalendar {
     DecodedCalendar {
+        tasks: Default::default(),
         method,
         objects,
         skipped: 0,
@@ -138,6 +139,23 @@ impl CalendarCodec for SlowCodec {
         agent: norelly_domain::calendar::remote::ScheduleAgent,
     ) -> Result<Vec<u8>, CalendarCodecError> {
         self.inner.encode_resource(object, stamp, agent)
+    }
+
+    fn encode_task(
+        &self,
+        task: &norelly_domain::tasks::task::Task,
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_task(task, stamp)
+    }
+
+    fn encode_task_list(
+        &self,
+        name: &norelly_domain::tasks::list::TaskListName,
+        tasks: &[norelly_domain::tasks::task::Task],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_task_list(name, tasks, stamp)
     }
 }
 

@@ -63,6 +63,7 @@ fn reply(who: &str, partstat: PartStat, recurrence: Option<(u8, u8)>) -> ItipMes
         }
     };
     ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::Reply),
         objects: vec![object],
         skipped: 0,
@@ -198,6 +199,7 @@ fn reponse_ecartee_d_un_inconnu_de_l_evenement() {
 fn reponse_ecartee_si_ce_n_est_pas_une_reponse() {
     let mut message = reply("bob@example.org", PartStat::Accepted, None);
     message = ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::Counter),
         objects: vec![message.into_object()],
         skipped: 0,

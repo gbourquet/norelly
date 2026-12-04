@@ -1,0 +1,655 @@
+//! Tâches (VTODO) : exemples, faux stockage en mémoire
+//! ([`InMemoryTaskStore`]) et suites de contrat du stockage
+//! ([`TaskStore`], [`TaskQuery`]) et de la lecture et de l'écriture des
+//! tâches par le traducteur iCalendar ([`CalendarCodec`]), jouées contre
+//! les faux et contre SQLite et l'adaptateur `calendar`.
+
+use std::sync::{Mutex, PoisonError};
+
+use norelly_domain::calendar::codec::{CalendarCodecError, MAX_ICALENDAR_TASKS};
+use norelly_domain::calendar::event::{EventTime, OpaqueProperties};
+use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
+use norelly_domain::ports::{
+    CalendarCodec, StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError,
+};
+use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
+use norelly_domain::tasks::page::{
+    StoredTask, TaskCursor, TaskFilter, TaskId, TaskPage, TaskPageSize,
+};
+use norelly_domain::tasks::task::{Task, TaskInput, TaskStatus};
+
+use crate::calendar_contracts::FakeTimeZones;
+
+// ---------------------------------------------------------------------
+// Exemples
+// ---------------------------------------------------------------------
+
+fn date(y: i32, m: u8, d: u8) -> Date {
+    Date::new(y, m, d).unwrap_or_else(|_| panic!("date"))
+}
+
+fn wall(d: Date, h: u8, mi: u8) -> DateTime {
+    DateTime::new(d, Time::new(h, mi, 0).unwrap_or_else(|_| panic!("heure")))
+}
+
+fn task(input: TaskInput) -> Task {
+    Task::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("tâche : {e}"))
+}
+
+fn opaque(raw: &str) -> OpaqueProperties {
+    OpaqueProperties::new(raw.to_owned()).unwrap_or_else(|_| panic!("opaque"))
+}
+
+/// Tâches de [`crate::calendar_contracts::SAMPLE_ICALENDAR`] : une tâche
+/// à faire (échéance à Paris, priorité et rappel gardés opaques) et une
+/// tâche faite (échéance en date seule).
+#[must_use]
+pub fn sample_tasks() -> Vec<Task> {
+    let mut report = TaskInput::new("rapport@norelly.test");
+    report.title = "Rendre le rapport".to_owned();
+    report.notes = "Relire\nla conclusion".to_owned();
+    report.due = Some(EventTime::Zoned {
+        local: wall(date(2025, 6, 3), 18, 0),
+        zone: TimeZoneId::new("Europe/Paris").unwrap_or_else(|_| panic!("fuseau")),
+    });
+    report.status = Some(TaskStatus::NeedsAction);
+    report.extra = opaque(
+        "PRIORITY:1\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\n\
+         DESCRIPTION:Rappel\r\nEND:VALARM\r\n",
+    );
+
+    let mut bill = TaskInput::new("facture@norelly.test");
+    bill.title = "Payer la facture".to_owned();
+    bill.due = Some(EventTime::Date(date(2025, 5, 30)));
+    bill.status = Some(TaskStatus::Completed);
+    bill.completed = Some(Instant::from_utc(wall(date(2025, 5, 29), 12, 0)));
+
+    vec![task(report), task(bill)]
+}
+
+/// Tâches de formes variées : échéance flottante, en UTC, sans état ni
+/// échéance, en cours, annulée, faite sans état.
+#[must_use]
+pub fn other_tasks() -> Vec<Task> {
+    let mut floating = TaskInput::new("flottante@norelly.test");
+    floating.title = "Arroser les plantes".to_owned();
+    floating.due = Some(EventTime::Floating(wall(date(2025, 6, 4), 8, 30)));
+    floating.status = Some(TaskStatus::InProcess);
+
+    let mut utc = TaskInput::new("utc@norelly.test");
+    utc.title = "Envoyer le dossier".to_owned();
+    utc.due = Some(EventTime::Utc(wall(date(2025, 6, 5), 9, 0)));
+    utc.status = Some(TaskStatus::Cancelled);
+
+    let mut bare = TaskInput::new("nue@norelly.test");
+    bare.title = "Tâche nue, \u{1F468}\u{200D}\u{1F469} ; virgule".to_owned();
+
+    let mut dated = TaskInput::new("datee@norelly.test");
+    dated.title = "Faite sans état".to_owned();
+    dated.completed = Some(Instant::from_utc(wall(date(2025, 6, 1), 7, 0)));
+
+    vec![task(floating), task(utc), task(bare), task(dated)]
+}
+
+/// Instant d'écriture des ressources du contrat.
+#[must_use]
+pub fn task_stamp() -> Instant {
+    Instant::saturating_from_unix_seconds(1_796_117_400)
+}
+
+/// La tâche sans horodatage ni date de modification (`DTSTAMP`,
+/// `LAST-MODIFIED`, gardés parmi ses propriétés inconnues) : ils changent à
+/// chaque écriture.
+#[must_use]
+pub fn task_without_stamp(written: &Task) -> Task {
+    let mut input = written.input().clone();
+    let kept: String = input
+        .extra
+        .as_str()
+        .split_inclusive("\r\n")
+        .filter(|line| {
+            let upper = line.to_ascii_uppercase();
+            !upper.starts_with("DTSTAMP:") && !upper.starts_with("LAST-MODIFIED:")
+        })
+        .collect();
+    input.extra = opaque(&kept);
+    task(input)
+}
+
+/// Contrat des tâches du traducteur iCalendar : une tâche écrite seule
+/// (ressource) ou avec sa liste (export) se relit en la même tâche, à
+/// l'horodatage près, sans objet d'agenda ; trop de tâches refusées.
+pub fn task_codec_contract(codec: &impl CalendarCodec) {
+    let tasks: Vec<Task> = sample_tasks().into_iter().chain(other_tasks()).collect();
+    for task in &tasks {
+        let written = codec
+            .encode_task(task, task_stamp())
+            .unwrap_or_else(|e| panic!("écriture refusée : {e}"));
+        let decoded = codec
+            .decode(&written)
+            .unwrap_or_else(|e| panic!("relecture refusée : {e}"));
+        assert_eq!(decoded.objects, vec![], "objet d'agenda inattendu");
+        assert_eq!(decoded.tasks.skipped, 0, "{}", task.uid());
+        assert_eq!(
+            decoded
+                .tasks
+                .tasks
+                .iter()
+                .map(task_without_stamp)
+                .collect::<Vec<_>>(),
+            vec![task_without_stamp(task)],
+            "tâche relue différente"
+        );
+    }
+
+    let name = TaskListName::new("Courses, maison").unwrap_or_else(|_| panic!("nom"));
+    let written = codec
+        .encode_task_list(&name, &tasks, task_stamp())
+        .unwrap_or_else(|e| panic!("export refusé : {e}"));
+    let decoded = codec
+        .decode(&written)
+        .unwrap_or_else(|e| panic!("relecture de l'export refusée : {e}"));
+    assert_eq!(decoded.method, None);
+    assert_eq!(decoded.objects, vec![]);
+    assert_eq!(
+        decoded
+            .tasks
+            .tasks
+            .iter()
+            .map(task_without_stamp)
+            .collect::<Vec<_>>(),
+        tasks.iter().map(task_without_stamp).collect::<Vec<_>>(),
+        "export relu différent"
+    );
+
+    let too_many: Vec<Task> = (0..=MAX_ICALENDAR_TASKS)
+        .map(|i| task(TaskInput::new(format!("{i}@norelly.test"))))
+        .collect();
+    assert_eq!(
+        codec.encode_task_list(&name, &too_many, task_stamp()),
+        Err(CalendarCodecError::TooManyEvents)
+    );
+}
+
+// ---------------------------------------------------------------------
+// Faux stockage en mémoire
+// ---------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+struct FakeTaskState {
+    last_list: i64,
+    last_task: i64,
+    /// Dans l'ordre de création.
+    lists: Vec<StoredTaskList>,
+    /// Dans l'ordre d'ajout.
+    tasks: Vec<StoredTask>,
+}
+
+/// Faux stockage des tâches, en mémoire : `TaskStore` et `TaskQuery`.
+#[derive(Debug, Default)]
+pub struct InMemoryTaskStore {
+    state: Mutex<FakeTaskState>,
+}
+
+impl InMemoryTaskStore {
+    fn state(&self) -> std::sync::MutexGuard<'_, FakeTaskState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl FakeTaskState {
+    fn has_list(&self, id: TaskListId) -> bool {
+        self.lists.iter().any(|stored| stored.id == id)
+    }
+
+    fn uid_taken(&self, list: TaskListId, uid: &str, except: Option<TaskId>) -> bool {
+        self.tasks.iter().any(|stored| {
+            stored.list == list && stored.task.uid() == uid && Some(stored.id) != except
+        })
+    }
+}
+
+fn new_id(raw: i64) -> Result<TaskId, StoreError> {
+    TaskId::new(raw).ok_or_else(|| StoreError(format!("identifiant de tâche {raw}")))
+}
+
+impl TaskStore for InMemoryTaskStore {
+    async fn create_task_list(
+        &self,
+        list: &TaskList,
+        default: bool,
+    ) -> Result<StoredTaskList, TaskStoreError> {
+        let mut state = self.state();
+        if default && state.lists.iter().any(|stored| stored.default) {
+            return Err(TaskStoreError::DuplicateDefault);
+        }
+        state.last_list += 1;
+        let id = TaskListId::new(state.last_list)
+            .ok_or_else(|| StoreError("identifiant de liste".to_owned()))?;
+        let stored = StoredTaskList {
+            id,
+            list: list.clone(),
+            default,
+        };
+        state.lists.push(stored.clone());
+        Ok(stored)
+    }
+
+    async fn rename_task_list(
+        &self,
+        id: TaskListId,
+        name: &TaskListName,
+    ) -> Result<(), TaskStoreError> {
+        let mut state = self.state();
+        let stored = state
+            .lists
+            .iter_mut()
+            .find(|stored| stored.id == id)
+            .ok_or(TaskStoreError::UnknownList)?;
+        stored.list.name = name.clone();
+        Ok(())
+    }
+
+    async fn delete_task_list(&self, id: TaskListId) -> Result<usize, TaskStoreError> {
+        let mut state = self.state();
+        let stored = state
+            .lists
+            .iter()
+            .find(|stored| stored.id == id)
+            .ok_or(TaskStoreError::UnknownList)?;
+        if !stored.can_be_deleted() {
+            return Err(TaskStoreError::DefaultList);
+        }
+        state.lists.retain(|stored| stored.id != id);
+        let before = state.tasks.len();
+        state.tasks.retain(|stored| stored.list != id);
+        Ok(before - state.tasks.len())
+    }
+
+    async fn create_task(
+        &self,
+        list: TaskListId,
+        task: &Task,
+    ) -> Result<StoredTask, TaskStoreError> {
+        let mut state = self.state();
+        if !state.has_list(list) {
+            return Err(TaskStoreError::UnknownList);
+        }
+        if state.uid_taken(list, task.uid(), None) {
+            return Err(TaskStoreError::DuplicateUid);
+        }
+        state.last_task += 1;
+        let stored = StoredTask {
+            id: new_id(state.last_task)?,
+            list,
+            task: task.clone(),
+        };
+        state.tasks.push(stored.clone());
+        Ok(stored)
+    }
+
+    async fn replace_task(&self, id: TaskId, task: &Task) -> Result<(), TaskStoreError> {
+        let mut state = self.state();
+        let list = state
+            .tasks
+            .iter()
+            .find(|stored| stored.id == id)
+            .map(|stored| stored.list)
+            .ok_or(TaskStoreError::UnknownTask)?;
+        if state.uid_taken(list, task.uid(), Some(id)) {
+            return Err(TaskStoreError::DuplicateUid);
+        }
+        if let Some(stored) = state.tasks.iter_mut().find(|stored| stored.id == id) {
+            stored.task = task.clone();
+        }
+        Ok(())
+    }
+
+    async fn delete_task(&self, id: TaskId) -> Result<bool, TaskStoreError> {
+        let mut state = self.state();
+        let before = state.tasks.len();
+        state.tasks.retain(|stored| stored.id != id);
+        Ok(state.tasks.len() < before)
+    }
+}
+
+impl TaskQuery for InMemoryTaskStore {
+    async fn task_lists(&self) -> Result<Vec<TaskListSummary>, StoreError> {
+        let state = self.state();
+        let mut lists: Vec<TaskListSummary> = state
+            .lists
+            .iter()
+            .map(|stored| {
+                let (done, open): (Vec<&StoredTask>, Vec<&StoredTask>) = state
+                    .tasks
+                    .iter()
+                    .filter(|task| task.list == stored.id)
+                    .partition(|task| task.task.is_done());
+                TaskListSummary {
+                    stored: stored.clone(),
+                    open: open.len(),
+                    done: done.len(),
+                }
+            })
+            .collect();
+        lists.sort_by_key(|summary| (!summary.stored.default, summary.stored.id));
+        Ok(lists)
+    }
+
+    async fn tasks(
+        &self,
+        list: TaskListId,
+        filter: TaskFilter,
+        after: Option<TaskCursor>,
+        size: TaskPageSize,
+    ) -> Result<TaskPage, StoreError> {
+        let state = self.state();
+        let fetched = state
+            .tasks
+            .iter()
+            .filter(|stored| {
+                stored.list == list
+                    && filter.matches(&stored.task)
+                    && after.is_none_or(|cursor| stored.id > cursor.last())
+            })
+            .take(size.get() + 1)
+            .cloned()
+            .collect();
+        Ok(TaskPage::from_fetched(fetched, size))
+    }
+
+    async fn task(&self, id: TaskId) -> Result<Option<StoredTask>, StoreError> {
+        Ok(self
+            .state()
+            .tasks
+            .iter()
+            .find(|stored| stored.id == id)
+            .cloned())
+    }
+}
+
+// ---------------------------------------------------------------------
+// Contrat du stockage
+// ---------------------------------------------------------------------
+
+fn list_name(raw: &str) -> TaskListName {
+    TaskListName::new(raw).unwrap_or_else(|_| panic!("nom de liste"))
+}
+
+fn named(raw: &str) -> TaskList {
+    TaskList {
+        name: list_name(raw),
+    }
+}
+
+fn titled(uid: &str, title: &str) -> Task {
+    let mut input = TaskInput::new(uid);
+    input.title = title.to_owned();
+    input.status = Some(TaskStatus::NeedsAction);
+    task(input)
+}
+
+fn unknown_list() -> TaskListId {
+    TaskListId::new(9_999).unwrap_or_else(|| panic!("identifiant"))
+}
+
+fn unknown_task() -> TaskId {
+    TaskId::new(9_999).unwrap_or_else(|| panic!("identifiant"))
+}
+
+/// Toutes les tâches de `list` retenues par `filter`, page après page de
+/// `size` ; vérifie que chaque page reprend après la précédente.
+async fn all_pages<S: TaskQuery>(
+    store: &S,
+    list: TaskListId,
+    filter: TaskFilter,
+    size: usize,
+) -> Result<Vec<StoredTask>, StoreError> {
+    let size = TaskPageSize::new(size);
+    let mut found = Vec::new();
+    let mut after = None;
+    for _ in 0..1000 {
+        let page = store.tasks(list, filter, after, size).await?;
+        assert!(page.tasks.len() <= size.get(), "page trop longue");
+        found.extend(page.tasks);
+        match page.next {
+            Some(next) => after = Some(next),
+            None => return Ok(found),
+        }
+    }
+    panic!("pagination sans fin");
+}
+
+fn summary(lists: &[TaskListSummary], id: TaskListId) -> (usize, usize) {
+    lists
+        .iter()
+        .find(|summary| summary.stored.id == id)
+        .map_or((usize::MAX, usize::MAX), |summary| {
+            (summary.open, summary.done)
+        })
+}
+
+/// Contrat du stockage des tâches (base sans liste au départ).
+#[allow(clippy::too_many_lines)]
+pub async fn task_store_contract<S>(store: &S) -> Result<(), TaskStoreError>
+where
+    S: TaskStore + TaskQuery,
+{
+    assert_eq!(store.task_lists().await?, vec![], "listes au départ");
+
+    // Listes : une seule par défaut, la liste par défaut en tête.
+    let shopping = store.create_task_list(&named("Courses"), false).await?;
+    assert!(!shopping.default);
+    assert_eq!(shopping.list, named("Courses"));
+    let mine = store.create_task_list(&named("Mes tâches"), true).await?;
+    assert!(mine.default);
+    assert_eq!(
+        store.create_task_list(&named("Autre"), true).await,
+        Err(TaskStoreError::DuplicateDefault)
+    );
+    let work = store.create_task_list(&named("Travail"), false).await?;
+    let lists = store.task_lists().await?;
+    assert_eq!(
+        lists
+            .iter()
+            .map(|summary| summary.stored.clone())
+            .collect::<Vec<_>>(),
+        vec![mine.clone(), shopping.clone(), work.clone()],
+        "ordre des listes"
+    );
+    assert!(lists.iter().all(|s| s.open == 0 && s.done == 0));
+
+    store
+        .rename_task_list(shopping.id, &list_name("Courses de la semaine"))
+        .await?;
+    assert_eq!(
+        store
+            .rename_task_list(unknown_list(), &list_name("X"))
+            .await,
+        Err(TaskStoreError::UnknownList)
+    );
+    let renamed = store.task_lists().await?;
+    assert_eq!(
+        renamed.get(1).map(|s| s.stored.list.name.as_str()),
+        Some("Courses de la semaine")
+    );
+
+    // Tâches : relues telles quelles, propriétés inconnues comprises.
+    let mut created = Vec::new();
+    for task in sample_tasks().into_iter().chain(other_tasks()) {
+        let stored = store.create_task(shopping.id, &task).await?;
+        assert_eq!(stored.list, shopping.id);
+        assert_eq!(stored.task, task, "tâche enregistrée différente");
+        assert_eq!(store.task(stored.id).await?, Some(stored.clone()));
+        if let Some(previous) = created.last() {
+            let previous: &StoredTask = previous;
+            assert!(stored.id > previous.id, "identifiants croissants");
+        }
+        created.push(stored);
+    }
+    assert_eq!(
+        store
+            .create_task(shopping.id, &titled("rapport@norelly.test", "Doublon"))
+            .await,
+        Err(TaskStoreError::DuplicateUid)
+    );
+    assert_eq!(
+        store
+            .create_task(unknown_list(), &titled("x@norelly.test", "X"))
+            .await,
+        Err(TaskStoreError::UnknownList)
+    );
+    // Même UID dans une autre liste : accepté.
+    let elsewhere = store
+        .create_task(work.id, &titled("rapport@norelly.test", "Autre liste"))
+        .await?;
+
+    // Pages : à faire et faites, à part, par ordre d'ajout.
+    let open: Vec<StoredTask> = created
+        .iter()
+        .filter(|stored| !stored.task.is_done())
+        .cloned()
+        .collect();
+    let done: Vec<StoredTask> = created
+        .iter()
+        .filter(|stored| stored.task.is_done())
+        .cloned()
+        .collect();
+    assert!(!open.is_empty() && !done.is_empty(), "exemples variés");
+    for size in [1, 2, 50] {
+        assert_eq!(
+            all_pages(store, shopping.id, TaskFilter::Open, size).await?,
+            open,
+            "tâches à faire, pages de {size}"
+        );
+        assert_eq!(
+            all_pages(store, shopping.id, TaskFilter::Done, size).await?,
+            done,
+            "tâches faites, pages de {size}"
+        );
+    }
+    let first = store
+        .tasks(shopping.id, TaskFilter::Open, None, TaskPageSize::new(1))
+        .await?;
+    assert_eq!(first.tasks, open.get(..1).unwrap_or_default().to_vec());
+    assert!(first.next.is_some());
+    assert_eq!(
+        store
+            .tasks(
+                unknown_list(),
+                TaskFilter::Open,
+                None,
+                TaskPageSize::new(10)
+            )
+            .await?,
+        TaskPage::default()
+    );
+    assert_eq!(
+        summary(&store.task_lists().await?, shopping.id),
+        (open.len(), done.len())
+    );
+
+    // Cocher : la tâche passe des tâches à faire aux faites, à sa place.
+    let Some(target) = open.first() else {
+        panic!("tâche à faire");
+    };
+    let checked = target.task.completed_at(task_stamp());
+    store.replace_task(target.id, &checked).await?;
+    assert_eq!(
+        store.task(target.id).await?.map(|stored| stored.task),
+        Some(checked.clone())
+    );
+    let now_done = all_pages(store, shopping.id, TaskFilter::Done, 50).await?;
+    assert!(now_done.iter().any(|stored| stored.id == target.id));
+    assert!(
+        now_done.windows(2).all(|pair| pair[0].id < pair[1].id),
+        "ordre d'ajout gardé"
+    );
+    assert_eq!(
+        summary(&store.task_lists().await?, shopping.id),
+        (open.len() - 1, done.len() + 1)
+    );
+    // Décocher : elle revient parmi les tâches à faire.
+    store.replace_task(target.id, &checked.reopened()).await?;
+    assert_eq!(
+        all_pages(store, shopping.id, TaskFilter::Open, 50)
+            .await?
+            .first()
+            .map(|s| s.id),
+        Some(target.id)
+    );
+
+    assert_eq!(
+        store.replace_task(unknown_task(), &checked).await,
+        Err(TaskStoreError::UnknownTask)
+    );
+    let Some(other) = created.get(1) else {
+        panic!("deux tâches");
+    };
+    assert_eq!(
+        store.replace_task(target.id, &other.task).await,
+        Err(TaskStoreError::DuplicateUid),
+        "UID d'une autre tâche de la liste"
+    );
+
+    // Suppression d'une tâche.
+    assert!(store.delete_task(other.id).await?);
+    assert!(!store.delete_task(other.id).await?);
+    assert_eq!(store.task(other.id).await?, None);
+
+    // Suppression d'une liste : ses tâches avec elle ; la liste par
+    // défaut reste.
+    assert_eq!(
+        store.delete_task_list(mine.id).await,
+        Err(TaskStoreError::DefaultList)
+    );
+    assert_eq!(
+        store.delete_task_list(unknown_list()).await,
+        Err(TaskStoreError::UnknownList)
+    );
+    assert_eq!(
+        store.delete_task_list(shopping.id).await?,
+        created.len() - 1
+    );
+    assert_eq!(store.task(target.id).await?, None);
+    assert_eq!(
+        store
+            .tasks(shopping.id, TaskFilter::Open, None, TaskPageSize::new(10))
+            .await?,
+        TaskPage::default()
+    );
+    assert_eq!(
+        store.task(elsewhere.id).await?,
+        Some(elsewhere.clone()),
+        "tâche d'une autre liste gardée"
+    );
+    assert_eq!(
+        store
+            .task_lists()
+            .await?
+            .into_iter()
+            .map(|summary| summary.stored.id)
+            .collect::<Vec<_>>(),
+        vec![mine.id, work.id]
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar_contracts::FakeCalendarCodec;
+
+    #[tokio::test]
+    async fn faux_stockage_respecte_le_contrat() -> Result<(), TaskStoreError> {
+        task_store_contract(&InMemoryTaskStore::default()).await
+    }
+
+    #[test]
+    fn faux_traducteur_respecte_le_contrat_des_taches() {
+        task_codec_contract(&FakeCalendarCodec::new(
+            Vec::new(),
+            crate::calendar_contracts::sample_calendar(),
+        ));
+    }
+}

@@ -35,6 +35,7 @@ fn revised(object: &CalendarObject, sequence: u32, title: &str) -> CalendarObjec
 
 fn file(objects: Vec<CalendarObject>) -> DecodedCalendar {
     DecodedCalendar {
+        tasks: Default::default(),
         method: None,
         objects,
         skipped: 2,

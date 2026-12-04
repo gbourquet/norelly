@@ -208,6 +208,7 @@ fn text_that_is_not_a_calendar_is_refused() {
 fn pending_calendar_is_taken_once() {
     let pending = PendingCalendarImport::default();
     let decoded = DecodedCalendar {
+        tasks: Default::default(),
         method: None,
         objects: Vec::new(),
         skipped: 1,

@@ -166,6 +166,7 @@ fn meeting(method: Method, attendees: &[&str]) -> ItipMessage {
     let event = Event::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
     let object = CalendarObject::single(event).unwrap_or_else(|e| panic!("{e}"));
     ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(method),
         objects: vec![object],
         skipped: 0,

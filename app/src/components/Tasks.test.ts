@@ -31,6 +31,7 @@ const task = (id: number, title: string, extra: Partial<TaskDto> = {}): TaskDto 
   mail: null,
   priority: null,
   in_process: false,
+  repeat: { kind: "never" },
   ...extra,
 });
 
@@ -41,6 +42,13 @@ const open = [
     in_process: true,
     notes: "Chiffres",
     due: { kind: "at", at: { date: { year: 2025, month: 6, day: 3 }, hour: 18, minute: 0 } },
+  }),
+  task(4, "Poubelles", {
+    due: { kind: "day", date: { year: 2025, month: 6, day: 10 } },
+    repeat: {
+      kind: "simple",
+      repeat: { frequency: "daily", interval: 1, weekdays: [], end: { kind: "after", count: 3 } },
+    },
   }),
 ];
 
@@ -182,6 +190,7 @@ describe("vue de la liste", () => {
     expect(screen.getByLabelText("Marquer « Pain » comme faite")).not.toBeChecked();
     expect(screen.getByText("Échéance : 3 juin 2025 à 18:00")).toBeInTheDocument();
     expect(screen.getByText("Chiffres")).toBeInTheDocument();
+    expect(screen.getByText("Se répète : Chaque jour, 3 fois")).toBeInTheDocument();
 
     await fireEvent.click(screen.getByRole("button", { name: "Modifier « Rapport »" }));
     expect(onOpen).toHaveBeenCalledWith(open[1]);
@@ -199,7 +208,14 @@ describe("vue de la liste", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Ajouter" }));
     expect(api.createTask).toHaveBeenCalledWith(
       1,
-      { title: "Lait", notes: "", due: null, mail: null, reminders: null },
+      {
+        title: "Lait",
+        notes: "",
+        due: null,
+        mail: null,
+        reminders: null,
+        repeat: { kind: "never" },
+      },
       "Europe/Paris",
     );
     await waitFor(() => expect(field).toHaveValue(""));
@@ -238,7 +254,7 @@ describe("sous-tâches", () => {
     await fireEvent.submit(field);
     expect(api.createSubtask).toHaveBeenCalledWith(
       1,
-      { title: "Farine", notes: "", due: null },
+      { title: "Farine", notes: "", due: null, repeat: { kind: "never" } },
       "Europe/Paris",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
@@ -358,7 +374,14 @@ describe("fenêtre de la tâche", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     expect(api.updateTask).toHaveBeenCalledWith(
       2,
-      { title: "Rapport", notes: "Chiffres", due: null, mail: null, reminders: [] },
+      {
+        title: "Rapport",
+        notes: "Chiffres",
+        due: null,
+        mail: null,
+        reminders: [],
+        repeat: { kind: "never" },
+      },
       "Europe/Paris",
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -368,7 +391,13 @@ describe("fenêtre de la tâche", () => {
     const { api, tasks } = await shown();
     const onClose = vi.fn();
     const mail = { account: 1, message_id: "rap.1@example.com" };
-    const prefill = { title: "Rapport annuel", notes: "Message d'Alice :", due: null, mail };
+    const prefill = {
+      title: "Rapport annuel",
+      notes: "Message d'Alice :",
+      due: null,
+      mail,
+      repeat: { kind: "never" as const },
+    };
     render(TaskDialog, { props: { open: true, task: null, prefill, tasks, onClose } });
     expect(screen.getByRole("heading", { name: "Nouvelle tâche" })).toBeInTheDocument();
     expect(await screen.findByLabelText("Titre")).toHaveValue("Rapport annuel");
@@ -378,7 +407,14 @@ describe("fenêtre de la tâche", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     expect(api.createTask).toHaveBeenCalledWith(
       1,
-      { title: "Rapport annuel", notes: "Message d'Alice :", due: null, mail, reminders: [] },
+      {
+        title: "Rapport annuel",
+        notes: "Message d'Alice :",
+        due: null,
+        mail,
+        reminders: [],
+        repeat: { kind: "never" },
+      },
       "Europe/Paris",
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -427,5 +463,35 @@ describe("fenêtre de la tâche", () => {
       "Europe/Paris",
     );
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
+  it("répète une tâche datée, chaque jour ou de façon personnalisée", async () => {
+    const { api, tasks } = await shown();
+    render(TaskDialog, { props: { open: true, task: open[1] ?? null, tasks, onClose: vi.fn() } });
+    const repeat = await screen.findByLabelText("Répéter");
+    await fireEvent.change(repeat, { target: { value: "daily" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(api.updateTask).toHaveBeenLastCalledWith(
+      2,
+      expect.objectContaining({
+        repeat: {
+          kind: "simple",
+          repeat: { frequency: "daily", interval: 1, weekdays: [], end: { kind: "never" } },
+        },
+      }),
+      "Europe/Paris",
+    );
+  });
+
+  it("répétition reçue gardée ; sans échéance, le champ attend une date", async () => {
+    const { api, tasks } = await shown();
+    render(TaskDialog, { props: { open: true, task: open[2] ?? null, tasks, onClose: vi.fn() } });
+    const repeat = await screen.findByLabelText("Répéter");
+    expect(repeat).toHaveValue("custom");
+    expect(screen.getByLabelText("Après")).toBeChecked();
+    await fireEvent.click(screen.getByRole("button", { name: "Retirer l'échéance" }));
+    expect(repeat).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Choisissez une échéance");
+    void api;
   });
 });

@@ -358,6 +358,7 @@ describe("traduction des erreurs IPC", () => {
       task_notes: true,
       task_due: true,
       task_reminders: true,
+      task_repeat: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

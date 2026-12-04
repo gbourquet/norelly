@@ -1,13 +1,14 @@
 // Tâches (runes Svelte 5) : listes (« Mes tâches » créée d'office, créer,
 // renommer, supprimer), tâches de la liste choisie lues par pages, à
 // faire puis faites dans une section dépliable ; ajouter, modifier,
-// cocher, décocher, supprimer ; priorité et « en cours » ; filtre et tri
-// de la liste affichée. Sous-tâches affichées sous leur tâche (un seul
-// niveau, à plat), avec l'avancement ; cocher une tâche aux sous-tâches à
-// faire, ou supprimer une tâche qui en a, passe par une confirmation.
-// Rust revalide tout (titre, notes, échéance, nom de liste libre, liste
-// par défaut, plan des sous-tâches) et décide de ce que retient un filtre
-// (aujourd'hui, en retard) ; aucune décision ici.
+// cocher (une tâche répétée avance à son échéance suivante), décocher,
+// supprimer ; priorité et « en cours » ; filtre et tri de la liste
+// affichée. Sous-tâches affichées sous leur tâche (un seul niveau, à
+// plat), avec l'avancement ; cocher une tâche aux sous-tâches à faire,
+// ou supprimer une tâche qui en a, passe par une confirmation. Rust
+// revalide tout (titre, notes, échéance, répétition, nom de liste libre,
+// liste par défaut, plan des sous-tâches) et décide de ce que retient un
+// filtre (aujourd'hui, en retard) ; aucune décision ici.
 
 import type {
   Api,
@@ -342,7 +343,14 @@ export class TasksState {
     try {
       const task = await this.#api.createTask(
         id,
-        { title: title.trim(), notes: "", due: null, mail: null, reminders: null },
+        {
+          title: title.trim(),
+          notes: "",
+          due: null,
+          mail: null,
+          reminders: null,
+          repeat: { kind: "never" },
+        },
         this.#zone(),
       );
       if (!this.#isDefault) await this.#reload();
@@ -419,7 +427,7 @@ export class TasksState {
     try {
       await this.#api.createSubtask(
         parent.id,
-        { title: title.trim(), notes: "", due: null },
+        { title: title.trim(), notes: "", due: null, repeat: { kind: "never" } },
         this.#zone(),
       );
       await this.#reload();
@@ -484,7 +492,9 @@ export class TasksState {
     this.pendingRemove = null;
   }
 
-  /** Coche (`done`) ou décoche `task`, rangée dans sa section. */
+  /** Coche (`done`) ou décoche `task`, rangée dans sa section. Une tâche
+   * répétée cochée reste à faire, à son échéance suivante : son
+   * occurrence faite est relue avec les tâches faites. */
   async setDone(task: TaskDto, done: boolean): Promise<void> {
     if (this.#asSubtask(task) !== undefined) {
       try {
@@ -507,6 +517,7 @@ export class TasksState {
         if (this.showDone) this.done = inOrder([...this.done, updated]);
       } else {
         this.open = inOrder([...this.open, updated]);
+        if (done && this.showDone) await this.#loadDone();
       }
       await this.#refreshCounts();
     } catch (e) {

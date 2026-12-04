@@ -884,6 +884,7 @@ async function createTaskFromMessage(): Promise<void> {
     notes: prefill.notes,
     due: null,
     mail: prefill.mail,
+    repeat: { kind: "never" },
   });
 }
 

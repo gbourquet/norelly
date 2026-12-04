@@ -1,17 +1,30 @@
 <script lang="ts">
   // Une tâche ouverte : titre, notes, échéance (un jour, avec une heure
-  // facultative dans le fuseau de l'utilisateur), rappels rapportés à
+  // facultative dans le fuseau de l'utilisateur), répétition, qui part de
+  // l'échéance (même champ que pour un événement), rappels rapportés à
   // l'échéance (le champ « Rappels » d'un événement), priorité et case
   // « En cours » d'une tâche enregistrée. Rust revalide tout ; un refus
   // s'affiche sous le formulaire. Sans tâche enregistrée mais avec un
   // préremplissage (créée depuis un mail), la fiche crée la tâche dans la
   // liste choisie. Une tâche créée depuis un mail propose de rouvrir ce
   // mail, ou signale qu'il n'est plus là.
+  import { untrack } from "svelte";
   import Modal from "./Modal.svelte";
   import EventReminders from "./EventReminders.svelte";
+  import RepeatField from "./RepeatField.svelte";
   import MailIcon from "@lucide/svelte/icons/mail";
   import { m } from "../lib/paraglide/messages.js";
+  import { activeLocale } from "../lib/i18n";
+  import { civilDate } from "../lib/calendar-dates";
+  import { IpcFailure, errorText } from "../lib/errors";
   import type { TaskDraftDto, TaskDto, TaskPriorityDto } from "../lib/ipc/api";
+  import {
+    emptyRepeat,
+    repeatFormOf,
+    repeatInputOf,
+    withPreset,
+    type RepeatForm,
+  } from "../lib/repeat";
   import {
     TaskReminders,
     dueFields,
@@ -53,7 +66,10 @@
   let priority = $state<TaskPriorityDto | "">("");
   let inProcess = $state(false);
   const LEVELS: TaskPriorityDto[] = ["high", "normal", "low"];
+  let repeat = $state<RepeatForm>(emptyRepeat());
   let error = $state<string | null>(null);
+  /** Jour d'où part la répétition : l'échéance, aujourd'hui sans elle. */
+  const start = $derived(date !== "" ? date : civilDate(new Date()));
   let busy = $state(false);
   const reminders = new TaskReminders();
 
@@ -77,11 +93,26 @@
     reminders.reset(task?.reminders ?? prefill?.reminders ?? [], due.time === "");
     priority = task?.priority ?? "";
     inProcess = task?.in_process ?? false;
+    // Une tâche préremplie depuis un mail ne se répète pas d'office.
+    repeat =
+      task !== null
+        ? repeatFormOf(
+            task.repeat,
+            untrack(() => start),
+          )
+        : emptyRepeat();
     error = null;
   });
 
   async function submit(): Promise<void> {
     if (busy || (task === null && prefill === null)) return;
+    let input;
+    try {
+      input = repeatInputOf(repeat);
+    } catch {
+      error = errorText(new IpcFailure("invalid_input", "task_repeat", null));
+      return;
+    }
     busy = true;
     try {
       const due = dueOf(date, time);
@@ -89,13 +120,21 @@
       const chosen = date === "" ? [] : reminders.form.reminders;
       error =
         task !== null
-          ? await tasks.save(task.id, { title, notes, due, mail: null, reminders: chosen })
+          ? await tasks.save(task.id, {
+              title,
+              notes,
+              due,
+              mail: null,
+              reminders: chosen,
+              repeat: input,
+            })
           : await tasks.create({
               title,
               notes,
               due,
               mail: prefill?.mail ?? null,
               reminders: chosen,
+              repeat: input,
             });
       // Priorité et « en cours » réglés seulement s'ils ont changé : une
       // priorité reçue d'un autre agenda reste telle quelle.
@@ -160,6 +199,18 @@
         >
       {/if}
     </div>
+    <RepeatField
+      bind:repeat
+      {start}
+      locale={activeLocale()}
+      disabled={busy || date === ""}
+      onPreset={(preset) => (repeat = withPreset(repeat, preset, start))}
+    />
+    {#if date === "" && repeat.preset !== "never"}
+      <p class="error" role="alert">{m.tasks_repeat_needs_due()}</p>
+    {:else if date === ""}
+      <p class="hint">{m.tasks_repeat_needs_due()}</p>
+    {/if}
     {#if task?.mail}
       {#if mailMissing}
         <p class="mail-missing" role="status">{m.task_mail_missing()}</p>
@@ -285,5 +336,11 @@
   .mail-missing {
     margin: 0;
     color: var(--color-text-muted);
+  }
+
+  .hint {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
   }
 </style>

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
+  RepeatDto,
+  RepeatInputDto,
   SubtaskGroupDto,
   TaskDraftDto,
   TaskDto,
@@ -34,8 +36,15 @@ function chosen(state: TasksState): TaskListDto {
   return list;
 }
 
+/** Répétition d'une tâche d'après la saisie (`keep` : celle de `kept`). */
+function repeatOf(input: RepeatInputDto, kept: RepeatDto): RepeatDto {
+  if (input.kind === "keep") return kept;
+  return input.kind === "simple" ? { kind: "simple", repeat: input.repeat } : { kind: "never" };
+}
+
 /** Faux stockage des tâches, en mémoire, qui suit les règles de Rust
- * (liste par défaut unique, nom libre, tâches faites lues à part). */
+ * (liste par défaut unique, nom libre, tâches faites lues à part ; une
+ * tâche répétée cochée avance d'un jour, son occurrence faite ajoutée). */
 function fakeApi() {
   let lists: TaskListDto[] = [];
   let tasks: TaskDto[] = [];
@@ -68,6 +77,7 @@ function fakeApi() {
       priority: null,
       in_process: false,
       reminders: draft.reminders ?? [],
+      repeat: repeatOf(draft.repeat, { kind: "never" }),
     };
     tasks.push(task);
     return task;
@@ -154,12 +164,24 @@ function fakeApi() {
       const task = { ...find(id), title: draft.title.trim(), notes: draft.notes };
       task.due = draft.due ?? null;
       task.reminders = draft.reminders ?? task.reminders;
+      task.repeat = repeatOf(draft.repeat, task.repeat);
       tasks = tasks.map((t) => (t.id === id ? task : t));
       return task;
     }),
     setTaskDone: vi.fn(async (id: number, done: boolean, zone: string) => {
       void zone;
-      const task = { ...find(id), done, in_process: false };
+      const current = find(id);
+      if (done && current.repeat.kind !== "never" && current.due?.kind === "day") {
+        const { year, month, day } = current.due.date;
+        const next = {
+          ...current,
+          due: { kind: "day" as const, date: { year, month, day: day + 1 } },
+        };
+        tasks = tasks.map((t) => (t.id === id ? next : t));
+        tasks.push({ ...current, id: nextId++, done: true, repeat: { kind: "never" } });
+        return next;
+      }
+      const task = { ...current, done, in_process: false };
       tasks = tasks.map((t) => (t.id === id ? task : t));
       return task;
     }),
@@ -239,7 +261,14 @@ describe("tâches", () => {
     expect(await state.add(" Acheter du pain ")).toBe(true);
     expect(api.createTask).toHaveBeenCalledWith(
       state.selected?.id,
-      { title: "Acheter du pain", notes: "", due: null, mail: null, reminders: null },
+      {
+        title: "Acheter du pain",
+        notes: "",
+        due: null,
+        mail: null,
+        reminders: null,
+        repeat: { kind: "never" },
+      },
       "Europe/Paris",
     );
     expect(state.open.map((t) => t.title)).toEqual(["Acheter du pain"]);
@@ -263,12 +292,37 @@ describe("tâches", () => {
     expect(state.open.map((t) => t.title)).toEqual(["Pain", "Lait"]);
   });
 
+  it("cocher une tâche répétée la garde à faire, à l'échéance suivante", async () => {
+    const { state } = await opened();
+    await state.add("Poubelles");
+    await state.toggleDone();
+    const due = { kind: "day" as const, date: { year: 2025, month: 6, day: 10 } };
+    const repeat: RepeatInputDto = {
+      kind: "simple",
+      repeat: { frequency: "daily", interval: 1, weekdays: [], end: { kind: "never" } },
+    };
+    const task = nth(state.open, 0);
+    expect(
+      await state.save(task.id, { title: "Poubelles", notes: "", due, mail: null, repeat }),
+    ).toBe(null);
+    await state.setDone(nth(state.open, 0), true);
+    // La tâche reste à faire, au lendemain ; l'occurrence du 10 est faite.
+    expect(state.open.map((t) => [t.title, t.due])).toEqual([
+      ["Poubelles", { kind: "day", date: { year: 2025, month: 6, day: 11 } }],
+    ]);
+    expect(state.done.map((t) => [t.title, t.due, t.repeat.kind])).toEqual([
+      ["Poubelles", due, "never"],
+    ]);
+    expect([state.selected?.open, state.selected?.done]).toEqual([1, 1]);
+  });
+
   it("supprime une tâche et modifie ses notes et son échéance", async () => {
     const { api, state } = await opened();
     await state.add("Rapport");
     const task = nth(state.open, 0);
     const due = { kind: "day" as const, date: { year: 2025, month: 6, day: 3 } };
     const reminders = [{ kind: "relative" as const, seconds: -900, from_end: true }];
+    const keep = { kind: "keep" } as const;
     expect(
       await state.save(task.id, {
         title: "Rapport annuel",
@@ -276,6 +330,7 @@ describe("tâches", () => {
         due,
         mail: null,
         reminders,
+        repeat: keep,
       }),
     ).toBe(null);
     expect(state.open[0]).toMatchObject({
@@ -285,7 +340,14 @@ describe("tâches", () => {
       reminders,
     });
     expect(
-      await state.save(task.id, { title: " ", notes: "", due: null, mail: null, reminders: null }),
+      await state.save(task.id, {
+        title: " ",
+        notes: "",
+        due: null,
+        mail: null,
+        reminders: null,
+        repeat: keep,
+      }),
     ).toBe("Valeur refusée : titre de la tâche.");
     await state.remove(nth(state.open, 0));
     expect(api.deleteTask).toHaveBeenCalledWith(task.id);
@@ -302,6 +364,7 @@ describe("tâches", () => {
       due: null,
       mail,
       reminders: null,
+      repeat: { kind: "never" as const },
     };
     expect(await state.create(draft)).toBe(null);
     expect(api.createTask).toHaveBeenCalledWith(state.selected?.id, draft, "Europe/Paris");
@@ -423,11 +486,16 @@ describe("tâches", () => {
     await state.add("A");
     await state.setPriority(nth(state.open, 0), "low");
     await state.setView("open", "priority");
-    expect(await state.create({ title: "B", notes: "", due: null, mail: null })).toBe(null);
+    const never = { kind: "never" } as const;
+    expect(
+      await state.create({ title: "B", notes: "", due: null, mail: null, repeat: never }),
+    ).toBe(null);
     // Sans priorité : après « A », à sa place dans le tri.
     expect(state.open.map((t) => t.title)).toEqual(["A", "B"]);
     await state.setView("done", "added");
-    expect(await state.create({ title: "C", notes: "", due: null, mail: null })).toBe(null);
+    expect(
+      await state.create({ title: "C", notes: "", due: null, mail: null, repeat: never }),
+    ).toBe(null);
     // Tâche à faire : hors du filtre « Terminées ».
     expect(state.open).toEqual([]);
   });
@@ -456,7 +524,7 @@ describe("sous-tâches", () => {
     const { api, state, parent } = await withSubtasks();
     expect(api.createSubtask).toHaveBeenCalledWith(
       parent.id,
-      { title: "Cartons", notes: "", due: null },
+      { title: "Cartons", notes: "", due: null, repeat: { kind: "never" } },
       "Europe/Paris",
     );
     expect(await state.addSubtask(parent, "  ")).toBe(false);
@@ -524,7 +592,12 @@ describe("sous-tâches", () => {
     const { state, parent } = await withSubtasks();
     const sub = nth(state.subtasksOf(parent), 1).task;
     expect(
-      await state.save(sub.id, { title: "Nouvelle adresse", notes: "", due: null }),
+      await state.save(sub.id, {
+        title: "Nouvelle adresse",
+        notes: "",
+        due: null,
+        repeat: { kind: "keep" },
+      }),
     ).toBeNull();
     expect(state.subtasksOf(parent).map((s) => s.task.title)).toEqual([
       "Cartons",

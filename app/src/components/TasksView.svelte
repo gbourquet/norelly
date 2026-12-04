@@ -17,10 +17,12 @@
   import NotesIcon from "@lucide/svelte/icons/notebook-pen";
   import ClockIcon from "@lucide/svelte/icons/calendar-clock";
   import LockIcon from "@lucide/svelte/icons/lock";
+  import RepeatIcon from "@lucide/svelte/icons/repeat";
   import { m } from "../lib/paraglide/messages.js";
   import { activeLocale } from "../lib/i18n";
   import type { TaskDto, TaskFilterDto, TaskOrderDto } from "../lib/ipc/api";
-  import { dueText, priorityText, type TasksState } from "../lib/tasks.svelte";
+  import { repeatSummary } from "../lib/repeat";
+  import { dueFields, dueText, priorityText, type TasksState } from "../lib/tasks.svelte";
   import TaskSubtasks from "./TaskSubtasks.svelte";
   import TaskConfirmDialogs from "./TaskConfirmDialogs.svelte";
 
@@ -100,6 +102,14 @@
               <ClockIcon size={14} aria-hidden="true" />
               {m.tasks_due({ due: dueText(task.due, activeLocale()) })}
             </span>
+            {#if task.repeat.kind !== "never"}
+              <span class="repeat">
+                <RepeatIcon size={14} aria-hidden="true" />
+                {m.tasks_repeats({
+                  repeat: repeatSummary(task.repeat, dueFields(task.due).date, activeLocale()),
+                })}
+              </span>
+            {/if}
           {/if}
           {#if task.notes !== ""}
             <span class="notes" title={m.tasks_has_notes()}>
@@ -430,6 +440,7 @@
   }
 
   .due,
+  .repeat,
   .notes {
     display: inline-flex;
     align-items: center;

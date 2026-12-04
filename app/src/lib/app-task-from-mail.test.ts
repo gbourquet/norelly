@@ -90,6 +90,7 @@ const linkedTask: TaskDto = {
   in_process: false,
   mail: { account: 1, message_id: "rap.1@example.com" },
   reminders: [],
+  repeat: { kind: "never" },
 };
 
 function enabled(id: string): boolean {
@@ -148,6 +149,7 @@ describe("créer une tâche depuis un mail", () => {
       notes: "Message d'Alice :\n> Peux-tu relire ?",
       due: null,
       mail: { account: 1, message_id: "rap.1@example.com" },
+      repeat: { kind: "never" },
     });
   });
 

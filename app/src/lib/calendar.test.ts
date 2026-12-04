@@ -364,6 +364,7 @@ describe("tâches dans l'agenda", () => {
           done,
           mail: null,
           reminders: [],
+          repeat: { kind: "never" as const },
           priority: null,
           in_process: false,
         };

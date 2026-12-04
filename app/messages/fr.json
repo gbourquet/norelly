@@ -1540,6 +1540,7 @@
   "calendar_share_invitations": "Invitations à un agenda",
   "calendar_share_invitation": "{owner} vous invite à « {name} »",
   "calendar_share_someone": "Quelqu'un",
+  "calendar_share_inviter": "{name} ({address})",
   "calendar_share_accept": "Accepter",
   "calendar_share_decline": "Refuser",
   "calendar_share_accept_label": "Accepter l'invitation à « {name} »",

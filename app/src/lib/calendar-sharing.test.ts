@@ -18,6 +18,7 @@ const cal = (id: number, name = `Agenda ${id}`): CalendarDto => ({
   visible: true,
   primary: false,
   owner: { kind: "account", account: 7 },
+  read_only: false,
 });
 
 const shares = (...ids: string[]): CalendarSharesDto => ({
@@ -182,6 +183,17 @@ describe("CalendarSharing", () => {
       true,
       m.calendar_share_fallback_name({ owner: "Bob" }),
     );
+  });
+
+  it("l'invitant s'affiche avec son adresse quand elle est connue", () => {
+    const sharing = new CalendarSharing(fakeApi(), fakeView());
+    const from = (owner_name: string, owner_address: string | null) =>
+      sharing.inviter({ ...invitation("u1"), owner_name, owner_address });
+    // Le nom vient de Rust, déjà écarté s'il imite une adresse.
+    expect(from("Bob", "bob@example.com")).toBe("Bob (bob@example.com)");
+    expect(from("", "bob@example.com")).toBe("bob@example.com");
+    expect(from("Bob", null)).toBe("Bob");
+    expect(from("", null)).toBe(m.calendar_share_someone());
   });
 
   it("acceptée sans agenda désigné : invite à relier de nouveau", async () => {

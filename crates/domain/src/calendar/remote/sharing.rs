@@ -26,6 +26,7 @@ use super::{
 };
 use crate::address::EmailAddress;
 use crate::carddav::MAX_DAV_URL_CHARS;
+use crate::sender::{imitates_address, names_a_domain};
 
 #[cfg(test)]
 mod tests;
@@ -350,7 +351,8 @@ pub struct ShareInvitation {
     pub sharee: ShareeId,
     /// Adresse du propriétaire, si le serveur la donne.
     pub owner: Option<EmailAddress>,
-    /// Nom du propriétaire, nettoyé ; vide s'il n'en a pas.
+    /// Nom du propriétaire, nettoyé ; vide s'il n'en a pas, ou s'il
+    /// pourrait faire passer l'invitant pour un autre ([`read_invitation`]).
     pub owner_name: String,
     /// Nom de l'agenda, nettoyé ; vide s'il n'en a pas.
     pub name: String,
@@ -369,21 +371,36 @@ pub fn read_invitation(
     origin: &SecretOrigin,
     base: &DavUrl,
 ) -> Option<ShareInvitation> {
+    let owner = raw
+        .owner
+        .as_deref()
+        .and_then(ShareeId::parse)
+        .and_then(|o| o.address());
+    let owner_name = inviter_name(&raw.owner_name, owner.is_some());
     Some(ShareInvitation {
         uid: InviteUid::parse(&raw.uid)?,
         dialect,
         calendar: origin.cite(base, &raw.calendar)?.collection(),
         sharee: ShareeId::parse(&raw.sharee)?,
-        owner: raw
-            .owner
-            .as_deref()
-            .and_then(ShareeId::parse)
-            .and_then(|o| o.address()),
-        owner_name: clean_calendar_name(&raw.owner_name),
+        owner,
+        owner_name,
         name: clean_calendar_name(&raw.name),
         access: raw.access.unwrap_or(ShareAccess::Read),
         status: raw.status.unwrap_or(ShareStatus::Pending),
     })
+}
+
+/// Nom de l'invitant `raw` à afficher, nettoyé ; vide s'il imite une
+/// adresse, ou s'il contient un nom de domaine sans adresse connue pour le
+/// démentir (comme pour l'expéditeur d'un mail, [`crate::sender`]).
+/// L'adresse, quand elle est connue, s'affiche toujours à côté.
+fn inviter_name(raw: &str, address_known: bool) -> String {
+    let name = clean_calendar_name(raw);
+    if imitates_address(&name) || (!address_known && names_a_domain(&name)) {
+        String::new()
+    } else {
+        name
+    }
 }
 
 /// Invitations à présenter : en attente de réponse, sans doublon

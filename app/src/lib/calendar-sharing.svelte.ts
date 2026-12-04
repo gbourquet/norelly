@@ -176,13 +176,18 @@ export class CalendarSharing {
    * pas. */
   invitationName(invitation: ShareInvitationDto): string {
     if (invitation.calendar_name !== "") return invitation.calendar_name;
-    return m.calendar_share_fallback_name({ owner: this.inviter(invitation) });
+    const owner =
+      invitation.owner_name || invitation.owner_address || m.calendar_share_someone();
+    return m.calendar_share_fallback_name({ owner });
   }
 
-  /** Personne qui invite : son nom, sinon son adresse. */
+  /** Personne qui invite : son nom suivi de son adresse quand elle est
+   * connue. Le nom vient de Rust, qui l'écarte s'il imite une adresse. */
   inviter(invitation: ShareInvitationDto): string {
-    if (invitation.owner_name !== "") return invitation.owner_name;
-    return invitation.owner_address ?? m.calendar_share_someone();
+    const { owner_name: name, owner_address: address } = invitation;
+    if (name !== "" && address !== null) return m.calendar_share_inviter({ name, address });
+    if (name !== "") return name;
+    return address ?? m.calendar_share_someone();
   }
 
   /** Accepte ou refuse `invitation` ; acceptée, la liste des agendas est

@@ -299,7 +299,7 @@ describe("liste des agendas", () => {
     const share = sharing(api);
     await share.loadInvitations();
     show(fakeApi(), share);
-    expect(screen.getByText("Bob vous invite à « Famille »")).toBeTruthy();
+    expect(screen.getByText("Bob (bob@example.com) vous invite à « Famille »")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Accepter l'invitation à « Famille »" }),
     ).toBeTruthy();

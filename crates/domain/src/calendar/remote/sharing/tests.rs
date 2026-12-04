@@ -297,6 +297,38 @@ fn invitations_are_revalidated() {
 }
 
 #[test]
+fn inviter_name_imitating_an_address_is_dropped() {
+    let base = url("https://dav.example.com/dav/notifications/moi/");
+    let origin = SecretOrigin::of(&url("https://dav.example.com/"));
+    let read = |owner: Option<&str>, owner_name: &str| {
+        read_invitation(
+            &RawInvitation {
+                owner: owner.map(Into::into),
+                owner_name: owner_name.into(),
+                ..raw_invitation("u1", "/cal/")
+            },
+            ShareDialect::CalendarServer,
+            &origin,
+            &base,
+        )
+        .unwrap_or_else(|| panic!("invitation"))
+        .owner_name
+    };
+    let anne = Some("mailto:anne@example.com");
+    // Un nom ordinaire est gardé, avec ou sans adresse.
+    assert_eq!(read(anne, "Anne Martin"), "Anne Martin");
+    assert_eq!(read(None, "Anne Martin"), "Anne Martin");
+    // Un nom qui imite une adresse est écarté : l'adresse seule s'affiche.
+    assert_eq!(read(anne, "patron@banque.fr"), "");
+    assert_eq!(read(anne, "patron (at) banque point fr"), "");
+    assert_eq!(read(None, "<patron@banque.fr>"), "");
+    // Un nom de domaine passe à côté de l'adresse, qui le dément ; sans
+    // adresse, il pourrait passer pour l'invitant réel.
+    assert_eq!(read(anne, "Service banque.fr"), "Service banque.fr");
+    assert_eq!(read(None, "Service banque.fr"), "");
+}
+
+#[test]
 fn only_pending_invitations_are_shown_once() {
     let base = url("https://dav.example.com/n/");
     let origin = SecretOrigin::of(&base);

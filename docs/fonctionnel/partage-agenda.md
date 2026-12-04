@@ -23,8 +23,10 @@ donne accès, sur tous ses appareils.
   place, le menu explique pourquoi, en une phrase :
   - agenda qui n'est pas en ligne (sur cet ordinateur, agenda d'un compte
     non relié, agenda abonné par lien) ;
-  - agenda partagé avec l'utilisateur par quelqu'un d'autre, ou en
-    lecture seule : seul son propriétaire peut le partager ;
+  - agenda partagé avec l'utilisateur par quelqu'un d'autre (même quand
+    le serveur ne le marque pas comme partagé, mais en donne un autre
+    propriétaire), ou en lecture seule : seul son propriétaire peut le
+    partager ;
   - serveur qui ne permet pas de partager un agenda ;
   - serveur injoignable pour le moment (l'action revient quand il répond).
 - **Partager…** ouvre la fenêtre **Partager « nom de l'agenda »** :
@@ -42,8 +44,12 @@ donne accès, sur tous ses appareils.
 ### Agendas partagés avec moi
 
 - Les invitations reçues apparaissent sous la liste des agendas, dans
-  **Invitations à un agenda** : qui invite, le nom de l'agenda, le droit
-  proposé, et deux boutons **Accepter** et **Refuser**.
+  **Invitations à un agenda** : qui invite (son nom et son adresse mail
+  quand le serveur la donne), le nom de l'agenda, le droit proposé, et
+  deux boutons **Accepter** et **Refuser**.
+- Un nom d'invitant qui imite une adresse mail n'est pas affiché : seule
+  l'adresse l'est. Un nom qui contient un nom de domaine n'est affiché
+  qu'à côté de l'adresse qui le dément.
 - **Accepter** ajoute l'agenda aux agendas du compte, sous son nom et sa
   couleur ; ses événements arrivent au passage de synchronisation suivant
   (lancé aussitôt). Partagé en lecture seule, il se consulte sans se
@@ -78,6 +84,10 @@ donne accès, sur tous ses appareils.
   pour le choisir.
 - Serveur injoignable, identifiants refusés, mot de passe absent du
   trousseau : la fenêtre explique la cause, rien n'est changé.
+- Serveur qui refuse l'invitation alors qu'il laisse lire le partage
+  (agenda partagé avec l'utilisateur sans le dire) : la fenêtre explique
+  que seul le propriétaire peut le partager, sans mettre en cause le mot
+  de passe.
 
 ## Messages affichés
 
@@ -87,6 +97,9 @@ donne accès, sur tous ses appareils.
 - « Partage indisponible pour le moment : le serveur ne répond pas. »
 - « C'est l'adresse de ce compte : invitez une autre personne. »
 - « Trop de personnes ont déjà accès à cet agenda. »
+- « Le serveur refuse de partager cet agenda. S'il vous a été partagé,
+  seul son propriétaire peut le partager. »
+- « Bob (bob@example.com) vous invite à « Famille » »
 - « « Famille » a été ajouté à vos agendas. Ses événements arrivent à la
   prochaine synchronisation. »
 

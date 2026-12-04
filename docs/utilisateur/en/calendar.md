@@ -219,8 +219,8 @@ message tells you why.
 
 ### Sending your availability by email
 
-To offer times to someone, click **Send my availability…** below the list
-of calendars. A new message opens with your free times in the week, day
+To offer times to someone, click **More…** below the list of calendars,
+then **Send my availability…**. A new message opens with your free times in the week, day
 by day. Change it if needed, add the recipient and send it.
 
 ## A proposal of a new time
@@ -421,7 +421,8 @@ Two calendars in the same place cannot have the same name.
 Leaving Gmail, Outlook, Apple Calendar or Thunderbird? Export your
 calendar from that program (an `.ics` file), then:
 
-1. Click **Import a calendar…**, below the list of calendars.
+1. Below the list of calendars, click **More…**, then **Import a
+   calendar…**.
 2. Choose the file.
 3. In **Import into**, choose one of your calendars, or **A new
    calendar…** (give it a name and a colour).
@@ -542,11 +543,13 @@ If you close the window or wait several minutes before clicking
 
 The server's main calendar becomes the account's calendar; the others
 appear under the account. Those marked **read-only** can only be changed
-on the server.
+on the server: a padlock marks them in the list, their appointments open
+for viewing only, and they are not offered for a new appointment or an
+import.
 
 Norelly then syncs on its own: at startup, every fifteen minutes and a
-few seconds after each change. To sync right away, click **Sync now**
-under the list of calendars. If an appointment was changed on both
+few seconds after each change. To sync right away, click **More…**
+under the list of calendars, then **Sync now**. If an appointment was changed on both
 sides, the most recent change wins. Without a connection, your changes
 wait for the next sync.
 
@@ -574,13 +577,17 @@ change their right, invite them again with the other right.
 If **Share…** does not appear, the menu gives the reason in its place:
 the calendar is not online, someone else shared it with you (only its
 owner can share it), its server does not allow sharing, or the server is
-not answering for the moment.
+not answering for the moment. If the server still refuses the
+invitation, a message explains it: often, the calendar was shared with
+you and only its owner can share it.
 
 ### A calendar shared with you
 
 When someone shares a calendar with you, the invitation appears under
-the list of calendars, in **Calendar invitations**. Click **Accept** to
-add it to your calendars, or **Decline**.
+the list of calendars, in **Calendar invitations**, with the name and
+email address of the person inviting you (a name that looks like an
+address is not shown: check the address). Click **Accept** to add it to
+your calendars, or **Decline**.
 
 Once accepted, the calendar appears under the account, and its
 appointments arrive with the next synchronisation. If it is shared with

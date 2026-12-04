@@ -62,8 +62,8 @@ de serveur : il ne propose pas de page de prise de rendez-vous en ligne.
 
 ### Envoyer ses disponibilités par mail
 
-- **Envoyer mes disponibilités…**, sous la liste des agendas (et dans la
-  palette de commandes), ouvre un nouveau message du compte affiché (le
+- **Envoyer mes disponibilités…**, dans **Plus…** sous la liste des
+  agendas (et dans la palette de commandes), ouvre un nouveau message du compte affiché (le
   premier compte sinon) : sujet **Mes disponibilités**, puis, jour par
   jour, les moments libres de la semaine qui commence aujourd'hui,
   pendant les heures de travail, et le fuseau horaire des heures.

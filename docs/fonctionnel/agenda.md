@@ -79,8 +79,8 @@ toutes, comme dans Gmail ou Outlook.
 
 ### Importer un agenda
 
-- Un bouton **Importer un agenda…**, sous la liste des agendas (et la même
-  action dans la palette de commandes), ouvre le sélecteur de fichiers du
+- **Importer un agenda…**, dans **Plus…** sous la liste des agendas (et
+  la même action dans la palette de commandes), ouvre le sélecteur de fichiers du
   système : on y choisit un fichier d'agenda exporté de Google Agenda,
   d'Outlook, d'Apple Calendrier, de Thunderbird ou de tout autre logiciel
   qui écrit des fichiers `.ics`.
@@ -233,12 +233,15 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   les événements du serveur arrivent, ceux de l'agenda du compte partent
   sur le serveur.
 - Un agenda que le serveur ne laisse pas modifier est en lecture seule
-  ici aussi.
+  ici aussi, comme un agenda abonné : un cadenas le signale dans la liste,
+  ses événements s'ouvrent en consultation (la fiche explique pourquoi),
+  et il n'est proposé ni pour un nouvel événement, ni pour déplacer un
+  événement, ni pour un import.
 - La synchronisation se fait toute seule : au lancement, régulièrement
   pendant que Norelly est ouvert, et quelques secondes après une
   modification (plusieurs modifications rapprochées partent ensemble).
-  **Synchroniser maintenant**, dans la fenêtre et sous la liste des
-  agendas, la lance tout de suite. Une seule synchronisation à la fois
+  **Synchroniser maintenant**, dans la fenêtre et dans **Plus…** sous
+  la liste des agendas, la lance tout de suite. Une seule synchronisation à la fois
   par compte.
 - Un événement modifié des deux côtés garde la modification la plus
   récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.

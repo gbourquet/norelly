@@ -231,8 +231,8 @@ des créneaux d'après les vôtres seulement ; un message dit pourquoi.
 
 ### Envoyer vos disponibilités par mail
 
-Pour proposer des moments à quelqu'un, cliquez sur **Envoyer mes
-disponibilités…** sous la liste des agendas. Un nouveau message s'ouvre
+Pour proposer des moments à quelqu'un, cliquez sur **Plus…** sous la
+liste des agendas, puis sur **Envoyer mes disponibilités…**. Un nouveau message s'ouvre
 avec, jour par jour, vos moments libres de la semaine. Modifiez-le si
 besoin, ajoutez le destinataire et envoyez.
 
@@ -440,7 +440,8 @@ Deux agendas du même endroit ne peuvent pas porter le même nom.
 Vous quittez Gmail, Outlook, Apple Calendrier ou Thunderbird ? Exportez
 votre agenda depuis ce logiciel (un fichier `.ics`), puis :
 
-1. Cliquez sur **Importer un agenda…**, sous la liste des agendas.
+1. Sous la liste des agendas, cliquez sur **Plus…**, puis sur
+   **Importer un agenda…**.
 2. Choisissez le fichier.
 3. Dans **Importer dans**, choisissez l'un de vos agendas, ou **Un nouvel
    agenda…** (donnez-lui un nom et une couleur).
@@ -571,12 +572,14 @@ sur **Relier**, recherchez de nouveau les agendas.
 
 L'agenda principal du serveur devient l'agenda du compte ; les autres
 apparaissent sous le compte. Ceux marqués **lecture seule** ne se
-modifient que sur le serveur.
+modifient que sur le serveur : un cadenas les signale dans la liste, leurs
+rendez-vous s'ouvrent en consultation, et ils ne sont pas proposés pour
+un nouveau rendez-vous ni pour un import.
 
 Norelly synchronise ensuite tout seul : au lancement, toutes les quinze
 minutes et quelques secondes après chaque modification. Pour le faire
-tout de suite, cliquez sur **Synchroniser maintenant** sous la liste des
-agendas. Si un rendez-vous a été modifié des deux côtés, la modification
+tout de suite, cliquez sur **Plus…** sous la liste des agendas, puis sur
+**Synchroniser maintenant**. Si un rendez-vous a été modifié des deux côtés, la modification
 la plus récente l'emporte. Sans connexion, vos modifications attendent la
 prochaine synchronisation.
 
@@ -605,12 +608,16 @@ l'autre droit.
 Si **Partager…** n'apparaît pas, le menu en donne la raison à sa place :
 l'agenda n'est pas en ligne, il vous a été partagé par quelqu'un d'autre
 (seul son propriétaire peut le partager), son serveur ne permet pas le
-partage, ou le serveur ne répond pas pour le moment.
+partage, ou le serveur ne répond pas pour le moment. Si le serveur
+refuse quand même l'invitation, un message l'explique : souvent, l'agenda
+vous a été partagé et seul son propriétaire peut le partager.
 
 ### Un agenda partagé avec vous
 
 Quand quelqu'un vous partage un agenda, l'invitation apparaît sous la
-liste des agendas, dans **Invitations à un agenda**. Cliquez sur
+liste des agendas, dans **Invitations à un agenda**, avec le nom et
+l'adresse mail de la personne qui vous invite (un nom qui ressemble à une
+adresse n'est pas affiché : vérifiez l'adresse). Cliquez sur
 **Accepter** pour l'ajouter à vos agendas, ou sur **Refuser**.
 
 Une fois accepté, l'agenda apparaît sous le compte, et ses rendez-vous

@@ -2,7 +2,8 @@
 //!
 //! Une liste est une ligne de `task_lists`, une tâche une ligne de `tasks`
 //! ([`record`] : JSON relu et revalidé par le domaine, parente et
-//! propriétés inconnues dans leur propre colonne). Une ligne illisible (base modifiée
+//! propriétés inconnues dans leur propre colonne ; jour d'échéance dans
+//! `due_day`, pour lire les tâches d'une période de l'agenda par un index). Une ligne illisible (base modifiée
 //! à la main) est écartée de la lecture et signalée une fois dans le
 //! journal, sans son contenu ; elle se remplace et se supprime normalement.
 //!
@@ -20,6 +21,7 @@ use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{
     StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError, TimeZones,
 };
+use norelly_domain::tasks::agenda::{DueDays, MAX_AGENDA_TASKS, due_day};
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
     NO_DUE_SORT, StoredTask, TaskCursor, TaskDueKey, TaskFilter, TaskId, TaskOrder, TaskPage,
@@ -107,6 +109,15 @@ fn uid_taken(
     .optional()
     .map(|found| found.is_some())
     .map_err(store_error)
+}
+
+/// Colonne `due_day` de `task` : jour de son échéance tel qu'écrit, en
+/// jours depuis le 1er janvier 1970 ; `NULL` sans échéance.
+fn due_day_of(task: &Task) -> Option<i64> {
+    task.input()
+        .due
+        .as_ref()
+        .map(|due| due_day(due).days_since_epoch())
 }
 
 fn new_task_id(raw: i64) -> Result<TaskId, StoreError> {
@@ -217,7 +228,8 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 }
                 tx.execute(
                     "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, \
-                     priority_rank, due_local, due_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                     priority_rank, due_local, due_at, due_day) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
                         list.get(),
                         task.uid(),
@@ -227,7 +239,8 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                         task.parent(),
                         keys.priority_rank,
                         keys.due_local,
-                        keys.due_at
+                        keys.due_at,
+                        due_day_of(&task)
                     ],
                 )
                 .map_err(store_error)?;
@@ -259,7 +272,8 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 }
                 tx.execute(
                     "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
-                     parent_uid = ?6, priority_rank = ?7, due_local = ?8, due_at = ?9 \
+                     parent_uid = ?6, priority_rank = ?7, due_local = ?8, due_at = ?9, \
+                     due_day = ?10 \
                      WHERE id = ?1",
                     params![
                         id.get(),
@@ -270,7 +284,8 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                         task.parent(),
                         keys.priority_rank,
                         keys.due_local,
-                        keys.due_at
+                        keys.due_at,
+                        due_day_of(&task)
                     ],
                 )
                 .map_err(store_error)?;
@@ -330,7 +345,7 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                     let changed = tx
                         .execute(
                             "UPDATE tasks SET done = ?3, data = ?4, extra = ?5, parent_uid = ?6, \
-                             priority_rank = ?7, due_local = ?8, due_at = ?9 \
+                             priority_rank = ?7, due_local = ?8, due_at = ?9, due_day = ?10 \
                              WHERE list_id = ?1 AND uid = ?2",
                             params![
                                 list.get(),
@@ -341,7 +356,8 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                                 task.parent(),
                                 keys.priority_rank,
                                 keys.due_local,
-                                keys.due_at
+                                keys.due_at,
+                                due_day_of(task)
                             ],
                         )
                         .map_err(store_error)?;
@@ -355,8 +371,8 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                     }
                     tx.execute(
                         "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, \
-                         priority_rank, due_local, due_at) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                         priority_rank, due_local, due_at, due_day) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                         params![
                             list.get(),
                             task.uid(),
@@ -366,7 +382,8 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                             task.parent(),
                             keys.priority_rank,
                             keys.due_local,
-                            keys.due_at
+                            keys.due_at,
+                            due_day_of(task)
                         ],
                     )
                     .map_err(store_error)?;
@@ -751,6 +768,39 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
             tasks: page.into_iter().filter_map(|(_, _, task)| task).collect(),
             next,
         })
+    }
+
+    async fn tasks_due(&self, days: DueDays) -> Result<Vec<StoredTask>, StoreError> {
+        let limit = i64::try_from(MAX_AGENDA_TASKS).unwrap_or(i64::MAX);
+        self.db
+            .read(move |c| {
+                let mut stmt = c
+                    .prepare_cached(
+                        "SELECT id, list_id, uid, \
+                         CASE WHEN octet_length(data) <= ?4 THEN data END, extra, \
+                         octet_length(data) > ?4, parent_uid \
+                         FROM tasks WHERE due_day BETWEEN ?1 AND ?2 \
+                         ORDER BY id LIMIT ?3",
+                    )
+                    .map_err(store_error)?;
+                let rows = stmt
+                    .query_map(
+                        params![
+                            days.first().days_since_epoch(),
+                            days.last().days_since_epoch(),
+                            limit,
+                            max_task_data_bytes()
+                        ],
+                        read_task,
+                    )
+                    .map_err(store_error)?;
+                let mut found = Vec::new();
+                for row in rows {
+                    found.extend(row.map_err(store_error)?.1);
+                }
+                Ok(found)
+            })
+            .await
     }
 
     async fn task(&self, id: TaskId) -> Result<Option<StoredTask>, StoreError> {

@@ -1141,6 +1141,29 @@ where
     .collect::<Vec<_>>();
     assert_eq!(by_priority, ["A remplacée", "D", "B", "C"]);
 
+    // Tâches importées, ajoutées ou remplacées, lues dans l'agenda par
+    // leur jour d'échéance.
+    let due_on = |uid: &str, title: &str| {
+        let mut input = titled(uid, title).input().clone();
+        input.due = Some(EventTime::Date(date(2025, 7, 1)));
+        task(input)
+    };
+    store
+        .import_tasks(mine.id, &[due_on("e@t", "E")], &[due_on("b@t", "B datée")])
+        .await?;
+    let july = DueDays::new(date(2025, 6, 30), date(2025, 7, 2)).unwrap_or_else(|| panic!("jours"));
+    let dated: Vec<String> = store
+        .tasks_due(july)
+        .await?
+        .iter()
+        .map(|stored| stored.task.input().title.clone())
+        .collect();
+    assert_eq!(
+        dated,
+        ["B datée", "E"],
+        "jour d'échéance des tâches importées"
+    );
+
     // Refus : rien n'est écrit.
     let before = all_pages(store, mine.id, view(TaskFilter::Open, TaskOrder::Added), 10).await?;
     assert_eq!(

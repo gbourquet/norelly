@@ -99,15 +99,24 @@ toutes, comme dans Gmail ou Outlook.
   comparées une à une.
 - Quand l'import modifierait des événements de l'agenda choisi, la
   fenêtre en nomme quelques-uns.
+- Un fichier qui contient aussi des tâches (Thunderbird, Apple Rappels,
+  Nextcloud Tâches…) les importe en même temps : la fenêtre dit combien
+  de tâches il contient, propose la liste où les mettre (**Mes tâches**
+  d'abord) et dit combien seront ajoutées, mises à jour ou laissées de
+  côté dans cette liste, avec les mêmes règles que les événements (même
+  tâche reconnue, fichier plus ancien sans effet). Un fichier qui ne
+  contient que des tâches s'importe de la même façon, sans agenda à
+  choisir ; aucun agenda n'est alors créé. Les tâches sont décrites dans
+  [taches.md](taches.md).
 - Un événement reçu par invitation n'est jamais modifié par un import :
   seuls les messages de son organisateur le mettent à jour. Il est
   compté parmi les événements laissés de côté.
 - Les fuseaux horaires du fichier sont respectés, y compris les noms de
   fuseaux propres à Outlook (« Romance Standard Time » devient l'heure
   de Paris).
-- Si tout est déjà dans l'agenda choisi, la fenêtre le dit et ne propose
-  pas d'importer. Après l'import, un message dit combien d'événements ont
-  été ajoutés et mis à jour.
+- Si tout est déjà dans l'agenda (et la liste) choisis, la fenêtre le
+  dit et ne propose pas d'importer. Après l'import, un message dit
+  combien d'événements, et de tâches, ont été ajoutés et mis à jour.
 - Rien n'est importé à moitié : si l'import échoue, l'agenda est laissé
   tel qu'il était (et un nouvel agenda créé pour l'import est retiré) ;
   la fenêtre garde l'aperçu pour réessayer.
@@ -143,6 +152,12 @@ toutes, comme dans Gmail ou Outlook.
   - S'il modifierait des événements déjà dans un agenda, la fenêtre
     propose d'abord un nouvel agenda ; en choisissant cet agenda,
     l'utilisateur voit le nom des événements qui seraient modifiés.
+  - Les tâches qu'il contient avec ses événements sont proposées dans la
+    même fenêtre, pour la liste choisie ; seules les tâches nouvelles
+    sont ajoutées, sans leurs rappels : une tâche déjà dans la liste
+    n'est jamais modifiée par un fichier reçu (laissée de côté). Un
+    fichier joint qui ne contient que des tâches ne propose pas d'ajout :
+    il s'importe depuis l'agenda après l'avoir enregistré.
 - Seuls les premiers fichiers d'agenda d'un message proposent un ajout ;
   les suivants restent des pièces jointes ordinaires. Un fichier lu une
   fois n'est pas relu à chaque ouverture du message.

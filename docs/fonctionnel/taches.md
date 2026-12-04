@@ -105,6 +105,27 @@ Les tâches restent sur cet ordinateur.
 - Si le mail n'est pas encore disponible sur l'ordinateur, la commande
   l'explique et ne crée rien.
 
+### Importer et exporter des tâches
+
+- Les tâches d'un autre logiciel (Thunderbird, Apple Rappels, Nextcloud
+  Tâches…) s'importent depuis l'agenda : **Importer un agenda…** accepte
+  un fichier `.ics` qui contient des tâches, avec ou sans événements.
+  Avant d'importer, la fenêtre dit combien de tâches le fichier contient,
+  propose la liste où les mettre (**Mes tâches** d'abord) et dit combien
+  seront ajoutées, mises à jour ou laissées de côté dans cette liste (le
+  détail est dans [agenda.md](agenda.md), « Importer un agenda »).
+- Une tâche est reconnue par l'identifiant que lui donne son logiciel :
+  réimporter le même fichier n'ajoute rien. Un fichier plus ancien ne
+  revient jamais sur une tâche modifiée depuis, dans Norelly ou
+  ailleurs. Une tâche créée depuis un mail garde son lien vers ce mail
+  quand un import la met à jour.
+- Le menu **⋯** d'une liste propose **Exporter…** : la liste entière,
+  tâches faites comprises, est enregistrée dans un fichier `.ics` à
+  l'endroit choisi (nom proposé : celui de la liste), que les autres
+  logiciels savent importer. Ce que Norelly n'affiche pas est réécrit tel
+  quel ; le lien vers un mail d'origine, propre à cet ordinateur, n'est
+  jamais écrit. Une liste vide ne s'exporte pas.
+
 ## Règles
 
 - Une seule liste par défaut, **Mes tâches**, toujours présente.
@@ -155,6 +176,8 @@ Les tâches restent sur cet ordinateur.
   encore à faire. »
 - « Supprimer « Déménager » ? » — « Ses 3 sous-tâches seront supprimées
   elles aussi. »
+- « Liste « Courses » exportée dans « Courses.ics » (3 tâche(s)). »
+- « Cette liste n'a aucune tâche à exporter. »
 
 ## Raccourcis
 

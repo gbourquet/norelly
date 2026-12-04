@@ -90,6 +90,18 @@ Plus tard, ouvrez la tâche et cliquez sur **Ouvrir le mail d'origine**
 pour relire le mail. S'il a été supprimé entre-temps, la fenêtre vous le
 signale.
 
+## Récupérer ou sauvegarder vos tâches
+
+- Pour sauvegarder une liste, ou la reprendre dans un autre logiciel :
+  bouton **⋯** de la liste, puis **Exporter…**. Choisissez où enregistrer
+  le fichier `.ics` ; toutes les tâches de la liste y sont, faites
+  comprises.
+- Pour reprendre vos tâches d'un autre logiciel (Thunderbird, Apple
+  Rappels, Nextcloud…), exportez-les en fichier `.ics`, puis importez ce
+  fichier depuis l'agenda : **Plus…**, puis **Importer un agenda…**. La
+  fenêtre vous laisse choisir la liste qui recevra les tâches. Importer
+  deux fois le même fichier ne crée pas de doublons.
+
 ## Au clavier
 
 `Ctrl+3` ouvre les tâches. Voir l'[aide-mémoire des

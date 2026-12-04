@@ -452,6 +452,11 @@ Vous pouvez importer le même fichier plusieurs fois : les rendez-vous déjà
 présents ne sont pas ajoutés en double, et une version plus récente
 remplace l'ancienne.
 
+Si le fichier contient aussi des tâches, la même fenêtre les propose :
+choisissez dans **Mettre les tâches dans** la liste qui les recevra
+(**Mes tâches** est proposée d'abord). Un fichier qui ne contient que des
+tâches s'importe de la même façon, sans agenda à choisir.
+
 ### Ajouter un billet ou un programme reçu par mail
 
 Un billet de train, une réservation ou un programme arrive souvent avec un

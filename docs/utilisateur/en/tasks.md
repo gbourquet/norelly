@@ -83,6 +83,17 @@ Later, open the task and click **Open the original email** to read the
 email again. If it has been deleted in the meantime, the window tells
 you.
 
+## Bringing in or saving your tasks
+
+- To save a list, or take it to another program: the list's **⋯** button,
+  then **Export…**. Choose where to save the `.ics` file; every task of
+  the list is in it, done ones included.
+- To bring in your tasks from another program (Thunderbird, Apple
+  Reminders, Nextcloud…), export them as an `.ics` file, then import that
+  file from the calendar: **More…**, then **Import a calendar…**. The
+  window lets you choose the list that will receive the tasks. Importing
+  the same file twice does not create duplicates.
+
 ## With the keyboard
 
 `Ctrl+3` opens your tasks. See the [keyboard shortcuts cheat

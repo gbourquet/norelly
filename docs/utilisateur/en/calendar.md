@@ -432,6 +432,11 @@ calendar from that program (an `.ics` file), then:
 You can import the same file several times: appointments already there
 are not added twice, and a newer version replaces the old one.
 
+If the file also contains tasks, the same window offers them: in **Put
+the tasks in**, choose the list that will receive them (**My tasks** comes
+first). A file that contains only tasks is imported the same way, with no
+calendar to choose.
+
 ### Adding a ticket or a programme received by email
 
 A train ticket, a booking or a programme often comes with an attached

@@ -421,19 +421,20 @@ describe("agenda", () => {
   });
 
   it("liste des agendas : des boutons visibles pour créer, importer, s'abonner, envoyer ses disponibilités", () => {
-    const actions = calendarListActions();
-    expect(ids(actions)).toEqual([
-      "calendar.new",
+    // Deux boutons sous la liste ; les actions rares dans « Plus… », sans
+    // en retirer aucune.
+    const { primary, more } = calendarListActions();
+    expect(ids(primary)).toEqual(["calendar.new", "calendar.subscribe"]);
+    expect(ids(more)).toEqual([
       "calendar.import",
-      "calendar.subscribe",
       "calendar.sync-online",
       "calendar.send-availability",
     ]);
-    expect(actions[0]?.label?.()).toBe("Nouvel agenda");
-    expect(actions[1]?.label?.()).toBe("Importer un agenda…");
-    expect(actions[2]?.label?.()).toBe("S'abonner à un agenda…");
-    expect(actions[3]?.label?.()).toBe("Synchroniser maintenant");
-    expect(actions[4]?.label?.()).toBe("Envoyer mes disponibilités…");
+    expect(primary[0]?.label?.()).toBe("Nouvel agenda");
+    expect(primary[1]?.label?.()).toBe("S'abonner à un agenda…");
+    expect(more[0]?.label?.()).toBe("Importer un agenda…");
+    expect(more[1]?.label?.()).toBe("Synchroniser maintenant");
+    expect(more[2]?.label?.()).toBe("Envoyer mes disponibilités…");
   });
 
   it("précédent et suivant disent ce qu'ils font selon la vue", () => {

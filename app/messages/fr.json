@@ -1131,6 +1131,7 @@
   "calendar_unsubscribe_confirm": "Se désabonner",
   "calendar_unsubscribing": "Désabonnement…",
   "calendar_subscribed": "Agenda abonné ({host}) : en lecture seule, mis à jour automatiquement",
+  "calendar_online_read_only": "Agenda en ligne en lecture seule : il se modifie seulement sur le serveur",
   "calendar_subscription_failed": "Dernière mise à jour impossible : {reason}",
   "calendar_read_only_event": "Cet événement vient d'un agenda abonné : il se met à jour depuis son lien et ne se modifie pas ici.",
   "calendar_online_read_only_event": "Cet événement vient d'un agenda en ligne en lecture seule : il se met à jour depuis le serveur et ne se modifie pas ici.",

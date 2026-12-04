@@ -2,11 +2,13 @@
   // Agendas du panneau de navigation, groupés par propriétaire (« Sur cet
   // ordinateur », puis chaque compte) : case pour afficher ou masquer,
   // couleur, nom, menu « ⋯ » (renommer, couleur, exporter, supprimer ;
-  // pas de suppression pour un agenda principal), puis « Nouvel agenda »
-  // et « S'abonner à un agenda… ». Un agenda abonné porte une icône
+  // pas de suppression pour un agenda principal), puis « Nouvel agenda »,
+  // « S'abonner à un agenda… » et « Plus… » (importer, synchroniser,
+  // envoyer ses disponibilités). Un agenda abonné porte une icône
   // (lecture seule, mis à jour depuis son lien ; cause du dernier échec)
   // et son menu propose Rafraîchir et Se désabonner… à la place de
-  // Supprimer…. Un agenda en ligne qui se partage propose « Partager… » ;
+  // Supprimer…. Un agenda en ligne en lecture seule porte un cadenas. Un
+  // agenda en ligne qui se partage propose « Partager… » ;
   // sinon une phrase non cliquable dit pourquoi. Les invitations reçues à
   // un agenda partagé suivent la liste (Accepter, Refuser).
   import { DropdownMenu } from "bits-ui";
@@ -16,6 +18,7 @@
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import DownloadIcon from "@lucide/svelte/icons/download";
   import RssIcon from "@lucide/svelte/icons/rss";
+  import LockIcon from "@lucide/svelte/icons/lock";
   import RefreshIcon from "@lucide/svelte/icons/refresh-cw";
   import AlertIcon from "@lucide/svelte/icons/triangle-alert";
   import ShareIcon from "@lucide/svelte/icons/user-plus";
@@ -26,6 +29,7 @@
   import { RegistryWatch } from "../lib/commands/watch.svelte";
   import { describeCommand } from "../lib/commands/describe";
   import { calendarListActions } from "../lib/visible-actions";
+  import CommandMenu from "./CommandMenu.svelte";
   import {
     feedFailureText,
     groupCalendars,
@@ -93,6 +97,11 @@
             {/if}
             <span class="badge" role="img" title={subscribed} aria-label={subscribed}>
               <RssIcon size={14} aria-hidden="true" />
+            </span>
+          {:else if calendar.read_only}
+            {@const readOnly = m.calendar_online_read_only()}
+            <span class="badge" role="img" title={readOnly} aria-label={readOnly}>
+              <LockIcon size={14} aria-hidden="true" />
             </span>
           {/if}
           <DropdownMenu.Root>
@@ -225,19 +234,29 @@
   {#if sharing.notice}
     <p class="notice" role="status">{sharing.notice}</p>
   {/if}
-  {#each actions as action (action.command)}
+  {#each actions.primary as action (action.command)}
     {@const d = describe(action.command, action.label?.())}
-    <button
-      class="btn btn-ghost new"
-      type="button"
-      title={d?.tooltip}
-      disabled={!d?.enabled}
-      onclick={() => void registry.execute(action.command, context)}
-    >
-      <action.icon size={16} aria-hidden="true" />
-      <span>{d?.label}</span>
-    </button>
+    {#if d !== null}
+      <button
+        class="btn btn-ghost new"
+        type="button"
+        title={d.tooltip}
+        disabled={!d.enabled}
+        onclick={() => void registry.execute(action.command, context)}
+      >
+        <action.icon size={16} aria-hidden="true" />
+        <span>{d.label}</span>
+      </button>
+    {/if}
   {/each}
+  <CommandMenu actions={actions.more} {registry} {context} label={m.action_more()} align="start">
+    {#snippet trigger({ props })}
+      <button {...props} class="btn btn-ghost new" type="button" title={m.action_more()}>
+        <EllipsisIcon size={16} aria-hidden="true" />
+        <span>{m.action_more()}</span>
+      </button>
+    {/snippet}
+  </CommandMenu>
 </section>
 
 <style>

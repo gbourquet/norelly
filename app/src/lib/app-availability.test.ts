@@ -92,6 +92,7 @@ describe("envoyer mes disponibilités", () => {
   });
 
   it("proposé à la souris sous la liste des agendas", () => {
-    expect(calendarListActions().map((a) => a.command)).toContain("calendar.send-availability");
+    const { primary, more } = calendarListActions();
+    expect([...primary, ...more].map((a) => a.command)).toContain("calendar.send-availability");
   });
 });

@@ -24,6 +24,7 @@ const cal = (id: number, owner: CalendarOwnerDto, extra: Partial<CalendarDto> = 
     visible: true,
     primary: false,
     owner,
+    read_only: false,
     ...extra,
   }) satisfies CalendarDto;
 
@@ -99,12 +100,16 @@ describe("liste des agendas", () => {
     cal(3, { kind: "account", account: 7 }, { name: "Sport", visible: false }),
     cal(4, LOCAL, {
       name: "Fériés",
+      read_only: true,
       subscription: { host: "example.org", last_success: "2025-06-02T08:00:00", failure: null },
     }),
     cal(5, LOCAL, {
       name: "Matchs",
+      read_only: true,
       subscription: { host: "club.example", last_success: null, failure: "not_found" },
     }),
+    // Agenda en ligne sans droit d'écriture (marqué par Rust).
+    cal(6, { kind: "account", account: 7 }, { name: "Équipe", read_only: true }),
   ];
 
   function show(api = fakeApi(), share = sharing()) {
@@ -122,6 +127,12 @@ describe("liste des agendas", () => {
       title: "S'abonner à un agenda",
       group: "Agenda",
       run: subscribe,
+    });
+    registry.register({
+      id: "calendar.import",
+      title: "Importer un agenda",
+      group: "Agenda",
+      run: vi.fn(),
     });
     const onEdit = vi.fn();
     const onDelete = vi.fn();
@@ -220,6 +231,15 @@ describe("liste des agendas", () => {
     expect(subscribe).toHaveBeenCalled();
   });
 
+  it("les actions rares sont dans « Plus… », sous la liste", async () => {
+    show();
+    const more = screen.getByRole("button", { name: "Plus…" });
+    expect(screen.queryByRole("button", { name: /Importer un agenda/ })).toBeNull();
+    await fireEvent.pointerDown(more, { button: 0, pointerType: "mouse" });
+    const menu = await screen.findByRole("menu", { name: "Plus…" });
+    expect(entries(menu)).toEqual(["Importer un agenda…"]);
+  });
+
   it("un agenda abonné se signale en lecture seule, et son dernier échec", () => {
     show();
     expect(
@@ -234,6 +254,18 @@ describe("liste des agendas", () => {
     ).toBeTruthy();
     // Aucune adresse complète n'est montrée.
     expect(document.body.textContent).not.toMatch(/https?:|webcal:/);
+  });
+
+  it("un agenda en ligne en lecture seule se signale, sans rien d'autre à faire", async () => {
+    show();
+    const label = "Agenda en ligne en lecture seule : il se modifie seulement sur le serveur";
+    expect(screen.getAllByRole("img", { name: label })).toHaveLength(1);
+    expect(entries(await openMenu("Équipe"))).toEqual([
+      "Renommer…",
+      "Changer la couleur…",
+      "Exporter…",
+      "Supprimer…",
+    ]);
   });
 
   it("le menu d'un agenda abonné propose de le rafraîchir et de s'en désabonner", async () => {

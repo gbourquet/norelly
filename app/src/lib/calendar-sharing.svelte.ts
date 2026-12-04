@@ -176,8 +176,7 @@ export class CalendarSharing {
    * pas. */
   invitationName(invitation: ShareInvitationDto): string {
     if (invitation.calendar_name !== "") return invitation.calendar_name;
-    const owner =
-      invitation.owner_name || invitation.owner_address || m.calendar_share_someone();
+    const owner = invitation.owner_name || invitation.owner_address || m.calendar_share_someone();
     return m.calendar_share_fallback_name({ owner });
   }
 

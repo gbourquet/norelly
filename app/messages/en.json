@@ -1131,6 +1131,7 @@
   "calendar_unsubscribe_confirm": "Unsubscribe",
   "calendar_unsubscribing": "Unsubscribing…",
   "calendar_subscribed": "Subscribed calendar ({host}): read-only, updated automatically",
+  "calendar_online_read_only": "Read-only online calendar: it can only be changed on the server",
   "calendar_subscription_failed": "Last update failed: {reason}",
   "calendar_read_only_event": "This event comes from a subscribed calendar: it is updated from its link and cannot be changed here.",
   "calendar_online_read_only_event": "This event comes from a read-only online calendar: it is updated from the server and cannot be changed here.",

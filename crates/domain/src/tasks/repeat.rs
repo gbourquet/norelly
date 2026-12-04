@@ -4,7 +4,8 @@
 //! clients CalDAV usuels qui « avancent » une tâche répétée : cocher une
 //! tâche répétée ne coche pas la série.
 //! - La tâche répétée garde son `UID` et sa règle, et avance à
-//!   l'échéance suivante, à faire : pour un serveur ou un autre client,
+//!   l'échéance suivante, à faire, sans avancement : pour un serveur ou
+//!   un autre client,
 //!   c'est la même ressource dont l'échéance a changé, de quoi rester
 //!   cohérent avec une règle qui part de l'échéance.
 //! - L'occurrence faite devient une nouvelle tâche, faite, sans règle,
@@ -100,6 +101,7 @@ pub fn complete_task(
     next.rule = Some(next_rule);
     next.status = Some(TaskStatus::NeedsAction);
     next.completed = None;
+    next.percent = None;
     Ok(Completion {
         done,
         next: Some(Task::new(next, zones)?),

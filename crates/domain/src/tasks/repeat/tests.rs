@@ -175,6 +175,22 @@ fn tache_repetee_cochee_puis_avancee_a_l_echeance_suivante() {
 }
 
 #[test]
+fn tache_en_cours_avancee_repart_de_zero() {
+    let mut input = bins(june(10), Some(rule(|_| {}))).into_input();
+    input.status = Some(TaskStatus::InProcess);
+    input.percent = crate::tasks::priority::TaskPercent::new(40);
+    let task = Task::new(input, &ZoneTable).unwrap();
+    let expander = Slots::new(vec![june(10), june(11)], SECONDS_PER_DAY);
+    let next = complete(&task, &expander).unwrap().next.unwrap();
+    assert_eq!(next.input().status, Some(TaskStatus::NeedsAction));
+    assert_eq!(
+        next.input().percent,
+        None,
+        "avancement de l'occurrence faite"
+    );
+}
+
+#[test]
 fn echeance_suivante_de_la_forme_de_l_echeance() {
     let task = bins(paris(day(2025, 6, 10), 9), Some(rule(|_| {})));
     let expander = Slots::new(

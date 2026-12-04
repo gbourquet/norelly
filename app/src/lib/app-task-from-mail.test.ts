@@ -89,6 +89,7 @@ const linkedTask: TaskDto = {
   priority: null,
   in_process: false,
   mail: { account: 1, message_id: "rap.1@example.com" },
+  reminders: [],
 };
 
 function enabled(id: string): boolean {

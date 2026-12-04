@@ -11,6 +11,7 @@
 
 import type {
   Api,
+  ReminderDto,
   SubtaskDto,
   SubtaskGroupDto,
   TaskDraftDto,
@@ -21,6 +22,7 @@ import type {
   TaskOrderDto,
   TaskPriorityDto,
 } from "./ipc/api";
+import { nextReminder, reminderOfKey, type ReminderEditor } from "./event-reminders";
 import { errorText } from "./errors";
 import { m } from "./paraglide/messages.js";
 import { systemTimeZone } from "./calendar-format";
@@ -111,6 +113,41 @@ export function dueFields(due: TaskDueDto | null): { date: string; time: string 
   const d = due.kind === "day" ? due.date : due.at.date;
   const date = `${pad(d.year, 4)}-${pad(d.month)}-${pad(d.day)}`;
   return { date, time: due.kind === "at" ? `${pad(due.at.hour)}:${pad(due.at.minute)}` : "" };
+}
+
+/** Champ « Rappels » de la fiche d'une tâche : décalages rapportés à son
+ * échéance (choix d'une journée entière quand elle n'a pas d'heure), ou
+ * instants fixés. Rust revalide chaque rappel. */
+export class TaskReminders implements ReminderEditor {
+  readonly anchor = "due" as const;
+  form = $state<{ allDay: boolean; reminders: ReminderDto[] }>({ allDay: true, reminders: [] });
+
+  /** Rappels de la tâche ouverte. */
+  reset(reminders: ReminderDto[], allDay: boolean): void {
+    this.form = { allDay, reminders: [...reminders] };
+  }
+
+  /** L'échéance gagne ou perd son heure. */
+  setAllDay(allDay: boolean): void {
+    this.form.allDay = allDay;
+  }
+
+  /** Ajoute le premier choix libre ; rien à la borne. */
+  addReminder(): void {
+    const next = nextReminder(this.form.allDay, this.form.reminders, this.anchor);
+    if (next !== null) this.form.reminders = [...this.form.reminders, next];
+  }
+
+  /** Remplace le rappel `index` par le choix `key` ; illisible : rien. */
+  setReminder(index: number, key: string): void {
+    const reminder = reminderOfKey(key);
+    if (reminder === null) return;
+    this.form.reminders = this.form.reminders.map((r, i) => (i === index ? reminder : r));
+  }
+
+  removeReminder(index: number): void {
+    this.form.reminders = this.form.reminders.filter((_, i) => i !== index);
+  }
 }
 
 /** Tâches triées dans l'ordre d'ajout (identifiants croissants). */
@@ -305,7 +342,7 @@ export class TasksState {
     try {
       const task = await this.#api.createTask(
         id,
-        { title: title.trim(), notes: "", due: null, mail: null },
+        { title: title.trim(), notes: "", due: null, mail: null, reminders: null },
         this.#zone(),
       );
       if (!this.#isDefault) await this.#reload();

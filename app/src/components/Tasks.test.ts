@@ -26,6 +26,7 @@ const task = (id: number, title: string, extra: Partial<TaskDto> = {}): TaskDto 
   title,
   notes: "",
   due: null,
+  reminders: [],
   done: false,
   mail: null,
   priority: null,
@@ -198,7 +199,7 @@ describe("vue de la liste", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Ajouter" }));
     expect(api.createTask).toHaveBeenCalledWith(
       1,
-      { title: "Lait", notes: "", due: null, mail: null },
+      { title: "Lait", notes: "", due: null, mail: null, reminders: null },
       "Europe/Paris",
     );
     await waitFor(() => expect(field).toHaveValue(""));
@@ -357,7 +358,7 @@ describe("fenêtre de la tâche", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     expect(api.updateTask).toHaveBeenCalledWith(
       2,
-      { title: "Rapport", notes: "Chiffres", due: null, mail: null },
+      { title: "Rapport", notes: "Chiffres", due: null, mail: null, reminders: [] },
       "Europe/Paris",
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -377,7 +378,7 @@ describe("fenêtre de la tâche", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     expect(api.createTask).toHaveBeenCalledWith(
       1,
-      { title: "Rapport annuel", notes: "Message d'Alice :", due: null, mail },
+      { title: "Rapport annuel", notes: "Message d'Alice :", due: null, mail, reminders: [] },
       "Europe/Paris",
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -398,5 +399,33 @@ describe("fenêtre de la tâche", () => {
     // Sans lien : ni bouton ni message.
     await view.rerender({ open: true, task: open[0] ?? null, tasks, onClose: vi.fn() });
     expect(screen.queryByRole("button", { name: "Ouvrir le mail d'origine" })).toBeNull();
+  });
+
+  it("propose les rappels une fois l'échéance choisie et les enregistre", async () => {
+    const { api, tasks } = await shown();
+    const onSaved = vi.fn();
+    render(TaskDialog, {
+      props: { open: true, task: open[0] ?? null, tasks, onClose: vi.fn(), onSaved },
+    });
+    await screen.findByLabelText("Titre");
+    expect(screen.getByText("Choisissez une échéance pour ajouter des rappels.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ajouter un rappel" })).toBeNull();
+    await fireEvent.input(screen.getByLabelText("Échéance (facultatif)"), {
+      target: { value: "2025-06-03" },
+    });
+    await fireEvent.input(screen.getByLabelText("Heure (facultatif)"), {
+      target: { value: "18:00" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Ajouter un rappel" }));
+    expect(screen.getByRole("combobox", { name: "Rappel 1" })).toHaveDisplayValue("À l'échéance");
+    await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(api.updateTask).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        reminders: [{ kind: "relative", seconds: 0, from_end: true }],
+      }),
+      "Europe/Paris",
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
   });
 });

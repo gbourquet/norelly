@@ -19,6 +19,21 @@ vi.mock("./ipc/api", () => ({
       { id: 1, name: ensured.names[0], default: true, open: 0, done: 0, read_only: false },
     ]),
     listTasks: vi.fn(async () => ({ tasks: [], next: null })),
+    getTask: vi.fn(async (id: number) => {
+      if (id !== 5) throw new Error("tâche inconnue");
+      return {
+        id,
+        list: 1,
+        title: "Rapport",
+        notes: "",
+        due: null,
+        done: false,
+        mail: null,
+        reminders: [],
+        priority: null,
+        in_process: false,
+      };
+    }),
   },
 }));
 
@@ -55,6 +70,12 @@ describe("vue Tâches", () => {
     // Retour au courrier par la bascule.
     await run("mail.open");
     expect(app.view).toBe("mail");
+  });
+
+  it("une tâche de l'agenda ou d'un rappel s'ouvre par son identifiant", async () => {
+    await app.openTaskById(5);
+    expect(app.dialog).toBe("task-edit");
+    expect(app.taskToEdit?.title).toBe("Rapport");
   });
 
   it("« Nouvelle liste de tâches » ouvre les tâches et le dialogue de la liste", async () => {

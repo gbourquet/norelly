@@ -46,12 +46,27 @@ export function alertTitle(alert: ReminderAlertDto): string {
 }
 
 /** Quand a lieu l'occurrence d'un rappel : jour et heure, ou jour d'une
- * journée entière. */
+ * journée entière ; l'échéance d'une tâche. */
 export function alertWhen(alert: ReminderAlertDto, locale: string): string {
   const day = formatDay(alert.start.slice(0, 10), locale, DAY);
+  if (isTaskAlert(alert)) {
+    return alert.all_day
+      ? m.reminders_task_due_day({ day })
+      : m.reminders_task_due_at({ day, time: formatTime(alert.start, locale) });
+  }
   return alert.all_day
     ? m.reminders_all_day({ day })
     : m.reminders_at({ day, time: formatTime(alert.start, locale) });
+}
+
+/** Le rappel est celui d'une tâche (son échéance), pas d'un événement. */
+export function isTaskAlert(alert: ReminderAlertDto): boolean {
+  return alert.task !== 0;
+}
+
+/** Clé d'un rappel présenté : source (agenda ou tâche), `UID`, occurrence. */
+export function alertKey(alert: ReminderAlertDto): string {
+  return `${alert.calendar}/${alert.task}/${alert.uid}/${alert.occurrence}`;
 }
 
 /** Texte d'une notification décidée par Rust : titre et heure d'un

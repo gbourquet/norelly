@@ -136,6 +136,7 @@ la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
 | Nouvel événement | `Maj+C` |
 | Créer un événement | palette |
 | Afficher les rappels | palette |
+| Afficher ou masquer les tâches dans l'agenda | palette |
 
 `Alt+←` et `Alt+→` reculent ou avancent d'une semaine dans les vues
 **Semaine** et **Planning**, d'un jour dans la vue **Jour**, d'un mois

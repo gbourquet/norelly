@@ -520,6 +520,7 @@
     onSlot={(day, minutes) => eventEditor.quickCreate(day, minutes)}
     onAllDaySlot={(day) => eventEditor.quickCreateAllDay(day)}
     onOpen={(o) => void eventEditor.show(o.calendar, o.uid, o.recurrence_id)}
+    onOpenTask={(task) => void app.openTaskById(task.id)}
     reminderCount={reminders.alerts.length}
     drag={eventDrag}
   />
@@ -1113,6 +1114,9 @@
   onOpenMail={() => void app.openTaskMail()}
   {tasks}
   onClose={() => app.close()}
+  onSaved={() => {
+    if (app.view === "calendar") void calendar.load();
+  }}
 />
 <TaskListDialog
   open={app.dialog === "task-list-new" || app.dialog === "task-list-rename"}
@@ -1161,7 +1165,9 @@
   locale={calendar.locale}
   onOpenEvent={(alert) => {
     reminders.close();
-    void eventEditor.show(alert.calendar, alert.uid);
+    // Le rappel d'une tâche ouvre la tâche, pas l'éditeur d'événement.
+    if (alert.task !== 0) void app.openTaskById(alert.task);
+    else void eventEditor.show(alert.calendar, alert.uid);
   }}
 />
 <ChangePasswordDialog

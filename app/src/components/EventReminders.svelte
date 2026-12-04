@@ -24,7 +24,8 @@
   let { editor }: Props = $props();
 
   const form = $derived(editor.form);
-  const choices = $derived(reminderChoices(form.allDay, form.reminders));
+  const anchor = $derived(editor.anchor ?? "start");
+  const choices = $derived(reminderChoices(form.allDay, form.reminders, anchor));
   let addButton: HTMLButtonElement | null = $state(null);
 
   /** Retire le rappel `index`. Le bouton cliqué disparaît avec sa ligne :
@@ -56,7 +57,7 @@
         onchange={(e) => editor.setReminder(index, e.currentTarget.value)}
       >
         {#each choices as choice (reminderKey(choice))}
-          <option value={reminderKey(choice)}>{reminderLabel(choice, form.allDay)}</option>
+          <option value={reminderKey(choice)}>{reminderLabel(choice, form.allDay, anchor)}</option>
         {/each}
       </select>
       <button

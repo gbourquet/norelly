@@ -1,16 +1,24 @@
 <script lang="ts">
   // Une tâche ouverte : titre, notes, échéance (un jour, avec une heure
-  // facultative dans le fuseau de l'utilisateur), priorité et case « En
-  // cours » d'une tâche enregistrée. Rust revalide tout ; un refus
+  // facultative dans le fuseau de l'utilisateur), rappels rapportés à
+  // l'échéance (le champ « Rappels » d'un événement), priorité et case
+  // « En cours » d'une tâche enregistrée. Rust revalide tout ; un refus
   // s'affiche sous le formulaire. Sans tâche enregistrée mais avec un
   // préremplissage (créée depuis un mail), la fiche crée la tâche dans la
   // liste choisie. Une tâche créée depuis un mail propose de rouvrir ce
   // mail, ou signale qu'il n'est plus là.
   import Modal from "./Modal.svelte";
+  import EventReminders from "./EventReminders.svelte";
   import MailIcon from "@lucide/svelte/icons/mail";
   import { m } from "../lib/paraglide/messages.js";
   import type { TaskDraftDto, TaskDto, TaskPriorityDto } from "../lib/ipc/api";
-  import { dueFields, dueOf, priorityText, type TasksState } from "../lib/tasks.svelte";
+  import {
+    TaskReminders,
+    dueFields,
+    dueOf,
+    priorityText,
+    type TasksState,
+  } from "../lib/tasks.svelte";
 
   interface Props {
     open: boolean;
@@ -22,6 +30,8 @@
     onOpenMail?: () => void;
     tasks: TasksState;
     onClose: () => void;
+    /** Tâche enregistrée (l'agenda la relit). */
+    onSaved?: () => void;
   }
 
   let {
@@ -32,6 +42,7 @@
     onOpenMail = () => undefined,
     tasks,
     onClose,
+    onSaved,
   }: Props = $props();
 
   let title = $state("");
@@ -44,6 +55,12 @@
   const LEVELS: TaskPriorityDto[] = ["high", "normal", "low"];
   let error = $state<string | null>(null);
   let busy = $state(false);
+  const reminders = new TaskReminders();
+
+  // Rappels d'une journée entière tant que l'échéance n'a pas d'heure.
+  $effect(() => {
+    reminders.setAllDay(time === "");
+  });
 
   // Champs remplis à chaque ouverture, d'après la tâche ou le
   // préremplissage.
@@ -52,7 +69,12 @@
     if (!open || source === null) return;
     title = source.title;
     notes = source.notes;
-    ({ date, time } = dueFields(source.due ?? null));
+    const due = dueFields(source.due ?? null);
+    date = due.date;
+    time = due.time;
+    // Lu sur la source, pas sur les champs : la saisie ne relance pas
+    // cet effet (« Retirer l'échéance » serait sinon annulé).
+    reminders.reset(task?.reminders ?? prefill?.reminders ?? [], due.time === "");
     priority = task?.priority ?? "";
     inProcess = task?.in_process ?? false;
     error = null;
@@ -63,10 +85,18 @@
     busy = true;
     try {
       const due = dueOf(date, time);
+      // Sans échéance, aucun rappel : ils s'y rapportent.
+      const chosen = date === "" ? [] : reminders.form.reminders;
       error =
         task !== null
-          ? await tasks.save(task.id, { title, notes, due, mail: null })
-          : await tasks.create({ title, notes, due, mail: prefill?.mail ?? null });
+          ? await tasks.save(task.id, { title, notes, due, mail: null, reminders: chosen })
+          : await tasks.create({
+              title,
+              notes,
+              due,
+              mail: prefill?.mail ?? null,
+              reminders: chosen,
+            });
       // Priorité et « en cours » réglés seulement s'ils ont changé : une
       // priorité reçue d'un autre agenda reste telle quelle.
       const level = priority === "" ? null : priority;
@@ -76,7 +106,10 @@
       if (task !== null && error === null && inProcess !== task.in_process) {
         error = await tasks.setInProcess(task, inProcess);
       }
-      if (error === null) onClose();
+      if (error === null) {
+        onSaved?.();
+        onClose();
+      }
     } finally {
       busy = false;
     }
@@ -153,6 +186,11 @@
           <span>{m.tasks_in_process()}</span>
         </label>
       </div>
+    {/if}
+    {#if date !== ""}
+      <EventReminders editor={reminders} />
+    {:else}
+      <p class="muted">{m.tasks_reminders_need_due()}</p>
     {/if}
     {#if error}
       <p class="error" role="alert">{error}</p>
@@ -237,6 +275,11 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
+  }
+
+  .muted {
+    margin: 0;
+    color: var(--color-text-muted);
   }
 
   .mail-missing {

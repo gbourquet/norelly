@@ -179,6 +179,8 @@ export function fieldLabel(field: FieldDto | null): string {
       return m.field_task_notes();
     case "task_due":
       return m.field_task_due();
+    case "task_reminders":
+      return m.field_task_reminders();
     case null:
       return "?";
   }

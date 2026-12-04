@@ -10,11 +10,17 @@ import { getLocale } from "./paraglide/runtime.js";
 /** Saisie dont le champ « Rappels » règle les rappels : celle d'un
  * événement, ou celle d'une tâche (décalages depuis son échéance). */
 export interface ReminderEditor {
+  /** Point de départ des décalages ; le début d'un événement sinon. */
+  readonly anchor?: ReminderAnchor;
   readonly form: { allDay: boolean; reminders: ReminderDto[] };
   addReminder(): void;
   setReminder(index: number, key: string): void;
   removeReminder(index: number): void;
 }
+
+/** Point de départ des décalages : le début d'un événement, ou
+ * l'échéance d'une tâche (`RELATED=END`). */
+export type ReminderAnchor = "start" | "due";
 
 /** Rappels au plus par événement (borne du domaine). */
 export const MAX_REMINDERS = 10;
@@ -60,10 +66,15 @@ export function beforeStart(minutes: number): ReminderDto {
 /** Choix proposés pour un événement (à l'heure, ou journée entière) ;
  * les rappels en cours hors de la liste y sont ajoutés, pour rester
  * affichés. */
-export function reminderChoices(allDay: boolean, current: ReminderDto[]): ReminderDto[] {
+export function reminderChoices(
+  allDay: boolean,
+  current: ReminderDto[],
+  anchor: ReminderAnchor = "start",
+): ReminderDto[] {
+  const due = anchor === "due";
   const offered = allDay
-    ? ALL_DAY_SECONDS.map((seconds) => relative(seconds))
-    : TIMED_MINUTES.map(beforeStart);
+    ? ALL_DAY_SECONDS.map((seconds) => relative(seconds, due))
+    : TIMED_MINUTES.map((minutes) => relative(minutes === 0 ? 0 : -minutes * MINUTE, due));
   const keys = new Set(offered.map(reminderKey));
   for (const reminder of current) {
     const key = reminderKey(reminder);
@@ -99,7 +110,11 @@ function clock(seconds: number): string {
 }
 
 /** Libellé d'un rappel, dans la langue active. */
-export function reminderLabel(reminder: ReminderDto, allDay: boolean): string {
+export function reminderLabel(
+  reminder: ReminderDto,
+  allDay: boolean,
+  anchor: ReminderAnchor = "start",
+): string {
   if (reminder.kind === "absolute") {
     const when = new Date(`${reminder.utc}Z`);
     const text = Number.isNaN(when.getTime())
@@ -110,7 +125,10 @@ export function reminderLabel(reminder: ReminderDto, allDay: boolean): string {
     return m.reminder_absolute({ when: text });
   }
   const { seconds, from_end: fromEnd } = reminder;
-  if (allDay && !fromEnd && seconds < DAY) {
+  // L'échéance d'une tâche est son seul point de départ : un décalage
+  // se lit comme depuis le début d'un événement.
+  const due = anchor === "due" && fromEnd;
+  if (allDay && (due || !fromEnd) && seconds < DAY) {
     if (seconds >= 0) return m.reminder_same_day_at({ time: clock(seconds) });
     const days = Math.ceil(-seconds / DAY);
     const time = clock(seconds + days * DAY);
@@ -118,8 +136,16 @@ export function reminderLabel(reminder: ReminderDto, allDay: boolean): string {
       ? m.reminder_day_before_at({ time })
       : m.reminder_days_before_at({ count: days, time });
   }
-  if (seconds === 0) return fromEnd ? m.reminder_at_end() : m.reminder_at_start();
+  if (seconds === 0) {
+    if (due) return m.reminder_at_due();
+    return fromEnd ? m.reminder_at_end() : m.reminder_at_start();
+  }
   const text = duration(Math.abs(seconds));
+  if (due) {
+    return seconds < 0
+      ? m.reminder_before({ duration: text })
+      : m.reminder_after_due({ duration: text });
+  }
   if (fromEnd) {
     return seconds < 0
       ? m.reminder_before_end({ duration: text })
@@ -139,8 +165,12 @@ export function defaultReminders(minutes: number | null, allDay: boolean): Remin
 
 /** Rappel à ajouter : le premier choix pas encore pris ; `null` à la
  * borne ou quand tous les choix sont pris. */
-export function nextReminder(allDay: boolean, current: ReminderDto[]): ReminderDto | null {
+export function nextReminder(
+  allDay: boolean,
+  current: ReminderDto[],
+  anchor: ReminderAnchor = "start",
+): ReminderDto | null {
   if (current.length >= MAX_REMINDERS) return null;
   const taken = new Set(current.map(reminderKey));
-  return reminderChoices(allDay, []).find((r) => !taken.has(reminderKey(r))) ?? null;
+  return reminderChoices(allDay, [], anchor).find((r) => !taken.has(reminderKey(r))) ?? null;
 }

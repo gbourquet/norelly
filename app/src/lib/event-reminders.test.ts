@@ -103,3 +103,28 @@ describe("rappels d'un événement", () => {
     expect(reminderLabel(relative(-15 * 3600), true)).toMatch(/^The day before at 9:00/);
   });
 });
+
+describe("rappels d'une tâche, rapportés à son échéance", () => {
+  beforeEach(() => setLocale("fr", { reload: false }));
+
+  it("choix proposés depuis l'échéance, comme ceux que Rust rend", () => {
+    const timed = reminderChoices(false, [], "due");
+    expect(timed[0]).toEqual(relative(0, true));
+    expect(timed).toContainEqual(relative(-600, true));
+    expect(timed).not.toContainEqual(relative(-600));
+    expect(reminderChoices(true, [], "due")).toContainEqual(relative(-15 * 3600, true));
+    expect(nextReminder(false, [], "due")).toEqual(relative(0, true));
+    expect(nextReminder(false, [relative(0, true)], "due")).toEqual(relative(-300, true));
+  });
+
+  it("libellés rapportés à l'échéance", () => {
+    expect(reminderLabel(relative(0, true), false, "due")).toBe("À l'échéance");
+    expect(reminderLabel(relative(-600, true), false, "due")).toBe("10 minutes avant");
+    expect(reminderLabel(relative(3600, true), false, "due")).toBe("1 heure après l'échéance");
+    expect(reminderLabel(relative(-15 * 3600, true), true, "due")).toBe("La veille à 9:00");
+    expect(reminderLabel(relative(9 * 3600, true), true, "due")).toBe("Le jour même à 9:00");
+    setLocale("en", { reload: false });
+    expect(reminderLabel(relative(0, true), false, "due")).toBe("At the due time");
+    expect(reminderLabel(relative(3600, true), false, "due")).toBe("1 hour after the due time");
+  });
+});

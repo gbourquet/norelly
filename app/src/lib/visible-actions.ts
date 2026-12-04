@@ -473,6 +473,8 @@ export function calendarToolbar(view: CalendarViewName): {
   navigation: VisibleAction[];
   views: VisibleAction[];
   search: VisibleAction;
+  /** Afficher ou masquer les tâches à échéance (bouton enfoncé). */
+  tasks: VisibleAction;
   reminders: VisibleAction;
 } {
   const step = CALENDAR_STEPS[view];
@@ -489,6 +491,7 @@ export function calendarToolbar(view: CalendarViewName): {
       { command: "calendar.agenda", icon: ListIcon, label: m.calendar_view_agenda },
     ],
     search: { command: "search.open", icon: SearchIcon, label: m.calendar_search },
+    tasks: { command: "calendar.toggle-tasks", icon: ListTodoIcon, label: m.calendar_tasks_button },
     reminders: { command: "calendar.reminders", icon: BellIcon, label: m.reminders_button },
   };
 }

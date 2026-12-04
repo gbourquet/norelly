@@ -11,6 +11,7 @@ import type {
 import { IpcFailure } from "./errors";
 import {
   TASK_PAGE,
+  TaskReminders,
   TasksState,
   dueFields,
   dueOf,
@@ -66,6 +67,7 @@ function fakeApi() {
       mail: draft.mail ?? null,
       priority: null,
       in_process: false,
+      reminders: draft.reminders ?? [],
     };
     tasks.push(task);
     return task;
@@ -151,6 +153,7 @@ function fakeApi() {
       if (draft.title.trim() === "") throw new IpcFailure("invalid_input", "task_title", null);
       const task = { ...find(id), title: draft.title.trim(), notes: draft.notes };
       task.due = draft.due ?? null;
+      task.reminders = draft.reminders ?? task.reminders;
       tasks = tasks.map((t) => (t.id === id ? task : t));
       return task;
     }),
@@ -236,7 +239,7 @@ describe("tâches", () => {
     expect(await state.add(" Acheter du pain ")).toBe(true);
     expect(api.createTask).toHaveBeenCalledWith(
       state.selected?.id,
-      { title: "Acheter du pain", notes: "", due: null, mail: null },
+      { title: "Acheter du pain", notes: "", due: null, mail: null, reminders: null },
       "Europe/Paris",
     );
     expect(state.open.map((t) => t.title)).toEqual(["Acheter du pain"]);
@@ -265,13 +268,25 @@ describe("tâches", () => {
     await state.add("Rapport");
     const task = nth(state.open, 0);
     const due = { kind: "day" as const, date: { year: 2025, month: 6, day: 3 } };
+    const reminders = [{ kind: "relative" as const, seconds: -900, from_end: true }];
     expect(
-      await state.save(task.id, { title: "Rapport annuel", notes: "Chiffres", due, mail: null }),
+      await state.save(task.id, {
+        title: "Rapport annuel",
+        notes: "Chiffres",
+        due,
+        mail: null,
+        reminders,
+      }),
     ).toBe(null);
-    expect(state.open[0]).toMatchObject({ title: "Rapport annuel", notes: "Chiffres", due });
-    expect(await state.save(task.id, { title: " ", notes: "", due: null, mail: null })).toBe(
-      "Valeur refusée : titre de la tâche.",
-    );
+    expect(state.open[0]).toMatchObject({
+      title: "Rapport annuel",
+      notes: "Chiffres",
+      due,
+      reminders,
+    });
+    expect(
+      await state.save(task.id, { title: " ", notes: "", due: null, mail: null, reminders: null }),
+    ).toBe("Valeur refusée : titre de la tâche.");
     await state.remove(nth(state.open, 0));
     expect(api.deleteTask).toHaveBeenCalledWith(task.id);
     expect(state.open).toEqual([]);
@@ -281,7 +296,13 @@ describe("tâches", () => {
   it("crée une tâche préremplie (depuis un mail) dans la liste choisie, lien gardé", async () => {
     const { api, state } = await opened();
     const mail = { account: 1, message_id: "dej.1@example.com" };
-    const draft = { title: "Déjeuner jeudi", notes: "Message d'Alice :", due: null, mail };
+    const draft = {
+      title: "Déjeuner jeudi",
+      notes: "Message d'Alice :",
+      due: null,
+      mail,
+      reminders: null,
+    };
     expect(await state.create(draft)).toBe(null);
     expect(api.createTask).toHaveBeenCalledWith(state.selected?.id, draft, "Europe/Paris");
     expect(state.open).toHaveLength(1);
@@ -564,5 +585,33 @@ describe("priorité affichée", () => {
       "Normale",
       "Basse",
     ]);
+  });
+});
+
+describe("rappels saisis dans la fiche d'une tâche", () => {
+  const onDue = (seconds: number) => ({ kind: "relative" as const, seconds, from_end: true });
+
+  it("ajoute, change et retire des rappels rapportés à l'échéance", () => {
+    const editor = new TaskReminders();
+    editor.reset([onDue(-900)], false);
+    expect(editor.anchor).toBe("due");
+    expect(editor.form).toEqual({ allDay: false, reminders: [onDue(-900)] });
+    editor.addReminder();
+    expect(editor.form.reminders).toEqual([onDue(-900), onDue(0)]);
+    editor.setReminder(1, "r:-3600:1");
+    expect(editor.form.reminders).toEqual([onDue(-900), onDue(-3600)]);
+    editor.setReminder(1, "illisible");
+    expect(editor.form.reminders).toEqual([onDue(-900), onDue(-3600)]);
+    editor.removeReminder(0);
+    expect(editor.form.reminders).toEqual([onDue(-3600)]);
+  });
+
+  it("échéance sans heure : choix d'une journée entière", () => {
+    const editor = new TaskReminders();
+    editor.reset([], true);
+    editor.addReminder();
+    expect(editor.form.reminders).toEqual([onDue(9 * 3600)]);
+    editor.setAllDay(false);
+    expect(editor.form.allDay).toBe(false);
   });
 });

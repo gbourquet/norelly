@@ -8,6 +8,7 @@
 import type {
   Api,
   CalendarDto,
+  CalendarTaskDto,
   CalendarOccurrence,
   CalendarPeriod,
   PrimaryCalendarNamesDto,
@@ -31,11 +32,21 @@ export type CalendarApi = Pick<
   "listCalendars" | "readCalendarPeriod" | "ensurePrimaryCalendars" | "readCalendarPlanning"
 >;
 
+/** Tâches à échéance dans l'agenda : lues avec la période, cochées
+ * depuis l'agenda. */
+export type CalendarTasksApi = Pick<Api, "readCalendarTasks" | "setTaskDone">;
+
 /** Vues de l'agenda : jour, semaine, mois, planning. */
 export type CalendarViewName = "day" | "week" | "month" | "agenda";
 
 /** Clé du stockage local où la vue choisie est retenue. */
 export const CALENDAR_VIEW_KEY = "norelly.calendar.view";
+/** Clé du stockage local où l'affichage des tâches est retenu
+ * (`shown` ou `hidden`). */
+export const CALENDAR_TASKS_KEY = "norelly.calendar.tasks";
+/** Jours de tâches lus pour le planning, à partir de son premier jour
+ * (Rust borne une période à 400 jours). */
+export const PLANNING_TASK_DAYS = 365;
 /** Occurrences demandées par page du planning. */
 export const PLANNING_PAGE = 50;
 
@@ -93,6 +104,8 @@ export interface CalendarOptions {
   locale?: () => string;
   /** Où retenir la vue choisie (le stockage local de la webview). */
   storage?: ViewStorage;
+  /** Tâches à échéance ; sans elles, l'agenda n'en montre aucune. */
+  tasks?: CalendarTasksApi;
 }
 
 export class CalendarState {
@@ -101,6 +114,7 @@ export class CalendarState {
   readonly #zone: () => string;
   readonly #locale: () => string;
   readonly #storage: ViewStorage | undefined;
+  readonly #tasks: CalendarTasksApi | undefined;
   /** Lecture la plus récente : une réponse plus ancienne est ignorée. */
   #request = 0;
   /** Curseur de la page suivante du planning. */
@@ -126,6 +140,66 @@ export class CalendarState {
   planningFrom = $state("");
   /** Plus de page à lire. */
   planningEnded = $state(false);
+  /** Tâches à échéance de la période affichée (du planning : sur un an). */
+  tasks = $state<CalendarTaskDto[]>([]);
+  /** Les tâches sont affichées dans l'agenda (réglage retenu). */
+  showTasks = $state(true);
+
+  /** Tâches du jour `day`, dans l'ordre reçu. */
+  tasksOn(day: string): CalendarTaskDto[] {
+    return this.tasks.filter((t) => t.due.slice(0, 10) === day);
+  }
+
+  /** Tâches du planning jusqu'au dernier jour lu ; toutes à la fin. */
+  get planningTasks(): CalendarTaskDto[] {
+    if (this.planningEnded) return this.tasks;
+    const last = this.planning.at(-1)?.start.slice(0, 10);
+    if (last === undefined) return [];
+    return this.tasks.filter((t) => t.due.slice(0, 10) <= last);
+  }
+
+  /** Affiche ou masque les tâches ; le choix est retenu. */
+  async setShowTasks(show: boolean): Promise<void> {
+    this.showTasks = show;
+    try {
+      this.#storage?.setItem(CALENDAR_TASKS_KEY, show ? "shown" : "hidden");
+    } catch {
+      // Préférence d'affichage : sans conséquence si elle est perdue.
+    }
+    if (!show) {
+      this.tasks = [];
+      return;
+    }
+    await this.load();
+  }
+
+  /** Coche ou décoche `task` depuis l'agenda. */
+  async toggleTask(task: CalendarTaskDto): Promise<void> {
+    if (this.#tasks === undefined) return;
+    try {
+      const updated = await this.#tasks.setTaskDone(task.id, !task.done, this.#zone());
+      this.tasks = this.tasks.map((t) => (t.id === task.id ? { ...t, done: updated.done } : t));
+      this.error = null;
+    } catch (e) {
+      this.error = errorText(e);
+    }
+  }
+
+  /** Affichage des tâches retenu ; affichées sinon. */
+  #savedShowTasks(): boolean {
+    try {
+      return this.#storage?.getItem(CALENDAR_TASKS_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  }
+
+  /** Tâches du jour `first` (compris) au jour `end` (exclu) ; aucune
+   * quand elles sont masquées. */
+  async #readTasks(first: string, end: string): Promise<CalendarTaskDto[]> {
+    if (this.#tasks === undefined || !this.showTasks) return [];
+    return this.#tasks.readCalendarTasks(parseIsoDate(first), parseIsoDate(end), this.#zone());
+  }
 
   constructor(api: CalendarApi, options: CalendarOptions = {}) {
     this.#api = api;
@@ -133,7 +207,9 @@ export class CalendarState {
     this.#zone = options.zone ?? systemTimeZone;
     this.#locale = options.locale ?? (() => "fr");
     this.#storage = options.storage ?? localStore();
+    this.#tasks = options.tasks;
     this.view = this.#savedView();
+    this.showTasks = this.#savedShowTasks();
     this.tick();
     this.anchor = this.today;
     this.month = startOfMonth(this.anchor);
@@ -300,13 +376,13 @@ export class CalendarState {
     const end = addDays(last, 1);
     this.loading = true;
     try {
-      const period = await this.#api.readCalendarPeriod(
-        parseIsoDate(first),
-        parseIsoDate(end),
-        this.#zone(),
-      );
+      const [period, tasks] = await Promise.all([
+        this.#api.readCalendarPeriod(parseIsoDate(first), parseIsoDate(end), this.#zone()),
+        this.#readTasks(first, end),
+      ]);
       if (request !== this.#request) return;
       this.occurrences = period.occurrences;
+      this.tasks = tasks;
       this.failed = period.failed;
       this.error = null;
     } catch (e) {
@@ -323,14 +399,17 @@ export class CalendarState {
     const request = ++this.#request;
     this.loading = true;
     try {
-      const page = await this.#api.readCalendarPlanning(
-        parseIsoDate(this.planningFrom),
-        after,
-        this.#zone(),
-        PLANNING_PAGE,
-      );
+      const from = this.planningFrom;
+      const [page, tasks] = await Promise.all([
+        this.#api.readCalendarPlanning(parseIsoDate(from), after, this.#zone(), PLANNING_PAGE),
+        // Tâches lues une fois, avec la première page.
+        after === null
+          ? this.#readTasks(from, addDays(from, PLANNING_TASK_DAYS))
+          : Promise.resolve(this.tasks),
+      ]);
       if (request !== this.#request) return;
       this.planning = [...this.planning, ...page.occurrences];
+      this.tasks = tasks;
       this.failed = after === null ? page.failed : mergeFailed(this.failed, page.failed);
       this.#planningNext = page.next;
       this.planningEnded = page.next === null;

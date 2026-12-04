@@ -2,11 +2,14 @@
   // Agenda, planning : les prochains événements jour par jour, à partir
   // du jour affiché. La suite se lit au défilement, ou par le bouton
   // « Afficher la suite ». Un clic sur un événement l'ouvre (`onOpen`).
-  // Tout le texte d'un événement est affiché échappé.
+  // Les tâches à échéance paraissent à leur jour et à leur heure, à
+  // cocher ou à ouvrir (`onOpenTask`). Tout le texte d'un événement est
+  // affiché échappé.
   import { m } from "../lib/paraglide/messages.js";
   import type { CalendarState } from "../lib/calendar.svelte";
-  import type { CalendarOccurrence } from "../lib/ipc/api";
-  import { planningDays } from "../lib/calendar-planning";
+  import type { CalendarOccurrence, CalendarTaskDto } from "../lib/ipc/api";
+  import { planningDays, withTasks } from "../lib/calendar-planning";
+  import CalendarTask from "./CalendarTask.svelte";
   import { addDays } from "../lib/calendar-dates";
   import { formatDay, formatDayHeading, formatTime } from "../lib/calendar-format";
 
@@ -14,12 +17,16 @@
     calendar: CalendarState;
     /** Clic sur un événement. */
     onOpen?: (occurrence: CalendarOccurrence) => void;
+    /** Clic sur une tâche. */
+    onOpenTask?: (task: CalendarTaskDto) => void;
   }
 
-  let { calendar, onOpen }: Props = $props();
+  let { calendar, onOpen, onOpenTask }: Props = $props();
 
   const locale = $derived(calendar.locale);
-  const groups = $derived(planningDays(calendar.planning, calendar.planningFrom));
+  const groups = $derived(
+    planningDays(withTasks(calendar.planning, calendar.planningTasks), calendar.planningFrom),
+  );
 
   const titleOf = (o: CalendarOccurrence): string => o.title.trim() || m.calendar_no_title();
   /** Titre lu par les lecteurs d'écran : une invitation en attente de
@@ -82,23 +89,41 @@
             >
           </h2>
           <ul class="events" aria-label={m.calendar_events_of({ day: heading })}>
-            {#each group.items as o, i (`${o.calendar}:${o.uid}:${o.start}:${i}`)}
-              <li class="event">
-                <button
-                  class="event-button"
-                  class:pending={o.pending}
-                  type="button"
-                  aria-label={label(o, heading)}
-                  onclick={() => onOpen?.(o)}
-                >
-                  <span class="when">{when(o)}</span>
-                  <span class="dot" style:background={colorOf(o)} aria-hidden="true"></span>
-                  <span class="what">
-                    <span class="event-title">{titleOf(o)}</span>
-                    {#if o.location.trim() !== ""}<span class="place">{o.location}</span>{/if}
-                  </span>
-                </button>
-              </li>
+            {#each group.items as entry, i (`${entry.kind}:${entry.start}:${i}`)}
+              {#if entry.kind === "task"}
+                <li class="event task-row">
+                  <span class="when"
+                    >{entry.item.all_day
+                      ? m.calendar_task_due_day()
+                      : m.calendar_task_due_at({ time: formatTime(entry.item.due, locale) })}</span
+                  >
+                  <CalendarTask
+                    task={entry.item}
+                    {locale}
+                    showTime={false}
+                    onToggle={(t) => void calendar.toggleTask(t)}
+                    onOpen={(t) => onOpenTask?.(t)}
+                  />
+                </li>
+              {:else}
+                {@const o = entry.item}
+                <li class="event">
+                  <button
+                    class="event-button"
+                    class:pending={o.pending}
+                    type="button"
+                    aria-label={label(o, heading)}
+                    onclick={() => onOpen?.(o)}
+                  >
+                    <span class="when">{when(o)}</span>
+                    <span class="dot" style:background={colorOf(o)} aria-hidden="true"></span>
+                    <span class="what">
+                      <span class="event-title">{titleOf(o)}</span>
+                      {#if o.location.trim() !== ""}<span class="place">{o.location}</span>{/if}
+                    </span>
+                  </button>
+                </li>
+              {/if}
             {/each}
           </ul>
         </li>
@@ -193,6 +218,23 @@
 
   .event-button:hover {
     background: var(--color-hover);
+  }
+
+  .task-row {
+    display: grid;
+    grid-template-columns: calc(var(--space-8) * 4) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--font-size-sm);
+  }
+
+  .task-row :global(.task) {
+    width: auto;
+    max-width: 100%;
+    justify-self: start;
+    padding: 2px var(--space-2);
+    font-size: var(--font-size-sm);
   }
 
   .when {

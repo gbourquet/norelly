@@ -135,6 +135,7 @@ section (or to the list whose menu is open with a right-click).
 | New event | `Shift+C` |
 | Create event | palette |
 | Show reminders | palette |
+| Show or hide tasks in the calendar | palette |
 
 `Alt+←` and `Alt+→` go back or forward one week in the **Week** and
 **Schedule** views, one day in the **Day** view, one month in the

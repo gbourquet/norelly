@@ -389,6 +389,16 @@ class AppState {
     this.open(dialog);
   }
 
+  /** Ouvre la tâche `id` (depuis l'agenda ou un rappel), relue ; un
+   * refus (tâche supprimée entre-temps) s'affiche dans l'agenda. */
+  async openTaskById(id: number): Promise<void> {
+    try {
+      this.openTask(await api.getTask(id, systemTimeZone()));
+    } catch (e) {
+      calendar.error = errorText(e);
+    }
+  }
+
   /** Dialogue de la tâche `task` : titre, notes, échéance. */
   openTask(task: TaskDto): void {
     this.taskToEdit = task;
@@ -734,7 +744,7 @@ export const search = new SearchState(api);
 
 /** Agenda : vues jour et semaine, dans le fuseau du système et la langue
  * de l'interface. */
-export const calendar = new CalendarState(api, { locale: () => activeLocale() });
+export const calendar = new CalendarState(api, { locale: () => activeLocale(), tasks: api });
 
 /** Recherche dans l'agenda (champ de la barre de l'agenda, « / »). */
 export const calendarSearch = new CalendarSearchState(api);
@@ -1383,6 +1393,14 @@ export function registerAppCommands(): () => void {
       group: m.group_calendar(),
       keywords: words(m.cmd_calendar_reminders_keywords()),
       run: () => reminders.show(),
+    }),
+    registry.register({
+      id: "calendar.toggle-tasks",
+      title: m.cmd_calendar_toggle_tasks(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_toggle_tasks_keywords()),
+      when: (ctx) => ctx.calendarView,
+      run: () => calendar.setShowTasks(!calendar.showTasks),
     }),
     registry.register({
       id: "calendar.new",

@@ -5,7 +5,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RemindersState,
+  alertKey,
   alertWhen,
+  isTaskAlert,
   notificationText,
   snoozeLabel,
   type RemindersApi,
@@ -110,6 +112,20 @@ describe("rappels", () => {
     expect(alertWhen(alert("A", "2026-12-24T00:00:00", true), "fr")).toBe(
       "jeudi 24 décembre, journée entière",
     );
+  });
+
+  it("rappel d'une tâche : son échéance, une clé à part de celle d'un événement", () => {
+    const task: ReminderAlertDto = { ...alert("Rapport"), calendar: 0, task: 7 };
+    expect(isTaskAlert(task)).toBe(true);
+    expect(isTaskAlert(alert("A"))).toBe(false);
+    expect(alertWhen(task, "fr")).toBe("Échéance : mercredi 2 décembre à 10:00");
+    expect(alertWhen({ ...task, all_day: true, start: "2026-12-24T00:00:00" }, "fr")).toBe(
+      "Échéance : jeudi 24 décembre",
+    );
+    expect(alertKey(task)).not.toBe(alertKey({ ...task, task: 0, calendar: 7 }));
+    setLocale("en", { reload: false });
+    expect(alertWhen(task, "en")).toBe("Due Wednesday, December 2 at 10:00 AM");
+    setLocale("fr", { reload: false });
   });
 
   it("reporter, ignorer, tout ignorer ; le panneau se ferme une fois vide", async () => {

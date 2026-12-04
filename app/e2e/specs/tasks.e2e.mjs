@@ -7,6 +7,11 @@
 //   faites » la montre barrée ; la décocher la remet à faire ;
 // - « Modifier » ouvre la tâche : notes et échéance avec heure,
 //   affichées sous le titre ; « Retirer l'échéance » l'efface ;
+// - une tâche due aujourd'hui paraît dans l'agenda, distincte des
+//   événements : sa case la coche depuis l'agenda, son titre ouvre la
+//   tâche, où « Ajouter un rappel » ajoute un rappel gardé à
+//   l'enregistrement ; le bouton « Tâches » de la barre de l'agenda les
+//   masque puis les réaffiche ;
 // - « Supprimer » retire une tâche ;
 // - « Ajouter une sous-tâche » découpe une tâche en étapes, affichées en
 //   retrait avec l'avancement (« 1 sur 2 ») ; cocher la tâche propose de
@@ -258,6 +263,53 @@ describe("tâches", () => {
     await show.selectByVisibleText("À faire");
     await sort.selectByVisibleText("Ordre d'ajout");
     await waitFor(async () => (await titles())[0] === PAIN, "ordre d'ajout");
+  });
+
+  it("montre une tâche due aujourd'hui dans l'agenda : cochable, ouvrable, masquable", async () => {
+    const now = new Date();
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+      .map((n) => String(n).padStart(2, "0"))
+      .join("-");
+    await button(`Modifier « ${RAPPORT} »`).click();
+    const form = dialog("Tâche");
+    await form.waitForDisplayed();
+    await form.$('input[type="date"]').setValue(today);
+    await form.$('input[type="time"]').setValue("23:00");
+    // Rappels : proposés une fois l'échéance choisie.
+    await form.$("button=Ajouter un rappel").click();
+    await expect(form.$('select[aria-label="Rappel 1"]')).toBeDisplayed();
+    await form.$("button=Enregistrer").click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+
+    await $("nav").$("button=Agenda").click();
+    await $("main").$("button=Semaine").click();
+    const chip = $(`button[aria-label="Ouvrir la tâche « ${RAPPORT} », échéance à 23:00"]`);
+    await chip.waitForDisplayed({ timeout: 20000 });
+    // Jamais recopiée en événement.
+    await expect($(`button[aria-label^="Ouvrir l'événement : ${RAPPORT}"]`)).not.toBeExisting();
+
+    // Cochée depuis l'agenda, elle y reste, barrée ; décochée de même.
+    await check(RAPPORT).click();
+    await uncheck(RAPPORT).waitForDisplayed({ timeout: 10000 });
+    await uncheck(RAPPORT).click();
+    await check(RAPPORT).waitForDisplayed({ timeout: 10000 });
+
+    // Son titre ouvre la tâche, rappel compris.
+    await chip.click();
+    await form.waitForDisplayed();
+    await expect(form.$('select[aria-label="Rappel 1"]')).toBeDisplayed();
+    await form.$("button=Annuler").click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+
+    // « Tâches » de la barre de l'agenda : masque puis réaffiche.
+    const toggle = $('//main//button[@aria-pressed="true"][normalize-space()="Tâches"]');
+    await toggle.click();
+    await chip.waitForExist({ reverse: true, timeout: 10000 });
+    await $('//main//button[@aria-pressed="false"][normalize-space()="Tâches"]').click();
+    await chip.waitForDisplayed({ timeout: 10000 });
+
+    await $("nav").$("button=Tâches").click();
+    await view().waitForDisplayed({ timeout: 10000 });
   });
 
   it("crée, renomme puis supprime une liste ; « Mes tâches » reste", async () => {

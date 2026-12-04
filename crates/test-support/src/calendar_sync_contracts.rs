@@ -472,8 +472,8 @@ pub async fn caldav_client_contract<C: CalDavClient>(
 /// Agenda en ligne des comptes, dans le faux stockage de l'agenda.
 #[derive(Debug, Default)]
 pub struct FakeRemoteState {
-    accounts: BTreeMap<AccountId, (RemoteCalendarSettings, Option<CalendarSyncRecord>)>,
-    calendars: Vec<(AccountId, RemoteCalendarLink)>,
+    pub(crate) accounts: BTreeMap<AccountId, (RemoteCalendarSettings, Option<CalendarSyncRecord>)>,
+    pub(crate) calendars: Vec<(AccountId, RemoteCalendarLink)>,
     resources: BTreeMap<(CalendarId, Href), ResourceLink>,
 }
 

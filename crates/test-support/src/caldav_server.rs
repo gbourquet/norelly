@@ -70,6 +70,9 @@ pub struct CalDavModel {
     pub supports_sync: bool,
     /// Jetons d'avant ce numéro refusés (`valid-sync-token`).
     pub token_floor: u64,
+    /// Partage des agendas et invitations reçues
+    /// ([`crate::caldav_sharing`]).
+    pub sharing: crate::caldav_sharing::SharingModel,
     next: u64,
 }
 

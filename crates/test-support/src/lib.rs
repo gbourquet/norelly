@@ -18,6 +18,7 @@
 //! - [`contact_lists_contracts`] : listes de diffusion du carnet ;
 //! - [`contact_dismissals_contracts`] : groupes de doublons écartés ;
 //! - [`contact_import_contracts`] : import du carnet (NFC, fichiers) ;
+//! - [`caldav_sharing`] : partage d'un agenda en ligne (faux, contrats) ;
 //! - [`carddav_server`] et [`carddav_contracts`] : faux serveur CardDAV,
 //!   faux client et état de synchronisation, suites de contrat ;
 //! - [`contact_photo_contracts`] : photos de contact (réencodage, magasin) ;
@@ -31,6 +32,7 @@
 
 pub mod actions_contracts;
 pub mod caldav_server;
+pub mod caldav_sharing;
 pub mod calendar_contracts;
 pub mod calendar_search_contracts;
 pub mod calendar_store_contracts;

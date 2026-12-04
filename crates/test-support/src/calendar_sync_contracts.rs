@@ -18,6 +18,7 @@ use norelly_domain::calendar::agenda::{
     Calendar, CalendarId, CalendarName, CalendarOwner, StoredCalendar,
 };
 use norelly_domain::calendar::object::CalendarObject;
+use norelly_domain::calendar::remote::scheduling::{SchedulingProperties, ServerScheduling};
 use norelly_domain::calendar::remote::{
     CTag, CalDavService, CalendarSyncReport, CollectionState, DavCredentials, DavUrl, ETag, Href,
     LinkTarget, LocalObject, PlannedLink, RemoteCalendar, RemoteCalendarLink,
@@ -25,7 +26,6 @@ use norelly_domain::calendar::remote::{
     ResourceLink, ResourceListing, ResourceName, ResourceState, SecretOrigin, SyncFailure,
     SyncToken, accepts_events, clean_calendar_name, new_resource_href, parse_calendar_color,
 };
-use norelly_domain::calendar::remote::scheduling::{SchedulingProperties, ServerScheduling};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::{
     CalDavClient, CalDavError, CalendarQuery, CalendarStore, CalendarStoreError,

@@ -523,18 +523,6 @@ fn same_object_ignores_stamps_and_marks() {
 }
 
 #[test]
-fn schedule_agent_is_client_for_now() {
-    let calendar = RemoteCalendarLink {
-        calendar: CalendarId::new(1).unwrap_or_else(|| panic!("id")),
-        url: url(CAL),
-        writable: true,
-        supports_sync: false,
-        state: CollectionState::default(),
-    };
-    assert_eq!(schedule_agent(&calendar), ScheduleAgent::Client);
-}
-
-#[test]
 fn new_resources_are_named_by_safe_uid() {
     let random = ResourceName::parse("r4nd0m").unwrap_or_else(|| panic!("nom"));
     assert_eq!(

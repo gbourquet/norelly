@@ -884,13 +884,6 @@ pub enum ScheduleAgent {
     Server,
 }
 
-/// Envoi des invitations des réunions enregistrées dans l'agenda : par
-/// Norelly tant que le serveur ne les envoie pas pour lui.
-#[must_use]
-pub const fn schedule_agent(_calendar: &RemoteCalendarLink) -> ScheduleAgent {
-    ScheduleAgent::Client
-}
-
 /// L'objet tel qu'il part sur le serveur : sans ses marques propres au
 /// poste (lien vers le mail d'origine, invitation reçue).
 #[must_use]

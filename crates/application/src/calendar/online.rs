@@ -18,19 +18,24 @@
 //! Une seule synchronisation à la fois par compte.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use norelly_domain::account::AccountId;
+use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{CalendarId, CalendarName, StoredCalendar};
+use norelly_domain::calendar::remote::scheduling::{ServerScheduling, schedule_agent_for};
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncAction, CalendarSyncReport, CollectionState, DavCredentials, DavUrl,
     DavUsername, ETag, FetchedResource, Href, LinkChoiceError, LocalObject, MAX_MULTIGET_HREFS,
     MAX_SYNC_FETCH_BYTES, ProposedCalendar, RemoteCalendarLink, RemoteCalendarSettings,
-    RemoteResource, RemoteService, ResourceLink, ResourceState, SecretOrigin, SyncFailure,
-    chosen_calendars, discovery_candidates, guard_actions, hrefs_to_fetch, new_resource_href,
-    next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object, read_resource,
-    schedule_agent, server_copy, srv_server, unchanged_view, view_after_changes,
+    RemoteResource, RemoteService, ResourceLink, ResourceState, ScheduleAgent, SecretOrigin,
+    SyncFailure, chosen_calendars, discovery_candidates, guard_actions, hrefs_to_fetch,
+    new_resource_href, next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object,
+    read_resource, server_copy, srv_server, unchanged_view, view_after_changes,
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::credentials::Secret;
@@ -39,8 +44,10 @@ use norelly_domain::endpoint::Protocol;
 use norelly_domain::ports::{
     CalDavClient, CalDavError, CalendarCodec, CalendarQuery, CalendarStore, CalendarSyncRecord,
     CalendarSyncStore, CalendarSyncStoreError, SecretKey, SecretStore, SecretStoreError,
-    SrvResolver, StoreError,
+    ServerSchedulingStore, SrvResolver, StoreError,
 };
+
+use super::scheduling::{ProcessServerInbox, RefreshServerScheduling};
 use tokio::sync::{Mutex, Notify};
 
 #[cfg(test)]
@@ -171,8 +178,30 @@ pub struct OnlineCalendars<C, S, K, R, X> {
     pub secrets: K,
     pub srv: R,
     pub codec: X,
+    scheduling: Option<ServerSchedulingSupport>,
     discoveries: StdMutex<HashMap<AccountId, Discovery>>,
     running: StdMutex<HashMap<AccountId, Arc<Mutex<()>>>>,
+}
+
+/// Adresses mail d'un compte (celles sous lesquelles il organise et
+/// répond aux réunions).
+pub type AccountAddresses =
+    Arc<dyn Fn(AccountId) -> Pin<Box<dyn Future<Output = Vec<EmailAddress>> + Send>> + Send + Sync>;
+
+/// Invitations envoyées par le serveur (RFC 6638) : adresses des comptes
+/// et traducteur des messages de la boîte de réception d'agenda, lus
+/// hors du runtime.
+#[derive(Clone)]
+pub struct ServerSchedulingSupport {
+    pub addresses: AccountAddresses,
+    pub codec: Arc<dyn CalendarCodec>,
+}
+
+impl fmt::Debug for ServerSchedulingSupport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServerSchedulingSupport")
+            .finish_non_exhaustive()
+    }
 }
 
 impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
@@ -184,9 +213,20 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
             secrets,
             srv,
             codec,
+            scheduling: None,
             discoveries: StdMutex::new(HashMap::new()),
             running: StdMutex::new(HashMap::new()),
         }
+    }
+
+    /// Chaque synchronisation lit aussi l'envoi des invitations annoncé par
+    /// le serveur, écrit les réunions en conséquence et traite la boîte de
+    /// réception d'agenda ; sans cela, Norelly envoie toujours les
+    /// invitations par mail.
+    #[must_use]
+    pub fn with_server_scheduling(mut self, support: ServerSchedulingSupport) -> Self {
+        self.scheduling = Some(support);
+        self
     }
 
     /// Une synchronisation (ou une déliaison) du compte est en cours.
@@ -205,7 +245,7 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
 impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X>
 where
     C: CalDavClient,
-    S: CalendarSyncStore + CalendarStore + CalendarQuery,
+    S: CalendarSyncStore + CalendarStore + CalendarQuery + ServerSchedulingStore,
     K: SecretStore,
     R: SrvResolver,
     X: CalendarCodec,
@@ -441,11 +481,76 @@ where
             .remote_calendars(account)
             .await
             .map_err(storage)?;
+        let own = match &self.scheduling {
+            Some(support) => (support.addresses)(account).await,
+            None => Vec::new(),
+        };
+        let scheduling = self
+            .refresh_scheduling(account, settings, &credentials)
+            .await;
+        let agent = if own
+            .iter()
+            .any(|a| schedule_agent_for(a, scheduling.as_ref()) == ScheduleAgent::Server)
+        {
+            ScheduleAgent::Server
+        } else {
+            ScheduleAgent::Client
+        };
         let mut report = CalendarSyncReport::default();
         for link in &links {
-            report.add(self.sync_calendar(link, &credentials, now).await?);
+            report.add(self.sync_calendar(link, &credentials, agent, now).await?);
+        }
+        if let Some(support) = &self.scheduling
+            && !own.is_empty()
+        {
+            let inbox = ProcessServerInbox {
+                client: &self.client,
+                calendars: &self.store,
+                codec: Arc::clone(&support.codec),
+            }
+            .execute(account, &own, settings, &credentials)
+            .await;
+            match inbox {
+                Ok(done) => report.pulled += done.applied,
+                Err(_) => {
+                    // Détail jamais journalisé : il peut citer le serveur.
+                    tracing::warn!(
+                        account = account.get(),
+                        "boîte de réception d'agenda non traitée"
+                    );
+                }
+            }
         }
         Ok(report)
+    }
+
+    /// Envoi des invitations annoncé par le serveur, relu et mémorisé ;
+    /// sans réponse, le dernier mémorisé.
+    async fn refresh_scheduling(
+        &self,
+        account: AccountId,
+        settings: &RemoteCalendarSettings,
+        credentials: &DavCredentials,
+    ) -> Option<ServerScheduling> {
+        let refreshed = RefreshServerScheduling {
+            client: &self.client,
+            store: &self.store,
+        }
+        .execute(account, settings, credentials)
+        .await;
+        match refreshed {
+            Ok(found) => Some(found),
+            Err(_) => {
+                tracing::warn!(
+                    account = account.get(),
+                    "envoi des invitations par le serveur non relu"
+                );
+                ServerSchedulingStore::scheduling(&self.store, account)
+                    .await
+                    .ok()
+                    .flatten()
+            }
+        }
     }
 
     /// Vue du serveur pour l'agenda `link` : ressources, liste sûre pour
@@ -530,6 +635,7 @@ where
         &self,
         link: &RemoteCalendarLink,
         credentials: &DavCredentials,
+        agent: ScheduleAgent,
         now: Instant,
     ) -> Result<CalendarSyncReport, SyncFailure> {
         let calendar = link.calendar;
@@ -555,7 +661,7 @@ where
             if matches!(action, CalendarSyncAction::Defer { .. }) {
                 settled = false;
             }
-            match self.apply(link, credentials, action, now).await? {
+            match self.apply(link, credentials, agent, action, now).await? {
                 Step::Done => report.count(action),
                 Step::Skipped => {
                     settled = false;
@@ -604,13 +710,13 @@ where
     /// Texte iCalendar d'un objet local écrit sur le serveur.
     fn encode(
         &self,
-        link: &RemoteCalendarLink,
+        agent: ScheduleAgent,
         local: &LocalObject,
         now: Instant,
     ) -> Result<String, SyncFailure> {
         let bytes = self
             .codec
-            .encode_resource(&server_copy(&local.object), now, schedule_agent(link))
+            .encode_resource(&server_copy(&local.object), now, agent)
             .map_err(storage)?;
         String::from_utf8(bytes).map_err(storage)
     }
@@ -619,6 +725,7 @@ where
         &self,
         link: &RemoteCalendarLink,
         credentials: &DavCredentials,
+        agent: ScheduleAgent,
         action: &CalendarSyncAction,
         now: Instant,
     ) -> Result<Step, SyncFailure> {
@@ -696,7 +803,7 @@ where
                 let Some(href) = new_resource_href(url, local.object.uid(), &name) else {
                     return Ok(Step::Skipped);
                 };
-                let body = self.encode(link, local, now)?;
+                let body = self.encode(agent, local, now)?;
                 match self.client.create(url, credentials, &href, &body).await {
                     Ok(etag) => {
                         self.link_to(calendar, href, etag.unwrap_or_else(unknown_etag), local)
@@ -706,7 +813,7 @@ where
                 }
             }
             CalendarSyncAction::PushUpdate { href, etag, local } => {
-                let body = self.encode(link, local, now)?;
+                let body = self.encode(agent, local, now)?;
                 match self
                     .client
                     .update(url, credentials, href, etag, &body)
@@ -793,7 +900,7 @@ pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
     mut emit: impl FnMut(AccountId, Result<CalendarSyncReport, CalendarSyncError>) + Send,
 ) where
     C: CalDavClient + 'static,
-    S: CalendarSyncStore + CalendarStore + CalendarQuery + 'static,
+    S: CalendarSyncStore + CalendarStore + CalendarQuery + ServerSchedulingStore + 'static,
     K: SecretStore + 'static,
     R: SrvResolver + 'static,
     X: CalendarCodec + 'static,

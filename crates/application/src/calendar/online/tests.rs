@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner, StoredCalendar};
 use norelly_domain::calendar::codec::DecodedCalendar;
-use norelly_domain::calendar::remote::{DavUsername, SyncFailure};
+use norelly_domain::calendar::remote::{DavUsername, ScheduleAgent, SyncFailure};
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time};
 use norelly_domain::credentials::Secret;
 use norelly_domain::endpoint::Protocol;
 use norelly_domain::labels::LabelColor;
+use norelly_domain::ports::ServerSchedulingStore;
 use norelly_domain::ports::{
     CalendarCodec, CalendarQuery, CalendarStore, CalendarSyncStore, SecretKey, SecretStore,
     SecretStoreError,
@@ -492,6 +494,79 @@ async fn accounts_are_due_at_start_then_periodically_or_after_a_local_change() {
         vec![w.account]
     );
     assert_eq!(w.online.due_accounts(at(900), None).await, vec![w.account]);
+}
+
+/// Le compte d'adresse [`USER`] ; boîte de réception d'agenda traitée.
+fn scheduled(w: World) -> World {
+    let codec: Arc<dyn CalendarCodec> = Arc::new(w.online.codec.clone());
+    let addresses: AccountAddresses = Arc::new(|_| {
+        Box::pin(async { vec![EmailAddress::parse(USER).unwrap_or_else(|e| panic!("{e}"))] })
+    });
+    World {
+        online: w
+            .online
+            .with_server_scheduling(ServerSchedulingSupport { addresses, codec }),
+        ..w
+    }
+}
+
+const INBOX: &str = "/dav/calendars/alice/inbox/";
+
+#[tokio::test]
+async fn meetings_pushed_to_a_scheduling_server_are_sent_by_it() {
+    let w = scheduled(world().await);
+    model(&w.model).enable_scheduling("alice", USER);
+    linked(&w).await;
+    w.online
+        .store
+        .create_object(
+            w.primary.id,
+            &single_event("reunion@example.com", paris(day(3), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let found = ServerSchedulingStore::scheduling(&w.online.store, w.account)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("envoi non mémorisé"));
+    assert!(found.auto_schedule());
+    assert_eq!(w.online.codec.agents(), [ScheduleAgent::Server]);
+}
+
+#[tokio::test]
+async fn without_server_scheduling_norelly_sends_the_invitations() {
+    let w = scheduled(world().await);
+    linked(&w).await;
+    w.online
+        .store
+        .create_object(
+            w.primary.id,
+            &single_event("reunion@example.com", paris(day(3), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(w.online.codec.agents(), [ScheduleAgent::Client]);
+}
+
+#[tokio::test]
+async fn the_server_inbox_is_processed_at_each_sync() {
+    let w = scheduled(world().await);
+    model(&w.model).enable_scheduling("alice", USER);
+    linked(&w).await;
+    model(&w.model).put(&format!("{INBOX}illisible.ics"), "pas un agenda");
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(remote_paths(&w, INBOX).is_empty());
 }
 
 #[tokio::test]

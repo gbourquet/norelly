@@ -5,7 +5,9 @@
 //   identifiant prérempli, « même mot de passe que pour le courrier »
 //   coché ;
 // - nom du serveur seul saisi : le serveur, inconnu du fournisseur, est
-//   montré et confirmé avant de recevoir le mot de passe du courrier ;
+//   montré et confirmé avant de recevoir le mot de passe du courrier
+//   (« Ne pas envoyer » l'écarte et continue la recherche, ici sans autre
+//   adresse : l'échec est expliqué, la recherche se refait) ;
 //   Rust trouve les agendas (adresse bien
 //   connue, principal, dossier des agendas) ; l'agenda des tâches n'est
 //   pas proposé, l'agenda principal et celui en lecture seule sont
@@ -37,7 +39,15 @@ const button = (name) =>
   );
 const field = (label) => $(`//label[span[normalize-space()="${label}"]]//input`);
 const dialog = () => $(`//*[@role="dialog"][.//*[normalize-space()="${TITLE}"]]`);
-const event = (title) => $(`//*[contains(@class, "event")][.//*[normalize-space()="${title}"]]`);
+// Un événement à heure fixe est un `li.event` qui contient un
+// `button.event-button` : seul le `li` est visé (mode strict).
+const event = (title) =>
+  $(
+    `//li[contains(concat(" ", normalize-space(@class), " "), " event ")][.//*[normalize-space()="${title}"]]`,
+  );
+
+/** Agendas d'événements proposés par la recherche, tous cochés. */
+let proposed = 0;
 
 /** Objets de l'agenda en ligne du faux serveur (port de contrôle). */
 async function remoteObjects() {
@@ -93,9 +103,15 @@ describe("agenda en ligne d'un compte", () => {
     await window.$("button=Rechercher les agendas").click();
     // Serveur inconnu du fournisseur : le mot de passe du courrier ne lui
     // part qu'une fois l'hôte confirmé.
-    await window.$("p*=Le serveur carddav.norelly.test demande").waitForDisplayed({
-      timeout: 20000,
-    });
+    const asking = window.$("p*=Le serveur carddav.norelly.test demande");
+    await asking.waitForDisplayed({ timeout: 20000 });
+    // « Ne pas envoyer » : ce serveur est écarté, la recherche continue ;
+    // sans autre adresse à essayer, l'échec est expliqué.
+    await window.$("button=Ne pas envoyer").click();
+    await window.$("p.error").waitForDisplayed({ timeout: 20000 });
+    await expect(asking).not.toBeExisting();
+    await window.$("button=Rechercher les agendas").click();
+    await asking.waitForDisplayed({ timeout: 20000 });
     await window.$("button=Envoyer le mot de passe à ce serveur").click();
     const choices = window.$("fieldset");
     await choices.waitForDisplayed({ timeout: 20000 });
@@ -104,13 +120,17 @@ describe("agenda en ligne d'un compte", () => {
     await expect(choices.$("span=Tâches")).not.toBeExisting();
     await expect(choices.$("span*=agenda principal")).toBeDisplayed();
     await expect(choices.$("span*=lecture seule")).toBeDisplayed();
-    for (const box of await choices.$$('input[type="checkbox"]')) await expect(box).toBeSelected();
+    const boxes = await choices.$$('input[type="checkbox"]');
+    for (const box of boxes) await expect(box).toBeSelected();
+    // Le faux serveur est partagé entre les scénarios : un agenda partagé
+    // accepté par le scénario du partage (« Famille ») est proposé aussi.
+    proposed = boxes.length;
   });
 
   it("relie les agendas : l'événement du serveur arrive", async () => {
     const window = dialog();
     await window.$("button=Relier").click();
-    await window.$("p*=Relié à 2 agenda(s)").waitForDisplayed({ timeout: 20000 });
+    await window.$(`p*=Relié à ${proposed} agenda(s)`).waitForDisplayed({ timeout: 20000 });
     await window.$("p*=1 en lecture seule").waitForDisplayed();
     await window.$("p*=Dernière synchronisation").waitForDisplayed({ timeout: 30000 });
     await window.$("button=Fermer").click();

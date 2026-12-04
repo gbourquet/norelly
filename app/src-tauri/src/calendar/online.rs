@@ -15,12 +15,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use norelly_application::calendar::online::{
-    CalendarSyncControl, CalendarSyncError, OnlineCalendarError, OnlineCalendars, PasswordChoice,
-    run_calendar_sync_scheduler,
+    AccountAddresses, CalendarSyncControl, CalendarSyncError, OnlineCalendarError, OnlineCalendars,
+    PasswordChoice, ServerSchedulingSupport, run_calendar_sync_scheduler,
 };
 use norelly_calendar::ICalendarCodec;
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::agenda::CalendarName;
+use norelly_domain::calendar::remote::scheduling::ServerScheduling;
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncReport, CollectionState, DavCredentials, DavUrl, DavUsername, ETag,
     Href, ProposedCalendar, RemoteObjectData, ResourceChanges, ResourceListing, ResourceName,
@@ -32,6 +33,7 @@ use norelly_domain::ports::{
     AccountRepository, CalDavClient, CalDavError, CalendarSyncRecord, CalendarSyncStore,
     CalendarSyncStoreError, StoreError,
 };
+use norelly_sqlite::SqliteAccountRepository;
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_webdav::WebDavClient;
 use tauri::State;
@@ -64,6 +66,15 @@ impl AppCalDavClient {
 }
 
 impl CalDavClient for AppCalDavClient {
+    async fn scheduling(
+        &self,
+        start: &DavUrl,
+        origin: &SecretOrigin,
+        credentials: &DavCredentials,
+    ) -> Result<ServerScheduling, CalDavError> {
+        self.https()?.scheduling(start, origin, credentials).await
+    }
+
     async fn discover(
         &self,
         start: &DavUrl,
@@ -180,19 +191,17 @@ impl OnlineCalendarServices {
         store: SqliteCalendarStore,
         secrets: AppSecrets,
         srv: AppSrvResolver,
+        accounts: SqliteAccountRepository,
     ) -> Self {
         let client = match client {
             Ok(client) => AppCalDavClient::Https(client),
             Err(reason) => AppCalDavClient::Unavailable(reason),
         };
         Self {
-            online: Arc::new(OnlineCalendars::new(
-                client,
-                store,
-                secrets,
-                srv,
-                ICalendarCodec,
-            )),
+            online: Arc::new(
+                OnlineCalendars::new(client, store, secrets, srv, ICalendarCodec)
+                    .with_server_scheduling(server_scheduling(accounts)),
+            ),
             control: Arc::new(CalendarSyncControl::default()),
             started: AtomicBool::new(false),
         }
@@ -219,6 +228,25 @@ impl OnlineCalendarServices {
             system_now,
             emit,
         ));
+    }
+}
+
+/// Invitations envoyées par le serveur : adresse de chaque compte, relue
+/// à chaque synchronisation ; messages de la boîte de réception d'agenda
+/// lus par le traducteur iCalendar.
+fn server_scheduling(accounts: SqliteAccountRepository) -> ServerSchedulingSupport {
+    let addresses: AccountAddresses = Arc::new(move |account| {
+        let accounts = accounts.clone();
+        Box::pin(async move {
+            match accounts.get(account).await {
+                Ok(Some(found)) => vec![found.address().clone()],
+                _ => Vec::new(),
+            }
+        })
+    });
+    ServerSchedulingSupport {
+        addresses,
+        codec: Arc::new(ICalendarCodec),
     }
 }
 

@@ -689,6 +689,7 @@ impl AppState {
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 Arc::clone(&secrets),
                 online_srv,
+                SqliteAccountRepository::new(db.clone()),
             ),
             sharing: SharingServices::new(
                 norelly_webdav::WebDavClient::new(&tls).map_err(|e| e.to_string()),

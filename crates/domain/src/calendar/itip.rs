@@ -61,24 +61,48 @@ pub fn participant_name(raw: &str) -> String {
     super::event::clean_single_line(&kept, MAX_PARTICIPANT_NAME_CHARS)
 }
 
-/// Nom d'un organisateur ou d'un participant à afficher : sans caractère
-/// invisible ni de mise en forme (contrôles bidirectionnels compris), ni
-/// caractère de contrôle ; vide s'il imite une adresse
-/// ([`crate::sender::imitates_address`]), comme pour l'expéditeur d'un
-/// mail : l'adresse, seule information fiable, s'affiche alors à sa place.
+/// Nom d'un organisateur ou d'un participant à afficher : caractères
+/// invisibles et de mise en forme retirés (contrôles bidirectionnels
+/// compris), sauf un liant entre deux caractères visibles (persan, émoji
+/// composé, voir [`super::event::clean_single_line`]) et un sélecteur de
+/// variante (émoji) ; caractères de contrôle remplacés par une espace.
+/// Vide s'il ne garde rien de visible, s'il imite une adresse
+/// ([`crate::sender::imitates_address`]) ou s'il contient un nom de
+/// domaine ([`crate::sender::names_a_domain`]) : comme pour l'expéditeur
+/// d'un mail, l'adresse, seule information fiable, s'affiche alors à sa
+/// place.
 #[must_use]
 pub fn shown_participant_name(name: &str) -> String {
-    let visible: String = name
+    let kept: String = name
         .chars()
-        .filter(|&c| !c.is_control() && !crate::contacts::is_invisible(c))
+        .filter(|&c| !crate::contacts::is_invisible(c) || is_joiner(c) || is_variation_selector(c))
         .collect();
-    let visible = visible.trim();
-    if crate::sender::imitates_address(visible) {
+    let shown = super::event::clean_single_line(&kept, MAX_PARTICIPANT_NAME_CHARS);
+    let has_visible = shown
+        .chars()
+        .any(|c| !c.is_whitespace() && !crate::contacts::is_invisible(c));
+    if !has_visible
+        || crate::sender::imitates_address(&shown)
+        || crate::sender::names_a_domain(&shown)
+    {
         String::new()
     } else {
-        visible.to_owned()
+        shown
     }
 }
+
+/// Liant de largeur nulle (U+200C, U+200D) : gardé ou non selon sa place
+/// par [`super::event::clean_single_line`].
+const fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// Sélecteur de variante (VS1 à VS256) : choisit la forme d'un émoji ou
+/// d'un idéogramme, sans rien afficher seul.
+const fn is_variation_selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
 /// Taille maximale des paramètres inconnus d'un organisateur ou d'un
 /// participant, en octets.
 pub const MAX_PARTICIPANT_PARAMS_BYTES: usize = 1024;

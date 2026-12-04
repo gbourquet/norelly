@@ -81,7 +81,7 @@ pub(super) const MAX_EVENT_DATA_BYTES: usize = 2 * WORST_EVENT_BYTES;
 
 /// Défaut d'un événement en base, sans rien de son contenu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Defect {
+pub(crate) enum Defect {
     TooLarge,
     Json,
     Time,
@@ -107,7 +107,7 @@ impl fmt::Display for Defect {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-enum TimeRecord {
+pub(crate) enum TimeRecord {
     #[serde(rename = "d")]
     Date(i64),
     #[serde(rename = "f")]
@@ -119,7 +119,7 @@ enum TimeRecord {
 }
 
 impl TimeRecord {
-    fn of(time: &EventTime) -> Self {
+    pub(crate) fn of(time: &EventTime) -> Self {
         match time {
             EventTime::Date(date) => Self::Date(date.days_since_epoch()),
             EventTime::Floating(local) => Self::Floating(local.seconds_since_epoch()),
@@ -130,7 +130,7 @@ impl TimeRecord {
         }
     }
 
-    fn into_time(self) -> Result<EventTime, Defect> {
+    pub(crate) fn into_time(self) -> Result<EventTime, Defect> {
         let wall = |seconds| DateTime::from_seconds_since_epoch(seconds).ok_or(Defect::Time);
         Ok(match self {
             Self::Date(days) => {

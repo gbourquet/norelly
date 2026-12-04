@@ -1,0 +1,186 @@
+//! Tâche telle que stockée en JSON (colonne `tasks.data`), relue puis
+//! revalidée par le domaine ([`Task::from_stored`]). Le `UID` est dans sa
+//! propre colonne, les propriétés inconnues aussi. Les dates sont stockées
+//! comme celles des événements ([`TimeRecord`]) ; l'instant de fin en
+//! secondes Unix.
+
+use std::fmt;
+
+use norelly_domain::calendar::event::OpaqueProperties;
+use norelly_domain::calendar::time::{Instant, MAX_TIME_ZONE_ID_LEN};
+use norelly_domain::ports::StoreError;
+use norelly_domain::tasks::task::{
+    MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS, Task, TaskError, TaskInput, TaskStatus,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::calendar::record::TimeRecord;
+
+/// Octets au plus d'une chaîne JSON de `chars` caractères (échappement
+/// `\u00XX` dans le pire cas).
+const fn json_text(chars: usize) -> usize {
+    2 + 6 * chars
+}
+
+/// Octets au plus du JSON d'une tâche que le domaine accepte : titre,
+/// notes, échéance, plus 256 octets de clés et de nombres.
+const WORST_TASK_BYTES: usize = 256
+    + json_text(MAX_TASK_TITLE_CHARS)
+    + json_text(MAX_TASK_NOTES_CHARS)
+    + 64
+    + json_text(MAX_TIME_ZONE_ID_LEN);
+
+/// Taille maximale relue de la colonne `data` : le double de
+/// [`WORST_TASK_BYTES`], marge pour les champs à venir. Au-delà, la ligne
+/// est écartée sans être lue.
+pub(super) const MAX_TASK_DATA_BYTES: usize = 2 * WORST_TASK_BYTES;
+
+/// Défaut d'une tâche en base, sans rien de son contenu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TaskDefect {
+    TooLarge,
+    Json,
+    Time,
+    Task(TaskError),
+}
+
+impl fmt::Display for TaskDefect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge => f.write_str("JSON trop gros"),
+            Self::Json => f.write_str("JSON illisible"),
+            Self::Time => f.write_str("date, fuseau ou instant hors bornes"),
+            // Refus du domaine : une nature, jamais une valeur.
+            Self::Task(e) => write!(f, "tâche refusée : {e}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+enum StatusRecord {
+    #[serde(rename = "NEEDS-ACTION")]
+    NeedsAction,
+    #[serde(rename = "IN-PROCESS")]
+    InProcess,
+    #[serde(rename = "COMPLETED")]
+    Completed,
+    #[serde(rename = "CANCELLED")]
+    Cancelled,
+}
+
+impl StatusRecord {
+    const fn of(status: TaskStatus) -> Self {
+        match status {
+            TaskStatus::NeedsAction => Self::NeedsAction,
+            TaskStatus::InProcess => Self::InProcess,
+            TaskStatus::Completed => Self::Completed,
+            TaskStatus::Cancelled => Self::Cancelled,
+        }
+    }
+
+    const fn status(self) -> TaskStatus {
+        match self {
+            Self::NeedsAction => TaskStatus::NeedsAction,
+            Self::InProcess => TaskStatus::InProcess,
+            Self::Completed => TaskStatus::Completed,
+            Self::Cancelled => TaskStatus::Cancelled,
+        }
+    }
+}
+
+/// Tâche en JSON : les champs vides ne sont pas écrits.
+#[derive(Debug, Serialize, Deserialize)]
+struct TaskRecord {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    due: Option<TimeRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<StatusRecord>,
+    /// Instant de fin, secondes Unix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed: Option<i64>,
+}
+
+/// JSON de la tâche `task` (sans son `UID` ni ses propriétés inconnues).
+pub(super) fn encode(task: &Task) -> Result<String, StoreError> {
+    let input = task.input();
+    let record = TaskRecord {
+        title: input.title.clone(),
+        notes: input.notes.clone(),
+        due: input.due.as_ref().map(TimeRecord::of),
+        status: input.status.map(StatusRecord::of),
+        completed: input.completed.map(Instant::unix_seconds),
+    };
+    serde_json::to_string(&record).map_err(|e| StoreError(format!("tâche en JSON : {e}")))
+}
+
+/// Tâche `uid` relue de `data` et de ses propriétés inconnues `extra`,
+/// revalidée par le domaine.
+pub(super) fn decode(uid: &str, data: &str, extra: String) -> Result<Task, TaskDefect> {
+    if data.len() > MAX_TASK_DATA_BYTES {
+        return Err(TaskDefect::TooLarge);
+    }
+    let record: TaskRecord = serde_json::from_str(data).map_err(|_| TaskDefect::Json)?;
+    let mut input = TaskInput::new(uid);
+    input.title = record.title;
+    input.notes = record.notes;
+    input.due = record
+        .due
+        .map(TimeRecord::into_time)
+        .transpose()
+        .map_err(|_| TaskDefect::Time)?;
+    input.status = record.status.map(StatusRecord::status);
+    input.completed = record
+        .completed
+        .map(Instant::from_unix_seconds)
+        .transpose()
+        .map_err(|_| TaskDefect::Time)?;
+    input.extra = OpaqueProperties::new(extra).map_err(|_| TaskDefect::TooLarge)?;
+    Task::from_stored(input).map_err(TaskDefect::Task)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use norelly_test_support::tasks_contracts::{other_tasks, sample_tasks};
+
+    #[test]
+    fn aller_retour_de_chaque_forme() {
+        for task in sample_tasks().into_iter().chain(other_tasks()) {
+            let data = encode(&task).unwrap();
+            let extra = task.input().extra.as_str().to_owned();
+            assert_eq!(decode(task.uid(), &data, extra).unwrap(), task);
+        }
+    }
+
+    #[test]
+    fn json_hostile_ecarte() {
+        assert_eq!(decode("u", "{", String::new()), Err(TaskDefect::Json));
+        assert_eq!(
+            decode("u", r#"{"title":"a\nb"}"#, String::new()),
+            Err(TaskDefect::Task(TaskError::InvalidCharacter(
+                norelly_domain::tasks::task::TaskField::Title
+            )))
+        );
+        assert_eq!(
+            decode("u", r#"{"due":{"d":99999999}}"#, String::new()),
+            Err(TaskDefect::Time)
+        );
+        assert_eq!(
+            decode("u", r#"{"status":"X-INCONNU"}"#, String::new()),
+            Err(TaskDefect::Json)
+        );
+        assert_eq!(
+            decode("u", &" ".repeat(MAX_TASK_DATA_BYTES + 1), String::new()),
+            Err(TaskDefect::TooLarge)
+        );
+        assert_eq!(
+            decode("", "{}", String::new()),
+            Err(TaskDefect::Task(TaskError::NoUid))
+        );
+    }
+}

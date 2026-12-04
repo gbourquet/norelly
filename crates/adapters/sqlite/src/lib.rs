@@ -5,7 +5,8 @@
 //!   côté écriture, `FolderTreeQuery` et `MessageListQuery` côté lecture ;
 //! - carnet d'adresses ([`contacts`]) : `ContactBook` et `ContactDirectory` ;
 //! - agenda ([`calendar`]) : `CalendarStore` et `CalendarQuery` ; rappels
-//!   ([`reminders`]) : `ReminderStore`.
+//!   ([`reminders`]) : `ReminderStore` ;
+//! - tâches ([`tasks`]) : `TaskStore` et `TaskQuery`.
 //!
 //! Mode WAL : un seul rédacteur (connexion protégée par un verrou) et un
 //! pool de lecteurs en lecture seule, utilisés depuis `spawn_blocking`.
@@ -29,6 +30,7 @@ pub mod mail;
 pub mod preferences;
 pub mod reminders;
 pub mod search;
+pub mod tasks;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -113,6 +115,7 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0037_agenda_en_ligne.sql")),
         M::up(include_str!("../migrations/0038_envoi_par_le_serveur.sql")),
         M::up(include_str!("../migrations/0039_date_de_liaison.sql")),
+        M::up(include_str!("../migrations/0040_taches.sql")),
     ])
 }
 

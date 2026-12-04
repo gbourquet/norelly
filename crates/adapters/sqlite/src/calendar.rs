@@ -16,7 +16,7 @@
 //! de la lecture et signalé une fois dans le journal, sans son contenu ;
 //! il se remplace et se supprime normalement.
 
-mod record;
+pub(crate) mod record;
 mod remote;
 mod scheduling;
 mod search;

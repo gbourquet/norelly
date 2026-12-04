@@ -1,0 +1,71 @@
+use norelly_test_support::tasks_contracts::{sample_tasks, task_store_contract};
+
+use super::*;
+
+async fn database() -> Result<Database, StoreError> {
+    Database::open_in_memory(norelly_test_support::contact_import_contracts::FakeNfc)
+        .map_err(|e| StoreError(e.to_string()))
+}
+
+#[tokio::test]
+async fn sqlite_task_store_passes_contract() -> Result<(), TaskStoreError> {
+    let db = database().await?;
+    task_store_contract(&SqliteTaskStore::new(db.clone())).await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Une ligne illisible (base modifiée à la main) est écartée sans couper
+/// la pagination ni le reste de la liste.
+#[tokio::test]
+async fn corrupted_task_is_skipped_without_ending_the_pages() -> Result<(), TaskStoreError> {
+    let db = database().await?;
+    let store = SqliteTaskStore::new(db.clone());
+    let list = store
+        .create_task_list(
+            &TaskList {
+                name: TaskListName::new("Liste").unwrap_or_else(|e| panic!("{e}")),
+            },
+            true,
+        )
+        .await?;
+    let mut ids = Vec::new();
+    for (i, task) in sample_tasks().into_iter().enumerate() {
+        let mut input = task.into_input();
+        input.uid = format!("{i}@t");
+        input.status = None;
+        input.completed = None;
+        let task = Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
+        ids.push(store.create_task(list.id, &task).await?.id);
+    }
+    let third = store
+        .create_task(list.id, &sample_tasks().remove(0).reopened())
+        .await?;
+    ids.push(third.id);
+    let broken = ids[1];
+    db.run(move |c| {
+        c.execute("UPDATE tasks SET data = '{' WHERE id = ?1", [broken.get()])
+            .map_err(store_error)
+    })
+    .await?;
+
+    assert_eq!(store.task(broken).await?, None);
+    let first = store
+        .tasks(list.id, TaskFilter::Open, None, TaskPageSize::new(1))
+        .await?;
+    let second = store
+        .tasks(list.id, TaskFilter::Open, first.next, TaskPageSize::new(1))
+        .await?;
+    assert_eq!(second.tasks, vec![], "ligne illisible écartée");
+    assert!(second.next.is_some(), "la pagination continue");
+    let third_page = store
+        .tasks(list.id, TaskFilter::Open, second.next, TaskPageSize::new(1))
+        .await?;
+    assert_eq!(
+        third_page.tasks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        vec![third.id]
+    );
+    // La ligne illisible se supprime normalement.
+    assert!(store.delete_task(broken).await?);
+    Ok(())
+}

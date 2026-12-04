@@ -28,8 +28,11 @@ async function waitForPort(port, timeoutMs) {
   throw new Error(`aucun pilote ne répond sur le port ${port}`);
 }
 
-/** Un processus de l'application tourne-t-il encore ? (Linux : `/proc`.) */
+/** Un processus de l'application tourne-t-il encore ? (Linux : `/proc`.)
+ * Un binaire recompilé pendant qu'il tournait apparaît suivi de
+ * « (deleted) » : c'est encore l'application. */
 async function applicationRunning(binary) {
+  const replaced = `${binary} (deleted)`;
   let entries;
   try {
     entries = await readdir("/proc");
@@ -39,7 +42,8 @@ async function applicationRunning(binary) {
   for (const pid of entries) {
     if (!/^\d+$/.test(pid)) continue;
     try {
-      if ((await readlink(`/proc/${pid}/exe`)) === binary) return true;
+      const exe = await readlink(`/proc/${pid}/exe`);
+      if (exe === binary || exe === replaced) return true;
     } catch {
       // Processus terminé entre-temps, ou d'un autre utilisateur.
     }

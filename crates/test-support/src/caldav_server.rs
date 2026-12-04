@@ -320,9 +320,9 @@ struct Shared {
 /// une boîte de réception qui désigne l'agenda par défaut. Objets par
 /// `PROPFIND`, `REPORT calendar-multiget` et `sync-collection`, `PUT`
 /// (`If-Match`, `If-None-Match: *`) et `DELETE` (`If-Match`). Identifiants
-/// en HTTP Basic, demandés par 401. Disponibilités (RFC 6638) : le
-/// principal annonce la boîte d'envoi du [`FreeBusyModel`] s'il en a une ;
-/// un `POST` `text/calendar` vers elle reçoit un `schedule-response`.
+/// en HTTP Basic, demandés par 401. Disponibilités (RFC 6638) : un `POST`
+/// `text/calendar` vers la boîte d'envoi du modèle reçoit un
+/// `schedule-response` d'après le [`FreeBusyModel`].
 #[derive(Debug, Clone)]
 pub struct FakeCalDavServer {
     shared: Arc<Shared>,
@@ -389,7 +389,7 @@ impl FakeCalDavServer {
         Arc::clone(&self.shared.model)
     }
 
-    /// Boîte d'envoi et disponibilités servies (aucune boîte d'abord).
+    /// Disponibilités servies sur la boîte d'envoi du modèle.
     #[must_use]
     pub fn free_busy(&self) -> Arc<Mutex<FreeBusyModel>> {
         Arc::clone(&self.shared.free_busy)
@@ -449,19 +449,6 @@ fn scheduling_props(model: &CalDavModel) -> String {
         props.push_str("</c:calendar-user-address-set>");
     }
     props
-}
-
-/// Boîte d'envoi des disponibilités, si le modèle en annonce une.
-fn free_busy_outbox(shared: &Shared) -> String {
-    lock(&shared.free_busy)
-        .outbox
-        .as_ref()
-        .map_or_else(String::new, |o| {
-            format!(
-                "<c:schedule-outbox-URL><d:href>{}</d:href></c:schedule-outbox-URL>",
-                escape(o)
-            )
-        })
 }
 
 /// Propriétés d'un agenda du modèle.
@@ -571,7 +558,7 @@ fn handle(request: &Request, shared: &Shared) -> RawResponse {
                 &format!(
                     "<c:calendar-home-set><d:href>{home}</d:href></c:calendar-home-set>\
                      <d:resourcetype><d:principal/></d:resourcetype>{}",
-                    scheduling_props(&model) + &free_busy_outbox(shared)
+                    scheduling_props(&model)
                 ),
             ),
             None,
@@ -581,7 +568,7 @@ fn handle(request: &Request, shared: &Shared) -> RawResponse {
             headers: vec![("DAV".into(), model.dav_header())],
             body: Vec::new(),
         },
-        "POST" if lock(&shared.free_busy).outbox.as_deref() == Some(path) => {
+        "POST" if model.outbox.as_deref() == Some(path) => {
             if !request
                 .header("content-type")
                 .is_some_and(|t| t.starts_with("text/calendar"))

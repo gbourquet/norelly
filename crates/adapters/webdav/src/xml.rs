@@ -24,13 +24,13 @@ pub const ENTRIES_PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getetag/></d:prop></d:propfind>";
 
 /// Découverte CalDAV (RFC 4791, RFC 6638, RFC 6578) : principal,
-/// dossier des agendas, agenda par défaut, boîte d'envoi, type, nom, couleur,
+/// dossier des agendas, agenda par défaut, type, nom, couleur,
 /// composants, droits, rapports, étiquette et jeton.
 pub const CALDAV_DISCOVERY_PROPFIND: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" \
 xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:a=\"http://apple.com/ns/ical/\"><d:prop>\
 <d:current-user-principal/><c:calendar-home-set/><c:schedule-default-calendar-URL/>\
-<c:schedule-outbox-URL/><d:resourcetype/><d:displayname/><a:calendar-color/><c:supported-calendar-component-set/>\
+<d:resourcetype/><d:displayname/><a:calendar-color/><c:supported-calendar-component-set/>\
 <d:current-user-privilege-set/><d:supported-report-set/><cs:getctag/><d:sync-token/>\
 </d:prop></d:propfind>";
 
@@ -726,21 +726,6 @@ END:VCARD]]></card:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d
             Some("BEGIN:VCALENDAR")
         );
         assert_eq!(responses[3].components, None);
-    }
-
-    #[test]
-    fn the_schedule_outbox_is_read() {
-        let xml = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-<d:response><d:href>/p/u/</d:href><d:propstat><d:prop>
-<c:schedule-outbox-URL><d:href>/cal/u/outbox/</d:href></c:schedule-outbox-URL>
-</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
-</d:multistatus>"#;
-        let responses = parse(xml).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            responses[0].schedule_outbox.as_deref(),
-            Some("/cal/u/outbox/")
-        );
-        assert!(CALDAV_DISCOVERY_PROPFIND.contains("<c:schedule-outbox-URL/>"));
     }
 
     #[test]

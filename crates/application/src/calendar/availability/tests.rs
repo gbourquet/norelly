@@ -12,7 +12,7 @@ use norelly_test_support::calendar_contracts::{FakeRecurrenceExpander, FakeTimeZ
 use norelly_test_support::calendar_store_contracts::{
     InMemoryCalendarStore, paris, series, single_event,
 };
-use norelly_test_support::calendar_sync_contracts::sample_settings;
+use norelly_test_support::calendar_sync_contracts::dav_url;
 use norelly_test_support::freebusy_contracts::{FakeFreeBusyClient, FreeBusyModel, credentials};
 
 use super::*;
@@ -97,19 +97,21 @@ fn query(attendees: &[&str], remote: Option<RemoteAccess>) -> AvailabilityQuery 
     }
 }
 
-fn access() -> RemoteAccess {
+/// Accès au serveur ; sa boîte d'envoi est celle annoncée pour l'envoi
+/// des invitations, s'il en annonce une.
+fn access_with(outbox: bool) -> RemoteAccess {
     RemoteAccess {
-        settings: sample_settings("u"),
         credentials: credentials("u", "secret"),
+        outbox: outbox.then(|| dav_url("https://dav.exemple.fr/dav/outbox/u/")),
     }
 }
 
-fn server(outbox: bool) -> Arc<Mutex<FreeBusyModel>> {
-    let mut model = if outbox {
-        FreeBusyModel::with_outbox("/dav/outbox/u/")
-    } else {
-        FreeBusyModel::default()
-    };
+fn access() -> RemoteAccess {
+    access_with(true)
+}
+
+fn server() -> Arc<Mutex<FreeBusyModel>> {
+    let mut model = FreeBusyModel::default();
     // Ana est occupée le lundi de 9 h à 12 h et de 13 h à 18 h (Paris,
     // UTC+2 en juin).
     model.set_busy(
@@ -151,7 +153,7 @@ async fn propres_disponibilites_depuis_l_agenda_local() {
         ),
     ])
     .await;
-    let client = FakeFreeBusyClient::new(server(true), "u", "secret");
+    let client = FakeFreeBusyClient::new(server(), "u", "secret");
     let availability = read(&store, &client, &query(&[], None)).await;
     assert_eq!(
         availability.own,
@@ -187,7 +189,7 @@ async fn propres_disponibilites_depuis_l_agenda_local() {
 #[tokio::test]
 async fn disponibilites_des_participants_par_le_serveur() {
     let store = store_with(vec![single_event("reunion", paris(day(1), 10, 0))]).await;
-    let client = FakeFreeBusyClient::new(server(true), "u", "secret");
+    let client = FakeFreeBusyClient::new(server(), "u", "secret");
     let availability = read(
         &store,
         &client,
@@ -222,7 +224,7 @@ async fn disponibilites_des_participants_par_le_serveur() {
 #[tokio::test]
 async fn sans_agenda_en_ligne_seulement_ses_disponibilites() {
     let store = store_with(vec![]).await;
-    let client = FakeFreeBusyClient::new(server(true), "u", "secret");
+    let client = FakeFreeBusyClient::new(server(), "u", "secret");
     let availability = read(&store, &client, &query(&["ana@exemple.fr"], None)).await;
     assert_eq!(availability.source, AttendeeSource::NotLinked);
     assert_eq!(
@@ -243,7 +245,7 @@ async fn sans_agenda_en_ligne_seulement_ses_disponibilites() {
 #[tokio::test]
 async fn serveur_injoignable_ou_sans_boite_d_envoi() {
     let store = store_with(vec![]).await;
-    let offline = FakeFreeBusyClient::new(server(true), "u", "secret");
+    let offline = FakeFreeBusyClient::new(server(), "u", "secret");
     offline.set_offline(true);
     let request = query(&["ana@exemple.fr"], Some(access()));
     let availability = read(&store, &offline, &request).await;
@@ -257,12 +259,13 @@ async fn serveur_injoignable_ou_sans_boite_d_envoi() {
         Some(&slot(local(1, 9, 0), local(1, 10, 0)))
     );
 
-    let refused = FakeFreeBusyClient::new(server(true), "u", "autre");
+    let refused = FakeFreeBusyClient::new(server(), "u", "autre");
     let availability = read(&store, &refused, &request).await;
     assert_eq!(availability.source, AttendeeSource::Unavailable);
 
-    let no_outbox = FakeFreeBusyClient::new(server(false), "u", "secret");
-    let availability = read(&store, &no_outbox, &request).await;
+    let client = FakeFreeBusyClient::new(server(), "u", "secret");
+    let no_outbox = query(&["ana@exemple.fr"], Some(access_with(false)));
+    let availability = read(&store, &client, &no_outbox).await;
     assert_eq!(availability.source, AttendeeSource::NotSupported);
 }
 
@@ -276,7 +279,7 @@ async fn agenda_illisible_signale() {
         RecurrenceEnd::Count(3),
     )])
     .await;
-    let client = FakeFreeBusyClient::new(server(true), "u", "secret");
+    let client = FakeFreeBusyClient::new(server(), "u", "secret");
     let availability = read(&store, &client, &query(&[], None)).await;
     assert!(availability.own_incomplete);
 }
@@ -288,7 +291,7 @@ async fn la_reunion_modifiee_n_occupe_pas_son_creneau() {
         single_event("autre", paris(day(1), 14, 0)),
     ])
     .await;
-    let client = FakeFreeBusyClient::new(server(true), "u", "secret");
+    let client = FakeFreeBusyClient::new(server(), "u", "secret");
     let mut request = query(&[], None);
     request.exclude = Some("reunion".to_owned());
     let availability = read(&store, &client, &request).await;

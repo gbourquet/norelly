@@ -3724,20 +3724,10 @@ pub trait ServerSchedulingStore: Send + Sync {
 /// Disponibilités demandées au serveur d'agenda en ligne du compte
 /// (adaptateur `webdav`) : même politique de transport que
 /// [`CalDavClient`] (HTTPS seulement, HTTP Basic, secret envoyé à la seule
-/// origine validée par le domaine, adresses citées revalidées).
+/// origine validée par le domaine). La boîte d'envoi est celle annoncée par
+/// le serveur pour l'envoi des invitations, déjà revalidée
+/// ([`crate::calendar::remote::scheduling::ServerScheduling::outbox`]).
 pub trait FreeBusyClient: Send + Sync {
-    /// Boîte d'envoi du compte (`schedule-outbox-URL`, RFC 6638 § 2.1),
-    /// trouvée depuis l'adresse `server` (`current-user-principal`, puis
-    /// le principal) ; `None` si le serveur n'en annonce pas. L'adresse
-    /// citée n'est retenue que si `origin` l'admet
-    /// ([`crate::calendar::remote::SecretOrigin::cite`]).
-    fn schedule_outbox(
-        &self,
-        server: &crate::calendar::remote::DavUrl,
-        origin: &crate::calendar::remote::SecretOrigin,
-        credentials: &crate::calendar::remote::DavCredentials,
-    ) -> impl Future<Output = Result<Option<crate::calendar::remote::DavUrl>, CalDavError>> + Send;
-
     /// Poste `request` sur la boîte d'envoi `outbox` (`POST`,
     /// `text/calendar`) et rend la réponse de chaque destinataire
     /// (`schedule-response`), brute : le domaine la revalide

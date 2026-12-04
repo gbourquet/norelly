@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::expansion::ExpansionRange;
 use norelly_domain::calendar::freebusy::FreeBusyRequest;
-use norelly_domain::calendar::remote::{DavUrl, SecretOrigin};
+use norelly_domain::calendar::remote::DavUrl;
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{CalDavError, FreeBusyClient};
 use norelly_test_support::caldav_server::{CalDavModel, FakeCalDavServer, RawResponse};
@@ -52,58 +52,42 @@ fn request() -> FreeBusyRequest {
     .unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn set_outbox(server: &FakeCalDavServer, outbox: &str) {
-    server
-        .free_busy()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .outbox = Some(outbox.to_owned());
+/// Boîte d'envoi annoncée par le serveur pour l'envoi des invitations.
+fn outbox(server: &FakeCalDavServer) -> DavUrl {
+    let model = server.model();
+    let mut model = model.lock().unwrap_or_else(PoisonError::into_inner);
+    model.enable_scheduling(USER, "alice@exemple.fr");
+    let path = model.outbox.clone().unwrap_or_default();
+    drop(model);
+    at(server, &path)
 }
 
 #[tokio::test]
 async fn the_client_honours_the_contract() {
     let (_ca, server, client) = setup().await;
-    let result = free_busy_client_contract(
-        &client,
-        &server.free_busy(),
-        &url(&server.url()),
-        USER,
-        PASSWORD,
-    )
-    .await;
+    let outbox = outbox(&server);
+    let result =
+        free_busy_client_contract(&client, &server.free_busy(), &outbox, USER, PASSWORD).await;
     assert_eq!(result, Ok(()));
-    // Le mot de passe n'est parti qu'après la demande du serveur.
-    let first = server.requests().into_iter().next();
-    assert_eq!(first.map(|r| r.authorized), Some(false));
-}
-
-#[tokio::test]
-async fn an_outbox_outside_the_origin_is_not_followed() {
-    let (_ca, server, client) = setup().await;
-    set_outbox(&server, "https://evil.example/outbox/");
-    let root = url(&server.url());
-    let found = client
-        .schedule_outbox(
-            &root,
-            &SecretOrigin::of(&root),
-            &credentials(USER, PASSWORD),
-        )
-        .await;
-    assert_eq!(found, Ok(None));
-    assert!(server.requests().iter().all(|r| r.method != "POST"));
+    let posts: Vec<_> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "POST")
+        .collect();
+    assert!(posts.iter().all(|r| r.path == outbox.path()));
 }
 
 #[tokio::test]
 async fn hostile_or_failed_answers_are_refused() {
     let (_ca, server, client) = setup().await;
-    set_outbox(&server, "/dav/outbox/alice/");
-    let outbox = at(&server, "/dav/outbox/alice/");
+    let outbox = outbox(&server);
+    let path = outbox.path().to_owned();
     let ok = credentials(USER, PASSWORD);
 
     // Réponse démesurée.
     server.override_response(
         "POST",
-        "/dav/outbox/alice/",
+        &path,
         RawResponse {
             status: 200,
             headers: vec![("Content-Type".into(), "application/xml".into())],
@@ -118,7 +102,7 @@ async fn hostile_or_failed_answers_are_refused() {
     // Requête refusée par le serveur.
     server.override_response(
         "POST",
-        "/dav/outbox/alice/",
+        &path,
         RawResponse {
             status: 403,
             headers: Vec::new(),
@@ -133,7 +117,7 @@ async fn hostile_or_failed_answers_are_refused() {
     // XML illisible.
     server.override_response(
         "POST",
-        "/dav/outbox/alice/",
+        &path,
         RawResponse {
             status: 200,
             headers: vec![("Content-Type".into(), "application/xml".into())],

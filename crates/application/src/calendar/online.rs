@@ -435,9 +435,10 @@ where
         out
     }
 
-    /// Accès au serveur de l'agenda en ligne du compte (adresse et
-    /// identifiants du trousseau), pour demander les disponibilités des
-    /// participants ; aucun s'il n'est pas relié ou si le mot de passe
+    /// Accès au serveur de l'agenda en ligne du compte, pour demander les
+    /// disponibilités des participants : identifiants du trousseau et
+    /// boîte d'envoi de l'envoi des invitations (mémorisée, sinon relue
+    /// sur le serveur) ; aucun s'il n'est pas relié ou si le mot de passe
     /// manque.
     pub async fn remote_access(&self, account: AccountId) -> Option<RemoteAccess> {
         let settings = self.store.settings(account).await.ok()??;
@@ -446,12 +447,25 @@ where
             .get(&SecretKey::for_caldav(account))
             .await
             .ok()??;
+        let credentials = DavCredentials {
+            username: settings.username().clone(),
+            password,
+        };
+        let stored = ServerSchedulingStore::scheduling(&self.store, account)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.outbox().cloned());
+        let outbox = match stored {
+            Some(outbox) => Some(outbox),
+            None => self
+                .refresh_scheduling(account, &settings, &credentials)
+                .await
+                .and_then(|s| s.outbox().cloned()),
+        };
         Some(RemoteAccess {
-            credentials: DavCredentials {
-                username: settings.username().clone(),
-                password,
-            },
-            settings,
+            credentials,
+            outbox,
         })
     }
 

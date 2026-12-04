@@ -21,6 +21,7 @@ use norelly_application::calendar::online::{
 use norelly_calendar::ICalendarCodec;
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::agenda::CalendarName;
+use norelly_domain::calendar::freebusy::{FreeBusyAnswer, FreeBusyRequest};
 use norelly_domain::calendar::remote::scheduling::ServerScheduling;
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncReport, CollectionState, DavCredentials, DavUrl, DavUsername, ETag,
@@ -31,7 +32,7 @@ use norelly_domain::carddav::validate_password;
 use norelly_domain::credentials::Secret;
 use norelly_domain::ports::{
     AccountRepository, CalDavClient, CalDavError, CalendarSyncRecord, CalendarSyncStore,
-    CalendarSyncStoreError, StoreError,
+    CalendarSyncStoreError, FreeBusyClient, StoreError,
 };
 use norelly_sqlite::SqliteAccountRepository;
 use norelly_sqlite::calendar::SqliteCalendarStore;
@@ -166,6 +167,17 @@ impl CalDavClient for AppCalDavClient {
     }
 }
 
+impl FreeBusyClient for AppCalDavClient {
+    async fn query(
+        &self,
+        outbox: &DavUrl,
+        credentials: &DavCredentials,
+        request: &FreeBusyRequest,
+    ) -> Result<Vec<FreeBusyAnswer>, CalDavError> {
+        self.https()?.query(outbox, credentials, request).await
+    }
+}
+
 /// Agenda en ligne de l'application : client HTTPS, stockage SQLite,
 /// trousseau, résolveur SRV du système, traducteur iCalendar réel.
 pub type AppOnlineCalendars = OnlineCalendars<
@@ -205,6 +217,12 @@ impl OnlineCalendarServices {
             control: Arc::new(CalendarSyncControl::default()),
             started: AtomicBool::new(false),
         }
+    }
+
+    /// Agenda en ligne des comptes (client, stockage, trousseau).
+    #[must_use]
+    pub fn online(&self) -> &AppOnlineCalendars {
+        &self.online
     }
 
     /// Un agenda a été modifié ici : synchronisation quelques secondes

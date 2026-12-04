@@ -953,6 +953,12 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/application/src/calendar/sharing.rs`,
   `crates/adapters/sqlite/src/calendar/sharing.rs`,
   `app/src-tauri/src/calendar/sharing.rs` ;
+- disponibilités des participants (RFC 6638) :
+  `crates/domain/src/calendar/freebusy.rs` (requête `VFREEBUSY`, réponses
+  du serveur hostiles bornées et revalidées),
+  `crates/adapters/webdav/src/freebusy.rs` et `xml.rs`
+  (`parse_schedule_response`), `crates/application/src/calendar/availability.rs`,
+  `app/src-tauri/src/calendar/availability.rs` ;
 - invitations par mail : `crates/adapters/render/src/calendar_part.rs`
   (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
   `app/src-tauri/src/calendar/invitation*.rs`,

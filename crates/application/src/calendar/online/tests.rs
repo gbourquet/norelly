@@ -589,15 +589,30 @@ async fn the_remote_access_serves_the_free_busy_query() {
         .remote_access(w.account)
         .await
         .unwrap_or_else(|| panic!("accès absent"));
-    // Adresse retenue à la liaison (point de départ de la découverte).
-    assert!(
-        access
-            .settings
-            .server()
-            .same_origin(&dav_url("https://dav.example.com/"))
-    );
     assert_eq!(access.credentials.username, username());
     assert_eq!(access.credentials.password.expose(), PASSWORD);
+    // Le serveur n'annonce pas de boîte d'envoi.
+    assert_eq!(access.outbox, None);
+
+    // Il en annonce une : celle de l'envoi des invitations, relue puis
+    // mémorisée.
+    model(&w.model).enable_scheduling("alice", USER);
+    let access = w
+        .online
+        .remote_access(w.account)
+        .await
+        .unwrap_or_else(|| panic!("accès absent"));
+    assert_eq!(
+        access.outbox.as_ref().map(DavUrl::path),
+        Some("/dav/calendars/alice/outbox/")
+    );
+    let stored = ServerSchedulingStore::scheduling(&w.online.store, w.account)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        stored.and_then(|s| s.outbox().map(|o| o.path().to_owned())),
+        Some("/dav/calendars/alice/outbox/".to_owned())
+    );
     // Mot de passe disparu du trousseau : rien.
     w.online
         .secrets

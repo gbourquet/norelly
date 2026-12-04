@@ -1,56 +1,22 @@
 //! Disponibilités des participants (RFC 6638) sur le client CalDAV :
-//! boîte d'envoi annoncée par le principal, requête `VFREEBUSY` postée.
+//! requête `VFREEBUSY` postée sur la boîte d'envoi annoncée par le serveur
+//! pour l'envoi des invitations (déjà revalidée par le domaine,
+//! `ServerScheduling`).
 //!
-//! - découverte comme celle des agendas : le mot de passe ne part
-//!   qu'après un 401 ; principal et boîte d'envoi suivis seulement si
-//!   l'origine du secret les admet ([`SecretOrigin::cite`]) ;
-//! - réponse (`schedule-response`) bornée et rendue brute : le domaine
-//!   revalide destinataires, statuts et périodes.
+//! La réponse (`schedule-response`) est bornée et rendue brute : le
+//! domaine revalide destinataires, statuts et périodes.
 
 use norelly_domain::calendar::freebusy::{
     FreeBusyAnswer, FreeBusyRequest, MAX_FREEBUSY_ATTENDEES, MAX_SCHEDULE_RESPONSE_BYTES,
 };
-use norelly_domain::calendar::remote::{DavCredentials, DavUrl, SecretOrigin};
+use norelly_domain::calendar::remote::{DavCredentials, DavUrl};
 use norelly_domain::ports::{CalDavError, FreeBusyClient};
 
-use crate::caldav::{from_transport, protocol, status_error};
+use crate::caldav::{from_transport, status_error};
 use crate::client::WebDavClient;
 use crate::xml;
 
 impl FreeBusyClient for WebDavClient {
-    async fn schedule_outbox(
-        &self,
-        server: &DavUrl,
-        origin: &SecretOrigin,
-        credentials: &DavCredentials,
-    ) -> Result<Option<DavUrl>, CalDavError> {
-        if !origin.allows(server) {
-            return Err(protocol("adresse hors de l'origine"));
-        }
-        // Le mot de passe ne part qu'une fois demandé par le serveur.
-        let mut confirmed = false;
-        let (url, found) = self
-            .caldav_discover_at(server, origin, credentials, &mut confirmed)
-            .await?;
-        if let Some(outbox) = &found.schedule_outbox {
-            return Ok(origin.cite(&url, outbox));
-        }
-        let Some(cited) = &found.current_user_principal else {
-            return Ok(None);
-        };
-        let principal = origin
-            .cite(&url, cited)
-            .ok_or_else(|| protocol("principal hors du serveur"))?;
-        let (reached, props) = self
-            .caldav_discover_at(&principal, origin, credentials, &mut confirmed)
-            .await?;
-        // Boîte d'envoi hors de l'origine : tenue pour absente, rien ne
-        // part ailleurs.
-        Ok(props
-            .schedule_outbox
-            .and_then(|outbox| origin.cite(&reached, &outbox)))
-    }
-
     async fn query(
         &self,
         outbox: &DavUrl,

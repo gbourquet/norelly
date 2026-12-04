@@ -1627,8 +1627,9 @@ Décisions : ADR-018 (agenda), ADR-019 (agenda en ligne, transport).
 | Moments libres : hors des périodes occupées, pendant les heures de travail, jamais avant l'instant courant (reçu en paramètre), début sur le pas `SLOT_STEP_SECONDS` compté depuis le début de la journée de travail, au moins la durée de la réunion, au plus `MAX_FREE_SLOTS` ; créneaux proposés : le début de chaque moment libre assez long, au plus `MAX_SUGGESTIONS` | `availability.rs` (`free_slots`, `suggest_slots`) |
 | Requête des disponibilités (RFC 6638) : `VFREEBUSY` iTIP `REQUEST`, identifiant de requête revalidé, participants dédoublonnés sans l'organisateur, au plus `MAX_FREEBUSY_ATTENDEES`, lignes pliées à 75 octets | `crates/domain/src/calendar/freebusy.rs` (`FreeBusyRequest`) |
 | Réponses du serveur hostiles : destinataire `mailto:` revalidé, statut `2.x` seulement, `FREEBUSY` en UTC seulement (hors `FBTYPE=FREE`), période ou durée illisible refusée, au plus `MAX_FREEBUSY_DATA_BYTES` et `MAX_BUSY_PERIODS` par participant ; réponse refusée ou absente : disponibilités inconnues, jamais libres ; occupation commune des disponibilités connues | `freebusy.rs` (`read_answers`, `parse_free_busy`, `combined_busy`) |
-| Port `FreeBusyClient` : boîte d'envoi (`schedule-outbox-URL`, adresse citée revalidée par l'origine du secret) et requête postée, réponses brutes revalidées par le domaine | `crates/domain/src/ports.rs` |
-| Cas d'usage : disponibilités de l'utilisateur lues dans l'agenda local (occurrences des séries, budget du passage), puis celles des participants par le serveur du compte qui organise ; non relié, sans boîte d'envoi ou sans réponse : participants inconnus et cause rendue (`AttendeeSource`), la lecture n'échoue pas | `crates/application/src/calendar/availability.rs` (`ReadAvailability`) |
+| Port `FreeBusyClient` : requête postée sur la boîte d'envoi annoncée pour l'envoi des invitations (`ServerScheduling::outbox`, citée revalidée par l'origine du secret), réponse `schedule-response` bornée (`MAX_SCHEDULE_RESPONSE_BYTES`, `MAX_FREEBUSY_ATTENDEES` destinataires, DTD refusée) et rendue brute au domaine | `crates/domain/src/ports.rs`, `crates/adapters/webdav/src/freebusy.rs`, `crates/adapters/webdav/src/xml.rs` (`parse_schedule_response`) |
+| Cas d'usage : disponibilités de l'utilisateur lues dans l'agenda local (occurrences des séries, budget du passage), puis celles des participants par le serveur du compte qui organise ; non relié, sans boîte d'envoi ou sans réponse : participants inconnus et cause rendue (`AttendeeSource`), la lecture n'échoue pas ; accès au serveur : mot de passe du trousseau, boîte d'envoi mémorisée sinon relue (`RefreshServerScheduling`) | `crates/application/src/calendar/availability.rs` (`ReadAvailability`), `crates/application/src/calendar/online.rs` (`OnlineCalendars::remote_access`) |
+| Commande `calendar_availability` : fuseau, jours, durée, compte, participants (au plus `MAX_FREEBUSY_ATTENDEES`, `too_many_recipients`) et `UID` exclu revalidés ; identifiant de requête aléatoire ; heures rendues en heures locales du fuseau demandé | `app/src-tauri/src/calendar/availability.rs`, `ipc.rs` (`AvailabilityRequestDto`, `AvailabilityDto`) |
 | Bandeau par personne (de 8 h à 19 h, jour de la réunion), avis sur la provenance, créneaux proposés cliquables qui règlent l'horaire au fuseau de l'utilisateur ; relu quand les participants, l'horaire ou le compte changent ; réponse périmée ignorée | `app/src/lib/meeting-availability.svelte.ts` (`MeetingAvailability`, `busyBlocks`, `sourceNotice`), `app/src/lib/event-editor.svelte.ts` (`setSlot`), `MeetingAvailabilityPanel.svelte`, `EventDialog.svelte` |
 | « Envoyer mes disponibilités… » sous la liste des agendas (commande `calendar.send-availability`) : moments libres de la semaine, texte écrit par l'interface dans sa langue (un jour par ligne, fuseau), échappé dans un nouveau message avant la signature | `app/src/lib/visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` (`sendAvailability`), `meeting-availability.svelte.ts` (`availabilityMail`), `app/src/lib/compose.svelte.ts` (`prefill`) |
 
@@ -1638,8 +1639,13 @@ Clés des messages : `availability_*`, `calendar_send_availability`,
 Vérifications : `crates/domain/src/calendar/availability/tests.rs`,
 `crates/domain/src/calendar/freebusy/tests.rs`,
 `free_busy_client_contract` (faux client,
-`crates/test-support/src/freebusy_contracts.rs`),
+`crates/test-support/src/freebusy_contracts.rs`, et client HTTPS contre
+le faux serveur CalDAV, `crates/adapters/webdav/tests/freebusy.rs`),
+`crates/adapters/webdav/src/xml.rs` (`a_schedule_response_is_read`),
 `crates/application/src/calendar/availability/tests.rs`,
+`crates/application/src/calendar/online/tests.rs`
+(`the_remote_access_serves_the_free_busy_query`),
+`app/src-tauri/src/calendar/availability/tests.rs`,
 `meeting-availability.test.ts`, `event-editor-meeting.test.ts`,
 `compose.test.ts`, `app-availability.test.ts`,
 `MeetingAvailabilityPanel.test.ts`, `visible-actions.test.ts`,

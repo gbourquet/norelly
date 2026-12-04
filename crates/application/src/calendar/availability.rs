@@ -16,7 +16,7 @@ use norelly_domain::calendar::availability::{
 use norelly_domain::calendar::freebusy::{
     FreeBusyError, FreeBusyRequest, ParticipantBusy, combined_busy, read_answers,
 };
-use norelly_domain::calendar::remote::{DavCredentials, RemoteCalendarSettings};
+use norelly_domain::calendar::remote::{DavCredentials, DavUrl};
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{
     CalendarQuery, FreeBusyClient, RecurrenceExpander, StoreError, TimeZones,
@@ -37,12 +37,14 @@ pub enum AvailabilityFailure {
     Store(#[from] StoreError),
 }
 
-/// Accès à l'agenda en ligne du compte qui organise : réglages et
-/// identifiants (secret lu au trousseau par l'appelant).
+/// Accès à l'agenda en ligne du compte qui organise : identifiants
+/// (secret lu au trousseau par l'appelant) et boîte d'envoi annoncée par
+/// le serveur pour l'envoi des invitations (`ServerScheduling`), s'il en
+/// annonce une.
 #[derive(Debug, Clone)]
 pub struct RemoteAccess {
-    pub settings: RemoteCalendarSettings,
     pub credentials: DavCredentials,
+    pub outbox: Option<DavUrl>,
 }
 
 /// Disponibilités demandées.
@@ -195,22 +197,12 @@ where
             Err(FreeBusyError::NoAttendee) => return unknown(AttendeeSource::NoAttendee),
             Err(FreeBusyError::InvalidId) => return unknown(AttendeeSource::Unavailable),
         };
-        let server = remote.settings.server();
-        let outbox = match self
-            .free_busy
-            .schedule_outbox(server, &remote.settings.origin(), &remote.credentials)
-            .await
-        {
-            Ok(Some(outbox)) => outbox,
-            Ok(None) => return unknown(AttendeeSource::NotSupported),
-            Err(error) => {
-                tracing::info!(%error, "boîte d'envoi de l'agenda en ligne introuvable");
-                return unknown(AttendeeSource::Unavailable);
-            }
+        let Some(outbox) = &remote.outbox else {
+            return unknown(AttendeeSource::NotSupported);
         };
         match self
             .free_busy
-            .query(&outbox, &remote.credentials, &freebusy)
+            .query(outbox, &remote.credentials, &freebusy)
             .await
         {
             Ok(answers) => (

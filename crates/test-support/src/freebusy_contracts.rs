@@ -1,9 +1,9 @@
 //! Disponibilités des participants (RFC 6638) : modèle du serveur, faux
 //! client et suite de contrat.
 //!
-//! - [`FreeBusyModel`] : boîte d'envoi et disponibilités des utilisateurs
-//!   connus d'un faux serveur d'agenda, partagé par le faux client et le
-//!   faux serveur HTTPS ;
+//! - [`FreeBusyModel`] : disponibilités des utilisateurs connus d'un faux
+//!   serveur d'agenda, partagé par le faux client et le faux serveur HTTPS
+//!   (qui les sert sur la boîte d'envoi de son modèle CalDAV) ;
 //! - [`FakeFreeBusyClient`] : faux client ([`FreeBusyClient`]) sur ce
 //!   modèle ;
 //! - [`free_busy_client_contract`] : contrat du client, joué contre le
@@ -18,7 +18,7 @@ use norelly_domain::calendar::expansion::ExpansionRange;
 use norelly_domain::calendar::freebusy::{
     FreeBusyAnswer, FreeBusyRequest, ParticipantBusy, read_answers,
 };
-use norelly_domain::calendar::remote::{DavCredentials, DavUrl, SecretOrigin};
+use norelly_domain::calendar::remote::{DavCredentials, DavUrl};
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{CalDavError, FreeBusyClient};
 
@@ -34,9 +34,6 @@ pub const UNKNOWN_RECIPIENT: &str = "3.7;Invalid calendar user";
 /// Disponibilités servies par un faux serveur d'agenda.
 #[derive(Debug, Default)]
 pub struct FreeBusyModel {
-    /// Chemin de la boîte d'envoi annoncée par le principal ; aucune si
-    /// `None`.
-    pub outbox: Option<String>,
     /// Périodes occupées (`AAAAMMJJTHHMMSSZ/AAAAMMJJTHHMMSSZ`) des
     /// utilisateurs connus du serveur, par adresse en minuscules.
     pub busy: BTreeMap<String, Vec<String>>,
@@ -45,15 +42,6 @@ pub struct FreeBusyModel {
 }
 
 impl FreeBusyModel {
-    /// Modèle d'un serveur dont la boîte d'envoi est `outbox`.
-    #[must_use]
-    pub fn with_outbox(outbox: &str) -> Self {
-        Self {
-            outbox: Some(outbox.to_owned()),
-            ..Self::default()
-        }
-    }
-
     /// Rend `address` occupé sur les périodes `periods`.
     pub fn set_busy(&mut self, address: &str, periods: &[&str]) {
         self.busy.insert(
@@ -106,8 +94,7 @@ fn reply(recipient: &str, periods: &[String]) -> String {
     text
 }
 
-/// Faux client sur un [`FreeBusyModel`] ; la boîte d'envoi est servie
-/// sous l'origine de l'adresse demandée.
+/// Faux client sur un [`FreeBusyModel`], quelle que soit la boîte d'envoi.
 #[derive(Debug)]
 pub struct FakeFreeBusyClient {
     model: Arc<Mutex<FreeBusyModel>>,
@@ -147,69 +134,30 @@ impl FakeFreeBusyClient {
 }
 
 impl FreeBusyClient for FakeFreeBusyClient {
-    async fn schedule_outbox(
-        &self,
-        server: &DavUrl,
-        origin: &SecretOrigin,
-        credentials: &DavCredentials,
-    ) -> Result<Option<DavUrl>, CalDavError> {
-        self.check(credentials)?;
-        if !origin.allows(server) {
-            return Err(CalDavError::Protocol("adresse hors de l'origine".into()));
-        }
-        let outbox = lock(&self.model).outbox.clone();
-        Ok(outbox.and_then(|path| origin.cite(server, &path)))
-    }
-
     async fn query(
         &self,
-        outbox: &DavUrl,
+        _outbox: &DavUrl,
         credentials: &DavCredentials,
         request: &FreeBusyRequest,
     ) -> Result<Vec<FreeBusyAnswer>, CalDavError> {
         self.check(credentials)?;
-        let mut model = lock(&self.model);
-        if model.outbox.as_deref() != Some(outbox.path()) {
-            return Err(CalDavError::NotFound);
-        }
-        Ok(model.answer(&request.to_ical()))
+        Ok(lock(&self.model).answer(&request.to_ical()))
     }
 }
 
-/// Contrat du client : `server` est la racine du serveur ; son modèle
-/// (`model`) n'a encore ni boîte d'envoi ni disponibilités.
+/// Contrat du client : `outbox` est la boîte d'envoi du serveur ; son
+/// modèle (`model`) n'a encore aucune disponibilité.
 ///
 /// # Panics
 /// Si le client ne suit pas le contrat.
 pub async fn free_busy_client_contract<C: FreeBusyClient>(
     client: &C,
     model: &Arc<Mutex<FreeBusyModel>>,
-    server: &DavUrl,
+    outbox: &DavUrl,
     user: &str,
     password: &str,
 ) -> Result<(), CalDavError> {
     let ok = credentials(user, password);
-    let origin = SecretOrigin::of(server);
-
-    // Mot de passe refusé.
-    assert_eq!(
-        client
-            .schedule_outbox(server, &origin, &credentials(user, "mauvais"))
-            .await,
-        Err(CalDavError::Unauthorized)
-    );
-
-    // Pas de boîte d'envoi annoncée.
-    assert_eq!(client.schedule_outbox(server, &origin, &ok).await?, None);
-
-    // Boîte d'envoi annoncée, sous l'origine du serveur.
-    lock(model).outbox = Some("/dav/outbox/u/".to_owned());
-    let outbox = client
-        .schedule_outbox(server, &origin, &ok)
-        .await?
-        .unwrap_or_else(|| panic!("boîte d'envoi absente"));
-    assert_eq!(outbox.path(), "/dav/outbox/u/");
-    assert!(outbox.same_origin(server));
 
     // Disponibilités d'un participant connu, inconnues pour les autres.
     lock(model).set_busy(
@@ -236,11 +184,11 @@ pub async fn free_busy_client_contract<C: FreeBusyClient>(
 
     assert_eq!(
         client
-            .query(&outbox, &credentials(user, "mauvais"), &request)
+            .query(outbox, &credentials(user, "mauvais"), &request)
             .await,
         Err(CalDavError::Unauthorized)
     );
-    let answers = client.query(&outbox, &ok, &request).await?;
+    let answers = client.query(outbox, &ok, &request).await?;
     let slot = |start: i64, end: i64| {
         TimeSlot::new(at(start), at(end)).unwrap_or_else(|| panic!("période"))
     };
@@ -271,25 +219,32 @@ mod tests {
     async fn faux_client_suit_le_contrat() {
         let model = Arc::new(Mutex::new(FreeBusyModel::default()));
         let client = FakeFreeBusyClient::new(Arc::clone(&model), "u", "secret");
-        let server = dav_url("https://dav.exemple.fr/");
-        free_busy_client_contract(&client, &model, &server, "u", "secret")
+        let outbox = dav_url("https://dav.exemple.fr/dav/outbox/u/");
+        free_busy_client_contract(&client, &model, &outbox, "u", "secret")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
     }
 
     #[tokio::test]
     async fn faux_client_hors_connexion() {
-        let model = Arc::new(Mutex::new(FreeBusyModel::with_outbox("/dav/outbox/u/")));
+        let model = Arc::new(Mutex::new(FreeBusyModel::default()));
         let client = FakeFreeBusyClient::new(model, "u", "secret");
         client.set_offline(true);
-        let server = dav_url("https://dav.exemple.fr/");
+        let outbox = dav_url("https://dav.exemple.fr/dav/outbox/u/");
+        let at = Instant::from_unix_seconds(1_780_358_400).unwrap_or_else(|e| panic!("{e}"));
+        let later = Instant::from_unix_seconds(1_780_444_800).unwrap_or_else(|e| panic!("{e}"));
+        let address = |raw: &str| EmailAddress::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+        let request = FreeBusyRequest::new(
+            "hors-ligne",
+            address("moi@exemple.fr"),
+            &[address("ana@exemple.fr")],
+            ExpansionRange::new(at, later).unwrap_or_else(|e| panic!("{e}")),
+            at,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert!(matches!(
             client
-                .schedule_outbox(
-                    &server,
-                    &SecretOrigin::of(&server),
-                    &credentials("u", "secret")
-                )
+                .query(&outbox, &credentials("u", "secret"), &request)
                 .await,
             Err(CalDavError::Network(_))
         ));

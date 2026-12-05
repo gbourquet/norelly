@@ -365,10 +365,12 @@ async fn cocher_et_supprimer_avec_les_sous_taches() {
         expander: &FakeRecurrenceExpander::default(),
     };
     let utc = TimeZoneId::utc();
+    let writes = store.writes();
     let checked = complete
         .with_subtasks(parent.id, now(), "inutile@t", &utc)
         .await
         .unwrap();
+    assert_eq!(store.writes(), writes + 1, "d'un seul tenant");
     assert_eq!(checked.subtasks, 2);
     assert_eq!(checked.done, None);
     assert_eq!(checked.task, read.task(parent.id).await.unwrap());

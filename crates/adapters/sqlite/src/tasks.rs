@@ -436,15 +436,7 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 }
                 // Un refus abandonne la transaction : rien n'est écrit.
                 for (row, ..) in &replaced {
-                    let found = tx
-                        .query_row(
-                            "SELECT 1 FROM tasks WHERE id = ?1 AND list_id = ?2",
-                            params![row.get(), list],
-                            |_| Ok(()),
-                        )
-                        .optional()
-                        .map_err(store_error)?;
-                    if found.is_none() {
+                    if !task_in_list(&tx, *row, list)? {
                         return Ok(Err(TaskStoreError::UnknownTask));
                     }
                 }
@@ -457,24 +449,7 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                     }
                 }
                 for (row, data, keys, task) in &replaced {
-                    tx.execute(
-                        "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
-                         parent_uid = ?6, due_day = ?7, priority_rank = ?8, due_local = ?9, \
-                         due_at = ?10 WHERE id = ?1",
-                        params![
-                            row.get(),
-                            task.uid(),
-                            task.is_done(),
-                            data,
-                            task.input().extra.as_str(),
-                            task.parent(),
-                            due_day_of(task),
-                            keys.priority_rank,
-                            keys.due_local,
-                            keys.due_at
-                        ],
-                    )
-                    .map_err(store_error)?;
+                    update_task_row(&tx, *row, data, keys, task)?;
                 }
                 tx.execute(
                     "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, due_day, \
@@ -506,6 +481,93 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
             })
             .await?
     }
+
+    async fn complete_tasks(
+        &self,
+        id: TaskId,
+        done: &Task,
+        subtasks: &[StoredTask],
+    ) -> Result<(), TaskStoreError> {
+        // La tâche cochée puis ses sous-tâches, chacune à sa place.
+        let replaced = std::iter::once((id, done))
+            .chain(subtasks.iter().map(|sub| (sub.id, &sub.task)))
+            .map(|(row, task)| Ok((row, record::encode(task)?, self.keys(task), task.clone())))
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        self.db
+            .run(move |c| {
+                // Un refus abandonne la transaction : rien n'est écrit.
+                let tx = c.transaction().map_err(store_error)?;
+                let list: Option<i64> = tx
+                    .query_row("SELECT list_id FROM tasks WHERE id = ?1", [id.get()], |r| {
+                        r.get(0)
+                    })
+                    .optional()
+                    .map_err(store_error)?;
+                let Some(list) = list else {
+                    return Ok(Err(TaskStoreError::UnknownTask));
+                };
+                if is_list_read_only(&tx, list)? {
+                    return Ok(Err(TaskStoreError::ReadOnlyList));
+                }
+                for (row, ..) in &replaced {
+                    if !task_in_list(&tx, *row, list)? {
+                        return Ok(Err(TaskStoreError::UnknownTask));
+                    }
+                }
+                for (row, _, _, task) in &replaced {
+                    if uid_taken(&tx, list, task.uid(), Some(*row))? {
+                        return Ok(Err(TaskStoreError::DuplicateUid));
+                    }
+                }
+                for (row, data, keys, task) in &replaced {
+                    update_task_row(&tx, *row, data, keys, task)?;
+                }
+                tx.commit().map_err(store_error)?;
+                Ok(Ok(()))
+            })
+            .await?
+    }
+}
+
+/// La tâche `row` est dans la liste `list`.
+fn task_in_list(c: &Connection, row: TaskId, list: i64) -> Result<bool, StoreError> {
+    c.query_row(
+        "SELECT 1 FROM tasks WHERE id = ?1 AND list_id = ?2",
+        params![row.get(), list],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|found| found.is_some())
+    .map_err(store_error)
+}
+
+/// Remplace la ligne `row` par `task` (encodée en `data`), à sa place.
+fn update_task_row(
+    c: &Connection,
+    row: TaskId,
+    data: &str,
+    keys: &SortColumns,
+    task: &Task,
+) -> Result<(), StoreError> {
+    c.execute(
+        "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
+         parent_uid = ?6, due_day = ?7, priority_rank = ?8, due_local = ?9, \
+         due_at = ?10 WHERE id = ?1",
+        params![
+            row.get(),
+            task.uid(),
+            task.is_done(),
+            data,
+            task.input().extra.as_str(),
+            task.parent(),
+            due_day_of(task),
+            keys.priority_rank,
+            keys.due_local,
+            keys.due_at
+        ],
+    )
+    .map(|_| ())
+    .map_err(store_error)
 }
 
 /// La liste `list` est reliée à une liste du serveur sans droit

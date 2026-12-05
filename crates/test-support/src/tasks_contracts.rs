@@ -266,6 +266,8 @@ pub(crate) struct FakeTaskState {
     /// Suivi des listes reliées à un agenda en ligne
     /// ([`crate::task_sync_contracts`]).
     pub(crate) sync: crate::task_sync_contracts::FakeTaskSync,
+    /// Appels d'écriture de [`TaskStore`] reçus, chacun d'un seul tenant.
+    writes: usize,
 }
 
 /// Faux stockage des tâches, en mémoire : `TaskStore` et `TaskQuery`.
@@ -277,6 +279,20 @@ pub struct InMemoryTaskStore {
 impl InMemoryTaskStore {
     pub(crate) fn state(&self) -> std::sync::MutexGuard<'_, FakeTaskState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// État d'un appel d'écriture de [`TaskStore`], compté.
+    fn write(&self) -> std::sync::MutexGuard<'_, FakeTaskState> {
+        let mut state = self.state();
+        state.writes += 1;
+        state
+    }
+
+    /// Appels d'écriture reçus (refusés compris) : une action de
+    /// l'utilisateur écrite d'un seul tenant n'en compte qu'un.
+    #[must_use]
+    pub fn writes(&self) -> usize {
+        self.state().writes
     }
 }
 
@@ -319,7 +335,7 @@ impl TaskStore for InMemoryTaskStore {
         list: &TaskList,
         default: bool,
     ) -> Result<StoredTaskList, TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         if default && state.lists.iter().any(|stored| stored.default) {
             return Err(TaskStoreError::DuplicateDefault);
         }
@@ -340,7 +356,7 @@ impl TaskStore for InMemoryTaskStore {
         id: TaskListId,
         name: &TaskListName,
     ) -> Result<(), TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         let stored = state
             .lists
             .iter_mut()
@@ -351,7 +367,7 @@ impl TaskStore for InMemoryTaskStore {
     }
 
     async fn delete_task_list(&self, id: TaskListId) -> Result<usize, TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         let stored = state
             .lists
             .iter()
@@ -380,7 +396,7 @@ impl TaskStore for InMemoryTaskStore {
         list: TaskListId,
         task: &Task,
     ) -> Result<StoredTask, TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         if !state.has_list(list) {
             return Err(TaskStoreError::UnknownList);
         }
@@ -400,7 +416,7 @@ impl TaskStore for InMemoryTaskStore {
     }
 
     async fn replace_task(&self, id: TaskId, task: &Task) -> Result<(), TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         let list = state
             .tasks
             .iter()
@@ -419,7 +435,7 @@ impl TaskStore for InMemoryTaskStore {
     }
 
     async fn delete_tasks(&self, ids: &[TaskId]) -> Result<usize, TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         state.check_writable_tasks(ids)?;
         let before = state.tasks.len();
         state.tasks.retain(|stored| !ids.contains(&stored.id));
@@ -430,7 +446,7 @@ impl TaskStore for InMemoryTaskStore {
     }
 
     async fn delete_task(&self, id: TaskId) -> Result<bool, TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         state.check_writable_tasks(&[id])?;
         let before = state.tasks.len();
         state.tasks.retain(|stored| stored.id != id);
@@ -447,7 +463,7 @@ impl TaskStore for InMemoryTaskStore {
         create: &[Task],
         replace: &[Task],
     ) -> Result<(), TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         if !state.has_list(list) {
             return Err(TaskStoreError::UnknownList);
         }
@@ -494,7 +510,7 @@ impl TaskStore for InMemoryTaskStore {
         done: &Task,
         subtasks: &[StoredTask],
     ) -> Result<StoredTask, TaskStoreError> {
-        let mut state = self.state();
+        let mut state = self.write();
         let list = state
             .tasks
             .iter()
@@ -537,6 +553,47 @@ impl TaskStore for InMemoryTaskStore {
         state.tasks.push(added.clone());
         state.sync.written(added.id);
         Ok(added)
+    }
+
+    async fn complete_tasks(
+        &self,
+        id: TaskId,
+        done: &Task,
+        subtasks: &[StoredTask],
+    ) -> Result<(), TaskStoreError> {
+        let mut state = self.write();
+        let list = state
+            .tasks
+            .iter()
+            .find(|stored| stored.id == id)
+            .map(|stored| stored.list)
+            .ok_or(TaskStoreError::UnknownTask)?;
+        state.check_writable(list)?;
+        // Tout est vérifié avant la moindre écriture : un refus n'écrit rien.
+        if subtasks.iter().any(|sub| {
+            !state
+                .tasks
+                .iter()
+                .any(|stored| stored.id == sub.id && stored.list == list)
+        }) {
+            return Err(TaskStoreError::UnknownTask);
+        }
+        let replaced: Vec<(TaskId, &Task)> = std::iter::once((id, done))
+            .chain(subtasks.iter().map(|sub| (sub.id, &sub.task)))
+            .collect();
+        if replaced
+            .iter()
+            .any(|(target, task)| state.uid_taken(list, task.uid(), Some(*target)))
+        {
+            return Err(TaskStoreError::DuplicateUid);
+        }
+        for (target, task) in replaced {
+            if let Some(stored) = state.tasks.iter_mut().find(|stored| stored.id == target) {
+                stored.task = task.clone();
+            }
+            state.sync.written(target);
+        }
+        Ok(())
     }
 }
 
@@ -1353,6 +1410,113 @@ fn child(uid: &str, title: &str, parent: &str) -> Task {
     task(input)
 }
 
+/// Contrat d'une tâche cochée avec ses sous-tâches
+/// ([`TaskStore::complete_tasks`]) : toutes remplacées d'un coup, à leur
+/// place ; un refus, même sur la dernière sous-tâche, n'écrit rien.
+/// `created` : une parente, deux enfants, une petite-fille, une orpheline ;
+/// `elsewhere` : une tâche d'une autre liste.
+async fn complete_contract<S>(
+    store: &S,
+    created: &[StoredTask],
+    elsewhere: &StoredTask,
+) -> Result<(), TaskStoreError>
+where
+    S: TaskStore + TaskQuery,
+{
+    let [parent, c1, _, grandchild, orphan] = created else {
+        panic!("cinq tâches");
+    };
+    let at = task_stamp();
+    let done = parent.task.completed_at(at);
+    let checked = |stored: &StoredTask| StoredTask {
+        task: stored.task.completed_at(at),
+        ..stored.clone()
+    };
+    let subtasks = [checked(c1), checked(grandchild)];
+    let ids: Vec<TaskId> = created.iter().map(|s| s.id).collect();
+
+    // Refus sans effet, même quand seule la dernière sous-tâche est en
+    // cause : tâche ou sous-tâche inconnue, sous-tâche d'une autre liste,
+    // UID d'une autre tâche de la liste.
+    assert_eq!(
+        store.complete_tasks(unknown_task(), &done, &subtasks).await,
+        Err(TaskStoreError::UnknownTask)
+    );
+    let missing = StoredTask {
+        id: unknown_task(),
+        ..checked(orphan)
+    };
+    assert_eq!(
+        store
+            .complete_tasks(parent.id, &done, &[subtasks[0].clone(), missing])
+            .await,
+        Err(TaskStoreError::UnknownTask),
+        "sous-tâche inconnue"
+    );
+    assert_eq!(
+        store
+            .complete_tasks(parent.id, &done, &[subtasks[0].clone(), checked(elsewhere)])
+            .await,
+        Err(TaskStoreError::UnknownTask),
+        "sous-tâche d'une autre liste"
+    );
+    let stolen = StoredTask {
+        task: orphan.task.completed_at(at),
+        ..checked(grandchild)
+    };
+    assert_eq!(
+        store
+            .complete_tasks(parent.id, &done, &[subtasks[0].clone(), stolen])
+            .await,
+        Err(TaskStoreError::DuplicateUid),
+        "sous-tâche à l'UID d'une autre tâche"
+    );
+    assert_eq!(
+        store
+            .complete_tasks(parent.id, &orphan.task, &subtasks)
+            .await,
+        Err(TaskStoreError::DuplicateUid),
+        "tâche à l'UID d'une autre tâche"
+    );
+    assert_eq!(
+        store.tasks_by_id(&ids).await?,
+        created.to_vec(),
+        "refus sans effet"
+    );
+    assert_eq!(store.task(elsewhere.id).await?, Some(elsewhere.clone()));
+
+    // Accepté : la parente et ses sous-tâches cochées, à leur place.
+    store.complete_tasks(parent.id, &done, &subtasks).await?;
+    let mut expected = created.to_vec();
+    expected[0].task = done;
+    expected[1] = subtasks[0].clone();
+    expected[3] = subtasks[1].clone();
+    assert_eq!(
+        store.tasks_by_id(&ids).await?,
+        expected,
+        "cochées, à leur place"
+    );
+    assert_eq!(
+        store.task_links(created[0].list).await?,
+        expected
+            .iter()
+            .map(|stored| TaskLink::of(stored, &FakeTimeZones))
+            .collect::<Vec<_>>(),
+        "liens suivis"
+    );
+    // Sans sous-tâche : la tâche seule.
+    store
+        .complete_tasks(orphan.id, &orphan.task.completed_at(at), &[])
+        .await?;
+    assert!(
+        store
+            .task(orphan.id)
+            .await?
+            .is_some_and(|stored| stored.task.is_done())
+    );
+    Ok(())
+}
+
 /// Contrat des sous-tâches du stockage (base sans liste au départ) : la
 /// parente relue telle quelle, liens d'une liste, tâches lues par
 /// identifiants, suppression groupée.
@@ -1403,6 +1567,10 @@ where
         "par ordre d'ajout, inconnue ignorée"
     );
     assert_eq!(store.tasks_by_id(&[]).await?, vec![]);
+
+    // Cochées d'un coup : la parente, la première enfant et la
+    // petite-fille, puis l'orpheline seule.
+    complete_contract(store, &created, &elsewhere).await?;
 
     // Détachée de sa parente : le lien suit la tâche remplacée.
     let mut detached = c2.task.clone().into_input();

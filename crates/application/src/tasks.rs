@@ -377,10 +377,10 @@ where
                 Some(added)
             }
             None => {
-                for sub in &subtasks {
-                    self.store.replace_task(sub.id, &sub.task).await?;
-                }
-                self.store.replace_task(id, &completion.done).await?;
+                // D'un seul tenant : la tâche cochée et ses sous-tâches.
+                self.store
+                    .complete_tasks(id, &completion.done, &subtasks)
+                    .await?;
                 stored.task = completion.done;
                 None
             }

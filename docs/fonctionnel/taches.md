@@ -56,7 +56,9 @@ Les tâches restent sur cet ordinateur.
   (sous-tâches faites sur leur nombre).
 - Cocher une tâche dont des sous-tâches sont encore à faire demande
   confirmation : **Cocher aussi les sous-tâches**, **Cocher seulement la
-  tâche** ou **Annuler**. Une tâche répétée est cochée sans question
+  tâche** ou **Annuler**. La tâche et toutes ses sous-tâches sont
+  cochées d'un coup, quel que soit leur nombre : si l'enregistrement
+  échoue, aucune n'est cochée. Une tâche répétée est cochée sans question
   (voir **Tâche répétée**).
 - Supprimer une tâche qui a des sous-tâches demande confirmation et dit
   combien de sous-tâches partent avec elle.

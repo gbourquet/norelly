@@ -563,6 +563,36 @@ where
         .await?
         .ok_or_else(|| fail("occurrence faite"))?;
     assert!(finished.revision > 0, "occurrence faite");
+    // Tâche cochée avec ses sous-tâches : toutes à envoyer.
+    let advanced_crumb = local_of(store, courses, "mie")
+        .await?
+        .ok_or_else(|| fail("sous-tâche"))?;
+    let checked_at = crate::tasks_contracts::task_stamp();
+    let crumb = stored_task(store, courses, "mie")
+        .await?
+        .ok_or_else(|| fail("sous-tâche"))?;
+    store
+        .complete_tasks(
+            created.id,
+            &titled("pain", "Pain demain").completed_at(checked_at),
+            &[StoredTask {
+                task: crumb.task.completed_at(checked_at),
+                ..crumb
+            }],
+        )
+        .await
+        .map_err(|e| fail(&e.to_string()))?;
+    let checked = local_of(store, courses, "pain")
+        .await?
+        .ok_or_else(|| fail("tâche cochée"))?;
+    assert!(checked.revision > advanced.revision, "tâche cochée");
+    let crumb_checked = local_of(store, courses, "mie")
+        .await?
+        .ok_or_else(|| fail("sous-tâche cochée"))?;
+    assert!(
+        crumb_checked.revision > advanced_crumb.revision,
+        "sous-tâche cochée"
+    );
     for uid in ["pain-fait", "mie"] {
         let id = stored_task(store, courses, uid)
             .await?
@@ -810,6 +840,12 @@ where
             )
             .await
             .map(|_| ()),
+        refused
+    );
+    assert_eq!(
+        store
+            .complete_tasks(roman.id, &titled("roman", "Roman"), &[])
+            .await,
         refused
     );
     assert_eq!(

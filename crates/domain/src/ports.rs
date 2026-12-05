@@ -4005,6 +4005,21 @@ pub trait TaskStore: Send + Sync {
         done: &Task,
         subtasks: &[StoredTask],
     ) -> impl Future<Output = Result<StoredTask, TaskStoreError>> + Send;
+
+    /// Tâche qui n'avance pas cochée avec ses sous-tâches
+    /// ([`crate::tasks::repeat::subtasks_on_completion`]), en une fois :
+    /// remplace la tâche `id` par `done` et chaque tâche de `subtasks` la
+    /// tâche de même identifiant, chacune à sa place. `UnknownTask` si la
+    /// tâche `id` ou l'une de `subtasks` n'est pas dans la liste ;
+    /// `ReadOnlyList` ; `DuplicateUid` si `done` ou l'une de `subtasks`
+    /// prend l'`UID` d'une autre tâche de la liste ; sans effet en cas de
+    /// refus.
+    fn complete_tasks(
+        &self,
+        id: TaskId,
+        done: &Task,
+        subtasks: &[StoredTask],
+    ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
 }
 
 /// Ligne de la liste des listes de tâches.

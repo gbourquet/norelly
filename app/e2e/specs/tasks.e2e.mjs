@@ -174,7 +174,12 @@ describe("tâches", () => {
     await expect(notes).toHaveValue("Chiffres du trimestre");
     await form.$("button=Enregistrer").click();
     await form.waitForDisplayed({ reverse: true, timeout: 10000 });
-    await expect(row(RAPPORT)).toHaveText(expect.stringContaining("Chiffres du trimestre"));
+    // Début des notes sous le titre. Coupé au besoin (`overflow: hidden`),
+    // il est absent du texte que WebKitWebDriver rend pour la ligne : il
+    // est vérifié affiché, puis lu dans la page.
+    const notesText = row(RAPPORT).$(".notes-text");
+    await expect(notesText).toBeDisplayed();
+    await expect(notesText).toHaveElementProperty("innerText", "Chiffres du trimestre");
     await expect(row(RAPPORT)).toHaveText(expect.stringContaining("Échéance : 3 juin 2030"));
 
     // Un clic sur le titre ouvre aussi la tâche.
@@ -490,7 +495,11 @@ describe("tâches", () => {
     );
     await creation.$("button=Enregistrer").click();
     // Fiche refermée ; un refus s'afficherait dans la fiche, cité ici.
-    const refusal = creation.$('[role="alert"]');
+    // Sélecteur d'un seul tenant : la fiche retirée de la page, il ne
+    // trouve simplement rien.
+    const refusal = $(
+      '//*[@role="dialog"][@data-state="open"][.//*[@role="heading"][normalize-space()="Nouvelle tâche"]]//*[@role="alert"]',
+    );
     await waitFor(
       async () => !(await creation.isDisplayed()) || (await refusal.isExisting()),
       "fiche « Nouvelle tâche » refermée",

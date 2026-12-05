@@ -84,6 +84,7 @@ const linkedTask: TaskDto = {
   list: 5,
   title: "Rapport annuel",
   notes: "",
+  notes_truncated: false,
   due: null,
   done: false,
   priority: null,

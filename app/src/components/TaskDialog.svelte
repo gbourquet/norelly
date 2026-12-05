@@ -106,6 +106,9 @@
 
   async function submit(): Promise<void> {
     if (busy || (task === null && prefill === null)) return;
+    // Notes d'une page (leur début seulement) : jamais enregistrées à la
+    // place des notes complètes ; la fiche s'ouvre sur la tâche relue.
+    if (task?.notes_truncated === true) return;
     let input;
     try {
       input = repeatInputOf(repeat);

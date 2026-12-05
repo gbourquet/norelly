@@ -25,6 +25,7 @@ const task = (id: number, title: string, extra: Partial<TaskDto> = {}): TaskDto 
   list: 1,
   title,
   notes: "",
+  notes_truncated: false,
   due: null,
   reminders: [],
   done: false,
@@ -435,6 +436,17 @@ describe("fenêtre de la tâche", () => {
       "Europe/Paris",
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("n'enregistre jamais l'extrait des notes d'une page à la place des notes complètes", async () => {
+    const { api, tasks } = await shown();
+    const onClose = vi.fn();
+    const fromPage = task(2, "Rapport", { notes: "Début des", notes_truncated: true });
+    render(TaskDialog, { props: { open: true, task: fromPage, tasks, onClose } });
+    await screen.findByLabelText("Titre");
+    await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(api.updateTask).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("préremplie depuis un mail : « Nouvelle tâche », créée avec son lien", async () => {

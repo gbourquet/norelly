@@ -360,6 +360,7 @@ describe("tâches dans l'agenda", () => {
           list: t.list,
           title: t.title,
           notes: "",
+          notes_truncated: false,
           due: null,
           done,
           mail: null,

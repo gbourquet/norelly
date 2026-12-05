@@ -72,6 +72,7 @@ function fakeApi() {
       list,
       title: draft.title.trim(),
       notes: draft.notes,
+      notes_truncated: false,
       due: draft.due ?? null,
       done: false,
       mail: draft.mail ?? null,

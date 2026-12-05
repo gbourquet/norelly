@@ -2,9 +2,11 @@
 // « Mes tâches » créée avec un nom dans la langue de l'interface
 // (ADR-011), commandes du courrier et de l'agenda inactives.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TaskDto } from "./ipc/api";
 import { setLocale } from "./paraglide/runtime.js";
 
 const ensured = vi.hoisted(() => ({ names: [] as unknown[] }));
+const FULL_NOTES = vi.hoisted(() => `Début des notes. ${"suite ".repeat(100)}Fin.`);
 
 vi.mock("./ipc/api", () => ({
   IpcFailure: class extends Error {},
@@ -25,7 +27,8 @@ vi.mock("./ipc/api", () => ({
         id,
         list: 1,
         title: "Rapport",
-        notes: "",
+        notes: FULL_NOTES,
+        notes_truncated: false,
         due: null,
         done: false,
         mail: null,
@@ -76,6 +79,50 @@ describe("vue Tâches", () => {
     await app.openTaskById(5);
     expect(app.dialog).toBe("task-edit");
     expect(app.taskToEdit?.title).toBe("Rapport");
+  });
+
+  it("une tâche de la liste s'ouvre avec ses notes complètes relues, pas l'extrait de la page", async () => {
+    app.view = "tasks";
+    const fromPage: TaskDto = {
+      id: 5,
+      list: 1,
+      title: "Rapport",
+      notes: "Début des notes.",
+      notes_truncated: true,
+      due: null,
+      done: false,
+      mail: null,
+      reminders: [],
+      repeat: { kind: "never" },
+      priority: null,
+      in_process: false,
+    };
+    await app.openTask(fromPage);
+    expect(app.dialog).toBe("task-edit");
+    expect(app.taskToEdit?.notes).toBe(FULL_NOTES);
+    expect(app.taskToEdit?.notes_truncated).toBe(false);
+  });
+
+  it("une tâche de la liste qui ne se relit plus : erreur dans la vue Tâches, fiche fermée", async () => {
+    app.view = "tasks";
+    tasks.error = null;
+    await app.openTask({
+      id: 99,
+      list: 1,
+      title: "Supprimée",
+      notes: "Début",
+      notes_truncated: true,
+      due: null,
+      done: false,
+      mail: null,
+      reminders: [],
+      repeat: { kind: "never" },
+      priority: null,
+      in_process: false,
+    });
+    expect(app.dialog).toBeNull();
+    expect(app.taskToEdit?.id).not.toBe(99);
+    expect(tasks.error).not.toBeNull();
   });
 
   it("« Nouvelle liste de tâches » ouvre les tâches et le dialogue de la liste", async () => {

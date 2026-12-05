@@ -105,7 +105,7 @@
           <span class="badge in-process">{m.tasks_in_process()}</span>
         {/if}
       </span>
-      {#if task.due !== null || task.notes !== ""}
+      {#if task.due !== null || task.notes !== "" || task.notes_truncated}
         <span class="meta">
           {#if task.due !== null}
             <span class="due">
@@ -121,10 +121,10 @@
               </span>
             {/if}
           {/if}
-          {#if task.notes !== ""}
+          {#if task.notes !== "" || task.notes_truncated}
             <span class="notes" title={m.tasks_has_notes()}>
               <NotesIcon size={14} aria-hidden="true" />
-              <span class="notes-text">{task.notes}</span>
+              <span class="notes-text">{task.notes}{task.notes_truncated ? "…" : ""}</span>
             </span>
           {/if}
         </span>

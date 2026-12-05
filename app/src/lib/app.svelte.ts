@@ -389,18 +389,29 @@ class AppState {
     this.open(dialog);
   }
 
-  /** Ouvre la tâche `id` (depuis l'agenda ou un rappel), relue ; un
-   * refus (tâche supprimée entre-temps) s'affiche dans l'agenda. */
+  /** Ouvre la tâche `id` (depuis la liste, l'agenda ou un rappel),
+   * relue avec ses notes complètes ; un refus (tâche supprimée
+   * entre-temps) s'affiche dans la vue Tâches ou dans l'agenda. */
   async openTaskById(id: number): Promise<void> {
+    let task: TaskDto;
     try {
-      this.openTask(await api.getTask(id, systemTimeZone()));
+      task = await api.getTask(id, systemTimeZone());
     } catch (e) {
-      calendar.error = errorText(e);
+      if (this.view === "tasks") tasks.error = errorText(e);
+      else calendar.error = errorText(e);
+      return;
     }
+    await this.openTask(task);
   }
 
-  /** Dialogue de la tâche `task` : titre, notes, échéance. */
-  openTask(task: TaskDto): void {
+  /** Dialogue de la tâche `task` : titre, notes, échéance. Une tâche
+   * d'une page ne porte que le début de ses notes : relue d'abord, la
+   * fiche ne montre ni n'enregistre jamais l'extrait. */
+  async openTask(task: TaskDto): Promise<void> {
+    if (task.notes_truncated) {
+      await this.openTaskById(task.id);
+      return;
+    }
     this.taskToEdit = task;
     this.taskFromMail = null;
     this.taskMailMissing = false;

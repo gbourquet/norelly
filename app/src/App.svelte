@@ -527,7 +527,7 @@
 {/snippet}
 
 {#snippet tasksMain()}
-  <TasksView {tasks} onOpen={(task) => app.openTask(task)} />
+  <TasksView {tasks} onOpen={(task) => void app.openTask(task)} />
 {/snippet}
 
 <ThreePaneLayout

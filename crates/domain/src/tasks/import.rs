@@ -254,11 +254,16 @@ pub fn plan_task_import(
 ) -> TaskImportPlan {
     let existing: Vec<&Task> = existing.iter().collect();
     let mut plan = TaskImportPlan::default();
-    walk(incoming, &existing, source, |task, known, fate| match fate {
-        Fate::Add => plan.create.push(adopt(task, None, source)),
-        Fate::Update => plan.replace.push(adopt(task, known, source)),
-        Fate::Ignore => plan.ignored += 1,
-    });
+    walk(
+        incoming,
+        &existing,
+        source,
+        |task, known, fate| match fate {
+            Fate::Add => plan.create.push(adopt(task, None, source)),
+            Fate::Update => plan.replace.push(adopt(task, known, source)),
+            Fate::Ignore => plan.ignored += 1,
+        },
+    );
     plan
 }
 

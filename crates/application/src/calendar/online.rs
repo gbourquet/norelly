@@ -50,10 +50,10 @@ use norelly_domain::calendar::remote::{
     MAX_MULTIGET_HREFS, MAX_READ_TIMEOUTS_PER_SYNC, MAX_SYNC_FETCH_BYTES, ProposedCalendar,
     RemoteCalendar, RemoteCalendarLink, RemoteCalendarSettings, RemoteObjectData, RemoteResource,
     RemoteService, ResourceLink, ResourceState, ScheduleAgent, SecretOrigin, SyncFailure,
-    SyncObject, confirmation_host, discovery_candidates, discovery_expired, guard_actions,
-    hrefs_to_fetch, new_resource_href, next_sync_at, plan_links, plan_sync, proposed_calendars,
-    pulled_object, push_agent, read_resource, requires_host_confirmation, server_copy,
-    srv_lookup_wanted, srv_server, unchanged_view, view_after_changes,
+    confirmation_host, discovery_candidates, discovery_expired, guard_actions, hrefs_to_fetch,
+    new_resource_href, next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object,
+    push_agent, read_resource, requires_host_confirmation, server_copy, srv_lookup_wanted,
+    srv_server, unchanged_view, view_after_changes,
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::credentials::Secret;
@@ -1508,9 +1508,9 @@ where
         Ok((listing.entries, complete, state))
     }
 
-    /// Objets du serveur nouveaux ou changés, ou sur le point d'être réécrits
-    /// ou supprimés ([`hrefs_to_fetch`]), téléchargés et lus, dans la
-    /// limite de [`MAX_SYNC_FETCH_BYTES`] et des lectures trop longues
+    /// Objets du serveur `wanted` (nouveaux ou changés, ou sur le point
+    /// d'être réécrits ou supprimés : [`hrefs_to_fetch`]), téléchargés et
+    /// lus, dans la limite de [`MAX_SYNC_FETCH_BYTES`] et des lectures trop longues
     /// encore tolérées pendant ce passage (`timeouts`, compté sur toute la
     /// synchronisation du compte jusqu'à [`MAX_READ_TIMEOUTS_PER_SYNC`]) ;
     /// les autres sont remis à plus tard (renvoyés à part), jamais
@@ -1519,17 +1519,10 @@ where
         &self,
         calendar: &DavUrl,
         credentials: &DavCredentials,
-        known: &[ResourceLink],
-        local: &[LocalObject<O>],
-        remote: &[RemoteResource],
-        writable: bool,
+        wanted: &[Href],
         timeouts: &mut usize,
         read: fn(&RemoteObjectData, Option<DecodedCalendar>) -> FetchedResource<O>,
-    ) -> Result<(Vec<FetchedResource<O>>, Vec<Href>), SyncFailure>
-    where
-        O: SyncObject,
-    {
-        let wanted = hrefs_to_fetch(known, local, remote, writable);
+    ) -> Result<(Vec<FetchedResource<O>>, Vec<Href>), SyncFailure> {
         let mut fetched = Vec::with_capacity(wanted.len());
         let mut postponed = Vec::new();
         let mut total = 0usize;
@@ -1601,10 +1594,7 @@ where
             .fetch(
                 &link.url,
                 credentials,
-                &known,
-                &local,
-                &remote,
-                link.writable,
+                &hrefs_to_fetch(&known, &local, &remote, link.writable),
                 timeouts,
                 read_resource,
             )
@@ -1672,10 +1662,7 @@ where
             .fetch(
                 &link.url,
                 credentials,
-                &known,
-                &local,
-                &remote,
-                link.writable,
+                &hrefs_to_fetch(&known, &local, &remote, link.writable),
                 timeouts,
                 read_task_resource,
             )

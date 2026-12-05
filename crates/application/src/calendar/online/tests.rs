@@ -2261,7 +2261,7 @@ async fn an_anterior_link_to_a_mixed_resource_is_not_rewritten() {
         let server = model(&w.model).object(&path).map(|o| o.data.clone());
         assert_eq!(server.as_deref(), Some(MIXED));
         assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
-        assert_eq!(remote_paths(&w, HOME), [path.clone()]);
+        assert_eq!(remote_paths(&w, HOME), std::slice::from_ref(&path));
     }
 }
 
@@ -2283,6 +2283,6 @@ async fn an_anterior_link_to_a_mixed_resource_is_not_deleted() {
             .unwrap_or_else(|e| panic!("{e:?}"));
         let server = model(&w.model).object(&path).map(|o| o.data.clone());
         assert_eq!(server.as_deref(), Some(MIXED));
-        assert_eq!(remote_paths(&w, HOME), [path.clone()]);
+        assert_eq!(remote_paths(&w, HOME), std::slice::from_ref(&path));
     }
 }

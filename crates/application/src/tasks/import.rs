@@ -9,7 +9,10 @@
 //! plan contre la liste du moment ; une liste qui change entre cette
 //! relecture et l'écriture
 //! ([`norelly_domain::tasks::import::task_plan_outdated`]) est relue et le
-//! plan recalculé, au plus [`MAX_CALENDAR_IMPORT_ATTEMPTS`] fois.
+//! plan recalculé, au plus [`MAX_CALENDAR_IMPORT_ATTEMPTS`] fois. Le plan
+//! reçoit aussi les parentes citées par les tâches de la liste (liens
+//! relus à chaque tentative) : une pièce jointe n'y prend pas une
+//! sous-tâche de l'utilisateur.
 
 use std::collections::HashMap;
 
@@ -22,10 +25,19 @@ use norelly_domain::tasks::import::{
     count_task_import, plan_task_import, task_import_uids, task_plan_outdated,
 };
 use norelly_domain::tasks::list::{TaskListId, TaskListName};
+use norelly_domain::tasks::subtasks::TaskLink;
 use norelly_domain::tasks::task::Task;
 
 use super::TaskFailure;
 use crate::calendar::import::CalendarImportOrigin;
+
+/// `UID` cités comme parente par les tâches `links` d'une liste.
+fn cited(links: &[TaskLink]) -> Vec<&str> {
+    links
+        .iter()
+        .filter_map(|link| link.parent.as_deref())
+        .collect()
+}
 
 /// Ce qu'un import ferait dans une liste.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,22 +83,18 @@ impl<Q: TaskQuery> PreviewTaskImport<'_, Q> {
         for stored in &found {
             by_list.entry(stored.list).or_default().push(&stored.task);
         }
-        let lists = self
-            .query
-            .task_lists()
-            .await?
-            .into_iter()
-            .map(|summary| {
-                let list = summary.stored.id;
-                let existing = by_list.get(&list).map_or(&[][..], Vec::as_slice);
-                TaskImportTarget {
-                    list,
-                    name: summary.stored.list.name,
-                    default: summary.stored.default,
-                    counts: count_task_import(&decoded.tasks, existing, source),
-                }
-            })
-            .collect();
+        let mut lists = Vec::new();
+        for summary in self.query.task_lists().await? {
+            let list = summary.stored.id;
+            let existing = by_list.get(&list).map_or(&[][..], Vec::as_slice);
+            let links = self.query.task_links(list).await?;
+            lists.push(TaskImportTarget {
+                list,
+                name: summary.stored.list.name,
+                default: summary.stored.default,
+                counts: count_task_import(&decoded.tasks, existing, &cited(&links), source),
+            });
+        }
         Ok(TaskImportPreview {
             tasks: decoded.tasks.len(),
             invalid: decoded.skipped,
@@ -125,7 +133,8 @@ impl<S: TaskStore + TaskQuery> ApplyTaskImport<'_, S> {
                 .filter(|stored| stored.list == list)
                 .map(|stored| stored.task)
                 .collect();
-            let plan = plan_task_import(&decoded.tasks, &existing, source);
+            let links = self.store.task_links(list).await?;
+            let plan = plan_task_import(&decoded.tasks, &existing, &cited(&links), source);
             if plan.is_noop() {
                 return Ok(plan.counts());
             }

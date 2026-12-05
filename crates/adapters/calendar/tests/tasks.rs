@@ -460,7 +460,7 @@ fn piece_jointe_importee_sans_les_rappels_de_l_expediteur() {
         .unwrap();
     let incoming = &decoded.tasks.tasks;
 
-    let plan = plan_task_import(incoming, &[], ImportSource::MailAttachment);
+    let plan = plan_task_import(incoming, &[], &[], ImportSource::MailAttachment);
     let [task] = plan.create.as_slice() else {
         panic!("une tâche ajoutée : {plan:?}");
     };
@@ -474,7 +474,7 @@ fn piece_jointe_importee_sans_les_rappels_de_l_expediteur() {
     assert!(!written.contains("VALARM"), "{written}");
     assert!(!written.contains("expéditeur"), "{written}");
 
-    let plan = plan_task_import(incoming, &[], ImportSource::File);
+    let plan = plan_task_import(incoming, &[], &[], ImportSource::File);
     let [task] = plan.create.as_slice() else {
         panic!("une tâche ajoutée : {plan:?}");
     };
@@ -486,4 +486,58 @@ fn piece_jointe_importee_sans_les_rappels_de_l_expediteur() {
     )
     .unwrap();
     assert_eq!(written.matches("BEGIN:VALARM").count(), 3, "{written}");
+}
+
+/// Une tâche reçue en pièce jointe ne se range sous une parente que si
+/// celle-ci est ajoutée du même fichier : une parente d'ailleurs (tâche de
+/// l'utilisateur) est retirée, jusque dans le texte réécrit ; une tâche
+/// dont l'`UID` est déjà cité comme parente dans la liste est ignorée.
+/// Importées d'un fichier choisi, les parentés sont gardées.
+#[test]
+fn piece_jointe_importee_sans_parente_hors_du_fichier() {
+    use norelly_domain::calendar::import::ImportSource;
+    use norelly_domain::tasks::import::plan_task_import;
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nUID:fille@t\r\nSUMMARY:Fille\r\n\
+             RELATED-TO;RELTYPE=PARENT:mere@t\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:mere@t\r\nSUMMARY:Mère\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:greffe@t\r\nSUMMARY:Greffe\r\n\
+             RELATED-TO:tache-de-l-utilisateur@t\r\nEND:VTODO\r\n\
+             BEGIN:VTODO\r\nUID:orpheline-attendue@t\r\nSUMMARY:Captrice\r\nEND:VTODO\r\n",
+        ))
+        .unwrap();
+    let incoming = &decoded.tasks.tasks;
+    let cited = ["orpheline-attendue@t"];
+
+    let plan = plan_task_import(incoming, &[], &cited, ImportSource::MailAttachment);
+    let parents: Vec<_> = plan.create.iter().map(|t| (t.uid(), t.parent())).collect();
+    assert_eq!(
+        parents,
+        [
+            ("fille@t", Some("mere@t")),
+            ("mere@t", None),
+            ("greffe@t", None)
+        ]
+    );
+    assert_eq!(plan.ignored, 1);
+    let written = String::from_utf8(
+        ICalendarCodec
+            .encode_task(&plan.create[2], Instant::from_unix_seconds(0).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!written.contains("RELATED-TO"), "{written}");
+
+    let plan = plan_task_import(incoming, &[], &cited, ImportSource::File);
+    let parents: Vec<_> = plan.create.iter().map(|t| (t.uid(), t.parent())).collect();
+    assert_eq!(
+        parents,
+        [
+            ("fille@t", Some("mere@t")),
+            ("mere@t", None),
+            ("greffe@t", Some("tache-de-l-utilisateur@t")),
+            ("orpheline-attendue@t", None)
+        ]
+    );
 }

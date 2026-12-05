@@ -96,6 +96,64 @@ async fn apercu_pour_chaque_liste_la_liste_par_defaut_d_abord() {
     assert_eq!(preview.lists[1].counts, counts(1, 0, 1));
 }
 
+/// Sous-tâche `uid` de la tâche `parent`.
+fn subtask(uid: &str, title: &str, parent: &str) -> Task {
+    let mut input = task(uid, title, 0).into_input();
+    input.parent = Some(parent.to_owned());
+    Task::new(input, &FakeTimeZones).unwrap()
+}
+
+/// D'une pièce jointe, une tâche dont l'`UID` est la parente attendue
+/// d'une sous-tâche de la liste n'y est pas ajoutée (aperçu et import,
+/// liste par liste) : elle prendrait cette tâche sous elle ; sa fille du
+/// fichier va au premier niveau. Un fichier choisi l'ajoute.
+#[tokio::test]
+async fn piece_jointe_ne_prend_pas_une_sous_tache_de_la_liste() {
+    let store = InMemoryTaskStore::default();
+    let _mine = list(&store, "Mes tâches", true).await;
+    let work = list(&store, "Travail", false).await;
+    store
+        .create_task(work, &subtask("o", "Orpheline", "mère"))
+        .await
+        .unwrap();
+
+    let file = decoded(vec![
+        task("mère", "Mère", 0),
+        subtask("fille", "Fille", "mère"),
+    ]);
+    let preview = PreviewTaskImport { query: &store }
+        .execute(CalendarImportOrigin::MailAttachment, &file)
+        .await
+        .unwrap();
+    assert_eq!(preview.lists[0].counts, counts(2, 0, 0));
+    assert_eq!(preview.lists[1].counts, counts(1, 0, 1));
+
+    let imported = ApplyTaskImport { store: &store }
+        .execute(CalendarImportOrigin::MailAttachment, &file, work)
+        .await
+        .unwrap();
+    assert_eq!(imported, counts(1, 0, 1));
+    assert_eq!(titles(&store, work).await, ["Orpheline", "Fille"]);
+    let fille = store.tasks_with_uids(&["fille".into()]).await.unwrap();
+    assert_eq!(fille[0].task.parent(), None);
+}
+
+#[tokio::test]
+async fn fichier_choisi_peut_completer_une_sous_tache_de_la_liste() {
+    let store = InMemoryTaskStore::default();
+    let mine = list(&store, "Mes tâches", true).await;
+    store
+        .create_task(mine, &subtask("o", "Orpheline", "mère"))
+        .await
+        .unwrap();
+    let file = decoded(vec![task("mère", "Mère", 0)]);
+    let imported = ApplyTaskImport { store: &store }
+        .execute(CalendarImportOrigin::File, &file, mine)
+        .await
+        .unwrap();
+    assert_eq!(imported, counts(1, 0, 0));
+}
+
 #[tokio::test]
 async fn import_dans_une_liste() {
     let store = InMemoryTaskStore::default();

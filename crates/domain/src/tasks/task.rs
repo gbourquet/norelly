@@ -276,6 +276,14 @@ impl Task {
         Self(input)
     }
 
+    /// La même tâche au premier niveau, sans parente.
+    #[must_use]
+    pub fn without_parent(&self) -> Self {
+        let mut input = self.0.clone();
+        input.parent = None;
+        Self(input)
+    }
+
     /// La même tâche sans lien vers un mail, pour la partager hors de
     /// Norelly (export, synchronisation).
     #[must_use]

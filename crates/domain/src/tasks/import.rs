@@ -22,6 +22,14 @@
 //! n'est jamais remplacée (comptée ignorée) : seules les nouvelles tâches
 //! sont ajoutées, sans les rappels (`VALARM`) de l'expéditeur. Un fichier
 //! choisi par l'utilisateur garde les siens (sauvegarde réimportée).
+//!
+//! De même, une pièce jointe ne touche pas à l'arborescence des tâches de
+//! l'utilisateur : une nouvelle tâche ne reste sous sa parente que si
+//! celle-ci est ajoutée par le même import (sinon, premier niveau), et une
+//! nouvelle tâche dont l'`UID` est déjà cité comme parente par une tâche
+//! de la liste est ignorée plutôt que de la prendre sous elle (et de
+//! l'emporter à sa suppression). Ignorer garde le réimport sans effet ;
+//! un `UID` neuf le ferait au contraire ajouter à chaque fois.
 
 use std::collections::{HashMap, HashSet};
 
@@ -217,19 +225,27 @@ enum Fate {
 }
 
 /// Parcourt les tâches du fichier dans l'ordre et décide de chacune.
+/// `parents` : `UID` cités comme parente par une tâche de la liste ; d'une
+/// pièce jointe, une nouvelle tâche qui en porte un est ignorée (elle
+/// prendrait sous elle une tâche de l'utilisateur).
 fn walk<'a>(
     incoming: &'a [Task],
     existing: &[&Task],
+    parents: &[&str],
     source: ImportSource,
     mut visit: impl FnMut(&'a Task, Option<&Task>, Fate),
 ) {
     let known: HashMap<&str, &Task> = existing.iter().map(|t| (t.uid(), *t)).collect();
+    let cited: HashSet<&str> = parents.iter().copied().collect();
     let mut seen = HashSet::new();
     for task in incoming {
         let fate = if !seen.insert(task.uid()) {
             Fate::Ignore
         } else {
             match known.get(task.uid()) {
+                None if source == ImportSource::MailAttachment && cited.contains(task.uid()) => {
+                    Fate::Ignore
+                }
                 None => Fate::Add,
                 Some(_) if source == ImportSource::MailAttachment => Fate::Ignore,
                 Some(known) if task_revision(task) < task_revision(known) => Fate::Ignore,
@@ -245,11 +261,18 @@ fn walk<'a>(
 
 /// Plan d'import des tâches `incoming`, venues de `source`, dans une liste
 /// dont `existing` sont les tâches de même `UID` qu'une tâche du fichier
-/// (les autres sont sans effet).
+/// (les autres sont sans effet) et `parents` les `UID` cités comme parente
+/// par ses tâches (seuls comptent ceux du fichier).
+///
+/// D'une pièce jointe, une nouvelle tâche ne garde sa parente que si
+/// celle-ci est ajoutée par le même import ; sinon (parente hors du
+/// fichier, ou déjà dans la liste) elle va au premier niveau : le fichier
+/// ne place rien sous une tâche de l'utilisateur.
 #[must_use]
 pub fn plan_task_import(
     incoming: &[Task],
     existing: &[Task],
+    parents: &[&str],
     source: ImportSource,
 ) -> TaskImportPlan {
     let existing: Vec<&Task> = existing.iter().collect();
@@ -257,6 +280,7 @@ pub fn plan_task_import(
     walk(
         incoming,
         &existing,
+        parents,
         source,
         |task, known, fate| match fate {
             Fate::Add => plan.create.push(adopt(task, None, source)),
@@ -264,6 +288,14 @@ pub fn plan_task_import(
             Fate::Ignore => plan.ignored += 1,
         },
     );
+    if source == ImportSource::MailAttachment {
+        let added: HashSet<String> = plan.create.iter().map(|t| t.uid().to_owned()).collect();
+        for task in &mut plan.create {
+            if task.parent().is_some_and(|parent| !added.contains(parent)) {
+                *task = task.without_parent();
+            }
+        }
+    }
     plan
 }
 
@@ -273,14 +305,21 @@ pub fn plan_task_import(
 pub fn count_task_import(
     incoming: &[Task],
     existing: &[&Task],
+    parents: &[&str],
     source: ImportSource,
 ) -> CalendarImportCounts {
     let mut counts = CalendarImportCounts::default();
-    walk(incoming, existing, source, |_, _, fate| match fate {
-        Fate::Add => counts.added += 1,
-        Fate::Update => counts.updated += 1,
-        Fate::Ignore => counts.ignored += 1,
-    });
+    walk(
+        incoming,
+        existing,
+        parents,
+        source,
+        |_, _, fate| match fate {
+            Fate::Add => counts.added += 1,
+            Fate::Update => counts.updated += 1,
+            Fate::Ignore => counts.ignored += 1,
+        },
+    );
     counts
 }
 

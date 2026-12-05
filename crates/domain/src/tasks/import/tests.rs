@@ -98,7 +98,7 @@ fn nouvelles_taches_ajoutees_dans_l_ordre_du_fichier() {
         task("b", "B", 0, "20250601T100000Z"),
         task("a", "A bis", 0, "20250601T100000Z"),
     ];
-    let plan = plan_task_import(&incoming, &[], ImportSource::File);
+    let plan = plan_task_import(&incoming, &[], &[], ImportSource::File);
     let uids: Vec<&str> = plan.create.iter().map(Task::uid).collect();
     assert_eq!(uids, ["a", "b"]);
     assert_eq!(plan.counts(), counts(2, 0, 1), "UID répété ignoré");
@@ -123,7 +123,7 @@ fn version_plus_recente_remplace_plus_ancienne_ou_identique_ignoree() {
         // Même SEQUENCE, DTSTAMP plus récent : remplace.
         task("stamp", "Retouché", 1, "20250602T100000Z"),
     ];
-    let plan = plan_task_import(&incoming, &known, ImportSource::File);
+    let plan = plan_task_import(&incoming, &known, &[], ImportSource::File);
     assert_eq!(plan.counts(), counts(0, 2, 2));
     let titles: Vec<&str> = plan
         .replace
@@ -134,7 +134,7 @@ fn version_plus_recente_remplace_plus_ancienne_ou_identique_ignoree() {
 
     let known: Vec<&Task> = known.iter().collect();
     assert_eq!(
-        count_task_import(&incoming, &known, ImportSource::File),
+        count_task_import(&incoming, &known, &[], ImportSource::File),
         counts(0, 2, 2)
     );
 }
@@ -148,14 +148,14 @@ fn piece_jointe_ajoute_sans_rappels_et_ne_remplace_rien() {
         task_with("k", "Changée", alarm),
     ];
     let known = [task("k", "Connue", 1, "20250601T100000Z")];
-    let plan = plan_task_import(&incoming, &known, ImportSource::MailAttachment);
+    let plan = plan_task_import(&incoming, &known, &[], ImportSource::MailAttachment);
     assert_eq!(plan.counts(), counts(1, 0, 1));
     let extra = plan.create[0].input().extra.as_str();
     assert!(!extra.contains("VALARM"), "{extra}");
     assert!(extra.contains("SEQUENCE:5"), "{extra}");
 
     // D'un fichier choisi, les rappels sont gardés (sauvegarde).
-    let plan = plan_task_import(&incoming[..1], &[], ImportSource::File);
+    let plan = plan_task_import(&incoming[..1], &[], &[], ImportSource::File);
     assert!(plan.create[0].input().extra.as_str().contains("VALARM"));
 }
 
@@ -179,10 +179,10 @@ fn piece_jointe_retire_aussi_les_rappels_du_modele() {
     ];
     let incoming = [Task::from_stored(input).unwrap()];
 
-    let plan = plan_task_import(&incoming, &[], ImportSource::MailAttachment);
+    let plan = plan_task_import(&incoming, &[], &[], ImportSource::MailAttachment);
     assert_eq!(plan.create[0].input().reminders, vec![]);
 
-    let plan = plan_task_import(&incoming, &[], ImportSource::File);
+    let plan = plan_task_import(&incoming, &[], &[], ImportSource::File);
     assert_eq!(plan.create[0].input().reminders.len(), 2);
 }
 
@@ -279,9 +279,91 @@ fn lien_vers_le_mail_garde_sur_une_tache_remplacee() {
         task("same", "Pareil", 1, "20250601T100000Z"),
         linked(task("b", "Lien venu du fichier", 0, "20250601T100000Z")),
     ];
-    let plan = plan_task_import(&incoming, &known, ImportSource::File);
+    let plan = plan_task_import(&incoming, &known, &[], ImportSource::File);
     assert_eq!(plan.counts(), counts(1, 1, 1), "lien seul : même contenu");
     assert_eq!(plan.replace[0].input().title, "Nouveau");
     assert_eq!(plan.replace[0].input().mail_link, Some(link));
     assert_eq!(plan.create[0].input().mail_link, None);
+}
+
+/// Tâche `uid` sous la tâche `parent` (`RELATED-TO;RELTYPE=PARENT`).
+fn subtask(uid: &str, parent: &str) -> Task {
+    let mut input = task(uid, uid, 0, "20250601T100000Z").into_input();
+    input.parent = Some(parent.to_owned());
+    Task::from_stored(input).unwrap()
+}
+
+fn parents_of(plan: &TaskImportPlan) -> Vec<(&str, Option<&str>)> {
+    plan.create
+        .iter()
+        .map(|task| (task.uid(), task.parent()))
+        .collect()
+}
+
+/// D'une pièce jointe, une sous-tâche ne reste sous sa parente que si
+/// celle-ci est ajoutée par le même import (où qu'elle soit dans le
+/// fichier) : une parente absente du fichier, ou déjà dans la liste (une
+/// tâche de l'utilisateur dont l'expéditeur connaît l'`UID`), la laisse
+/// au premier niveau. D'un fichier choisi, la parente est gardée.
+#[test]
+fn piece_jointe_garde_seulement_une_parente_ajoutee_du_meme_fichier() {
+    let incoming = [
+        subtask("fille", "mère"),
+        task("mère", "Mère", 0, "20250601T100000Z"),
+        subtask("orpheline", "ailleurs"),
+        subtask("sous-connue", "connue"),
+        task("connue", "Envoyée", 0, "20250601T100000Z"),
+    ];
+    let known = [task("connue", "À moi", 0, "20250601T100000Z")];
+
+    let plan = plan_task_import(&incoming, &known, &[], ImportSource::MailAttachment);
+    assert_eq!(
+        parents_of(&plan),
+        [
+            ("fille", Some("mère")),
+            ("mère", None),
+            ("orpheline", None),
+            ("sous-connue", None),
+        ]
+    );
+
+    let plan = plan_task_import(&incoming, &known, &[], ImportSource::File);
+    assert_eq!(
+        parents_of(&plan),
+        [
+            ("fille", Some("mère")),
+            ("mère", None),
+            ("orpheline", Some("ailleurs")),
+            ("sous-connue", Some("connue")),
+        ]
+    );
+}
+
+/// D'une pièce jointe, une nouvelle tâche dont l'`UID` est déjà cité
+/// comme parente par une tâche de la liste (sous-tâche dont la parente
+/// manque) n'est pas ajoutée : elle prendrait cette tâche de
+/// l'utilisateur sous elle, et l'emporterait à sa suppression. Elle est
+/// comptée ignorée, ses sous-tâches du fichier vont au premier niveau.
+/// D'un fichier choisi, elle est ajoutée.
+#[test]
+fn piece_jointe_n_adopte_pas_une_sous_tache_de_la_liste() {
+    let incoming = [
+        task("mère", "Mère", 0, "20250601T100000Z"),
+        subtask("fille", "mère"),
+    ];
+
+    let plan = plan_task_import(&incoming, &[], &["mère"], ImportSource::MailAttachment);
+    assert_eq!(parents_of(&plan), [("fille", None)]);
+    assert_eq!(plan.counts(), counts(1, 0, 1));
+    assert_eq!(
+        count_task_import(&incoming, &[], &["mère"], ImportSource::MailAttachment),
+        counts(1, 0, 1)
+    );
+
+    let plan = plan_task_import(&incoming, &[], &["mère"], ImportSource::File);
+    assert_eq!(parents_of(&plan), [("mère", None), ("fille", Some("mère"))]);
+    assert_eq!(
+        count_task_import(&incoming, &[], &["mère"], ImportSource::File),
+        counts(2, 0, 0)
+    );
 }

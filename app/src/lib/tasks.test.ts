@@ -298,6 +298,33 @@ describe("tâches", () => {
     expect(state.open.map((t) => t.title)).toEqual(["Pain", "Lait"]);
   });
 
+  it("plus aucune tâche faite : la section se replie, sans bouton pour la replier", async () => {
+    const { state } = await opened();
+    await state.add("Pain");
+    await state.add("Lait");
+    await state.setDone(nth(state.open, 0), true);
+    await state.toggleDone();
+    expect(state.showDone).toBe(true);
+    // La dernière tâche faite décochée : « Masquer les tâches faites »
+    // disparaît avec elles, la section est repliée.
+    await state.setDone(nth(state.done, 0), false);
+    expect(state.selected?.done).toBe(0);
+    expect(state.showDone).toBe(false);
+    // La prochaine tâche cochée attend dans la section repliée.
+    await state.setDone(nth(state.open, 1), true);
+    expect(state.done).toEqual([]);
+    expect(state.open.map((t) => t.title)).toEqual(["Pain"]);
+  });
+
+  it("plus aucune tâche faite après une suppression : la section se replie", async () => {
+    const { state } = await opened();
+    await state.add("Pain");
+    await state.setDone(nth(state.open, 0), true);
+    await state.toggleDone();
+    await state.remove(nth(state.done, 0));
+    expect(state.showDone).toBe(false);
+  });
+
   it("cocher une tâche répétée la garde à faire, à l'échéance suivante", async () => {
     const { state } = await opened();
     await state.add("Poubelles");

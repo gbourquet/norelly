@@ -36,6 +36,9 @@ Les tâches restent sur cet ordinateur.
 - Sous la liste, **Afficher les tâches faites (n)** déplie les tâches
   faites, barrées ; **Masquer les tâches faites** les replie. Décocher une
   tâche faite la remet à faire, à sa place dans l'ordre d'ajout.
+- Sans tâche faite, ce bouton n'apparaît pas : quand la dernière tâche
+  faite est décochée ou supprimée, la section se replie, et la prochaine
+  tâche cochée y attend, repliée.
 - Les tâches s'affichent dans l'ordre où elles ont été ajoutées. Une
   longue liste se lit par morceaux : **Afficher plus** montre la suite.
 

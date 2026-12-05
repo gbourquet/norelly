@@ -230,6 +230,16 @@ export class TasksState {
   async #loadLists(): Promise<void> {
     this.lists = await this.#api.listTaskLists();
     this.error = null;
+    this.#foldWhenNoneDone();
+  }
+
+  /** Plus aucune tâche faite dans la liste choisie : leur section, et son
+   * bouton « Masquer », disparaissent ; elle est repliée. */
+  #foldWhenNoneDone(): void {
+    if (this.selected?.done !== 0) return;
+    this.showDone = false;
+    this.done = [];
+    this.#doneNext = null;
   }
 
   /** Nombres de tâches relus (après un ajout, une case, une suppression). */

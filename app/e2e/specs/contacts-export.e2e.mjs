@@ -16,6 +16,7 @@ import { $, $$, browser, expect } from "@wdio/globals";
 import {
   addTestAccount,
   barAction,
+  markContact,
   openMenu,
   pickFile,
   removeTestAccount,
@@ -51,11 +52,11 @@ async function importFile(file) {
 }
 
 async function deleteAll(names) {
-  for (const name of names) {
-    await row(name).$('input[type="checkbox"]').click();
+  for (const [i, name] of names.entries()) {
+    await markContact(name, true, i + 1);
   }
   await barAction($('section[aria-label="Contacts sélectionnés"]'), "Supprimer le contact");
-  const confirm = dialog("Supprimer les contacts");
+  const confirm = dialog(names.length === 1 ? "Supprimer le contact" : "Supprimer les contacts");
   await confirm.waitForDisplayed();
   await confirm.$("button=Supprimer").click();
   await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
@@ -75,6 +76,13 @@ describe("export du carnet", () => {
 
   after(async () => {
     await browser.keys("Escape");
+    // Scénario interrompu : le carnet est commun aux fichiers de scénarios
+    // (même profil), les fiches restantes fausseraient le suivant.
+    const left = [];
+    for (const name of ["Élodie Cézanne", "Marc Durand"]) {
+      if (await row(name).isExisting()) left.push(name);
+    }
+    if (left.length > 0) await deleteAll(left);
     await $("nav").$("button*=Boîte de réception unifiée").click();
     await removeTestAccount();
   });
@@ -102,14 +110,14 @@ describe("export du carnet", () => {
 
   it("exporte le contact coché en CSV depuis la barre de sélection", async () => {
     const file = path.join(out, "choisis.csv");
-    await row("Élodie Cézanne").$('input[type="checkbox"]').click();
+    await markContact("Élodie Cézanne", true, 1);
     await barAction($('section[aria-label="Contacts sélectionnés"]'), "Exporter…");
     await expect(
       dialog("Exporter des contacts").$("p=1 contact(s) choisi(s) ser(a/ont) exporté(s)."),
     ).toBeDisplayed();
     await exportAs("CSV (.csv)", file);
     await expect($("span*=1 contact(s) exporté(s) dans « choisis.csv »")).toBeDisplayed();
-    await row("Élodie Cézanne").$('input[type="checkbox"]').click();
+    await markContact("Élodie Cézanne", false);
 
     const bytes = readFileSync(file);
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);

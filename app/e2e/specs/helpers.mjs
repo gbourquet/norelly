@@ -476,6 +476,44 @@ export async function saveFile(title, file) {
 }
 
 /**
+ * Coche (`marked` vrai) ou décoche la case du contact `name` dans la liste
+ * du carnet, puis attend que la case et le compteur des contacts cochés
+ * (`count`, absent : aucun contact coché) le montrent.
+ *
+ * Juste après la fermeture d'une fenêtre, WebKitWebDriver peut répondre
+ * « élément périmé » à un clic pourtant transmis à la page : la case a
+ * changé d'état. Recliquer à l'aveugle la remettrait dans l'état d'avant ;
+ * c'est donc l'état de la case, relu dans la page, qui décide d'un second
+ * clic.
+ */
+export async function markContact(name, marked, count) {
+  // Sélecteur d'un seul tenant : relu en entier si la ligne est redessinée.
+  const box = $(
+    `//*[@role="option"][.//*[normalize-space()="${name}"]]//input[@type="checkbox"]`,
+  );
+  for (let attempt = 1; attempt <= 2 && (await box.isSelected()) !== marked; attempt += 1) {
+    await box.waitForClickable({ timeout: 10000 });
+    try {
+      await box.click();
+      break;
+    } catch (e) {
+      const stale = /stale element|was not found/i.test(String(e?.message));
+      if (!stale || attempt >= 2) throw e;
+    }
+  }
+  await browser.waitUntil(async () => (await box.isSelected()) === marked, {
+    timeout: 10000,
+    timeoutMsg: `case de « ${name} » attendue ${marked ? "cochée" : "décochée"}`,
+  });
+  const counter = $('section[aria-label="Contacts sélectionnés"] span[role="status"]');
+  if (count === undefined) {
+    await counter.waitForExist({ reverse: true, timeout: 10000 });
+  } else {
+    await expect(counter).toHaveText(`${count} contact(s) sélectionné(s)`);
+  }
+}
+
+/**
  * Clique sur l'action `label` d'une barre d'actions (`bar`), ou sur son
  * entrée de « Plus… » si la barre l'y a rangée faute de place.
  */

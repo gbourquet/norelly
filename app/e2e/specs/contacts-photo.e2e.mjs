@@ -14,6 +14,7 @@ import {
   addTestAccount,
   barAction,
   canaryHits,
+  markContact,
   openMenu,
   pickFile,
   removeTestAccount,
@@ -95,8 +96,9 @@ describe("photos de contact", () => {
   });
 
   it("supprime les contacts importés", async () => {
+    let marked = 0;
     for (const name of ["Camille Rousseau", "Hugo Lemaire", "Inès Faure"]) {
-      await row(name).$('input[type="checkbox"]').click();
+      await markContact(name, true, ++marked);
     }
     await openMenu(
       $('section[aria-label="Contacts sélectionnés"]').$('.//button[normalize-space()="Plus…"]'),

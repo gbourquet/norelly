@@ -1,7 +1,7 @@
 //! Listes de tâches d'un agenda en ligne (ADR-019, complément du
 //! 2026-12-04) : `TaskSyncStore`.
 //!
-//! Tables de la migration 46 : `caldav_task_lists` (listes reliées),
+//! Tables de la migration 44 : `caldav_task_lists` (listes reliées),
 //! `caldav_task_resources` (ressources connues du serveur). La révision et
 //! la date de modification d'une tâche sont posées par déclencheur à
 //! chaque écriture, quel que soit le chemin ; la suppression d'une tâche

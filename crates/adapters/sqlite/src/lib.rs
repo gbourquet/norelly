@@ -118,8 +118,8 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0040_taches.sql")),
         M::up(include_str!("../migrations/0041_taches_filtres.sql")),
         M::up(include_str!("../migrations/0042_taches_agenda_rappels.sql")),
-        M::up(include_str!("../migrations/0044_sous_taches.sql")),
-        M::up(include_str!("../migrations/0046_taches_en_ligne.sql")),
+        M::up(include_str!("../migrations/0043_sous_taches.sql")),
+        M::up(include_str!("../migrations/0044_taches_en_ligne.sql")),
     ])
 }
 
@@ -877,15 +877,15 @@ mod tests {
          '{\"title\":\"v42\",\"due\":{\"d\":20000}}', 20000); \
          INSERT INTO task_reminders (task_id, uid, due, fire_at) \
          VALUES (4, 'v42@norelly', 1728000000, 1727990000);",
-        // v44 : une sous-tâche de la tâche à faire.
-        "INSERT INTO tasks (list_id, uid, done, data, parent_uid) VALUES (1, 'v44@norelly', 0, \
-         '{\"title\":\"v44\"}', 'v40a@norelly');",
-        // v46 : la liste de la v40 reliée à une liste de tâches du serveur
+        // v43 : une sous-tâche de la tâche à faire.
+        "INSERT INTO tasks (list_id, uid, done, data, parent_uid) VALUES (1, 'v43@norelly', 0, \
+         '{\"title\":\"v43\"}', 'v40a@norelly');",
+        // v44 : la liste de la v40 reliée à une liste de tâches du serveur
         // de la v37, sa tâche à faire reliée à une ressource.
         "INSERT INTO caldav_task_lists (list_id, account_id, url, writable, supports_sync) \
-         VALUES (1, 1, 'https://dav.example.com/cal/v46/', 1, 1); \
+         VALUES (1, 1, 'https://dav.example.com/cal/v44/', 1, 1); \
          INSERT INTO caldav_task_resources (list_id, href, etag, uid, task_id, synced_revision) \
-         VALUES (1, '/cal/v46/v40a.ics', '\"46\"', 'v40a@norelly', 1, 1);",
+         VALUES (1, '/cal/v44/v40a.ics', '\"44\"', 'v40a@norelly', 1, 1);",
     ];
 
     /// Montée depuis la version 40 : le jour d'échéance des tâches déjà
@@ -978,12 +978,12 @@ mod tests {
         Ok(())
     }
 
-    /// Montée vers la version des listes de tâches en ligne (46) : les
+    /// Montée vers la version des listes de tâches en ligne (44) : les
     /// tâches déjà présentes valent 0 (révision et date) ; chaque écriture
     /// d'une tâche augmente sa révision et la date ; supprimer une tâche
     /// reliée date sa ressource.
     #[test]
-    fn upgrading_to_v46_tracks_task_writes() -> Result<(), StoreError> {
+    fn upgrading_to_v44_tracks_task_writes() -> Result<(), StoreError> {
         let mut conn = Connection::open_in_memory().map_err(store_error)?;
         conn.pragma_update(None, "foreign_keys", "ON")
             .map_err(store_error)?;

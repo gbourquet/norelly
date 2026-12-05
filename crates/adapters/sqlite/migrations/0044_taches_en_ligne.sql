@@ -1,4 +1,4 @@
--- Version 46 : listes de tâches d'un agenda en ligne, synchronisées par
+-- Version 44 : listes de tâches d'un agenda en ligne, synchronisées par
 -- CalDAV (ADR-019, complément du 2026-12-04).
 --
 -- tasks.revision et tasks.modified_at : révision (augmentée de 1) et date

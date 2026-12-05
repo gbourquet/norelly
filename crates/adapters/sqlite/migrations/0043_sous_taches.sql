@@ -1,4 +1,4 @@
--- Version 44 : sous-tâches.
+-- Version 43 : sous-tâches.
 --
 -- tasks.parent_uid : UID de la tâche parente (RELATED-TO;RELTYPE=PARENT),
 -- dans la même liste ; NULL pour une tâche sans parente. Le plan de la

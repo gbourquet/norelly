@@ -155,7 +155,12 @@ toutes, comme dans Gmail ou Outlook.
   - Les tâches qu'il contient avec ses événements sont proposées dans la
     même fenêtre, pour la liste choisie ; seules les tâches nouvelles
     sont ajoutées, sans leurs rappels : une tâche déjà dans la liste
-    n'est jamais modifiée par un fichier reçu (laissée de côté). Un
+    n'est jamais modifiée par un fichier reçu (laissée de côté). Il ne
+    range rien sous une tâche de l'utilisateur, ni rien de l'utilisateur
+    sous une tâche à lui : une sous-tâche reste sous sa tâche principale
+    seulement si celle-ci est ajoutée du même fichier, sinon elle arrive
+    au premier niveau ; une tâche nouvelle que la liste attend déjà comme
+    tâche principale d'une de ses sous-tâches est laissée de côté. Un
     fichier joint qui ne contient que des tâches ne propose pas d'ajout :
     il s'importe depuis l'agenda après l'avoir enregistré.
 - Seuls les premiers fichiers d'agenda d'un message proposent un ajout ;

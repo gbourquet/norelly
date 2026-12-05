@@ -3,7 +3,14 @@ import type { TaskListDto } from "./ipc/api";
 import { IpcFailure } from "./errors";
 import { exportTaskList, importNotice } from "./task-files";
 
-const list: TaskListDto = { id: 4, name: "Courses", default: false, open: 2, done: 1 };
+const list: TaskListDto = {
+  id: 4,
+  name: "Courses",
+  default: false,
+  open: 2,
+  done: 1,
+  read_only: false,
+};
 
 describe("bilan d'un import", () => {
   it("événements seuls, tâches seules, ou les deux", () => {

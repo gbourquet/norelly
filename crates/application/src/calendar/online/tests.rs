@@ -2086,3 +2086,67 @@ async fn a_sync_stops_reading_after_too_many_slow_objects() {
     assert_eq!(ignored(&w).await, budget + 2);
     assert_eq!(remote_paths(&w, HOME).len(), budget + 2);
 }
+
+/// Ressource non conforme portant un événement et une tâche : laissée de
+/// côté par l'agenda, jamais réécrite ni supprimée sur le serveur.
+#[tokio::test]
+async fn a_resource_that_also_holds_a_task_is_never_rewritten() {
+    const MIXED: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:mixte@example.com\r\nEND:VEVENT\r\n\
+        BEGIN:VTODO\r\nUID:tache@example.com\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    let mut input = norelly_domain::tasks::task::TaskInput::new("tache@example.com");
+    input.title = "Pain".into();
+    let task = norelly_domain::tasks::task::Task::new(
+        input,
+        &norelly_test_support::calendar_contracts::FakeTimeZones,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let w = world_with(FakeCalendarCodec::new(
+        MIXED.as_bytes().to_vec(),
+        DecodedCalendar {
+            tasks: norelly_domain::calendar::codec::DecodedTasks {
+                tasks: vec![task],
+                skipped: 0,
+            },
+            method: None,
+            objects: vec![single_event("mixte@example.com", paris(day(2), 9, 0))],
+            skipped: 0,
+        },
+    ))
+    .await;
+    linked(&w).await;
+    let path = format!("{HOME}mixte.ics");
+    model(&w.model).put(&path, MIXED);
+    let report = w
+        .online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(report.pulled, 0);
+    let states: Vec<ResourceState> = w
+        .online
+        .store
+        .resources(w.primary.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .iter()
+        .map(|r| r.state)
+        .collect();
+    assert_eq!(states, [ResourceState::Ignored]);
+    // Un changement local, puis une nouvelle synchronisation : la ressource
+    // du serveur reste telle quelle, rien n'est supprimé.
+    w.online
+        .store
+        .create_object(
+            w.primary.id,
+            &single_event("ici@example.com", paris(day(3), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let server = model(&w.model).object(&path).map(|o| o.data.clone());
+    assert_eq!(server.as_deref(), Some(MIXED));
+    assert_eq!(remote_paths(&w, HOME).len(), 2);
+}

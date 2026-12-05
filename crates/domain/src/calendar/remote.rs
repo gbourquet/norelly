@@ -898,7 +898,8 @@ pub struct FetchedResource<O = CalendarObject> {
 
 /// Objet téléchargé `data`, lu par le décodeur (`decoded`, `None` s'il a
 /// refusé le texte) : repris seulement s'il porte un seul objet d'agenda,
-/// sans méthode iTIP ni événement écarté, et tient sous
+/// sans méthode iTIP, événement écarté ni tâche (lue ou écartée : la
+/// reprendre la ferait réécrire sans sa tâche), et tient sous
 /// [`MAX_OBJECT_BYTES`].
 #[must_use]
 pub fn read_resource(data: &RemoteObjectData, decoded: Option<DecodedCalendar>) -> FetchedResource {
@@ -908,6 +909,8 @@ pub fn read_resource(data: &RemoteObjectData, decoded: Option<DecodedCalendar>) 
                 && d.method.is_none()
                 && d.skipped == 0
                 && d.objects.len() == 1
+                && d.tasks.tasks.is_empty()
+                && d.tasks.skipped == 0
         })
         .and_then(|d| d.objects.into_iter().next());
     FetchedResource {

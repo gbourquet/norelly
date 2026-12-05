@@ -275,7 +275,10 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   la liste des agendas, la lance tout de suite. Une seule synchronisation à la fois
   par compte.
 - Un événement du serveur illisible ou trop long à lire est laissé de
-  côté, sans bloquer les autres ; il est relu quand il change.
+  côté, sans bloquer les autres ; il est relu quand il change. Il en va
+  de même d'un événement que le serveur range avec une tâche dans le
+  même élément : il n'est ni repris, ni modifié, ni supprimé sur le
+  serveur, pour ne pas faire disparaître la tâche.
 - Un événement modifié des deux côtés garde la modification la plus
   récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
   Sans connexion, les modifications faites ici attendent la prochaine

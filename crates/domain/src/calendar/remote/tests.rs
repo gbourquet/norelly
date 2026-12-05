@@ -613,6 +613,40 @@ fn resource_is_taken_only_if_it_holds_one_plain_object() {
 }
 
 #[test]
+fn resource_that_also_holds_tasks_is_left_aside() {
+    // Ressource non conforme (un événement et une tâche) : la reprendre
+    // comme événement la ferait réécrire sans sa tâche.
+    let data = RemoteObjectData {
+        href: href("/cal/home/a.ics"),
+        etag: etag("\"1\""),
+        data: "BEGIN:VEVENT\nEND:VEVENT\nBEGIN:VTODO\nEND:VTODO".into(),
+    };
+    let mut input = crate::tasks::task::TaskInput::new("t");
+    input.title = "Pain".into();
+    let task = crate::tasks::task::Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
+    let with_task = DecodedCalendar {
+        tasks: crate::calendar::codec::DecodedTasks {
+            tasks: vec![task],
+            skipped: 0,
+        },
+        method: None,
+        objects: vec![object("a", "A")],
+        skipped: 0,
+    };
+    assert_eq!(read_resource(&data, Some(with_task)).object, None);
+    let with_skipped_task = DecodedCalendar {
+        tasks: crate::calendar::codec::DecodedTasks {
+            tasks: Vec::new(),
+            skipped: 1,
+        },
+        method: None,
+        objects: vec![object("a", "A")],
+        skipped: 0,
+    };
+    assert_eq!(read_resource(&data, Some(with_skipped_task)).object, None);
+}
+
+#[test]
 fn changes_update_the_known_view() {
     let links = vec![
         link("/cal/home/a.ics", "\"1\"", "a", ResourceState::Linked, 1),

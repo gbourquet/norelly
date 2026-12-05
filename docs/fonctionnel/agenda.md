@@ -291,6 +291,10 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   relu avant chaque modification ou suppression envoyée.
 - Un événement modifié des deux côtés garde la modification la plus
   récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
+- Un événement d'ici que Norelly ne parvient plus à relire (données
+  abîmées sur cet ordinateur) n'est pas pris pour un événement
+  supprimé : il n'est ni supprimé ni réécrit sur le serveur, et rien
+  n'est repris par-dessus ; il attend, revu à chaque synchronisation.
   Sans connexion, les modifications faites ici attendent la prochaine
   synchronisation.
 - La fenêtre montre ensuite le serveur, le nombre d'agendas et de

@@ -237,6 +237,10 @@ Les tâches restent sur cet ordinateur.
   sur le serveur quelques secondes après ; celles du serveur arrivent à
   chaque synchronisation. Une tâche modifiée des deux côtés garde la
   modification la plus récente.
+- Une tâche d'ici que Norelly ne parvient plus à relire (données
+  abîmées sur cet ordinateur) n'est pas prise pour une tâche supprimée :
+  elle n'est ni supprimée ni réécrite sur le serveur, et rien n'est
+  repris par-dessus ; elle attend, revue à chaque synchronisation.
 - Une tâche que le serveur range avec un événement dans le même élément
   est laissée de côté : elle n'est ni reprise, ni modifiée, ni supprimée
   sur le serveur, pour ne pas faire disparaître l'événement. Si elle

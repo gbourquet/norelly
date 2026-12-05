@@ -281,7 +281,9 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   serveur, pour ne pas faire disparaître la tâche. Si l'événement était
   déjà là, il est gardé ici tel quel, et ses modifications ou sa
   suppression faites ici ne partent pas sur le serveur tant que la
-  tâche y est rangée avec lui.
+  tâche y est rangée avec lui. Pour s'en assurer, même pour un événement
+  relié par une version précédente de Norelly, l'élément du serveur est
+  relu avant chaque modification ou suppression envoyée.
 - Un événement modifié des deux côtés garde la modification la plus
   récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
   Sans connexion, les modifications faites ici attendent la prochaine

@@ -488,9 +488,7 @@ export async function saveFile(title, file) {
  */
 export async function markContact(name, marked, count) {
   // Sélecteur d'un seul tenant : relu en entier si la ligne est redessinée.
-  const box = $(
-    `//*[@role="option"][.//*[normalize-space()="${name}"]]//input[@type="checkbox"]`,
-  );
+  const box = $(`//*[@role="option"][.//*[normalize-space()="${name}"]]//input[@type="checkbox"]`);
   for (let attempt = 1; attempt <= 2 && (await box.isSelected()) !== marked; attempt += 1) {
     await box.waitForClickable({ timeout: 10000 });
     try {

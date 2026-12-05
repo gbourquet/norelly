@@ -280,6 +280,11 @@ Les tâches restent sur cet ordinateur.
 - Sous-tâches reçues d'un autre logiciel sur plusieurs niveaux : elles
   sont gardées telles quelles et affichées à plat sous la tâche du
   premier niveau.
+- Tâche aux très nombreuses sous-tâches (plusieurs centaines, reçues
+  d'un fichier ou d'un serveur) : seules les premières s'affichent sous
+  elle, suivies de « + 250 autres sous-tâches », pour que la liste
+  s'ouvre sans attendre ; l'avancement, la case et la suppression
+  comptent toutes les sous-tâches.
 - Sous-tâche dont la tâche du dessus n'est pas dans la liste (supprimée,
   pas encore reçue) : elle s'affiche comme une tâche ordinaire.
 - Tâches reçues qui se désignent l'une l'autre comme tâche du dessus

@@ -17,6 +17,7 @@ Rust**, l'interface ne fait que présenter (ADR-001, ADR-008).
 | **Autoconfiguration falsifiée** | Réponse XML ou SRV choisie par l'attaquant | Envoyer le mot de passe à un serveur tiers |
 | **Page ou programme local** | Envoie des requêtes à la redirection OAuth locale ; lit l'URL d'autorisation | Faire accepter un code forgé (CSRF), annuler la connexion, voler le code d'autorisation |
 | **Organisateur usurpé** (invitations iTIP/iMIP, ADR-018) | Envoie une invitation, une mise à jour, une annulation ou une réponse au nom d'un autre (organisateur annoncé qui n'est pas l'expéditeur, expéditeur falsifié, adresse du compte lui-même) ; connaît l'`UID` d'une réunion à laquelle il est invité ; fait classer son message en indésirables | Remplir l'agenda d'événements et de rappels non sollicités (« calendar spam »), déplacer ou annuler une réunion de l'utilisateur, en changer le lien de visio ou les participants pour se faire prévenir, provoquer un envoi automatique |
+| **Auteur d'une liste de tâches** (fichier iCalendar joint à un mail, serveur d'agenda en ligne) | Écrit des tâches (`VTODO`) arbitraires : `UID` d'une tâche de l'utilisateur, rappels, propriétés inconnues, lien vers un mail, ressources qui mêlent tâches et événements | Remplacer ou effacer les tâches de l'utilisateur, déclencher des notifications, faire réécrire ou supprimer sur le serveur les événements d'une ressource mixte, faire lire ou divulguer un mail du poste |
 | **Chaîne d'approvisionnement** | Dépendance ou action CI compromise, mise à jour substituée | Exécuter du code chez l'utilisateur |
 
 Hors périmètre : un attaquant qui contrôle déjà la session de l'utilisateur
@@ -963,6 +964,47 @@ reçus de l'interface ; types MIME recalculés.
   `crates/application/tests/hostile_message_sql.rs` (lien, nom,
   validateurs, causes d'échec et événements d'un flux piégés).
 
+## Tâches
+
+- Tâches reçues d'un fichier joint à un mail (écrit par son
+  expéditeur, qui peut connaître l'`UID` d'une tâche de l'utilisateur) :
+  une tâche déjà présente dans la liste n'est **jamais remplacée**
+  (comptée ignorée) ; seules les nouvelles tâches sont ajoutées, **sans
+  leurs rappels** (`VALARM`) : l'expéditeur ne peut ni modifier une tâche
+  existante ni déclencher de notification sur le poste. Un fichier
+  choisi par l'utilisateur garde ses rappels (sauvegarde réimportée) et
+  ne remplace une tâche que par une version plus récente (`SEQUENCE`,
+  puis `DTSTAMP`) : un vieux fichier n'efface jamais une version plus
+  récente (`crates/domain/src/tasks/import.rs`).
+- Lien vers un mail : propre au poste, il n'est **jamais lu** d'un
+  fichier ni d'un serveur (la propriété `X-NORELLY-MAIL` reçue est
+  ignorée), **jamais exporté** dans un fichier ni envoyé au serveur ;
+  une tâche reprise garde le lien de la tâche locale. Un `UID` ou un
+  `Message-ID` reçu ne peut donc pas faire ouvrir ni divulguer un
+  message du poste.
+- Listes de tâches d'un agenda en ligne (CalDAV) : une liste sans droit
+  d'écriture sur le serveur est en **lecture seule** ici : ses tâches ne
+  se créent, ne se modifient, ne se cochent ni ne se suppriment (refus du
+  stockage, interface en consultation) ; seule la synchronisation les
+  écrit, et rien n'est envoyé au serveur. Une ressource qui porte à la
+  fois des événements (`VEVENT`) et des tâches (`VTODO`), ou un élément
+  écarté, n'est pas reprise dans la liste et n'est **jamais réécrite ni
+  supprimée** sur le serveur, même modifiée ou supprimée ici : la
+  réécrire perdrait la part de l'autre lien. Une ressource n'est reprise
+  que si elle porte une seule tâche, sans méthode iTIP, sous la borne de
+  taille d'un objet. Délier l'agenda en ligne garde les listes et leurs
+  tâches ici et ne supprime rien sur le serveur.
+- Écriture d'une tâche : les propriétés inconnues gardées d'une tâche
+  reçue sont réécrites dans leur composant d'origine, sans pouvoir
+  ajouter un autre composant (`VTODO`, `VEVENT`) au fichier ou à la
+  ressource envoyée.
+- Injection SQL : scénarios « tâches » de
+  `crates/application/tests/hostile_message_sql.rs` (import, réimport
+  d'une version plus récente, plan et sous-tâches, rappels, export,
+  lecture de l'agenda, priorité, tâche en cours, tâche répétée cochée
+  avec ses sous-tâches, tâche créée depuis un mail, synchronisation
+  CalDAV des listes).
+
 ## Fichiers sensibles
 
 Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
@@ -1023,6 +1065,21 @@ Signalés au mainteneur dans chaque PR qui les touche (ADR-008) :
   `crates/adapters/webdav/src/freebusy.rs` et `xml.rs`
   (`parse_schedule_response`), `crates/application/src/calendar/availability.rs`,
   `app/src-tauri/src/calendar/availability.rs` ;
+- tâches : `crates/domain/src/tasks/` (tâche validée, import :
+  `import.rs`, tâches d'une pièce jointe jamais remplacées et sans
+  rappels ; export : `export.rs`), `crates/adapters/calendar/src/todo.rs`
+  (lecture et écriture des `VTODO` hostiles, propriétés inconnues
+  réécrites par `append_opaque`, lien vers un mail jamais lu ni écrit),
+  `crates/adapters/sqlite/src/tasks.rs`, `tasks/record.rs`,
+  `crates/adapters/sqlite/migrations/0040_taches.sql` à
+  `0044_taches_en_ligne.sql`, `crates/application/src/tasks/` (import en
+  une transaction, export), `app/src-tauri/src/tasks.rs`,
+  `tasks/export.rs` (fichier exporté), `task_from_mail.rs`,
+  `calendar/agenda_tasks.rs` ; listes de tâches d'un agenda en ligne :
+  `crates/domain/src/calendar/remote/tasks.rs` (ressource reprise
+  seulement si elle ne porte qu'une tâche, ressources mixtes jamais
+  réécrites, lecture seule), `crates/adapters/sqlite/src/tasks/remote.rs`,
+  synchronisation des listes dans `crates/application/src/calendar/online.rs` ;
 - invitations par mail : `crates/adapters/render/src/calendar_part.rs`
   (partie iCalendar d'un message), `crates/adapters/sqlite/src/invitations.rs`,
   `app/src-tauri/src/calendar/invitation*.rs`,

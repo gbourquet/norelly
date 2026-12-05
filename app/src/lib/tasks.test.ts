@@ -61,6 +61,7 @@ function fakeApi() {
         done: items.filter((t) => t.done).length,
         total: items.length,
         items: items.map((task) => ({ task, below: 0 })),
+        hidden: 0,
       },
     ];
   };

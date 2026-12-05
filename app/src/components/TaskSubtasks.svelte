@@ -3,7 +3,8 @@
   // (« 2 sur 5 »), chaque sous-tâche avec sa case, « Modifier » et
   // « Supprimer », puis le bouton « Ajouter une sous-tâche » qui ouvre un
   // champ (Entrée ou « Ajouter », « Fermer » le referme). Un seul niveau
-  // est affiché (plan tiré par Rust). Textes affichés échappés.
+  // est affiché (plan tiré par Rust) ; au-delà des sous-tâches reçues,
+  // « + n autres sous-tâches ». Textes affichés échappés.
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -25,6 +26,7 @@
   let title = $state("");
   const subtasks = $derived(tasks.subtasksOf(task));
   const progress = $derived(tasks.progress(task));
+  const hidden = $derived(tasks.hiddenSubtasks(task));
 
   async function add(): Promise<void> {
     if (busy) return;
@@ -95,6 +97,13 @@
           </button>
         </li>
       {/each}
+      {#if hidden > 0}
+        <li class="more">
+          {hidden === 1
+            ? m.tasks_subtasks_more_one()
+            : m.tasks_subtasks_more_many({ count: hidden })}
+        </li>
+      {/if}
     </ul>
   {/if}
 
@@ -176,6 +185,11 @@
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1);
+  }
+
+  .more {
+    padding: var(--space-1);
+    color: var(--color-text-muted);
   }
 
   .item:hover {

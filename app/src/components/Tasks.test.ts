@@ -73,6 +73,7 @@ function fakeApi() {
                 { task: task(4, "Plan", { done: true }), below: 0 },
                 { task: task(5, "Chiffres clés"), below: 1 },
               ],
+              hidden: 0,
             },
           ],
     })),
@@ -291,6 +292,43 @@ describe("sous-tâches", () => {
     );
     await fireEvent.click(screen.getByRole("button", { name: "Supprimer « Chiffres clés »" }));
     expect(await screen.findByText("Sa sous-tâche sera supprimée elle aussi.")).toBeInTheDocument();
+  });
+
+  it("au-delà des sous-tâches reçues, « + n autres » ; la case compte toutes", async () => {
+    const api = fakeApi();
+    const parent = task(6, "Déménager");
+    const many = (hidden: number) => ({
+      tasks: [parent],
+      next: null,
+      subtasks: [
+        {
+          parent: 6,
+          done: 1,
+          total: 5 + hidden,
+          items: [1, 2, 3, 4].map((n) => ({ task: task(10 + n, `Étape ${n}`), below: 0 })),
+          hidden,
+        },
+      ],
+    });
+    api.listTasks.mockImplementation(async (_list: number, done: boolean) =>
+      done ? { tasks: [], next: null, subtasks: [] } : many(1),
+    );
+    const tasks = new TasksState(api, { zone: () => "Europe/Paris" });
+    await tasks.show("Mes tâches");
+    render(TasksView, { props: { tasks, onOpen: vi.fn() } });
+    expect(screen.getByText("1 sur 6")).toBeInTheDocument();
+    expect(screen.getByText("+ 1 autre sous-tâche")).toBeInTheDocument();
+    await fireEvent.click(screen.getByLabelText("Marquer « Déménager » comme faite"));
+    expect(
+      await screen.findByText("5 de ses sous-tâches sont encore à faire."),
+    ).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+
+    api.listTasks.mockImplementation(async (_list: number, done: boolean) =>
+      done ? { tasks: [], next: null, subtasks: [] } : many(250),
+    );
+    await tasks.show("Mes tâches");
+    expect(await screen.findByText("+ 250 autres sous-tâches")).toBeInTheDocument();
   });
 });
 

@@ -407,6 +407,12 @@ export class TasksState {
     return { done: group?.done ?? 0, total: group?.total ?? 0 };
   }
 
+  /** Sous-tâches de `task` au-delà de celles reçues (borne fixée par
+   * Rust), comptées mais non affichées. */
+  hiddenSubtasks(task: TaskDto): number {
+    return this.groups[task.id]?.hidden ?? 0;
+  }
+
   /** La sous-tâche `task`, si c'en est une. */
   #asSubtask(task: TaskDto): SubtaskDto | undefined {
     for (const group of Object.values(this.groups)) {
@@ -441,7 +447,9 @@ export class TasksState {
   /** Case de `task` : la cocher alors que des sous-tâches sont encore à
    * faire ouvre le dialogue ; sinon la coche ou la décoche. */
   async requestDone(task: TaskDto): Promise<void> {
-    const open = task.done ? 0 : this.subtasksOf(task).filter((s) => !s.task.done).length;
+    // Comptées sur toutes, y compris celles au-delà des sous-tâches reçues.
+    const { done, total } = this.progress(task);
+    const open = task.done ? 0 : total - done;
     if (open > 0) {
       this.pendingComplete = { task, open };
       return;

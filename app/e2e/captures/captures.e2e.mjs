@@ -1296,7 +1296,9 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     await form.$(`button=${msg("tasks_save")}`).click();
     await form.waitForDisplayed({ reverse: true, timeout: 10000 });
     await capture("tasks-list");
-    // Une tâche due aujourd'hui à 11:00, vue dans la semaine de l'agenda.
+    // Une tâche due aujourd'hui une heure après l'heure courante : la
+    // semaine de l'agenda s'ouvre défilée vers l'heure courante, la tâche y
+    // est donc visible quelle que soit l'heure de la capture.
     await button(msg("tasks_edit_task", { title: titles[1] })).click();
     await form.waitForDisplayed();
     const now = new Date();
@@ -1304,7 +1306,8 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
       .map((n) => String(n).padStart(2, "0"))
       .join("-");
     await form.$('input[type="date"]').setValue(today);
-    await form.$('input[type="time"]').setValue("11:00");
+    const hour = String(Math.min(now.getHours() + 1, 22)).padStart(2, "0");
+    await form.$('input[type="time"]').setValue(`${hour}:00`);
     await form.$(`button=${msg("tasks_save")}`).click();
     await form.waitForDisplayed({ reverse: true, timeout: 10000 });
     await $("nav")

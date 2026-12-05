@@ -51,7 +51,8 @@ Les tâches restent sur cet ordinateur.
   (sous-tâches faites sur leur nombre).
 - Cocher une tâche dont des sous-tâches sont encore à faire demande
   confirmation : **Cocher aussi les sous-tâches**, **Cocher seulement la
-  tâche** ou **Annuler**.
+  tâche** ou **Annuler**. Une tâche répétée est cochée sans question
+  (voir **Tâche répétée**).
 - Supprimer une tâche qui a des sous-tâches demande confirmation et dit
   combien de sous-tâches partent avec elle.
 - Un seul niveau de sous-tâches est affiché : une sous-tâche ajoutée à
@@ -144,8 +145,16 @@ Les tâches restent sur cet ordinateur.
 - Cocher une tâche répétée la marque faite pour cette fois : elle reste
   dans les tâches à faire, à l'échéance suivante (le mardi suivant, le
   mois suivant). La fois cochée rejoint les tâches faites, à sa date.
+- Les sous-tâches d'une tâche répétée servent de liste de contrôle à
+  chaque fois : on les coche une à une, elles restent cochées tant que
+  la tâche n'est pas cochée ; cocher la tâche la fait passer à
+  l'échéance suivante et remet toutes ses sous-tâches à faire. La
+  question « Cocher aussi les sous-tâches » n'est pas posée. La fois
+  cochée, dans les tâches faites, n'a pas de sous-tâches : elles restent
+  avec la tâche répétée.
 - Après la dernière fois prévue (date de fin atteinte, nombre de fois
-  épuisé), la tâche cochée est faite pour de bon, sans suite.
+  épuisé), la tâche cochée est faite pour de bon, sans suite ; ses
+  sous-tâches restent telles quelles.
 - Pour arrêter la répétition, ouvrir la tâche et choisir **Ne se répète
   pas**.
 

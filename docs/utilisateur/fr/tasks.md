@@ -42,7 +42,8 @@ la tâche montre où vous en êtes, par exemple « 2 sur 5 ».
 
 Si vous cochez la tâche alors que des étapes restent à faire, Norelly
 vous demande s'il faut **cocher aussi les sous-tâches** ou **cocher
-seulement la tâche**.
+seulement la tâche**. Pour une tâche répétée, pas de question : voir
+plus bas.
 
 ## Ajouter des notes ou une échéance
 
@@ -74,6 +75,10 @@ rappelle.
 Quand vous cochez une tâche répétée, la fois faite rejoint les tâches
 faites et la tâche reste à faire, à sa prochaine échéance. Après la
 dernière fois prévue, elle est faite pour de bon.
+
+Ses étapes servent de liste à cocher à chaque fois : cochez-les au fil
+de l'eau, puis cochez la tâche. Elle passe à sa prochaine échéance et
+toutes ses étapes redeviennent à faire, prêtes pour la fois suivante.
 
 Pour arrêter, choisissez **Ne se répète pas** dans **Répéter**.
 

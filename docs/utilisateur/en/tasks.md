@@ -40,7 +40,8 @@ The steps appear indented under the task. Tick them off one by one: the
 task shows how far along you are, for example “2 of 5”.
 
 If you tick the task while some steps are still to do, Norelly asks
-whether to **also check the subtasks** or **check only the task**.
+whether to **also check the subtasks** or **check only the task**. A
+repeating task is ticked without asking: see below.
 
 ## Adding notes or a due date
 
@@ -68,6 +69,10 @@ when it ends. "Repeats: …" under the title reminds you.
 When you tick a repeating task, the occurrence you did joins the
 completed tasks and the task stays on your list, at its next due date.
 After the last planned occurrence, it is done for good.
+
+Its steps work as a checklist you reuse each time: tick them as you go,
+then tick the task. It moves to its next due date and all its steps are
+back to do, ready for next time.
 
 To stop, choose **Does not repeat** in **Repeat**.
 

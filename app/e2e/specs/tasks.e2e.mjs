@@ -22,8 +22,9 @@
 //   filtrent (en retard, toutes) et trient (priorité) la liste ;
 // - « Répéter » (grisé sans échéance) répète une tâche chaque jour,
 //   rappelé sous le titre ; la cocher la laisse à faire au lendemain et
-//   range la fois faite dans les tâches faites ; « Ne se répète pas »
-//   arrête la répétition ;
+//   range la fois faite dans les tâches faites ; avec des sous-tâches,
+//   la cocher ne pose pas de question et remet ses étapes à faire ;
+//   « Ne se répète pas » arrête la répétition ;
 // - « Nouvelle liste » crée une liste, choisie aussitôt ; un nom déjà
 //   pris est refusé ; son menu « ⋯ » la renomme puis la supprime après
 //   une confirmation qui dit combien de tâches disparaissent ; « Mes
@@ -354,6 +355,37 @@ describe("tâches", () => {
     await uncheck(POUBELLES).waitForExist({ reverse: true, timeout: 10000 });
     await expect(check(POUBELLES)).toBeDisplayed();
     await view().$("button*=Masquer les tâches faites").click();
+
+    // Ses sous-tâches, liste de contrôle réutilisée : une étape cochée le
+    // reste ; cocher la tâche, sans question, l'avance et remet l'étape à
+    // faire.
+    await button(`Ajouter une sous-tâche à « ${POUBELLES} »`).click();
+    const field = view().$('input[placeholder="Titre de la sous-tâche, puis Entrée"]');
+    await field.waitForDisplayed();
+    await field.setValue("Bac jaune");
+    await browser.keys("Enter");
+    await check("Bac jaune").waitForDisplayed({ timeout: 10000 });
+    await view().$("button=Fermer").click();
+    await check("Bac jaune").click();
+    await uncheck("Bac jaune").waitForDisplayed({ timeout: 10000 });
+    await expect(view()).toHaveText(expect.stringContaining("1 sur 1"));
+    await check(POUBELLES).click();
+    await waitFor(
+      async () => (await row(POUBELLES).getText()).includes("Échéance : 6 juin 2030"),
+      "tâche répétée aux sous-tâches avancée au lendemain",
+    );
+    await expect(dialog(`Marquer « ${POUBELLES} » comme faite ?`)).not.toBeExisting();
+    await check("Bac jaune").waitForDisplayed({ timeout: 10000 });
+    await expect(view()).toHaveText(expect.stringContaining("0 sur 1"));
+    // La fois faite, sans sous-tâches, est rangée puis supprimée.
+    await view().$("button*=Afficher les tâches faites").click();
+    await uncheck(POUBELLES).waitForDisplayed({ timeout: 10000 });
+    await $(
+      `//li[.//input[@aria-label="Remettre « ${POUBELLES} » à faire"]]//button[@aria-label="Supprimer « ${POUBELLES} »"]`,
+    ).click();
+    await uncheck(POUBELLES).waitForExist({ reverse: true, timeout: 10000 });
+    await view().$("button*=Masquer les tâches faites").click();
+    await deleteTask("Bac jaune");
 
     // Arrêter la répétition.
     await button(`Modifier « ${POUBELLES} »`).click();

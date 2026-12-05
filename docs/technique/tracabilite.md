@@ -1114,11 +1114,12 @@ l'adaptateur).
 | Cas d'usage : lire une occurrence (`ReadOccurrence`), la modifier (`UpdateOccurrence` : nouvelle série créée avant la coupe de l'ancienne), la supprimer (`DeleteOccurrence`) | `crates/application/src/calendar/events.rs` |
 | Tâche répétée : règle appliquée à l'échéance (`TaskInput::rule`, sans échéance `RuleWithoutDue`, règle acceptée pour sa forme : `check_rule_fits`, celle des événements) ; saisie par le même choix (`TaskDraft::repeat` : `Never` arrête la répétition, `Simple`, `Keep` ou choix identique garde la règle, `InvalidRepeat`) ; présentation (`task_repeat_view`, `rule_repeat_view` commun aux événements) | `crates/domain/src/tasks/task.rs`, `crates/domain/src/tasks/edit.rs`, `crates/domain/src/tasks/repeat.rs`, `crates/domain/src/calendar/repeat.rs` |
 | Tâche répétée cochée (`complete_task`) : l'occurrence faite devient une nouvelle tâche faite, sans règle, d'`UID` reçu, à l'échéance cochée ; la tâche répétée garde son `UID` et sa règle et avance à l'échéance suivante (premier début après l'échéance, calculé par `RecurrenceExpander` sur au plus `MAX_NEXT_DUE_SEARCH_WINDOWS` périodes de `MAX_EXPANSION_DAYS` jours), à faire ; `COUNT` décompté ; dernière occurrence (`COUNT` épuisé, `UNTIL` passé, rien dans la borne) ou tâche déjà faite : la tâche elle-même est cochée, sans suivante | `crates/domain/src/tasks/repeat.rs` |
-| Écriture d'une tâche répétée cochée en une transaction (`TaskStore::advance_task` : tâche avancée à sa place, tâche faite en fin de liste, refus sans effet), contrat joué contre le faux et SQLite ; règle stockée dans le JSON de la tâche (`RuleRecord`) ; cas d'usage `CompleteTask` | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/tasks.rs`, `crates/adapters/sqlite/src/tasks/record.rs`, `crates/test-support/src/tasks_contracts.rs`, `crates/application/src/tasks.rs` |
+| Sous-tâches d'une tâche répétée cochée (`subtasks_on_completion`) : tâche avancée, ses sous-tâches faites ou en cours remises à faire (`Task::restarted` : sans fin ni avancement, révision augmentée), avec ou sans « Cocher aussi les sous-tâches » ; elles gardent leur `RELATED-TO` vers l'`UID` de la tâche répétée, l'occurrence faite (nouvel `UID`) n'en a aucune ; tâche qui n'avance pas (non répétée, dernière occurrence) : sous-tâches à faire cochées sur demande seulement | `crates/domain/src/tasks/repeat.rs`, `crates/domain/src/tasks/task.rs` |
+| Écriture d'une tâche répétée cochée en une transaction (`TaskStore::advance_task` : tâche avancée et sous-tâches remises à faire à leur place, tâche faite en fin de liste, toutes marquées à synchroniser, refus sans effet : tâche ou sous-tâche absente de la liste, `UID` pris), contrat joué contre le faux et SQLite ; règle stockée dans le JSON de la tâche (`RuleRecord`) ; cas d'usage `CompleteTask` (`execute`, `with_subtasks`) | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/tasks.rs`, `crates/adapters/sqlite/src/tasks/record.rs`, `crates/test-support/src/tasks_contracts.rs`, `crates/application/src/tasks.rs` |
 | `RRULE` d'un VTODO lue seulement si elle part de l'échéance (pas de `DTSTART`, échéance lisible, règle acceptée pour elle, `UNTIL` ramené à sa forme), opaque sinon ; une tâche répétée dans Norelly n'écrit ni `DTSTART` ni autre `RRULE` opaques | `crates/adapters/calendar/src/todo.rs` (`due_rule`, `append_opaque`) |
 | Commandes : clé d'occurrence relue strictement (`AAAA-MM-JJ`, `AAAA-MM-JJTHH:MM:SS`, fuseau), `UID` de la nouvelle série tiré par `getrandom` ; refus en codes (`event_occurrence_move`, `invalid_input` sur `event_repeat` ou `event`, `not_found` sur `event`) ; répétition dans `EventDraftDto` (`RepeatInputDto`) et `CalendarEventDto` (`RepeatDto`, `occurrence`) | `app/src-tauri/src/calendar/occurrences.rs` (`get_calendar_occurrence`, `update_calendar_occurrence`, `delete_calendar_occurrence`), `app/src-tauri/src/calendar/events.rs` |
-| Tâche répétée par commande : `TaskDto.repeat` (présentation `task_repeat_view`), `TaskDraftDto.repeat` (`RepeatInputDto` revalidé, date de fin illisible ou refus de la règle : `invalid_input` sur `task_repeat`, sans échéance : sur `task_due`) ; `set_task_done` coché par `CompleteTask` (`UID` de l'occurrence faite tiré par `getrandom`, fuseau de l'utilisateur), liste marquée à synchroniser | `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs`, `crates/application/src/tasks.rs` |
-| Champ « Répéter » partagé par l'événement et la tâche (`RepeatField`, libellés selon le jour de l'échéance, grisé sans échéance) ; « Se répète : … » sous le titre ; une tâche répétée cochée reste à faire, les tâches faites relues | `app/src/components/RepeatField.svelte`, `app/src/components/TaskDialog.svelte`, `app/src/components/TasksView.svelte`, `app/src/lib/tasks.svelte.ts` |
+| Tâche répétée par commande : `TaskDto.repeat` (présentation `task_repeat_view`), `TaskDraftDto.repeat` (`RepeatInputDto` revalidé, date de fin illisible ou refus de la règle : `invalid_input` sur `task_repeat`, sans échéance : sur `task_due`) ; `set_task_done` et `complete_task_with_subtasks` cochés par `CompleteTask` (`UID` de l'occurrence faite tiré par `getrandom`, fuseau de l'utilisateur), liste marquée à synchroniser | `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs`, `crates/application/src/tasks.rs` |
+| Champ « Répéter » partagé par l'événement et la tâche (`RepeatField`, libellés selon le jour de l'échéance, grisé sans échéance) ; « Se répète : … » sous le titre ; une tâche répétée cochée reste à faire, les tâches faites relues ; cochée sans la question des sous-tâches (`requestDone`), avancement de ses sous-tâches relu | `app/src/components/RepeatField.svelte`, `app/src/components/TaskDialog.svelte`, `app/src/components/TasksView.svelte`, `app/src/lib/tasks.svelte.ts` |
 | Champ « Répéter » (choix simples libellés selon le jour du début, personnalisée, règle reçue résumée et gardée), résumé de la fiche, occurrence ouverte à sa date | `app/src/lib/repeat.ts`, `app/src/lib/event-editor.svelte.ts`, `EventDialog.svelte`, `EventDetailsDialog.svelte`, `App.svelte` (`onOpen`) |
 | Question de portée réutilisable (`ScopeQuestion.ask`, « cet événement » retiré si la répétition ou l'agenda changent) avant d'enregistrer ou de supprimer une occurrence | `app/src/lib/recurring-scope.svelte.ts`, `RecurringScopeDialog.svelte` |
 
@@ -1140,16 +1141,20 @@ l'adaptateur).
 - Cas d'usage : `crates/application/src/calendar/events/tests.rs`
   (occurrence lue, portées, déplacement, découpage refusé sans effet),
   `crates/application/src/tasks/tests.rs` (tâche répétée cochée jusqu'à
-  sa dernière occurrence).
-- Stockage et traducteur : `task_store_contract` (`advance_task`) contre
-  le faux et SQLite, exemples répétés de `other_tasks` relus à
+  sa dernière occurrence, sous-tâches remises à faire).
+- Stockage et traducteur : `task_store_contract` (`advance_task`, sous-tâches
+  comprises) et `task_sync_store_contract` (avance marquée à synchroniser)
+  contre le faux et SQLite, exemples répétés de `other_tasks` relus à
   l'identique ; `crates/adapters/calendar/tests/tasks.rs` (règle lue,
   gardée opaque, remplacée).
 - Commandes contre SQLite réel (`app/src-tauri/src/calendar/events/tests.rs`) :
   série créée et relue, occurrence lue, modifiée, découpée, supprimée,
   clés refusées ; `occurrences.rs` (lecture stricte des clés).
+- Commandes des tâches (`app/src-tauri/src/tasks/tests.rs`) : tâche répétée
+  aux sous-tâches avancée par la case ou par « Cocher aussi les sous-tâches ».
 - Interface : `repeat.test.ts`, `recurring-scope.test.ts`,
-  `event-editor.test.ts`.
+  `event-editor.test.ts`, `tasks.test.ts` (tâche répétée cochée sans
+  question, sous-tâches remises à faire).
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (série
   quotidienne, « cet événement », « les suivants », « tous »).
 

@@ -4,7 +4,9 @@ use crate::ipc::{
     SimpleRepeatDto, TaskFilterDto, TaskOrderDto, TaskPriorityDto,
 };
 use crate::test_app::{TestApp, test_app};
+use norelly_domain::tasks::page::{MAX_NOTES_EXCERPT_CHARS, MAX_PAGE_NOTES_BYTES, MAX_TASK_PAGE};
 use norelly_domain::tasks::subtasks::MAX_SUBTASKS_SHOWN;
+use norelly_domain::tasks::task::MAX_TASK_NOTES_CHARS;
 
 const ZONE: &str = "Europe/Paris";
 
@@ -924,4 +926,136 @@ async fn repetition_refusee_en_codes() {
         (ErrorCodeDto::InvalidInput, Some(FieldDto::TaskRepeat))
     );
     assert_eq!(page(&t, list, false).await, vec![]);
+}
+
+/// Notes au plus long qu'une tâche accepte, différentes pour chaque
+/// `tag` : leur début dit à quelle tâche elles sont.
+fn long_notes(tag: usize) -> String {
+    let head = format!("{tag:05} ");
+    let mut notes = head.clone();
+    notes.push_str(&"n".repeat(MAX_TASK_NOTES_CHARS - head.len()));
+    notes
+}
+
+fn page_limit() -> u32 {
+    u32::try_from(MAX_TASK_PAGE).unwrap_or(u32::MAX)
+}
+
+#[tokio::test]
+async fn une_page_ne_porte_qu_un_extrait_borne_des_notes() {
+    let t = test_app().await;
+    let list = new_list(&t, "Longues").await;
+    let mut tasks = Vec::new();
+    for tag in 0..MAX_TASK_PAGE / 2 {
+        let mut input = draft("T");
+        input.notes = long_notes(tag);
+        tasks.push(ok(create_task(t.state(), list, input, ZONE.into()).await));
+    }
+    // Et des sous-tâches aux notes maximales, sous la première.
+    for tag in 0..MAX_TASK_PAGE / 2 {
+        let mut input = draft("S");
+        input.notes = long_notes(1000 + tag);
+        ok(create_subtask(t.state(), tasks[0].id, input, ZONE.into()).await);
+    }
+    // Une tâche lue seule, ou rendue par une écriture, porte ses notes
+    // entières.
+    assert_eq!(tasks[0].notes, long_notes(0));
+    assert!(!tasks[0].notes_truncated);
+    let full = ok(get_task(t.state(), tasks[3].id, ZONE.into()).await);
+    assert_eq!(full.notes, long_notes(3));
+    assert!(!full.notes_truncated);
+
+    let page = ok(list_tasks(t.state(), list, false, None, page_limit(), ZONE.into()).await);
+    let view = ok(view_tasks(
+        t.state(),
+        list,
+        TaskFilterDto::Open,
+        TaskOrderDto::Added,
+        None,
+        page_limit(),
+        ZONE.into(),
+    )
+    .await);
+    assert_eq!(page.tasks.len(), MAX_TASK_PAGE / 2);
+    assert_eq!(page.subtasks[0].items.len(), MAX_TASK_PAGE / 2);
+    for (tasks, groups) in [(&page.tasks, &page.subtasks), (&view.tasks, &view.subtasks)] {
+        let all = tasks
+            .iter()
+            .chain(groups.iter().flat_map(|g| g.items.iter().map(|s| &s.task)));
+        for task in all {
+            assert!(task.notes_truncated, "{}", task.id);
+            assert!(task.notes.chars().count() <= MAX_NOTES_EXCERPT_CHARS);
+        }
+        assert!(!tasks[5].notes.is_empty());
+        assert!(long_notes(5).starts_with(&tasks[5].notes));
+    }
+    // Ce qui part vers l'interface reste borné.
+    for json in [serde_json::to_vec(&page), serde_json::to_vec(&view)] {
+        let size = json.map_or(usize::MAX, |json| json.len());
+        assert!(size <= MAX_PAGE_NOTES_BYTES + 64 * 1024, "{size}");
+    }
+}
+
+#[tokio::test]
+async fn les_ecritures_partent_de_la_tache_enregistree_pas_de_l_extrait() {
+    let t = test_app().await;
+    let list = new_list(&t, "Écritures").await;
+    let mut input = draft("Ménage");
+    input.notes = long_notes(1);
+    input.due = Some(TaskDueDto::Day {
+        date: day(2025, 6, 10),
+    });
+    input.repeat = daily(RepeatEndDto::Never);
+    let chore = ok(create_task(t.state(), list, input, ZONE.into()).await);
+    let mut input = draft("Sol");
+    input.notes = long_notes(2);
+    let floor = ok(create_subtask(t.state(), chore.id, input, ZONE.into()).await);
+    let mut input = draft("Rapport");
+    input.notes = long_notes(3);
+    let report = ok(create_task(t.state(), list, input, ZONE.into()).await);
+    // La page n'en a que le début.
+    let shown = page(&t, list, false).await;
+    assert!(shown.iter().all(|task| task.notes_truncated));
+
+    // Priorité, « en cours », cocher, décocher, tâche répétée avancée :
+    // les tâches rendues portent leurs notes entières.
+    let written = [
+        ok(set_task_priority(
+            t.state(),
+            report.id,
+            Some(TaskPriorityDto::High),
+            ZONE.into(),
+        )
+        .await),
+        ok(set_task_in_process(t.state(), report.id, true, ZONE.into()).await),
+        ok(set_task_done(t.state(), report.id, true, ZONE.into()).await),
+        ok(set_task_done(t.state(), report.id, false, ZONE.into()).await),
+        ok(set_task_done(t.state(), chore.id, true, ZONE.into()).await),
+    ];
+    for task in &written {
+        assert!(!task.notes_truncated, "{}", task.id);
+        assert_eq!(task.notes.chars().count(), MAX_TASK_NOTES_CHARS);
+    }
+    // Cocher avec les sous-tâches : rien ne réécrit les notes.
+    ok(complete_task_with_subtasks(t.state(), chore.id, ZONE.into()).await);
+    for (id, tag) in [(report.id, 3), (chore.id, 1), (floor.id, 2)] {
+        assert_eq!(
+            ok(get_task(t.state(), id, ZONE.into()).await).notes,
+            long_notes(tag)
+        );
+    }
+    // Les occurrences faites de la tâche répétée les gardent aussi.
+    let done = ok(list_tasks(t.state(), list, true, None, 50, ZONE.into()).await);
+    let occurrences: Vec<_> = done
+        .tasks
+        .iter()
+        .filter(|task| task.title == "Ménage")
+        .collect();
+    assert_eq!(occurrences.len(), 2);
+    for task in occurrences {
+        assert_eq!(
+            ok(get_task(t.state(), task.id, ZONE.into()).await).notes,
+            long_notes(1)
+        );
+    }
 }

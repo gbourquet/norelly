@@ -4011,7 +4011,13 @@ pub struct TaskDto {
     pub id: u32,
     pub list: u32,
     pub title: String,
+    /// Notes complètes pour une tâche lue seule (`get_task`, ou rendue
+    /// par une écriture) ; dans une page (`list_tasks`, `view_tasks`),
+    /// leur début seulement.
     pub notes: String,
+    /// Les notes sont plus longues que `notes` (page) : la fiche les
+    /// relit par `get_task` avant de les montrer ou de les enregistrer.
+    pub notes_truncated: bool,
     pub due: Option<TaskDueDto>,
     pub done: bool,
     /// Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »).

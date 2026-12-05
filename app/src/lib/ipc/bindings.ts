@@ -772,7 +772,10 @@ export const commands = {
 	 *  IANA `zone`.
 	 */
 	listTasks: (list: number, done: boolean, after: number | null, limit: number, zone: string) => typedError<TaskPageDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("list_tasks", { list, done, after, limit, zone })),
-	/**  Tâche `task`, échéance rendue dans le fuseau IANA `zone`. */
+	/**
+	 *  Tâche `task` avec ses notes complètes, échéance rendue dans le
+	 *  fuseau IANA `zone`.
+	 */
 	getTask: (task: number, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_task", { task, zone })),
 	/**
 	 *  Ajoute une tâche à faire en fin de la liste `list` ; une échéance avec
@@ -4751,7 +4754,17 @@ export type TaskDto_Deserialize = {
 	id: number,
 	list: number,
 	title: string,
+	/**
+	 *  Notes complètes pour une tâche lue seule (`get_task`, ou rendue
+	 *  par une écriture) ; dans une page (`list_tasks`, `view_tasks`),
+	 *  leur début seulement.
+	 */
 	notes: string,
+	/**
+	 *  Les notes sont plus longues que `notes` (page) : la fiche les
+	 *  relit par `get_task` avant de les montrer ou de les enregistrer.
+	 */
+	notes_truncated: boolean,
 	due?: TaskDueDto | null,
 	done: boolean,
 	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
@@ -4774,7 +4787,17 @@ export type TaskDto_Serialize = {
 	id: number,
 	list: number,
 	title: string,
+	/**
+	 *  Notes complètes pour une tâche lue seule (`get_task`, ou rendue
+	 *  par une écriture) ; dans une page (`list_tasks`, `view_tasks`),
+	 *  leur début seulement.
+	 */
 	notes: string,
+	/**
+	 *  Les notes sont plus longues que `notes` (page) : la fiche les
+	 *  relit par `get_task` avant de les montrer ou de les enregistrer.
+	 */
+	notes_truncated: boolean,
 	due: TaskDueDto | null,
 	done: boolean,
 	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */

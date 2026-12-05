@@ -24,8 +24,8 @@ use norelly_domain::ports::{TaskListSummary, TaskStoreError, TimeZones};
 use norelly_domain::tasks::edit::TaskDraft;
 use norelly_domain::tasks::list::{TaskListError, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
-    StoredTask, TaskCursor, TaskFilter, TaskId, TaskNow, TaskOrder, TaskPageSize, TaskSortKey,
-    TaskView,
+    NotesBudget, NotesExcerpt, StoredTask, TaskCursor, TaskFilter, TaskId, TaskNow, TaskOrder,
+    TaskPageSize, TaskSortKey, TaskView,
 };
 use norelly_domain::tasks::priority::PriorityLevel;
 use norelly_domain::tasks::repeat::task_repeat_view;
@@ -118,8 +118,22 @@ fn due_dto(due: &EventTime, zone: &TimeZoneId, zones: &impl TimeZones) -> TaskDu
     }
 }
 
+/// Tâche lue seule ou rendue par une écriture, avec ses notes complètes.
 fn task_dto(
     stored: &StoredTask,
+    zone: &TimeZoneId,
+    zones: &impl TimeZones,
+) -> Result<TaskDto, IpcError> {
+    let notes = NotesExcerpt {
+        text: stored.task.input().notes.clone(),
+        truncated: false,
+    };
+    dto_with_notes(stored, notes, zone, zones)
+}
+
+fn dto_with_notes(
+    stored: &StoredTask,
+    notes: NotesExcerpt,
     zone: &TimeZoneId,
     zones: &impl TimeZones,
 ) -> Result<TaskDto, IpcError> {
@@ -128,7 +142,8 @@ fn task_dto(
         id: id32(stored.id.get())?,
         list: id32(stored.list.get())?,
         title: input.title.clone(),
-        notes: input.notes.clone(),
+        notes: notes.text,
+        notes_truncated: notes.truncated,
         due: input.due.as_ref().map(|due| due_dto(due, zone, zones)),
         done: stored.task.is_done(),
         mail: input.mail_link.as_ref().map(link_dto).transpose()?,
@@ -205,14 +220,33 @@ fn task_now(zone: &TimeZoneId, zones: &impl TimeZones) -> Result<TaskNow, IpcErr
     .map_err(|_| IpcError::invalid(FieldDto::TimeZone))
 }
 
+/// Tâche d'une page : comme [`task_dto`], avec l'extrait de ses notes
+/// seulement, pris sur le budget de la page.
+fn page_task_dto(
+    stored: &StoredTask,
+    budget: &mut NotesBudget,
+    zone: &TimeZoneId,
+    zones: &impl TimeZones,
+) -> Result<TaskDto, IpcError> {
+    let notes = budget.excerpt(&stored.task.input().notes);
+    dto_with_notes(stored, notes, zone, zones)
+}
+
 /// Tâches du premier niveau d'une page, puis les sous-tâches de celles
-/// qui en ont, avec leur avancement.
+/// qui en ont, avec leur avancement. Les notes n'y sont qu'en extrait,
+/// sur un budget d'octets pour toute la page (tâches du premier niveau
+/// d'abord) : les notes complètes se lisent par [`get_task`].
 fn outline_dtos(
     page: &TaskOutlinePage,
     zone: &TimeZoneId,
     zones: &impl TimeZones,
 ) -> Result<(Vec<TaskDto>, Vec<SubtaskGroupDto>), IpcError> {
-    let dto = |stored: &StoredTask| task_dto(stored, zone, zones);
+    let mut budget = NotesBudget::page();
+    let tasks = page
+        .entries
+        .iter()
+        .map(|entry| page_task_dto(&entry.stored, &mut budget, zone, zones))
+        .collect::<Result<_, _>>()?;
     let mut subtasks = Vec::new();
     for entry in page
         .entries
@@ -228,7 +262,7 @@ fn outline_dtos(
                 .iter()
                 .map(|sub| {
                     Ok(SubtaskDto {
-                        task: dto(&sub.stored)?,
+                        task: page_task_dto(&sub.stored, &mut budget, zone, zones)?,
                         below: u32::try_from(sub.below).unwrap_or(u32::MAX),
                     })
                 })
@@ -236,11 +270,6 @@ fn outline_dtos(
             hidden: u32::try_from(entry.hidden).unwrap_or(u32::MAX),
         });
     }
-    let tasks = page
-        .entries
-        .iter()
-        .map(|entry| dto(&entry.stored))
-        .collect::<Result<_, _>>()?;
     Ok((tasks, subtasks))
 }
 
@@ -555,7 +584,8 @@ pub async fn set_task_in_process(
     task_dto(&stored, &zone, zones)
 }
 
-/// Tâche `task`, échéance rendue dans le fuseau IANA `zone`.
+/// Tâche `task` avec ses notes complètes, échéance rendue dans le
+/// fuseau IANA `zone`.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_task(

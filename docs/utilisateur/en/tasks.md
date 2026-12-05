@@ -155,7 +155,7 @@ you.
 If your provider offers an online calendar, its task lists (the ones on
 your phone) can come into Norelly: open **Online calendar…** from your
 account's **⋯** menu, find the calendars, keep the task lists you want
-checked, then click **Link** (see [the calendar](calendar.md)). Each
+checked, then click **Link** (see [Managing your calendars](calendars.md)). Each
 list becomes a list here; what you add, change or tick off goes to the
 server a few seconds later, and what you do on your phone arrives here.
 

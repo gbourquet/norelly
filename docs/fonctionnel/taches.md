@@ -308,7 +308,10 @@ Les tâches restent sur cet ordinateur.
   d'un fichier ou d'un serveur) : seules les premières s'affichent sous
   elle, suivies de « + 250 autres sous-tâches », pour que la liste
   s'ouvre sans attendre ; l'avancement, la case et la suppression
-  comptent toutes les sous-tâches.
+  comptent toutes les sous-tâches. De même, quand plusieurs tâches d'une
+  liste en ont beaucoup, seules les sous-tâches des premières tâches
+  affichées sont détaillées ; les suivantes montrent leur avancement et
+  « + n autres sous-tâches ».
 - Sous-tâche dont la tâche du dessus n'est pas dans la liste (supprimée,
   pas encore reçue) : elle s'affiche comme une tâche ordinaire.
 - Tâches reçues qui se désignent l'une l'autre comme tâche du dessus

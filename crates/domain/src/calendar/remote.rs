@@ -1005,16 +1005,48 @@ pub fn unchanged_view(links: &[ResourceLink]) -> Vec<RemoteResource> {
     view_after_changes(links, &ResourceChanges::default())
 }
 
-/// Ressources à télécharger : nouvelles, ou dont l'ETag a changé.
+/// Ressources à télécharger : nouvelles, dont l'ETag a changé, ou, dans
+/// une collection modifiable (`writable`), inchangées mais sur le point
+/// d'être réécrites ou supprimées par le passage (objet `local` relié
+/// modifié ou supprimé ici) : relues d'abord, pour ne jamais écraser une
+/// ressource qui porte aussi la part de l'autre lien
+/// ([`FetchedResource::foreign_part`]), même reliée par une version qui ne
+/// la voyait pas.
 #[must_use]
-pub fn hrefs_to_fetch(links: &[ResourceLink], remote: &[RemoteResource]) -> Vec<Href> {
-    let known: HashMap<&Href, &ETag> = links.iter().map(|l| (&l.href, &l.etag)).collect();
+pub fn hrefs_to_fetch<O: SyncObject>(
+    links: &[ResourceLink],
+    local: &[LocalObject<O>],
+    remote: &[RemoteResource],
+    writable: bool,
+) -> Vec<Href> {
+    let known: HashMap<&Href, &ResourceLink> = links.iter().map(|l| (&l.href, l)).collect();
+    let local: HashMap<&str, &LocalObject<O>> =
+        local.iter().map(|l| (l.object.sync_uid(), l)).collect();
     let mut seen = HashSet::new();
     remote
         .iter()
-        .filter(|e| seen.insert(&e.href) && known.get(&e.href) != Some(&&e.etag))
+        .filter(|e| {
+            seen.insert(&e.href)
+                && known.get(&e.href).is_none_or(|link| {
+                    link.etag != e.etag || (writable && writes_over(link, &local))
+                })
+        })
         .map(|e| e.href.clone())
         .collect()
+}
+
+/// Le passage réécrit ou supprime la ressource inchangée `link` : objet
+/// relié modifié ici depuis, absent d'ici, ou supprimé ici.
+fn writes_over<O>(link: &ResourceLink, local: &HashMap<&str, &LocalObject<O>>) -> bool {
+    match link.state {
+        ResourceState::Linked => link
+            .uid
+            .as_deref()
+            .and_then(|uid| local.get(uid))
+            .is_none_or(|l| l.revision != link.synced_revision),
+        ResourceState::Deleted { .. } => true,
+        ResourceState::Ignored => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1239,6 +1271,10 @@ impl<O> CalendarSyncAction<O> {
 ///   quand il change, jamais supprimé du serveur. S'il porte aussi la
 ///   part de l'autre lien ([`FetchedResource::foreign_part`]), il n'est
 ///   jamais réécrit non plus, même relié et modifié ici depuis.
+/// - Ressource inchangée à réécrire ou supprimer : relue d'abord
+///   ([`hrefs_to_fetch`]) ; si elle porte la part de l'autre lien (liée
+///   par une version qui ne la voyait pas), elle n'est jamais écrite ; si
+///   sa lecture est remise à plus tard, l'écriture attend.
 /// - Ressource changée que le serveur n'a pas renvoyée : reliée, elle est
 ///   remise à plus tard ; nouvelle, laissée de côté.
 /// - Objet déplacé sur le serveur (ancienne ressource disparue, nouvelle
@@ -1369,20 +1405,47 @@ impl<'a, O: SyncObject> Planner<'a, O> {
             }
             return;
         }
+        self.changed(link, entry);
+    }
+
+    /// Ressource connue `link` inchangée sur le serveur. Relue avant
+    /// d'être réécrite ou supprimée ([`hrefs_to_fetch`]) : si elle porte
+    /// la part de l'autre lien, elle est traitée comme changée (jamais
+    /// écrite) ; si sa lecture est remise à plus tard, elle attend.
+    fn unchanged(&mut self, link: &'a ResourceLink) {
+        match self.fetched.get(&link.href).copied() {
+            Some(resource) if resource.foreign_part => {
+                self.changed_linked(link, resource);
+            }
+            _ if self.postponed.contains(&link.href) => {
+                self.actions.push(CalendarSyncAction::Defer {
+                    href: link.href.clone(),
+                });
+            }
+            _ => self.write_unchanged(link),
+        }
+    }
+
+    fn changed(&mut self, link: Option<&'a ResourceLink>, entry: &RemoteResource) {
         let Some(resource) = self.fetched.get(&entry.href).copied() else {
             self.not_returned(link, entry);
             return;
         };
         match link {
-            Some(link) => match link.state {
-                ResourceState::Linked => match self.linked_local(link) {
-                    Some(local) => self.both(link, local, resource),
-                    None => self.deleted_changed(resource, self.now),
-                },
-                ResourceState::Deleted { at } => self.deleted_changed(resource, at),
-                ResourceState::Ignored => self.new_remote(resource),
-            },
+            Some(link) => self.changed_linked(link, resource),
             None => self.new_remote(resource),
+        }
+    }
+
+    /// Ressource connue `link`, lue à nouveau (`resource`).
+    fn changed_linked(&mut self, link: &'a ResourceLink, resource: &'a FetchedResource<O>) {
+        match link.state {
+            ResourceState::Linked => match self.linked_local(link) {
+                Some(local) => self.both(link, local, resource),
+                None => self.deleted_changed(resource, self.now),
+            },
+            ResourceState::Deleted { at } => self.deleted_changed(resource, at),
+            ResourceState::Ignored => self.new_remote(resource),
         }
     }
 
@@ -1405,7 +1468,9 @@ impl<'a, O: SyncObject> Planner<'a, O> {
         self.actions.push(action);
     }
 
-    fn unchanged(&mut self, link: &ResourceLink) {
+    /// Écriture sur le serveur de ce qui a changé ici pour la ressource
+    /// inchangée `link`, sur sa version connue.
+    fn write_unchanged(&mut self, link: &ResourceLink) {
         let delete = CalendarSyncAction::DeleteRemote {
             href: link.href.clone(),
             etag: link.etag.clone(),

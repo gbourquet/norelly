@@ -2204,3 +2204,85 @@ async fn a_linked_event_whose_server_version_gains_a_task_is_never_written() {
     assert_eq!(server().as_deref(), Some(MIXED));
     assert_eq!(remote_paths(&w, HOME), [path]);
 }
+
+/// Monde où l'événement `a@example.com` du serveur a été relié par une
+/// version qui ne voyait pas la tâche de [`MIXED`] : le lien porte l'ETag
+/// de la ressource mixte, jamais retéléchargée depuis. Rend son chemin.
+async fn anterior_mixed_link(w: &World) -> String {
+    linked(w).await;
+    let path = format!("{HOME}a.ics");
+    put_remote(w, &path, "a@example.com", 2);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(local_uids(w, w.primary.id).await, ["a@example.com"]);
+    let etag = model(&w.model)
+        .put(&path, MIXED)
+        .and_then(|e| ETag::parse(&e))
+        .unwrap_or_else(|| panic!("ETag"));
+    let mut link = w
+        .online
+        .store
+        .resources(w.primary.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("aucun lien"));
+    link.etag = etag;
+    w.online
+        .store
+        .save_resource(w.primary.id, &link)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    path
+}
+
+/// Lien antérieur sur une ressource mixte, événement modifié ici : la
+/// ressource est relue avant d'être réécrite, et laissée telle quelle.
+#[tokio::test]
+async fn an_anterior_link_to_a_mixed_resource_is_not_rewritten() {
+    let w = mixed_world("a@example.com").await;
+    let path = anterior_mixed_link(&w).await;
+    w.online
+        .store
+        .replace_object(
+            w.primary.id,
+            &single_event("a@example.com", paris(day(5), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    for now in [60, 120] {
+        w.online
+            .sync(w.account, at(now))
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let server = model(&w.model).object(&path).map(|o| o.data.clone());
+        assert_eq!(server.as_deref(), Some(MIXED));
+        assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
+        assert_eq!(remote_paths(&w, HOME), [path.clone()]);
+    }
+}
+
+/// Lien antérieur sur une ressource mixte, événement supprimé ici : la
+/// ressource (et sa tâche) reste sur le serveur.
+#[tokio::test]
+async fn an_anterior_link_to_a_mixed_resource_is_not_deleted() {
+    let w = mixed_world("a@example.com").await;
+    let path = anterior_mixed_link(&w).await;
+    w.online
+        .store
+        .delete_object(w.primary.id, "a@example.com")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    for now in [60, 120] {
+        w.online
+            .sync(w.account, at(now))
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let server = model(&w.model).object(&path).map(|o| o.data.clone());
+        assert_eq!(server.as_deref(), Some(MIXED));
+        assert_eq!(remote_paths(&w, HOME), [path.clone()]);
+    }
+}

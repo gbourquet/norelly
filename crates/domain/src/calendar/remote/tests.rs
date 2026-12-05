@@ -699,9 +699,175 @@ fn fetch_only_new_or_changed() {
         resource("/cal/home/b.ics", "\"1\""),
         resource("/cal/home/b.ics", "\"1\""),
     ];
+    let locals = vec![local("a", "A", 1, 100)];
     assert_eq!(
-        hrefs_to_fetch(&links, &remote),
+        hrefs_to_fetch(&links, &locals, &remote, true),
         vec![href("/cal/home/b.ics")]
+    );
+}
+
+#[test]
+fn resources_about_to_be_written_over_are_read_first() {
+    let links = vec![
+        link(
+            "/cal/home/clean.ics",
+            "\"1\"",
+            "clean",
+            ResourceState::Linked,
+            1,
+        ),
+        link(
+            "/cal/home/edited.ics",
+            "\"1\"",
+            "edited",
+            ResourceState::Linked,
+            1,
+        ),
+        link(
+            "/cal/home/gone.ics",
+            "\"1\"",
+            "gone",
+            ResourceState::Linked,
+            1,
+        ),
+        link(
+            "/cal/home/deleted.ics",
+            "\"1\"",
+            "deleted",
+            ResourceState::Deleted { at: 100 },
+            1,
+        ),
+        link(
+            "/cal/home/aside.ics",
+            "\"1\"",
+            "aside",
+            ResourceState::Ignored,
+            0,
+        ),
+    ];
+    let locals = vec![local("clean", "A", 1, 100), local("edited", "B", 2, 100)];
+    let remote = vec![
+        resource("/cal/home/clean.ics", "\"1\""),
+        resource("/cal/home/edited.ics", "\"1\""),
+        resource("/cal/home/gone.ics", "\"1\""),
+        resource("/cal/home/deleted.ics", "\"1\""),
+        resource("/cal/home/aside.ics", "\"1\""),
+    ];
+    // Réécrite ou supprimée sur le serveur au passage : relue d'abord (une
+    // ressource reliée avant qu'une tâche y soit vue peut en porter une).
+    assert_eq!(
+        hrefs_to_fetch(&links, &locals, &remote, true),
+        vec![
+            href("/cal/home/edited.ics"),
+            href("/cal/home/gone.ics"),
+            href("/cal/home/deleted.ics"),
+        ]
+    );
+    // Agenda en lecture seule : rien n'y est écrit, rien à relire.
+    assert!(hrefs_to_fetch(&links, &locals, &remote, false).is_empty());
+}
+
+#[test]
+fn an_unchanged_resource_read_again_with_a_task_is_never_written() {
+    let remote = vec![resource("/cal/home/a.ics", "\"1\"")];
+    let mixed = vec![FetchedResource {
+        entry: resource("/cal/home/a.ics", "\"1\""),
+        object: None,
+        last_modified: Some(50),
+        foreign_part: true,
+    }];
+    let linked = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Linked,
+        5,
+    )];
+    // Modifié ici : ni réécrite, ni retenue ; l'objet local reste relié.
+    assert_eq!(
+        kinds(&plan_sync(
+            &linked,
+            &[local("a", "A", 6, 700)],
+            &remote,
+            &mixed,
+            &[],
+            NOW
+        )),
+        ["defer"]
+    );
+    // Supprimé ici : la ressource du serveur n'est pas supprimée.
+    assert_eq!(
+        kinds(&plan_sync(&linked, &[], &remote, &mixed, &[], NOW)),
+        ["ignore"]
+    );
+    let deleted = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Deleted { at: 700 },
+        5,
+    )];
+    assert_eq!(
+        kinds(&plan_sync(&deleted, &[], &remote, &mixed, &[], NOW)),
+        ["ignore"]
+    );
+}
+
+#[test]
+fn an_unchanged_resource_read_again_without_a_task_is_written() {
+    let remote = vec![resource("/cal/home/a.ics", "\"1\"")];
+    let plain = vec![fetched("/cal/home/a.ics", "\"1\"", "a", "A", Some(50))];
+    let linked = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Linked,
+        5,
+    )];
+    let plan = plan_sync(
+        &linked,
+        &[local("a", "B", 6, 700)],
+        &remote,
+        &plain,
+        &[],
+        NOW,
+    );
+    assert!(matches!(
+        plan.as_slice(),
+        [CalendarSyncAction::PushUpdate { href: h, etag: e, .. }]
+            if *h == href("/cal/home/a.ics") && *e == etag("\"1\"")
+    ));
+    assert_eq!(
+        kinds(&plan_sync(&linked, &[], &remote, &plain, &[], NOW)),
+        ["delete-remote"]
+    );
+}
+
+#[test]
+fn an_unchanged_resource_not_read_again_waits() {
+    let remote = vec![resource("/cal/home/a.ics", "\"1\"")];
+    let linked = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Linked,
+        5,
+    )];
+    let postponed = [href("/cal/home/a.ics")];
+    assert_eq!(
+        kinds(&plan_sync(
+            &linked,
+            &[local("a", "A", 6, 700)],
+            &remote,
+            &[],
+            &postponed,
+            NOW
+        )),
+        ["defer"]
+    );
+    assert_eq!(
+        kinds(&plan_sync(&linked, &[], &remote, &[], &postponed, NOW)),
+        ["defer"]
     );
 }
 

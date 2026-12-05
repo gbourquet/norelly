@@ -17,6 +17,7 @@ mod remote;
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
+use norelly_domain::calendar::event::{MAX_EVENT_UID_CHARS, MAX_OPAQUE_PROPERTIES_BYTES};
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{
     StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError, TimeZones,
@@ -30,7 +31,7 @@ use norelly_domain::tasks::page::{
 use norelly_domain::tasks::priority::priority_rank;
 use norelly_domain::tasks::subtasks::TaskLink;
 use norelly_domain::tasks::task::Task;
-use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, named_params, params};
 
 use crate::contact_lists::tolerant;
 use crate::{Database, store_error};
@@ -553,6 +554,54 @@ fn max_task_data_bytes() -> i64 {
     i64::try_from(record::MAX_TASK_DATA_BYTES).unwrap_or(i64::MAX)
 }
 
+/// Octets au plus d'un `UID` (de la tâche ou de sa parente) que le
+/// domaine accepte : [`MAX_EVENT_UID_CHARS`] caractères de quatre octets.
+fn max_uid_bytes() -> i64 {
+    i64::try_from(4 * MAX_EVENT_UID_CHARS).unwrap_or(i64::MAX)
+}
+
+/// Bornes liées des colonnes de [`TASK_COLUMNS`], ajoutées aux
+/// paramètres d'une requête par [`with_bounds`] : JSON, propriétés
+/// inconnues ([`MAX_OPAQUE_PROPERTIES_BYTES`]) et `UID`.
+fn task_bounds() -> [(&'static str, i64); 3] {
+    [
+        (":max_data", max_task_data_bytes()),
+        (
+            ":max_extra",
+            i64::try_from(MAX_OPAQUE_PROPERTIES_BYTES).unwrap_or(i64::MAX),
+        ),
+        (":max_uid", max_uid_bytes()),
+    ]
+}
+
+/// Paramètres `own` d'une requête suivis des bornes `bounds`.
+fn with_bounds<'a>(
+    own: &[(&'a str, &'a dyn ToSql)],
+    bounds: &'a [(&'static str, i64)],
+) -> Vec<(&'a str, &'a dyn ToSql)> {
+    own.iter()
+        .copied()
+        .chain(
+            bounds
+                .iter()
+                .map(|(name, value)| (*name, value as &dyn ToSql)),
+        )
+        .collect()
+}
+
+/// Colonnes d'une tâche lue par [`read_task`] : identifiant, liste,
+/// `UID`, JSON, propriétés inconnues, ligne trop grosse, `UID` de la
+/// parente. Une colonne de texte au-delà de sa borne ([`task_bounds`])
+/// n'est pas chargée (`octet_length` compte les octets sans lire le
+/// contenu) : elle vaut `NULL` et la ligne est marquée trop grosse.
+const TASK_COLUMNS: &str = "id, list_id, \
+    CASE WHEN octet_length(uid) <= :max_uid THEN uid END, \
+    CASE WHEN octet_length(data) <= :max_data THEN data END, \
+    CASE WHEN octet_length(extra) <= :max_extra THEN extra END, \
+    octet_length(data) > :max_data OR octet_length(extra) > :max_extra \
+    OR octet_length(uid) > :max_uid OR coalesce(octet_length(parent_uid), 0) > :max_uid, \
+    CASE WHEN octet_length(parent_uid) <= :max_uid THEN parent_uid END";
+
 /// Lien d'une tâche vers sa parente (identifiant, `UID`, `UID` de la
 /// parente, faite, rang de priorité, échéance murale, échéance en
 /// instant) ; `None` pour une ligne aux colonnes illisibles.
@@ -596,15 +645,14 @@ fn id_array(ids: &[TaskId]) -> Result<String, StoreError> {
 /// Une tâche lue : son identifiant, et la tâche si elle est lisible.
 fn read_task(r: &Row<'_>) -> rusqlite::Result<(i64, Option<StoredTask>)> {
     let id: i64 = r.get(0)?;
-    let data = if tolerant(r.get::<_, bool>(5))? == Some(true) {
-        Some(Err(record::TaskDefect::TooLarge))
-    } else {
-        tolerant(r.get::<_, String>(3))?.map(Ok)
-    };
+    if tolerant(r.get::<_, bool>(5))? == Some(true) {
+        skip_corrupted("tasks", id, &"colonne trop grosse");
+        return Ok((id, None));
+    }
     let fields = (
         tolerant(r.get::<_, i64>(1))?,
         tolerant(r.get::<_, String>(2))?,
-        data,
+        tolerant(r.get::<_, String>(3))?,
         tolerant(r.get::<_, String>(4))?,
         tolerant(r.get::<_, Option<String>>(6))?,
     );
@@ -612,7 +660,7 @@ fn read_task(r: &Row<'_>) -> rusqlite::Result<(i64, Option<StoredTask>)> {
         skip_corrupted("tasks", id, &"type de colonne");
         return Ok((id, None));
     };
-    let decoded = data.and_then(|data| record::decode(&uid, parent, &data, extra));
+    let decoded = record::decode(&uid, parent, &data, extra);
     let stored = match (TaskId::new(id), TaskListId::new(list), decoded) {
         (Some(id), Some(list), Ok(task)) => Some(StoredTask { id, list, task }),
         (_, _, Err(defect)) => {
@@ -627,7 +675,7 @@ fn read_task(r: &Row<'_>) -> rusqlite::Result<(i64, Option<StoredTask>)> {
     Ok((id, stored))
 }
 
-/// Code SQL d'un filtre (paramètre `:filter` de [`TASK_PAGE_SQL`]).
+/// Code SQL d'un filtre (paramètre `:filter` de [`TASK_PAGE_FROM`]).
 const fn filter_code(filter: TaskFilter) -> i64 {
     match filter {
         TaskFilter::Open => 0,
@@ -638,7 +686,7 @@ const fn filter_code(filter: TaskFilter) -> i64 {
     }
 }
 
-/// Code SQL d'un ordre (paramètre `:order` de [`TASK_PAGE_SQL`]).
+/// Code SQL d'un ordre (paramètre `:order` de [`TASK_PAGE_FROM`]).
 const fn order_code(order: TaskOrder) -> i64 {
     match order {
         TaskOrder::Added => 0,
@@ -659,9 +707,7 @@ const fn order_code(order: TaskOrder) -> i64 {
 /// [`TaskNow::due_sort`]: norelly_domain::tasks::page::TaskNow::due_sort
 /// [`TaskNow::is_today`]: norelly_domain::tasks::page::TaskNow::is_today
 /// [`TaskNow::is_overdue`]: norelly_domain::tasks::page::TaskNow::is_overdue
-const TASK_PAGE_SQL: &str = "\
-    SELECT id, list_id, uid, CASE WHEN octet_length(data) <= :max THEN data END, extra, \
-    octet_length(data) > :max, parent_uid, ka, kb FROM ( \
+const TASK_PAGE_FROM: &str = "FROM ( \
       SELECT *, \
         CASE :order WHEN 1 THEN ds WHEN 2 THEN priority_rank ELSE 0 END AS ka, \
         CASE :order WHEN 2 THEN ds ELSE 0 END AS kb \
@@ -685,12 +731,16 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
             .read(move |c| {
                 let mut stmt = c
                     .prepare_cached(
-                        "SELECT id, uid, parent_uid, done, priority_rank, due_local, due_at \
+                        "SELECT id, \
+                         CASE WHEN octet_length(uid) <= ?2 \
+                         AND coalesce(octet_length(parent_uid), 0) <= ?2 THEN uid END, \
+                         CASE WHEN octet_length(parent_uid) <= ?2 THEN parent_uid END, \
+                         done, priority_rank, due_local, due_at \
                          FROM tasks WHERE list_id = ?1 ORDER BY id",
                     )
                     .map_err(store_error)?;
                 let rows = stmt
-                    .query_map([list.get()], read_link)
+                    .query_map(params![list.get(), max_uid_bytes()], read_link)
                     .map_err(store_error)?;
                 let mut links = Vec::new();
                 for row in rows {
@@ -706,17 +756,23 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
         let rows = self
             .db
             .read(move |c| {
-                let mut stmt = c
-                    .prepare_cached(
-                        "SELECT id, list_id, uid, \
-                         CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
-                         octet_length(data) > ?2, parent_uid \
-                         FROM tasks WHERE id IN (SELECT value FROM json_each(?1)) \
-                         ORDER BY id",
-                    )
-                    .map_err(store_error)?;
+                // sql-const : colonnes constantes, valeurs liées.
+                let sql = format!(
+                    "SELECT {TASK_COLUMNS} FROM tasks \
+                     WHERE id IN (SELECT value FROM json_each(:ids)) ORDER BY id"
+                );
+                let mut stmt = c.prepare_cached(&sql).map_err(store_error)?;
                 let rows = stmt
-                    .query_map(params![ids, max_task_data_bytes()], read_task)
+                    .query_map(
+                        with_bounds(
+                            named_params! {
+                                ":ids": ids,
+                            },
+                            &task_bounds(),
+                        )
+                        .as_slice(),
+                        read_task,
+                    )
                     .map_err(store_error)?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(store_error)
             })
@@ -773,27 +829,32 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
                 let now = view.now;
                 let (today_wall, tomorrow_wall) = now.today_wall();
                 let (today_at, tomorrow_at) = now.today();
-                let mut stmt = c.prepare_cached(TASK_PAGE_SQL).map_err(store_error)?;
+                // sql-const : colonnes et requête constantes, valeurs liées.
+                let sql = format!("SELECT {TASK_COLUMNS}, ka, kb {TASK_PAGE_FROM}");
+                let mut stmt = c.prepare_cached(&sql).map_err(store_error)?;
                 let rows = stmt
                     .query_map(
-                        named_params! {
-                            ":list": list.get(),
-                            ":filter": filter_code(view.filter),
-                            ":order": order_code(view.order),
-                            ":offset": now.offset(),
-                            ":no_due": NO_DUE_SORT,
-                            ":today_wall": today_wall,
-                            ":tomorrow_wall": tomorrow_wall,
-                            ":today_at": today_at.unix_seconds(),
-                            ":tomorrow_at": tomorrow_at.unix_seconds(),
-                            ":wall": now.wall(),
-                            ":now": now.now().unix_seconds(),
-                            ":after_a": after_key.first,
-                            ":after_b": after_key.second,
-                            ":after_id": after_id,
-                            ":limit": limit,
-                            ":max": max_task_data_bytes(),
-                        },
+                        with_bounds(
+                            named_params! {
+                                ":list": list.get(),
+                                ":filter": filter_code(view.filter),
+                                ":order": order_code(view.order),
+                                ":offset": now.offset(),
+                                ":no_due": NO_DUE_SORT,
+                                ":today_wall": today_wall,
+                                ":tomorrow_wall": tomorrow_wall,
+                                ":today_at": today_at.unix_seconds(),
+                                ":tomorrow_at": tomorrow_at.unix_seconds(),
+                                ":wall": now.wall(),
+                                ":now": now.now().unix_seconds(),
+                                ":after_a": after_key.first,
+                                ":after_b": after_key.second,
+                                ":after_id": after_id,
+                                ":limit": limit,
+                            },
+                            &task_bounds(),
+                        )
+                        .as_slice(),
                         |r| {
                             let key = TaskSortKey {
                                 first: r.get(7)?,
@@ -827,23 +888,23 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
         let limit = i64::try_from(MAX_AGENDA_TASKS).unwrap_or(i64::MAX);
         self.db
             .read(move |c| {
-                let mut stmt = c
-                    .prepare_cached(
-                        "SELECT id, list_id, uid, \
-                         CASE WHEN octet_length(data) <= ?4 THEN data END, extra, \
-                         octet_length(data) > ?4, parent_uid \
-                         FROM tasks WHERE due_day BETWEEN ?1 AND ?2 \
-                         ORDER BY id LIMIT ?3",
-                    )
-                    .map_err(store_error)?;
+                // sql-const : colonnes constantes, valeurs liées.
+                let sql = format!(
+                    "SELECT {TASK_COLUMNS} FROM tasks \
+                     WHERE due_day BETWEEN :first AND :last ORDER BY id LIMIT :limit"
+                );
+                let mut stmt = c.prepare_cached(&sql).map_err(store_error)?;
                 let rows = stmt
                     .query_map(
-                        params![
-                            days.first().days_since_epoch(),
-                            days.last().days_since_epoch(),
-                            limit,
-                            max_task_data_bytes()
-                        ],
+                        with_bounds(
+                            named_params! {
+                                ":first": days.first().days_since_epoch(),
+                                ":last": days.last().days_since_epoch(),
+                                ":limit": limit,
+                            },
+                            &task_bounds(),
+                        )
+                        .as_slice(),
                         read_task,
                     )
                     .map_err(store_error)?;
@@ -860,11 +921,9 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
         self.db
             .read(move |c| {
                 c.query_row(
-                    "SELECT id, list_id, uid, \
-                     CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
-                     octet_length(data) > ?2, parent_uid \
-                     FROM tasks WHERE id = ?1",
-                    params![id.get(), max_task_data_bytes()],
+                    // sql-const : colonnes constantes, valeurs liées.
+                    &format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = :id"),
+                    with_bounds(named_params! {":id": id.get()}, &task_bounds()).as_slice(),
                     read_task,
                 )
                 .optional()
@@ -884,10 +943,13 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
                 // Les identifiants et UID seulement d'abord : le contenu
                 // n'est lu que pour les tâches cherchées.
                 let mut stmt = c
-                    .prepare_cached("SELECT id, uid FROM tasks ORDER BY id")
+                    .prepare_cached(
+                        "SELECT id, CASE WHEN octet_length(uid) <= ?1 THEN uid END \
+                         FROM tasks ORDER BY id",
+                    )
                     .map_err(store_error)?;
                 let ids = stmt
-                    .query_map([], |r| {
+                    .query_map([max_uid_bytes()], |r| {
                         Ok((r.get::<_, i64>(0)?, tolerant(r.get::<_, String>(1))?))
                     })
                     .map_err(store_error)?
@@ -901,11 +963,9 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
                 for id in ids {
                     let task = c
                         .query_row(
-                            "SELECT id, list_id, uid, \
-                             CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
-                             octet_length(data) > ?2, parent_uid \
-                             FROM tasks WHERE id = ?1",
-                            params![id, max_task_data_bytes()],
+                            // sql-const : colonnes constantes, valeurs liées.
+                            &format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = :id"),
+                            with_bounds(named_params! {":id": id}, &task_bounds()).as_slice(),
                             read_task,
                         )
                         .optional()

@@ -104,6 +104,111 @@ async fn corrupted_task_is_skipped_without_ending_the_pages() -> Result<(), Task
     Ok(())
 }
 
+/// Une colonne de texte au-delà de sa borne (propriétés inconnues, `UID`,
+/// `UID` de la parente) n'est pas chargée : la ligne est marquée trop
+/// grosse et écartée comme une ligne abîmée, les autres restent lues.
+#[tokio::test]
+async fn oversized_text_columns_are_not_loaded() -> Result<(), TaskStoreError> {
+    use norelly_domain::calendar::event::{MAX_EVENT_UID_CHARS, MAX_OPAQUE_PROPERTIES_BYTES};
+
+    let db = database().await?;
+    let store = SqliteTaskStore::new(db.clone(), FakeTimeZones);
+    let list = store
+        .create_task_list(
+            &TaskList {
+                name: TaskListName::new("Liste").unwrap_or_else(|e| panic!("{e}")),
+            },
+            true,
+        )
+        .await?;
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        let mut input = sample_tasks().remove(0).into_input();
+        input.uid = format!("{i}@t");
+        input.parent = None;
+        let task = Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
+        ids.push(store.create_task(list.id, &task).await?.id);
+    }
+    let raw: Vec<i64> = ids.iter().map(|id| id.get()).collect();
+    let (extra, uid, parent) = (raw[0], raw[1], raw[2]);
+    let big_extra = i64::try_from(MAX_OPAQUE_PROPERTIES_BYTES + 1).unwrap_or(i64::MAX);
+    let big_uid = i64::try_from(4 * MAX_EVENT_UID_CHARS + 1).unwrap_or(i64::MAX);
+    db.run(move |c| {
+        let pad = "UPDATE tasks SET {col} = printf('%.*c', ?2, 'x') WHERE id = ?1";
+        for (col, id, len) in [
+            ("extra", extra, big_extra),
+            ("uid", uid, big_uid),
+            ("parent_uid", parent, big_uid),
+        ] {
+            c.execute(&pad.replace("{col}", col), params![id, len])
+                .map_err(store_error)?;
+        }
+        Ok(())
+    })
+    .await?;
+
+    // La requête ne rend ni le contenu des colonnes trop grosses ni la
+    // ligne pour lisible.
+    let columns = db
+        .read(move |c| {
+            let sql = format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = :id");
+            let mut found = Vec::new();
+            for id in [extra, uid, parent] {
+                found.push(
+                    c.query_row(
+                        &sql,
+                        with_bounds(named_params! {":id": id}, &task_bounds()).as_slice(),
+                        |r| {
+                            Ok((
+                                r.get::<_, Option<String>>(2)?.map(|s| s.len()),
+                                r.get::<_, Option<String>>(4)?.map(|s| s.len()),
+                                r.get::<_, bool>(5)?,
+                                r.get::<_, Option<String>>(6)?.map(|s| s.len()),
+                            ))
+                        },
+                    )
+                    .map_err(store_error)?,
+                );
+            }
+            Ok(found)
+        })
+        .await?;
+    for (uid_len, extra_len, too_large, parent_len) in columns {
+        assert!(too_large, "ligne marquée trop grosse");
+        for len in [uid_len, extra_len, parent_len].into_iter().flatten() {
+            assert!(
+                len <= 4 * MAX_EVENT_UID_CHARS,
+                "colonne trop grosse chargée"
+            );
+        }
+    }
+
+    for id in &ids[..3] {
+        assert_eq!(store.task(*id).await?, None);
+    }
+    assert_eq!(
+        store
+            .tasks_by_id(&ids)
+            .await?
+            .iter()
+            .map(|stored| stored.id)
+            .collect::<Vec<_>>(),
+        vec![ids[3]],
+        "les autres lignes restent lues"
+    );
+    // Liens vers la parente : `UID` et parente bornés aussi.
+    assert_eq!(
+        store
+            .task_links(list.id)
+            .await?
+            .iter()
+            .map(|link| link.id)
+            .collect::<Vec<_>>(),
+        vec![ids[0], ids[3]]
+    );
+    Ok(())
+}
+
 /// Suivi des listes de tâches reliées à un agenda en ligne : deux comptes
 /// reliés (sans agenda), la liste par défaut créée d'office.
 #[tokio::test]

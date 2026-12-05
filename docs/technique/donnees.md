@@ -220,6 +220,12 @@ en tête et à chaque table.
   ou une semaine après son échéance. Les rappels dus et le dernier
   passage (`calendar_reminder_mark`) s'enregistrent dans une même
   transaction. Une ligne illisible est écartée de la lecture.
+- Lecture d'une tâche (`crates/adapters/sqlite/src/tasks.rs`) : chaque
+  colonne de texte n'est chargée qu'en deçà de sa borne, en paramètre lié
+  (`octet_length`, sans lire le contenu) : JSON (`MAX_TASK_DATA_BYTES`),
+  propriétés inconnues (`MAX_OPAQUE_PROPERTIES_BYTES`), `UID` et `UID` de
+  la parente (`MAX_EVENT_UID_CHARS` caractères de quatre octets). Au-delà,
+  la ligne est écartée comme une ligne illisible et journalisée une fois.
 - Tâches dans l'agenda et leurs rappels
   (`crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`) : `tasks.due_day`
   garde le jour de l'échéance tel qu'écrit (date, ou jour de l'heure

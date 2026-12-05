@@ -688,6 +688,43 @@ async fn changes_and_deletions_follow_in_both_directions() {
     assert!(remote_paths(&w, HOME).is_empty());
 }
 
+/// Un objet relié que la base ne peut plus relire n'est pas un objet
+/// supprimé ici : sa ressource reste sur le serveur, inchangée ou
+/// modifiée là-bas.
+#[tokio::test]
+async fn a_linked_object_unreadable_here_stays_on_the_server() {
+    let w = world().await;
+    linked(&w).await;
+    let a = format!("{HOME}a.ics");
+    put_remote(&w, &a, "a@example.com", 2);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    w.online
+        .store
+        .make_unreadable(w.primary.id, "a@example.com");
+
+    // Inchangé sur le serveur.
+    let report = w
+        .online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(report.pushed, 0);
+    assert_eq!(remote_paths(&w, HOME), std::slice::from_ref(&a));
+
+    // Modifié sur le serveur.
+    put_remote(&w, &a, "a@example.com", 4);
+    let report = w
+        .online
+        .sync(w.account, at(120))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((report.pulled, report.pushed), (0, 0));
+    assert_eq!(remote_paths(&w, HOME), [a]);
+}
+
 #[tokio::test]
 async fn offline_changes_wait_for_the_server() {
     let w = world().await;

@@ -12,15 +12,18 @@
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::remote::tasks::{PlannedTaskListLink, RemoteTaskListLink};
 use norelly_domain::calendar::remote::{
-    CTag, CollectionState, DavUrl, ETag, Href, LocalObject, RemoteResource, ResourceLink,
-    ResourceState, SyncToken,
+    CTag, CollectionState, DavUrl, ETag, Href, LocalObject, LocalObjects, RemoteResource,
+    ResourceLink, ResourceState, SyncToken,
 };
 use norelly_domain::ports::{CalendarSyncStoreError, StoreError, TaskSyncStore, TimeZones};
 use norelly_domain::tasks::list::TaskListId;
 use norelly_domain::tasks::task::Task;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, params};
 
-use super::{SortColumns, SqliteTaskStore, max_task_data_bytes, read_task, record, skip_corrupted};
+use super::{
+    SortColumns, SqliteTaskStore, TASK_COLUMNS, read_task, record, skip_corrupted, task_bounds,
+    with_bounds,
+};
 use crate::contact_lists::tolerant;
 use crate::store_error;
 
@@ -33,6 +36,22 @@ fn is_linked(c: &Connection, list: TaskListId) -> Result<bool, StoreError> {
     .optional()
     .map(|found| found.is_some())
     .map_err(store_error)
+}
+
+/// Tâche d'une liste pour la synchronisation (colonnes de
+/// [`TASK_COLUMNS`], puis révision et date de modification) ; une ligne
+/// illisible rend son `UID` s'il se lit (`Err(None)` sinon) : elle n'est
+/// pas supprimée ici, la synchronisation ne doit pas la supprimer ailleurs.
+fn read_local_task(r: &Row<'_>) -> rusqlite::Result<Result<LocalObject<Task>, Option<String>>> {
+    let (_, stored) = read_task(r)?;
+    let Some(stored) = stored else {
+        return Ok(Err(tolerant(r.get::<_, String>(2))?));
+    };
+    Ok(Ok(LocalObject {
+        object: stored.task,
+        revision: tolerant(r.get::<_, i64>(7))?.unwrap_or(0),
+        modified_at: tolerant(r.get::<_, i64>(8))?.unwrap_or(0),
+    }))
 }
 
 /// Identifiant et révision de la tâche `uid` de `list`, si elle existe.
@@ -355,34 +374,30 @@ impl<Z: TimeZones> TaskSyncStore for SqliteTaskStore<Z> {
             .await
     }
 
-    async fn local_tasks(&self, list: TaskListId) -> Result<Vec<LocalObject<Task>>, StoreError> {
+    async fn local_tasks(&self, list: TaskListId) -> Result<LocalObjects<Task>, StoreError> {
         self.db
             .read(move |c| {
-                let mut stmt = c
-                    .prepare_cached(
-                        "SELECT id, list_id, uid, \
-                         CASE WHEN octet_length(data) <= ?2 THEN data END, extra, \
-                         octet_length(data) > ?2, parent_uid, revision, modified_at \
-                         FROM tasks WHERE list_id = ?1 ORDER BY id",
+                // sql-const : colonnes constantes, valeurs liées.
+                let sql = format!(
+                    "SELECT {TASK_COLUMNS}, revision, modified_at FROM tasks \
+                     WHERE list_id = :list ORDER BY id"
+                );
+                let mut stmt = c.prepare_cached(&sql).map_err(store_error)?;
+                let rows = stmt
+                    .query_map(
+                        with_bounds(named_params! {":list": list.get()}, &task_bounds()).as_slice(),
+                        read_local_task,
                     )
                     .map_err(store_error)?;
-                let rows = stmt
-                    .query_map(params![list.get(), max_task_data_bytes()], |r| {
-                        let (_, stored) = read_task(r)?;
-                        let marks = (
-                            tolerant(r.get::<_, i64>(7))?.unwrap_or(0),
-                            tolerant(r.get::<_, i64>(8))?.unwrap_or(0),
-                        );
-                        Ok(stored.map(|s| LocalObject {
-                            object: s.task,
-                            revision: marks.0,
-                            modified_at: marks.1,
-                        }))
-                    })
-                    .map_err(store_error)?;
-                let tasks: Vec<Option<LocalObject<Task>>> =
-                    rows.collect::<Result<_, _>>().map_err(store_error)?;
-                Ok(tasks.into_iter().flatten().collect())
+                let mut local = LocalObjects::readable(Vec::new());
+                for row in rows {
+                    match row.map_err(store_error)? {
+                        Ok(task) => local.objects.push(task),
+                        Err(Some(uid)) => local.unreadable.push(uid),
+                        Err(None) => local.unnamed = true,
+                    }
+                }
+                Ok(local)
             })
             .await
     }

@@ -47,13 +47,13 @@ use norelly_domain::calendar::remote::tasks::{
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncAction, CalendarSyncReport, CollectionState, DavCredentials, DavUrl,
     DavUsername, DiscoveryCandidate, ETag, FetchedResource, Href, LinkChoiceError, LocalObject,
-    MAX_MULTIGET_HREFS, MAX_READ_TIMEOUTS_PER_SYNC, MAX_SYNC_FETCH_BYTES, ProposedCalendar,
-    RemoteCalendar, RemoteCalendarLink, RemoteCalendarSettings, RemoteObjectData, RemoteResource,
-    RemoteService, ResourceLink, ResourceState, ScheduleAgent, SecretOrigin, SyncFailure,
-    confirmation_host, discovery_candidates, discovery_expired, guard_actions, hrefs_to_fetch,
-    new_resource_href, next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object,
-    push_agent, read_resource, requires_host_confirmation, server_copy, srv_lookup_wanted,
-    srv_server, unchanged_view, view_after_changes,
+    LocalObjects, MAX_MULTIGET_HREFS, MAX_READ_TIMEOUTS_PER_SYNC, MAX_SYNC_FETCH_BYTES,
+    ProposedCalendar, RemoteCalendar, RemoteCalendarLink, RemoteCalendarSettings, RemoteObjectData,
+    RemoteResource, RemoteService, ResourceLink, ResourceState, ScheduleAgent, SecretOrigin,
+    SyncFailure, confirmation_host, discovery_candidates, discovery_expired, guard_actions,
+    hold_unreadable, hrefs_to_fetch, new_resource_href, next_sync_at, plan_links, plan_sync,
+    proposed_calendars, pulled_object, push_agent, read_resource, requires_host_confirmation,
+    server_copy, srv_lookup_wanted, srv_server, unchanged_view, view_after_changes,
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::credentials::Secret;
@@ -463,8 +463,8 @@ impl TaskSyncStore for NoTaskSync {
         Ok(Vec::new())
     }
 
-    async fn local_tasks(&self, _list: TaskListId) -> Result<Vec<LocalObject<Task>>, StoreError> {
-        Ok(Vec::new())
+    async fn local_tasks(&self, _list: TaskListId) -> Result<LocalObjects<Task>, StoreError> {
+        Ok(LocalObjects::readable(Vec::new()))
     }
 
     async fn pull_task(
@@ -1602,12 +1602,13 @@ where
             .await?;
         let plan = plan_sync(
             &known,
-            &local,
+            &local.objects,
             &remote,
             &fetched,
             &postponed,
             now.unix_seconds(),
         );
+        let plan = hold_unreadable(plan, &known, &local);
         let mut plan = guard_actions(plan, &known, &link.url, complete, link.writable);
         plan.sort_by_key(rank);
         let mut report = CalendarSyncReport::default();
@@ -1670,12 +1671,13 @@ where
             .await?;
         let plan = plan_sync(
             &known,
-            &local,
+            &local.objects,
             &remote,
             &fetched,
             &postponed,
             now.unix_seconds(),
         );
+        let plan = hold_unreadable(plan, &known, &local);
         let mut plan = guard_actions(plan, &known, &link.url, complete, link.writable);
         plan.sort_by_key(rank);
         let mut report = CalendarSyncReport::default();

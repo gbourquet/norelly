@@ -886,6 +886,31 @@ pub struct LocalObject<O = CalendarObject> {
     pub modified_at: i64,
 }
 
+/// Objets de l'agenda (ou de la liste de tâches) local, tels que la base
+/// les rend : les objets lisibles, et la trace de ceux qu'elle n'a pas
+/// pu relire (ligne trop grosse ou abîmée), écartés sans être perdus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalObjects<O = CalendarObject> {
+    /// Objets relus.
+    pub objects: Vec<LocalObject<O>>,
+    /// `UID` des objets illisibles.
+    pub unreadable: Vec<String>,
+    /// Un objet illisible dont même l'`UID` ne se lit pas.
+    pub unnamed: bool,
+}
+
+impl<O> LocalObjects<O> {
+    /// Objets tous lisibles.
+    #[must_use]
+    pub const fn readable(objects: Vec<LocalObject<O>>) -> Self {
+        Self {
+            objects,
+            unreadable: Vec::new(),
+            unnamed: false,
+        }
+    }
+}
+
 /// Objet du serveur téléchargé et lu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchedResource<O = CalendarObject> {
@@ -1691,6 +1716,54 @@ pub fn guard_actions<O>(
                 }
             } else {
                 action
+            }
+        })
+        .collect()
+}
+
+/// Garde-fou des objets illisibles ici (`local`, [`LocalObjects`]) : un
+/// objet relié que la base n'a pas pu relire n'est pas un objet supprimé
+/// ici. Toute action sur sa ressource (suppression ou réécriture sur le
+/// serveur, reprise, oubli du lien), et toute reprise d'un objet du
+/// serveur de même `UID`, devient [`CalendarSyncAction::Defer`] : rien
+/// n'est écrit d'aucun côté, l'objet est revu au prochain passage. Si
+/// l'`UID` d'un objet illisible ne se lit pas lui-même, toute ressource
+/// reliée à un objet absent ici est retenue.
+#[must_use]
+pub fn hold_unreadable<O: SyncObject>(
+    actions: Vec<CalendarSyncAction<O>>,
+    links: &[ResourceLink],
+    local: &LocalObjects<O>,
+) -> Vec<CalendarSyncAction<O>> {
+    if local.unreadable.is_empty() && !local.unnamed {
+        return actions;
+    }
+    let readable: HashSet<&str> = local.objects.iter().map(|l| l.object.sync_uid()).collect();
+    let unreadable: HashSet<&str> = local.unreadable.iter().map(String::as_str).collect();
+    let held: HashSet<&Href> = links
+        .iter()
+        .filter(|l| l.state == ResourceState::Linked)
+        .filter(|l| match l.uid.as_deref() {
+            Some(uid) if readable.contains(uid) => false,
+            Some(uid) => local.unnamed || unreadable.contains(uid),
+            None => local.unnamed,
+        })
+        .map(|l| &l.href)
+        .collect();
+    actions
+        .into_iter()
+        .map(|action| {
+            let pulled_uid = match &action {
+                CalendarSyncAction::PullCreate { resource } => {
+                    resource.object.as_ref().map(SyncObject::sync_uid)
+                }
+                _ => None,
+            };
+            let hold = action.href().is_some_and(|h| held.contains(h))
+                || pulled_uid.is_some_and(|uid| unreadable.contains(uid));
+            match action.href() {
+                Some(href) if hold => CalendarSyncAction::Defer { href: href.clone() },
+                _ => action,
             }
         })
         .collect()

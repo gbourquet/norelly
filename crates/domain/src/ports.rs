@@ -3598,11 +3598,14 @@ pub trait CalendarSyncStore: Send + Sync {
         calendar: CalendarId,
     ) -> impl Future<Output = Result<Vec<crate::calendar::remote::ResourceLink>, StoreError>> + Send;
 
-    /// Objets de l'agenda, avec leur révision et leur date de modification.
+    /// Objets de l'agenda, avec leur révision et leur date de modification ;
+    /// un objet que la base ne peut pas relire (ligne trop grosse ou
+    /// abîmée) est rendu à part, par son `UID` s'il se lit
+    /// ([`crate::calendar::remote::LocalObjects`]).
     fn local_objects(
         &self,
         calendar: CalendarId,
-    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::LocalObject>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<crate::calendar::remote::LocalObjects, StoreError>> + Send;
 
     /// Enregistre l'objet du serveur `object`, lu à la ressource
     /// `resource`, d'un seul tenant avec son lien (relié, à la révision
@@ -3710,11 +3713,13 @@ pub trait TaskSyncStore: Send + Sync {
     ) -> impl Future<Output = Result<Vec<crate::calendar::remote::ResourceLink>, StoreError>> + Send;
 
     /// Tâches de la liste, avec leur révision et leur date de
-    /// modification.
+    /// modification ; une tâche que la base ne peut pas relire (ligne trop
+    /// grosse ou abîmée) est rendue à part, par son `UID` s'il se lit
+    /// ([`crate::calendar::remote::LocalObjects`]).
     fn local_tasks(
         &self,
         list: TaskListId,
-    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::LocalObject<Task>>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<crate::calendar::remote::LocalObjects<Task>, StoreError>> + Send;
 
     /// Enregistre la tâche du serveur `task`, lue à la ressource
     /// `resource`, d'un seul tenant avec son lien (reliée, à la révision

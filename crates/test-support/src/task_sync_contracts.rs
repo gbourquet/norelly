@@ -11,8 +11,8 @@ use norelly_domain::calendar::remote::tasks::{
     PlannedTaskListLink, RemoteTaskListLink, is_task_list_read_only,
 };
 use norelly_domain::calendar::remote::{
-    CTag, CollectionState, ETag, Href, LocalObject, RemoteCalendar, RemoteResource, ResourceLink,
-    ResourceState, SyncToken,
+    CTag, CollectionState, ETag, Href, LocalObject, LocalObjects, RemoteCalendar, RemoteResource,
+    ResourceLink, ResourceState, SyncToken,
 };
 use norelly_domain::calendar::time::Date;
 use norelly_domain::ports::{
@@ -49,6 +49,9 @@ pub struct FakeTaskSync {
     /// en lecture seule.
     pub(crate) syncing: bool,
     resources: Vec<FakeResource>,
+    /// Tâches que la base ne peut plus relire (ligne abîmée) :
+    /// [`InMemoryTaskStore::make_unreadable`].
+    unreadable: Vec<TaskId>,
 }
 
 impl FakeTaskSync {
@@ -122,6 +125,14 @@ fn not_linked(sync: &FakeTaskSync, list: TaskListId) -> Result<(), CalendarSyncS
         Ok(())
     } else {
         Err(CalendarSyncStoreError::NotLinked)
+    }
+}
+
+impl InMemoryTaskStore {
+    /// La tâche `id` ne se relit plus, comme une ligne abîmée de la base :
+    /// [`TaskSyncStore::local_tasks`] la rend à part, par son `UID`.
+    pub fn make_unreadable(&self, id: TaskId) {
+        self.state().sync.unreadable.push(id);
     }
 }
 
@@ -210,22 +221,22 @@ impl TaskSyncStore for InMemoryTaskStore {
         Ok(links)
     }
 
-    async fn local_tasks(&self, list: TaskListId) -> Result<Vec<LocalObject<Task>>, StoreError> {
+    async fn local_tasks(&self, list: TaskListId) -> Result<LocalObjects<Task>, StoreError> {
         let state = self.state();
-        Ok(state
-            .tasks
-            .iter()
-            .filter(|t| t.list == list)
-            .map(|t| {
-                let (revision, modified_at) =
-                    state.sync.marks.get(&t.id).copied().unwrap_or((0, 0));
-                LocalObject {
-                    object: t.task.clone(),
-                    revision,
-                    modified_at,
-                }
-            })
-            .collect())
+        let mut local = LocalObjects::readable(Vec::new());
+        for t in state.tasks.iter().filter(|t| t.list == list) {
+            if state.sync.unreadable.contains(&t.id) {
+                local.unreadable.push(t.task.uid().to_owned());
+                continue;
+            }
+            let (revision, modified_at) = state.sync.marks.get(&t.id).copied().unwrap_or((0, 0));
+            local.objects.push(LocalObject {
+                object: t.task.clone(),
+                revision,
+                modified_at,
+            });
+        }
+        Ok(local)
     }
 
     async fn pull_task(
@@ -388,6 +399,7 @@ async fn local_of<S: TaskSyncStore>(
     Ok(store
         .local_tasks(list)
         .await?
+        .objects
         .into_iter()
         .find(|l| l.object.uid() == uid))
 }
@@ -511,6 +523,9 @@ where
         .ok_or_else(|| fail("tâche créée"))?;
     assert!(first.revision > 0);
     assert!(first.modified_at >= t0, "{}", first.modified_at);
+    // Tâches toutes lisibles : rien n'est rendu à part.
+    let all = store.local_tasks(courses).await?;
+    assert!(all.unreadable.is_empty() && !all.unnamed, "{all:?}");
     store
         .replace_task(created.id, &titled("pain", "Pain complet"))
         .await

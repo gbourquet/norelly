@@ -1158,6 +1158,93 @@ fn deletion_there_of_an_object_changed_here_recreates_it() {
     assert_eq!(kinds(&plan), ["forget", "push-create"]);
 }
 
+/// Un objet relié que la base n'a pas pu relire n'est pas supprimé ici :
+/// sa ressource n'est ni supprimée ni réécrite sur le serveur, ni reprise
+/// ni oubliée ; un objet lisible suit son cours.
+#[test]
+fn linked_object_unreadable_here_is_never_deleted_there() {
+    let links = vec![
+        link("/cal/home/a.ics", "\"1\"", "a", ResourceState::Linked, 5),
+        link("/cal/home/b.ics", "\"1\"", "b", ResourceState::Linked, 5),
+        link("/cal/home/c.ics", "\"1\"", "c", ResourceState::Linked, 5),
+        link("/cal/home/ok.ics", "\"1\"", "ok", ResourceState::Linked, 5),
+        link(
+            "/cal/home/gone.ics",
+            "\"1\"",
+            "gone",
+            ResourceState::Deleted { at: 10 },
+            5,
+        ),
+    ];
+    // a : inchangé sur le serveur ; b : changé sur le serveur ; c : disparu
+    // du serveur ; e : nouveau sur le serveur, même `UID` qu'un objet
+    // illisible ; ok : lisible, modifié ici ; gone : supprimé ici.
+    let remote = vec![
+        resource("/cal/home/a.ics", "\"1\""),
+        resource("/cal/home/b.ics", "\"2\""),
+        resource("/cal/home/e.ics", "\"1\""),
+        resource("/cal/home/ok.ics", "\"1\""),
+        resource("/cal/home/gone.ics", "\"1\""),
+    ];
+    let fetched = vec![
+        fetched("/cal/home/b.ics", "\"2\"", "b", "B", Some(90)),
+        fetched("/cal/home/e.ics", "\"1\"", "e", "E", Some(90)),
+    ];
+    let local = LocalObjects {
+        objects: vec![local("ok", "Changé", 6, 100)],
+        unreadable: vec!["a".into(), "b".into(), "c".into(), "e".into()],
+        unnamed: false,
+    };
+    let plan = plan_sync(&links, &local.objects, &remote, &fetched, &[], NOW);
+    let held = hold_unreadable(plan, &links, &local);
+    let mut got: Vec<(&str, &str)> = held
+        .iter()
+        .map(|a| (a.kind(), a.href().map_or("", Href::as_str)))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            ("defer", "/cal/home/a.ics"),
+            ("defer", "/cal/home/b.ics"),
+            ("defer", "/cal/home/c.ics"),
+            ("defer", "/cal/home/e.ics"),
+            ("delete-remote", "/cal/home/gone.ics"),
+            ("push-update", "/cal/home/ok.ics"),
+        ]
+    );
+}
+
+/// Un objet illisible dont l'`UID` ne se lit pas : toute ressource reliée
+/// à un objet absent ici est retenue, faute de savoir si c'est lui.
+#[test]
+fn unnamed_unreadable_object_holds_every_linked_resource_missing_here() {
+    let links = vec![
+        link("/cal/home/a.ics", "\"1\"", "a", ResourceState::Linked, 5),
+        link("/cal/home/ok.ics", "\"1\"", "ok", ResourceState::Linked, 5),
+    ];
+    let remote = vec![
+        resource("/cal/home/a.ics", "\"1\""),
+        resource("/cal/home/ok.ics", "\"1\""),
+    ];
+    let local = LocalObjects {
+        objects: vec![local("ok", "Changé", 6, 100)],
+        unreadable: Vec::new(),
+        unnamed: true,
+    };
+    let plan = plan_sync(&links, &local.objects, &remote, &[], &[], NOW);
+    assert_eq!(kinds(&plan), ["delete-remote", "push-update"]);
+    let held = hold_unreadable(plan, &links, &local);
+    assert_eq!(kinds(&held), ["defer", "push-update"]);
+    // Tous lisibles : rien n'est retenu.
+    let plan = plan_sync(&links, &local.objects, &remote, &[], &[], NOW);
+    let readable = LocalObjects::readable(local.objects.clone());
+    assert_eq!(
+        kinds(&hold_unreadable(plan, &links, &readable)),
+        ["delete-remote", "push-update"]
+    );
+}
+
 #[test]
 fn unreadable_objects_are_left_aside() {
     let remote = vec![resource("/cal/home/todo.ics", "\"1\"")];

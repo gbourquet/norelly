@@ -3949,7 +3949,7 @@ async fn trapped_task_list_sync_cannot_alter_the_database() -> Result<(), Box<dy
     online.unlink(l.account).await?;
     assert!(tasks.remote_task_lists(l.account).await?.is_empty());
     assert_eq!(tasks.task_lists().await?.len(), 3);
-    assert_eq!(tasks.local_tasks(list).await?.len(), 3);
+    assert_eq!(tasks.local_tasks(list).await?.objects.len(), 3);
     assert_eq!(
         tasks.task(witness.id).await?,
         Some(witness),

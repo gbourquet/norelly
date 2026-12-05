@@ -221,6 +221,65 @@ async fn oversized_text_columns_are_not_loaded() -> Result<(), TaskStoreError> {
     Ok(())
 }
 
+/// Tâches d'une liste pour la synchronisation : colonnes bornées comme
+/// partout ; une ligne illisible (JSON abîmé, colonne trop grosse) est
+/// rendue à part, par son `UID` s'il se lit, jamais omise en silence.
+#[tokio::test]
+async fn unreadable_tasks_are_reported_apart_to_the_sync() -> Result<(), TaskStoreError> {
+    use norelly_domain::calendar::event::{MAX_EVENT_UID_CHARS, MAX_OPAQUE_PROPERTIES_BYTES};
+    use norelly_domain::ports::TaskSyncStore;
+
+    let db = database().await?;
+    let store = SqliteTaskStore::new(db.clone(), FakeTimeZones);
+    let list = store
+        .create_task_list(
+            &TaskList {
+                name: TaskListName::new("Liste").unwrap_or_else(|e| panic!("{e}")),
+            },
+            true,
+        )
+        .await?;
+    let mut ids = Vec::new();
+    for i in 0..5 {
+        let mut input = sample_tasks().remove(0).into_input();
+        input.uid = format!("{i}@t");
+        input.parent = None;
+        let task = Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
+        ids.push(store.create_task(list.id, &task).await?.id.get());
+    }
+    let big_extra = i64::try_from(MAX_OPAQUE_PROPERTIES_BYTES + 1).unwrap_or(i64::MAX);
+    let big_uid = i64::try_from(4 * MAX_EVENT_UID_CHARS + 1).unwrap_or(i64::MAX);
+    let (json, extra, parent, uid) = (ids[0], ids[1], ids[2], ids[3]);
+    db.run(move |c| {
+        c.execute("UPDATE tasks SET data = '{' WHERE id = ?1", [json])
+            .map_err(store_error)?;
+        let pad = "UPDATE tasks SET {col} = printf('%.*c', ?2, 'x') WHERE id = ?1";
+        for (col, id, len) in [
+            ("extra", extra, big_extra),
+            ("parent_uid", parent, big_uid),
+            ("uid", uid, big_uid),
+        ] {
+            c.execute(&pad.replace("{col}", col), params![id, len])
+                .map_err(store_error)?;
+        }
+        Ok(())
+    })
+    .await?;
+
+    let local = store.local_tasks(list.id).await?;
+    assert_eq!(
+        local
+            .objects
+            .iter()
+            .map(|l| l.object.uid())
+            .collect::<Vec<_>>(),
+        ["4@t"]
+    );
+    assert_eq!(local.unreadable, ["0@t", "1@t", "2@t"]);
+    assert!(local.unnamed, "UID trop gros : ligne sans nom");
+    Ok(())
+}
+
 /// Suivi des listes de tâches reliées à un agenda en ligne : deux comptes
 /// reliés (sans agenda), la liste par défaut créée d'office.
 #[tokio::test]

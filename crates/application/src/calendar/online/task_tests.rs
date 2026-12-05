@@ -233,6 +233,7 @@ async fn local_titles(w: &World, list: TaskListId) -> Vec<(String, String)> {
         .local_tasks(list)
         .await
         .unwrap_or_else(|e| panic!("{e}"))
+        .objects
         .into_iter()
         .map(|l| (l.object.uid().to_owned(), l.object.input().title.clone()))
         .collect();
@@ -342,7 +343,8 @@ async fn les_taches_se_synchronisent_dans_les_deux_sens() {
         .tasks
         .local_tasks(list)
         .await
-        .unwrap_or_else(|e| panic!("{e}"));
+        .unwrap_or_else(|e| panic!("{e}"))
+        .objects;
     assert!(
         local[0]
             .object
@@ -451,7 +453,8 @@ async fn le_lien_vers_un_mail_reste_ici() {
         .tasks
         .local_tasks(list)
         .await
-        .unwrap_or_else(|e| panic!("{e}"));
+        .unwrap_or_else(|e| panic!("{e}"))
+        .objects;
     assert_eq!(local[0].object.input().title, "Pain complet");
     assert_eq!(local[0].object.input().mail_link, Some(link));
 }
@@ -502,6 +505,53 @@ async fn une_collection_mixte_partage_ses_objets_sans_rien_supprimer() {
         [("courses".to_owned(), "Courses".to_owned())]
     );
     assert_eq!(remote_paths(&w, HOME), [task, event]);
+}
+
+/// Une tâche reliée que la base ne peut plus relire n'est pas une tâche
+/// supprimée ici : sa ressource reste sur le serveur, inchangée ou
+/// modifiée là-bas, et rien n'est repris par-dessus.
+#[tokio::test]
+async fn une_tache_reliee_illisible_ici_reste_sur_le_serveur() {
+    let w = world().await;
+    let list = link_lists(&w, &[TASKS]).await[0];
+    let pain = format!("{TASKS}pain.ics");
+    model(&w.model).put(&pain, &todo("pain", "Pain", "20260101T000000Z"));
+    assert_eq!(sync(&w, 10).await.pulled, 1);
+    let id = w
+        .online
+        .tasks
+        .tasks_with_uids(&["pain".to_owned()])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))[0]
+        .id;
+    w.online.tasks.make_unreadable(id);
+
+    // Inchangée sur le serveur.
+    let report = sync(&w, 20).await;
+    assert_eq!(report.pushed, 0);
+    assert_eq!(remote_paths(&w, TASKS), std::slice::from_ref(&pain));
+
+    // Modifiée sur le serveur.
+    model(&w.model).put(&pain, &todo("pain", "Pain complet", "20260301T000000Z"));
+    let report = sync(&w, 30).await;
+    assert_eq!((report.pushed, report.pulled), (0, 0));
+    assert_eq!(remote_paths(&w, TASKS), std::slice::from_ref(&pain));
+    let kept = model(&w.model)
+        .object(&pain)
+        .map(|o| o.data.clone())
+        .unwrap_or_default();
+    assert!(kept.contains("SUMMARY:Pain complet"), "{kept}");
+    // Ici, la ligne reste où elle est, toujours illisible.
+    assert!(local_titles(&w, list).await.is_empty());
+    assert_eq!(
+        w.online
+            .tasks
+            .tasks_with_uids(&["pain".to_owned()])
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]

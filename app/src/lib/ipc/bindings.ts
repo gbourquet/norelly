@@ -783,6 +783,17 @@ export const commands = {
 	updateTask: (task: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("update_task", { task, draft, zone })),
 	/**  Coche (`done`) ou décoche la tâche `task`. */
 	setTaskDone: (task: number, done: boolean, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_done", { task, done, zone })),
+	/**  Règle le niveau de priorité de la tâche `task` (`None` : aucune). */
+	setTaskPriority: (task: number, priority: TaskPriorityDto | null, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_priority", { task, priority, zone })),
+	/**  Marque la tâche `task` en cours (`on`) ou la remet à faire. */
+	setTaskInProcess: (task: number, on: boolean, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_in_process", { task, on, zone })),
+	/**
+	 *  Page des tâches de la liste `list` retenues par `filter` (aujourd'hui
+	 *  et en retard jugés dans le fuseau IANA `zone`), rangées par `order`,
+	 *  après le curseur `after` rendu par la page précédente ; au plus `limit`
+	 *  (borné par le domaine).
+	 */
+	viewTasks: (list: number, filter: TaskFilterDto, order: TaskOrderDto, after: string | null, limit: number, zone: string) => typedError<TaskViewPageDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("view_tasks", { list, filter, order, after, limit, zone })),
 	/**
 	 *  Supprime la tâche `task` et ses sous-tâches ; `false` si elle
 	 *  n'existait plus.
@@ -4695,6 +4706,10 @@ export type TaskDto_Deserialize = {
 	done: boolean,
 	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
 	mail?: MailLinkDto | null,
+	/**  Niveau de priorité ; absent : aucune priorité. */
+	priority?: TaskPriorityDto | null,
+	/**  « En cours ». */
+	in_process: boolean,
 };
 
 /**  Une tâche. Textes bruts, affichés échappés. */
@@ -4707,6 +4722,10 @@ export type TaskDto_Serialize = {
 	done: boolean,
 	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
 	mail: MailLinkDto | null,
+	/**  Niveau de priorité ; absent : aucune priorité. */
+	priority: TaskPriorityDto | null,
+	/**  « En cours ». */
+	in_process: boolean,
 };
 
 /**
@@ -4714,6 +4733,12 @@ export type TaskDto_Serialize = {
  *  fuseau de l'utilisateur.
  */
 export type TaskDueDto = { kind: "day"; date: CivilDateDto } | { kind: "at"; at: CivilDateTimeDto };
+
+/**
+ *  Filtre de la vue Tâches : à faire, aujourd'hui, en retard, terminées,
+ *  toutes.
+ */
+export type TaskFilterDto = "open" | "today" | "overdue" | "done" | "all";
 
 /**  Préremplissage de la fiche d'une tâche créée depuis un mail. */
 export type TaskFromMailDto = TaskFromMailDto_Serialize | TaskFromMailDto_Deserialize;
@@ -4777,6 +4802,9 @@ export type TaskListExportOutcomeDto = {
 	file_name: string,
 };
 
+/**  Tri de la vue Tâches : ordre d'ajout, échéance, priorité. */
+export type TaskOrderDto = "added" | "due" | "priority";
+
 /**
  *  Page de tâches du premier niveau ; `next` : identifiant à repasser
  *  comme `after` pour la page suivante, absent à la fin. `subtasks` : les
@@ -4803,6 +4831,44 @@ export type TaskPageDto_Deserialize = {
 export type TaskPageDto_Serialize = {
 	tasks: TaskDto_Serialize[],
 	next: number | null,
+	subtasks: SubtaskGroupDto_Serialize[],
+};
+
+/**
+ *  Niveau de priorité d'une tâche (la valeur reçue d'un serveur est
+ *  gardée tant que le niveau ne change pas).
+ */
+export type TaskPriorityDto = "high" | "normal" | "low";
+
+/**
+ *  Page de tâches du premier niveau filtrée et triée ; `next` : curseur
+ *  opaque à repasser comme `after` pour la page suivante, absent à la
+ *  fin. `subtasks` : les sous-tâches de celles qui en ont, comme
+ *  [`TaskPageDto`].
+ */
+export type TaskViewPageDto = TaskViewPageDto_Serialize | TaskViewPageDto_Deserialize;
+
+/**
+ *  Page de tâches du premier niveau filtrée et triée ; `next` : curseur
+ *  opaque à repasser comme `after` pour la page suivante, absent à la
+ *  fin. `subtasks` : les sous-tâches de celles qui en ont, comme
+ *  [`TaskPageDto`].
+ */
+export type TaskViewPageDto_Deserialize = {
+	tasks: TaskDto_Deserialize[],
+	next?: string | null,
+	subtasks: SubtaskGroupDto_Deserialize[],
+};
+
+/**
+ *  Page de tâches du premier niveau filtrée et triée ; `next` : curseur
+ *  opaque à repasser comme `after` pour la page suivante, absent à la
+ *  fin. `subtasks` : les sous-tâches de celles qui en ont, comme
+ *  [`TaskPageDto`].
+ */
+export type TaskViewPageDto_Serialize = {
+	tasks: TaskDto_Serialize[],
+	next: string | null,
 	subtasks: SubtaskGroupDto_Serialize[],
 };
 

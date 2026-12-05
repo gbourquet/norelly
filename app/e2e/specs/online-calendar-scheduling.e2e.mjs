@@ -9,7 +9,7 @@
 //   l'invitation par mail ;
 // - rien n'est enregistré (fenêtre fermée sans enregistrer).
 import { $, browser, expect } from "@wdio/globals";
-import { accountMenu, address, addTestAccount, resetToMail } from "./helpers.mjs";
+import { accountMenu, address, addTestAccount, deleteTaskLists, resetToMail } from "./helpers.mjs";
 
 const control = process.env.NORELLY_E2E_CARDDAV ?? "";
 const ONLINE = `Agenda en ligne — ${address}`;
@@ -53,7 +53,9 @@ describe("invitations envoyées par le serveur de l'agenda en ligne", () => {
       timeout: 20000,
     });
     await window.$("button=Envoyer le mot de passe à ce serveur").click();
-    await window.$('//fieldset[legend[normalize-space()="Agendas à synchroniser"]]').waitForDisplayed({ timeout: 20000 });
+    await window
+      .$('//fieldset[legend[normalize-space()="Agendas à synchroniser"]]')
+      .waitForDisplayed({ timeout: 20000 });
     await window.$("button=Relier").click();
     // La synchronisation relit ce que le serveur annonce.
     await window.$("p*=Dernière synchronisation").waitForDisplayed({ timeout: 30000 });
@@ -74,6 +76,9 @@ describe("invitations envoyées par le serveur de l'agenda en ligne", () => {
     const unlink = dialog(ONLINE).$("button=Délier");
     if (await unlink.isDisplayed().catch(() => false)) await unlink.click();
     await browser.keys("Escape");
+    // Listes de tâches reliées, gardées ici après « Délier » : retirées
+    // pour que l'agenda en ligne les relie sous leur nom.
+    await deleteTaskLists(["Tâches", "Lectures"]);
     await resetToMail();
   });
 

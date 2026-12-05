@@ -31,6 +31,7 @@ import {
   address,
   addTestAccount,
   calendarListAction,
+  deleteTaskLists,
   resetToMail,
   showMail,
 } from "./helpers.mjs";
@@ -102,6 +103,9 @@ describe("agenda en ligne d'un compte", () => {
     }
     const week = button("Semaine");
     if (await week.isDisplayed().catch(() => false)) await week.click();
+    // Listes de tâches reliées, gardées ici après « Délier » : retirées
+    // pour qu'un scénario suivant les relie sous leur nom.
+    await deleteTaskLists(["Tâches", "Lectures"]);
     await resetToMail();
   });
 

@@ -13,7 +13,14 @@
 //   « Accepter » ajoute « Famille » aux agendas du compte, et son
 //   événement arrive à la synchronisation suivante.
 import { $, browser, expect } from "@wdio/globals";
-import { accountMenu, address, addTestAccount, openMenu, resetToMail } from "./helpers.mjs";
+import {
+  accountMenu,
+  address,
+  addTestAccount,
+  deleteTaskLists,
+  openMenu,
+  resetToMail,
+} from "./helpers.mjs";
 
 const control = process.env.NORELLY_E2E_CARDDAV ?? "";
 const ONLINE = `Agenda en ligne — ${address}`;
@@ -64,7 +71,9 @@ describe("partage d'un agenda en ligne", () => {
     const send = window.$("button=Envoyer le mot de passe à ce serveur");
     await send.waitForDisplayed({ timeout: 20000 });
     await send.click();
-    await window.$('//fieldset[legend[normalize-space()="Agendas à synchroniser"]]').waitForDisplayed({ timeout: 20000 });
+    await window
+      .$('//fieldset[legend[normalize-space()="Agendas à synchroniser"]]')
+      .waitForDisplayed({ timeout: 20000 });
     await window.$("button=Relier").click();
     await window.$("p*=Dernière synchronisation").waitForDisplayed({ timeout: 30000 });
     await window.$("button=Fermer").click();
@@ -85,6 +94,9 @@ describe("partage d'un agenda en ligne", () => {
     await browser.keys("Escape");
     const week = button("Semaine");
     if (await week.isDisplayed().catch(() => false)) await week.click();
+    // Listes de tâches reliées, gardées ici après « Délier » : retirées
+    // pour qu'un scénario suivant les relie sous leur nom.
+    await deleteTaskLists(["Tâches", "Lectures"]);
     await resetToMail();
   });
 

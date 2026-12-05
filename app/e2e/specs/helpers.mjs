@@ -28,8 +28,9 @@ export async function addTestAccount() {
   // Certificats autosignés : confiance explicite si l'exception n'existe pas déjà.
   // L'entrée du compte est cherchée dans la liste des comptes : l'adresse
   // peut aussi s'afficher ailleurs (expéditeur ou participant d'un message
-  // déjà synchronisé).
-  const entry = $('nav ul[aria-label="Comptes"]').$(`span=${address}`);
+  // déjà synchronisé). Sélecteur d'un seul tenant : sans compte, la liste
+  // n'existe pas encore et l'entrée est simplement absente.
+  const entry = $(`//nav//ul[@aria-label="Comptes"]//span[normalize-space()="${address}"]`);
   for (let i = 0; i < 2; i++) {
     const trust = $("button=Faire confiance à ce serveur");
     await browser.waitUntil(
@@ -137,6 +138,34 @@ export async function resetToMail() {
   }
   await showMail();
   if (await $(`aria/Actions du compte ${address}`).isExisting()) await removeTestAccount();
+}
+
+/**
+ * Supprime les listes de tâches `names` (menu « ⋯ » de la liste, puis
+ * confirmation) ; une liste absente est ignorée. Délier l'agenda en ligne
+ * garde ses listes ici, dans le profil commun aux fichiers de scénarios :
+ * le fichier suivant qui relie les mêmes listes les recevrait sous un
+ * autre nom (« Tâches 2 »), à côté des anciennes.
+ */
+export async function deleteTaskLists(names) {
+  await $("nav").$("button=Tâches").click();
+  await $('section[aria-label^="Tâches de la liste "]').waitForDisplayed({ timeout: 20000 });
+  for (const name of names) {
+    const actions = $(`//button[@aria-label="Actions de la liste ${name}"]`);
+    if (!(await actions.isExisting())) continue;
+    await openMenu(actions);
+    const item = $(
+      '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer la liste…"]]',
+    );
+    await item.waitForDisplayed({ timeout: 10000 });
+    await item.click();
+    const confirm = $(
+      `//*[@role="dialog"][@data-state="open"][.//*[@role="heading"][normalize-space()="Supprimer la liste « ${name} » ?"]]`,
+    );
+    await confirm.waitForDisplayed({ timeout: 10000 });
+    await confirm.$("button=Supprimer la liste").click();
+    await actions.waitForExist({ reverse: true, timeout: 10000 });
+  }
 }
 
 /**

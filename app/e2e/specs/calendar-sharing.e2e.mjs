@@ -64,7 +64,7 @@ describe("partage d'un agenda en ligne", () => {
     const send = window.$("button=Envoyer le mot de passe à ce serveur");
     await send.waitForDisplayed({ timeout: 20000 });
     await send.click();
-    await window.$("fieldset").waitForDisplayed({ timeout: 20000 });
+    await window.$('//fieldset[legend[normalize-space()="Agendas à synchroniser"]]').waitForDisplayed({ timeout: 20000 });
     await window.$("button=Relier").click();
     await window.$("p*=Dernière synchronisation").waitForDisplayed({ timeout: 30000 });
     await window.$("button=Fermer").click();

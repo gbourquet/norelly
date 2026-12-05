@@ -53,7 +53,7 @@ describe("invitations envoyées par le serveur de l'agenda en ligne", () => {
       timeout: 20000,
     });
     await window.$("button=Envoyer le mot de passe à ce serveur").click();
-    await window.$("fieldset").waitForDisplayed({ timeout: 20000 });
+    await window.$('//fieldset[legend[normalize-space()="Agendas à synchroniser"]]').waitForDisplayed({ timeout: 20000 });
     await window.$("button=Relier").click();
     // La synchronisation relit ce que le serveur annonce.
     await window.$("p*=Dernière synchronisation").waitForDisplayed({ timeout: 30000 });

@@ -233,6 +233,7 @@ fn outline_dtos(
                     })
                 })
                 .collect::<Result<_, IpcError>>()?,
+            hidden: u32::try_from(entry.hidden).unwrap_or(u32::MAX),
         });
     }
     let tasks = page

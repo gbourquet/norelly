@@ -4614,30 +4614,38 @@ export type SubtaskDto_Serialize = {
 
 /**
  *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
- *  avancement : `done` faites sur `total` (« 2 sur 5 »).
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »), sur toutes.
+ *  `items` n'en porte que les premières (borne du domaine) ; `hidden` :
+ *  nombre des autres, non envoyées (« + 3 autres »).
  */
 export type SubtaskGroupDto = SubtaskGroupDto_Serialize | SubtaskGroupDto_Deserialize;
 
 /**
  *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
- *  avancement : `done` faites sur `total` (« 2 sur 5 »).
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »), sur toutes.
+ *  `items` n'en porte que les premières (borne du domaine) ; `hidden` :
+ *  nombre des autres, non envoyées (« + 3 autres »).
  */
 export type SubtaskGroupDto_Deserialize = {
 	parent: number,
 	done: number,
 	total: number,
 	items: SubtaskDto_Deserialize[],
+	hidden: number,
 };
 
 /**
  *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
- *  avancement : `done` faites sur `total` (« 2 sur 5 »).
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »), sur toutes.
+ *  `items` n'en porte que les premières (borne du domaine) ; `hidden` :
+ *  nombre des autres, non envoyées (« + 3 autres »).
  */
 export type SubtaskGroupDto_Serialize = {
 	parent: number,
 	done: number,
 	total: number,
 	items: SubtaskDto_Serialize[],
+	hidden: number,
 };
 
 /**  Événement de synchronisation relayé à l'interface. */

@@ -5,6 +5,7 @@ use norelly_domain::calendar::repeat::{Repeat, RepeatEnd, RepeatFrequency, Simpl
 use norelly_domain::calendar::time::{Date, TimeZoneId};
 use norelly_domain::tasks::page::{TaskFilter, TaskOrder};
 use norelly_domain::tasks::priority::{PriorityLevel, TaskPriority};
+use norelly_domain::tasks::subtasks::MAX_SUBTASKS_SHOWN;
 use norelly_domain::tasks::task::TaskStatus;
 use norelly_test_support::calendar_contracts::{FakeRecurrenceExpander, FakeTimeZones};
 use norelly_test_support::tasks_contracts::{InMemoryTaskStore, view};
@@ -258,6 +259,56 @@ async fn sous_taches_ajoutees_et_avancement() {
             .await,
         Err(TaskFailure::Task(TaskError::NoTitle))
     );
+}
+
+#[tokio::test]
+async fn plan_d_une_longue_chaine_borne() {
+    let store = InMemoryTaskStore::default();
+    let mine = with_default(&store).await;
+    let edit = EditTasks {
+        store: &store,
+        zones: &FakeTimeZones,
+    };
+    let read = ReadTasks { query: &store };
+    let parent = edit
+        .create(mine.id, "c0", TaskDraft::new("Tête"))
+        .await
+        .unwrap();
+    // Chaîne c0 ← c1 ← … ← c3000 reçue d'un serveur ou d'un fichier.
+    let mut first = None;
+    for n in 1..=3_000 {
+        let stored = store
+            .create_task(mine.id, &received(&format!("c{n}"), &format!("c{}", n - 1)))
+            .await
+            .unwrap();
+        first.get_or_insert(stored.id);
+    }
+
+    let page = read
+        .outline(
+            mine.id,
+            view(TaskFilter::Open, TaskOrder::Added),
+            None,
+            TaskPageSize::new(10),
+        )
+        .await
+        .unwrap();
+    let Some(entry) = page.entries.first() else {
+        panic!("une tâche");
+    };
+    assert_eq!(entry.stored.id, parent.id);
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(
+        entry.progress,
+        SubtaskProgress {
+            done: 0,
+            total: 3_000
+        }
+    );
+    assert_eq!(entry.subtasks.len(), MAX_SUBTASKS_SHOWN);
+    assert_eq!(entry.hidden, 3_000 - MAX_SUBTASKS_SHOWN);
+    let head = entry.subtasks.first().map(|sub| (sub.stored.id, sub.below));
+    assert_eq!(head, first.map(|id| (id, 2_999)));
 }
 
 #[tokio::test]

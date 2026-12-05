@@ -4,6 +4,7 @@ use crate::ipc::{
     SimpleRepeatDto, TaskFilterDto, TaskOrderDto, TaskPriorityDto,
 };
 use crate::test_app::{TestApp, test_app};
+use norelly_domain::tasks::subtasks::MAX_SUBTASKS_SHOWN;
 
 const ZONE: &str = "Europe/Paris";
 
@@ -535,6 +536,30 @@ async fn une_tache_creee_depuis_un_mail_garde_son_lien() {
 }
 
 #[tokio::test]
+async fn sous_taches_au_dela_de_la_borne_comptees() {
+    let t = test_app().await;
+    let list = default_list(&t).await;
+    let parent = ok(create_task(t.state(), list, draft("Déménager"), ZONE.into()).await);
+    let shown = u32::try_from(MAX_SUBTASKS_SHOWN).unwrap_or(u32::MAX);
+    for n in 0..shown + 3 {
+        ok(create_subtask(
+            t.state(),
+            parent.id,
+            draft(&format!("Étape {n}")),
+            ZONE.into(),
+        )
+        .await);
+    }
+    let open = ok(list_tasks(t.state(), list, false, None, 50, ZONE.into()).await);
+    let Some(group) = open.subtasks.first() else {
+        panic!("un groupe");
+    };
+    assert_eq!((group.done, group.total), (0, shown + 3), "sur toutes");
+    assert_eq!(group.items.len(), MAX_SUBTASKS_SHOWN);
+    assert_eq!(group.hidden, 3);
+}
+
+#[tokio::test]
 async fn sous_taches_ajoutees_cochees_et_supprimees() {
     let t = test_app().await;
     let list = default_list(&t).await;
@@ -563,6 +588,7 @@ async fn sous_taches_ajoutees_cochees_et_supprimees() {
                 },
                 SubtaskDto { task: b, below: 0 },
             ],
+            hidden: 0,
         }]
     );
 

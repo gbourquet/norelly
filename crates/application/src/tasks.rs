@@ -36,7 +36,7 @@ use norelly_domain::tasks::page::{
 };
 use norelly_domain::tasks::priority::PriorityLevel;
 use norelly_domain::tasks::repeat::complete_task;
-use norelly_domain::tasks::subtasks::{SubtaskProgress, TaskOutline, new_subtask};
+use norelly_domain::tasks::subtasks::{SubtaskGroup, SubtaskProgress, TaskOutline, new_subtask};
 use norelly_domain::tasks::task::{Task, TaskError};
 
 /// Échec d'un cas d'usage des tâches, sans effet.
@@ -290,13 +290,16 @@ pub struct SubtaskEntry {
     pub below: usize,
 }
 
-/// Tâche du premier niveau, son avancement et ses sous-tâches, à plat, par
-/// ordre d'ajout.
+/// Tâche du premier niveau, son avancement (sur toutes ses sous-tâches)
+/// et ses sous-tâches, à plat, par ordre d'ajout : les
+/// [`MAX_SUBTASKS_SHOWN`](norelly_domain::tasks::subtasks::MAX_SUBTASKS_SHOWN)
+/// premières, et le nombre des autres (`hidden`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskEntry {
     pub stored: StoredTask,
     pub progress: SubtaskProgress,
     pub subtasks: Vec<SubtaskEntry>,
+    pub hidden: usize,
 }
 
 /// Page des tâches du premier niveau d'une liste, et où reprendre.
@@ -404,9 +407,10 @@ impl<Q: TaskQuery> ReadTasks<'_, Q> {
     ) -> Result<TaskOutlinePage, StoreError> {
         let outline = TaskOutline::new(self.query.task_links(list).await?);
         let top = outline.top_level_page(&view, after, size);
+        let groups: Vec<SubtaskGroup> = top.ids.iter().map(|id| outline.group(*id)).collect();
         let mut wanted = top.ids.clone();
-        for id in &top.ids {
-            wanted.extend(outline.descendants(*id));
+        for group in &groups {
+            wanted.extend(group.shown.iter().map(|sub| sub.id));
         }
         let found: HashMap<TaskId, StoredTask> = self
             .query
@@ -418,22 +422,24 @@ impl<Q: TaskQuery> ReadTasks<'_, Q> {
         let entries = top
             .ids
             .iter()
-            .filter_map(|id| {
+            .zip(groups)
+            .filter_map(|(id, group)| {
                 let stored = found.get(id)?.clone();
-                let subtasks = outline
-                    .descendants(*id)
-                    .into_iter()
+                let subtasks = group
+                    .shown
+                    .iter()
                     .filter_map(|sub| {
                         Some(SubtaskEntry {
-                            stored: found.get(&sub)?.clone(),
-                            below: outline.descendants(sub).len(),
+                            stored: found.get(&sub.id)?.clone(),
+                            below: sub.below,
                         })
                     })
                     .collect();
                 Some(TaskEntry {
                     stored,
-                    progress: outline.progress(*id),
+                    progress: group.progress,
                     subtasks,
+                    hidden: group.hidden,
                 })
             })
             .collect();

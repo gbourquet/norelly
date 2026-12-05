@@ -4097,13 +4097,16 @@ pub struct TaskPageDto {
 }
 
 /// Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
-/// avancement : `done` faites sur `total` (« 2 sur 5 »).
+/// avancement : `done` faites sur `total` (« 2 sur 5 »), sur toutes.
+/// `items` n'en porte que les premières (borne du domaine) ; `hidden` :
+/// nombre des autres, non envoyées (« + 3 autres »).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct SubtaskGroupDto {
     pub parent: u32,
     pub done: u32,
     pub total: u32,
     pub items: Vec<SubtaskDto>,
+    pub hidden: u32,
 }
 
 /// Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est

@@ -736,6 +736,7 @@
                 <CalendarTask
                   task={item.task}
                   {locale}
+                  showTime={(place?.span ?? 1) === (place?.columns ?? 1)}
                   onToggle={(t) => void calendar.toggleTask(t)}
                   onOpen={(t) => onOpenTask?.(t)}
                 />

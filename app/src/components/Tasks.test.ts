@@ -271,7 +271,7 @@ describe("sous-tâches", () => {
       await screen.findByText("Une de ses sous-tâches est encore à faire."),
     ).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "Cocher aussi les sous-tâches" }));
-    expect(api.completeTaskWithSubtasks).toHaveBeenCalledWith(6);
+    expect(api.completeTaskWithSubtasks).toHaveBeenCalledWith(6, "Europe/Paris");
 
     await fireEvent.click(screen.getByRole("button", { name: "Supprimer « Déménager »" }));
     expect(api.deleteTask).not.toHaveBeenCalled();

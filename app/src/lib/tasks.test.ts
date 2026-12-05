@@ -151,7 +151,8 @@ function fakeApi() {
       parents.set(task.id, root);
       return task;
     }),
-    completeTaskWithSubtasks: vi.fn(async (id: number) => {
+    completeTaskWithSubtasks: vi.fn(async (id: number, zone: string) => {
+      void zone;
       find(id);
       const open = below(id).filter((t) => !t.done).length;
       tasks = tasks.map((t) =>
@@ -178,7 +179,11 @@ function fakeApi() {
           ...current,
           due: { kind: "day" as const, date: { year, month, day: day + 1 } },
         };
-        tasks = tasks.map((t) => (t.id === id ? next : t));
+        // Ses sous-tâches sont remises à faire ; l'occurrence faite n'en a
+        // pas.
+        tasks = tasks.map((t) =>
+          t.id === id ? next : parents.get(t.id) === id ? { ...t, done: false } : t,
+        );
         tasks.push({ ...current, id: nextId++, done: true, repeat: { kind: "never" } });
         return next;
       }
@@ -549,7 +554,7 @@ describe("sous-tâches", () => {
     expect(api.setTaskDone).not.toHaveBeenCalled();
     expect(state.pendingComplete).toEqual({ task: parent, open: 2 });
     await state.confirmComplete(true);
-    expect(api.completeTaskWithSubtasks).toHaveBeenCalledWith(parent.id);
+    expect(api.completeTaskWithSubtasks).toHaveBeenCalledWith(parent.id, "Europe/Paris");
     expect(state.pendingComplete).toBeNull();
     expect(state.open).toEqual([]);
 
@@ -564,6 +569,30 @@ describe("sous-tâches", () => {
     await other.state.requestDone(alone);
     expect(other.state.pendingComplete).toBeNull();
     expect(other.api.setTaskDone).toHaveBeenCalledWith(alone.id, true, "Europe/Paris");
+  });
+
+  it("cocher une tâche répétée la fait avancer sans question, ses sous-tâches remises à faire", async () => {
+    const { api, state, parent } = await withSubtasks();
+    const due = { kind: "day" as const, date: { year: 2025, month: 6, day: 10 } };
+    const repeat: RepeatInputDto = {
+      kind: "simple",
+      repeat: { frequency: "daily", interval: 1, weekdays: [], end: { kind: "never" } },
+    };
+    expect(
+      await state.save(parent.id, { title: "Déménager", notes: "", due, mail: null, repeat }),
+    ).toBe(null);
+    // Une sous-tâche cochée seule le reste jusqu'à l'avance.
+    await state.setDone(nth(state.subtasksOf(parent), 0).task, true);
+    expect(state.progress(parent)).toEqual({ done: 1, total: 2 });
+
+    await state.requestDone(nth(state.open, 0));
+    expect(state.pendingComplete).toBeNull();
+    expect(api.completeTaskWithSubtasks).not.toHaveBeenCalled();
+    expect(api.setTaskDone).toHaveBeenLastCalledWith(parent.id, true, "Europe/Paris");
+    expect(state.open.map((t) => [t.title, t.due])).toEqual([
+      ["Déménager", { kind: "day", date: { year: 2025, month: 6, day: 11 } }],
+    ]);
+    expect(state.progress(nth(state.open, 0))).toEqual({ done: 0, total: 2 });
   });
 
   it("supprimer une tâche dit combien de sous-tâches disparaissent", async () => {

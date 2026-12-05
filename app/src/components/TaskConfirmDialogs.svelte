@@ -2,7 +2,9 @@
   // Confirmations des tâches qui ont des sous-tâches : cocher une tâche
   // dont des sous-tâches sont encore à faire (les cocher aussi, ou
   // seulement la tâche) ; supprimer une tâche, en disant combien de
-  // sous-tâches partent avec elle.
+  // sous-tâches partent avec elle. Une tâche répétée est cochée sans
+  // question (`TasksState.requestDone`) : elle avance, ses sous-tâches
+  // sont remises à faire.
   import Modal from "./Modal.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import type { TasksState } from "../lib/tasks.svelte";

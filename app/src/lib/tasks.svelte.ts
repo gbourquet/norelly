@@ -445,11 +445,14 @@ export class TasksState {
   }
 
   /** Case de `task` : la cocher alors que des sous-tâches sont encore à
-   * faire ouvre le dialogue ; sinon la coche ou la décoche. */
+   * faire ouvre le dialogue ; sinon la coche ou la décoche. Une tâche
+   * répétée est cochée sans question : elle avance à son échéance
+   * suivante et ses sous-tâches sont remises à faire. */
   async requestDone(task: TaskDto): Promise<void> {
     // Comptées sur toutes, y compris celles au-delà des sous-tâches reçues.
     const { done, total } = this.progress(task);
-    const open = task.done ? 0 : total - done;
+    const asks = !task.done && task.repeat.kind === "never";
+    const open = asks ? total - done : 0;
     if (open > 0) {
       this.pendingComplete = { task, open };
       return;
@@ -468,7 +471,7 @@ export class TasksState {
       return;
     }
     try {
-      await this.#api.completeTaskWithSubtasks(pending.task.id);
+      await this.#api.completeTaskWithSubtasks(pending.task.id, this.#zone());
       await this.#reload();
     } catch (e) {
       this.error = errorText(e);
@@ -504,7 +507,9 @@ export class TasksState {
    * répétée cochée reste à faire, à son échéance suivante : son
    * occurrence faite est relue avec les tâches faites. */
   async setDone(task: TaskDto, done: boolean): Promise<void> {
-    if (this.#asSubtask(task) !== undefined) {
+    // Sous-tâche, ou tâche dont les sous-tâches peuvent changer avec elle
+    // (une tâche répétée les remet à faire) : avancement relu.
+    if (this.#asSubtask(task) !== undefined || (this.groups[task.id]?.total ?? 0) > 0) {
       try {
         await this.#api.setTaskDone(task.id, done, this.#zone());
         await this.#reload();

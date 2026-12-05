@@ -115,6 +115,98 @@ fn longue_chaine_sans_debordement() {
     assert_eq!(outline.descendants(id(1)).len(), 19_999);
 }
 
+/// Chaîne 1 ← 2 ← … ← `n`, les tâches paires faites.
+fn chain(n: i64) -> TaskOutline {
+    TaskOutline::new(
+        (1..=n)
+            .map(|raw| {
+                let parent = (raw > 1).then(|| format!("u{}", raw - 1));
+                link(raw, parent.as_deref(), raw % 2 == 0)
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn groupe_d_une_longue_chaine_borne() {
+    let outline = chain(20_000);
+    let group = outline.group(id(1));
+    assert_eq!(
+        group.progress,
+        SubtaskProgress {
+            done: 10_000,
+            total: 19_999
+        },
+        "avancement sur toutes"
+    );
+    assert_eq!(group.shown.len(), MAX_SUBTASKS_SHOWN);
+    assert_eq!(group.hidden, 19_999 - MAX_SUBTASKS_SHOWN);
+    assert_eq!(
+        group.shown.first(),
+        Some(&ShownSubtask {
+            id: id(2),
+            below: 19_998
+        })
+    );
+    assert_eq!(
+        group.shown.last(),
+        Some(&ShownSubtask {
+            id: id(201),
+            below: 19_799
+        })
+    );
+}
+
+#[test]
+fn groupe_d_une_tache_a_tres_nombreuses_sous_taches() {
+    let mut links = vec![link(1, None, false)];
+    links.extend((2..=10_001).map(|raw| link(raw, Some("u1"), raw <= 101)));
+    // 10 001 emporte une petite-fille, au-delà de la borne.
+    links.push(link(10_002, Some("u10001"), false));
+    let outline = TaskOutline::new(links);
+    let group = outline.group(id(1));
+    assert_eq!(
+        group.progress,
+        SubtaskProgress {
+            done: 100,
+            total: 10_001
+        }
+    );
+    assert_eq!(
+        group.shown.iter().map(|sub| sub.id).collect::<Vec<_>>(),
+        ids(&(2..=201).collect::<Vec<_>>())
+    );
+    assert!(group.shown.iter().all(|sub| sub.below == 0));
+    assert_eq!(group.hidden, 10_001 - MAX_SUBTASKS_SHOWN);
+}
+
+#[test]
+fn groupe_complet_sous_la_borne() {
+    let outline = family();
+    assert_eq!(
+        outline.group(id(1)),
+        SubtaskGroup {
+            progress: SubtaskProgress { done: 2, total: 3 },
+            shown: vec![
+                ShownSubtask {
+                    id: id(2),
+                    below: 1
+                },
+                ShownSubtask {
+                    id: id(3),
+                    below: 0
+                },
+                ShownSubtask {
+                    id: id(4),
+                    below: 0
+                },
+            ],
+            hidden: 0,
+        }
+    );
+    assert_eq!(outline.group(id(5)), SubtaskGroup::default());
+}
+
 #[test]
 fn page_des_taches_du_premier_niveau() {
     let outline = family();

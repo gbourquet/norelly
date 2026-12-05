@@ -67,6 +67,30 @@ pub struct SubtaskProgress {
     pub total: usize,
 }
 
+/// Sous-tâches montrées au plus sous une tâche du premier niveau : un
+/// fichier ou un serveur hostile peut en apporter des dizaines de
+/// milliers, l'écran n'en reçoit que les premières (par ordre d'ajout) et
+/// le nombre des autres.
+pub const MAX_SUBTASKS_SHOWN: usize = 200;
+
+/// Sous-tâche montrée et le nombre de sous-tâches qu'elle emporte si elle
+/// est supprimée (niveaux plus profonds, affichés à plat).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownSubtask {
+    pub id: TaskId,
+    pub below: usize,
+}
+
+/// Sous-tâches d'une tâche du premier niveau, à plat : les
+/// [`MAX_SUBTASKS_SHOWN`] premières par ordre d'ajout, le nombre des
+/// autres (`hidden`), et l'avancement calculé sur toutes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubtaskGroup {
+    pub progress: SubtaskProgress,
+    pub shown: Vec<ShownSubtask>,
+    pub hidden: usize,
+}
+
 /// Tâches du premier niveau d'une page, et où reprendre.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TopLevelPage {
@@ -180,6 +204,52 @@ impl TaskOutline {
         SubtaskProgress {
             done: below.iter().filter(|child| self.is_done(**child)).count(),
             total: below.len(),
+        }
+    }
+
+    /// Sous-tâches de `id` à montrer, avec ce que chacune emporte, et
+    /// son avancement. Une seule passe sur ses sous-tâches : chacune est
+    /// visitée une fois, et ce qu'elle emporte se cumule du bas vers le
+    /// haut.
+    #[must_use]
+    pub fn group(&self, id: TaskId) -> SubtaskGroup {
+        // Parcours en profondeur : une parente vient avant ses filles, le
+        // parcours à rebours traite donc les filles d'abord.
+        let mut visit = Vec::new();
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            if let Some(children) = self.children.get(&current) {
+                visit.extend(children.iter().copied());
+                stack.extend(children.iter().copied());
+            }
+        }
+        let mut below: HashMap<TaskId, usize> = HashMap::with_capacity(visit.len());
+        for sub in visit.iter().rev() {
+            let count = self.children.get(sub).map_or(0, |children| {
+                children
+                    .iter()
+                    .map(|child| 1 + below.get(child).copied().unwrap_or(0))
+                    .sum()
+            });
+            below.insert(*sub, count);
+        }
+        let progress = SubtaskProgress {
+            done: visit.iter().filter(|sub| self.is_done(**sub)).count(),
+            total: visit.len(),
+        };
+        visit.sort_unstable();
+        let hidden = visit.len().saturating_sub(MAX_SUBTASKS_SHOWN);
+        visit.truncate(MAX_SUBTASKS_SHOWN);
+        SubtaskGroup {
+            progress,
+            shown: visit
+                .into_iter()
+                .map(|sub| ShownSubtask {
+                    id: sub,
+                    below: below.get(&sub).copied().unwrap_or(0),
+                })
+                .collect(),
+            hidden,
         }
     }
 

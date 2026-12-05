@@ -22,7 +22,7 @@ use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{
     StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError, TimeZones,
 };
-use norelly_domain::tasks::agenda::{DueDays, MAX_AGENDA_TASKS, due_day};
+use norelly_domain::tasks::agenda::{DueDays, DueScope, DueTasks, MAX_AGENDA_TASKS, due_day};
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
     NO_DUE_SORT, StoredTask, TaskCursor, TaskDueKey, TaskFilter, TaskId, TaskOrder, TaskPage,
@@ -602,6 +602,20 @@ const TASK_COLUMNS: &str = "id, list_id, \
     OR octet_length(uid) > :max_uid OR coalesce(octet_length(parent_uid), 0) > :max_uid, \
     CASE WHEN octet_length(parent_uid) <= :max_uid THEN parent_uid END";
 
+/// Tâches à échéance d'une période ([`TaskQuery::tasks_due`]) : jours
+/// `:first` à `:last` par l'index de `due_day`, dans cet ordre puis par
+/// identifiant. Avec `:ringing`, seules celles qui sonnent encore
+/// ([`norelly_domain::tasks::agenda::rings`]) : ni faites (`done`), ni
+/// annulées (état `:cancelled` du JSON, lu seulement en deçà de sa borne
+/// et s'il est valide ; une ligne illisible reste, écartée à la lecture).
+const TASKS_DUE_FROM: &str = "FROM tasks \
+    WHERE due_day BETWEEN :first AND :last \
+    AND (NOT :ringing OR (done = 0 AND NOT CASE \
+      WHEN octet_length(data) > :max_data THEN 0 \
+      WHEN json_valid(data) THEN json_extract(data, '$.status') IS :cancelled \
+      ELSE 0 END)) \
+    ORDER BY due_day, id LIMIT :limit";
+
 /// Lien d'une tâche vers sa parente (identifiant, `UID`, `UID` de la
 /// parente, faite, rang de priorité, échéance murale, échéance en
 /// instant) ; `None` pour une ligne aux colonnes illisibles.
@@ -884,15 +898,16 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
         })
     }
 
-    async fn tasks_due(&self, days: DueDays) -> Result<Vec<StoredTask>, StoreError> {
-        let limit = i64::try_from(MAX_AGENDA_TASKS).unwrap_or(i64::MAX);
+    async fn tasks_due(&self, days: DueDays, scope: DueScope) -> Result<DueTasks, StoreError> {
+        // Une ligne de plus que la borne : de quoi savoir s'il y en avait
+        // davantage.
+        let limit = i64::try_from(MAX_AGENDA_TASKS)
+            .unwrap_or(i64::MAX)
+            .saturating_add(1);
         self.db
             .read(move |c| {
-                // sql-const : colonnes constantes, valeurs liées.
-                let sql = format!(
-                    "SELECT {TASK_COLUMNS} FROM tasks \
-                     WHERE due_day BETWEEN :first AND :last ORDER BY id LIMIT :limit"
-                );
+                // sql-const : colonnes et requête constantes, valeurs liées.
+                let sql = format!("SELECT {TASK_COLUMNS} {TASKS_DUE_FROM}");
                 let mut stmt = c.prepare_cached(&sql).map_err(store_error)?;
                 let rows = stmt
                     .query_map(
@@ -901,6 +916,8 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
                                 ":first": days.first().days_since_epoch(),
                                 ":last": days.last().days_since_epoch(),
                                 ":limit": limit,
+                                ":ringing": scope == DueScope::Ringing,
+                                ":cancelled": record::CANCELLED,
                             },
                             &task_bounds(),
                         )
@@ -908,11 +925,24 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
                         read_task,
                     )
                     .map_err(store_error)?;
+                // La borne compte les lignes lues, lisibles ou non.
                 let mut found = Vec::new();
+                let mut read = 0_usize;
                 for row in rows {
-                    found.extend(row.map_err(store_error)?.1);
+                    let (_, task) = row.map_err(store_error)?;
+                    read += 1;
+                    if read > MAX_AGENDA_TASKS {
+                        return Ok(DueTasks {
+                            tasks: found,
+                            truncated: true,
+                        });
+                    }
+                    found.extend(task);
                 }
-                Ok(found)
+                Ok(DueTasks {
+                    tasks: found,
+                    truncated: false,
+                })
             })
             .await
     }

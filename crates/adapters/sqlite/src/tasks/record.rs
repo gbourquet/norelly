@@ -78,6 +78,10 @@ impl fmt::Display for TaskDefect {
     }
 }
 
+/// État d'une tâche annulée tel qu'écrit dans le JSON
+/// ([`StatusRecord::Cancelled`]).
+pub(super) const CANCELLED: &str = "CANCELLED";
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 enum StatusRecord {
     #[serde(rename = "NEEDS-ACTION")]

@@ -420,8 +420,9 @@ impl TaskQuery for NoTaskSync {
     async fn tasks_due(
         &self,
         _days: norelly_domain::tasks::agenda::DueDays,
-    ) -> Result<Vec<StoredTask>, StoreError> {
-        Ok(Vec::new())
+        _scope: norelly_domain::tasks::agenda::DueScope,
+    ) -> Result<norelly_domain::tasks::agenda::DueTasks, StoreError> {
+        Ok(norelly_domain::tasks::agenda::DueTasks::default())
     }
 }
 

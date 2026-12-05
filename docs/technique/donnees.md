@@ -232,7 +232,12 @@ en tête et à chaque table.
   murale), écrit avec la tâche ; une période de l'agenda lit par cet index
   les jours de la période élargis de deux jours de chaque côté (écart entre
   fuseaux), puis le domaine garde les tâches dont l'échéance tombe vraiment
-  dans la période (`TaskQuery::tasks_due`, au plus `MAX_AGENDA_TASKS`). Les
+  dans la période (`TaskQuery::tasks_due`, par jour d'échéance puis ordre
+  d'ajout, au plus `MAX_AGENDA_TASKS`, troncature signalée et journalisée
+  sans rien des tâches). Les rappels ne lisent que les tâches qui sonnent
+  encore (ni faites, colonne `done`, ni annulées, état du JSON lu en
+  deçà de sa borne, en paramètres liés) : des tâches faites reçues en
+  masse ne masquent pas celles de l'utilisateur. Les
   rappels d'une tâche sont dans son JSON ; leur état dû est une ligne de
   `task_reminders` (tâche, `UID`, échéance), aux mêmes règles que
   `calendar_reminders`, supprimée avec la tâche.

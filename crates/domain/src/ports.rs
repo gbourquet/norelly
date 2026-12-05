@@ -60,7 +60,7 @@ use crate::sync::{
     FlagUpdate, LocalMailbox, MailboxSyncState, SelectRequest, SelectedMailbox, ServerQuery,
     SyncExtensions,
 };
-use crate::tasks::agenda::DueDays;
+use crate::tasks::agenda::{DueDays, DueScope, DueTasks};
 use crate::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use crate::tasks::page::{StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView};
 use crate::tasks::subtasks::TaskLink;
@@ -4059,14 +4059,16 @@ pub trait TaskQuery: Send + Sync {
         ids: &[TaskId],
     ) -> impl Future<Output = Result<Vec<StoredTask>, StoreError>> + Send;
 
-    /// Tâches de toutes les listes, faites ou non, dont le jour d'échéance
-    /// tel qu'écrit ([`crate::tasks::agenda::due_day`]) est dans `days`,
-    /// par identifiant croissant ; au plus
-    /// [`crate::tasks::agenda::MAX_AGENDA_TASKS`] (les premières).
+    /// Tâches de toutes les listes dont le jour d'échéance tel qu'écrit
+    /// ([`crate::tasks::agenda::due_day`]) est dans `days`, faites ou non
+    /// selon `scope`, par jour d'échéance puis identifiant croissant ; au
+    /// plus [`crate::tasks::agenda::MAX_AGENDA_TASKS`] (les premières),
+    /// troncature signalée ([`DueTasks::truncated`]).
     fn tasks_due(
         &self,
         days: DueDays,
-    ) -> impl Future<Output = Result<Vec<StoredTask>, StoreError>> + Send;
+        scope: DueScope,
+    ) -> impl Future<Output = Result<DueTasks, StoreError>> + Send;
 }
 
 #[cfg(test)]

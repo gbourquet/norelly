@@ -27,6 +27,34 @@ pub const DUE_DAY_MARGIN: i64 = 2;
 /// planificateur des rappels.
 pub const MAX_AGENDA_TASKS: usize = 2000;
 
+/// Tâches à échéance lues : toutes, faites ou non (l'agenda), ou
+/// seulement celles qui sonnent encore ([`rings`] : les rappels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DueScope {
+    All,
+    Ringing,
+}
+
+impl DueScope {
+    /// La tâche `task` fait partie de la lecture.
+    #[must_use]
+    pub fn keeps(self, task: &Task) -> bool {
+        match self {
+            Self::All => true,
+            Self::Ringing => rings(task),
+        }
+    }
+}
+
+/// Tâches à échéance lues, par jour d'échéance tel qu'écrit puis ordre
+/// d'ajout ; au plus [`MAX_AGENDA_TASKS`], les plus proches du début de
+/// la période. `truncated` : il y en avait davantage.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DueTasks {
+    pub tasks: Vec<StoredTask>,
+    pub truncated: bool,
+}
+
 /// Jour de l'échéance `due` tel qu'il est écrit : la date, ou le jour de
 /// l'heure murale (de son fuseau, flottante, ou UTC).
 #[must_use]

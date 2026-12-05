@@ -18,7 +18,7 @@ use norelly_domain::calendar::time::Date;
 use norelly_domain::ports::{
     CalendarSyncStoreError, StoreError, TaskQuery, TaskStore, TaskStoreError, TaskSyncStore,
 };
-use norelly_domain::tasks::agenda::DueDays;
+use norelly_domain::tasks::agenda::{DueDays, DueScope};
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{StoredTask, TaskId};
 use norelly_domain::tasks::task::{Task, TaskInput};
@@ -799,7 +799,10 @@ where
     };
     let beurre = entry("/cal/courses/beurre.ics", "\"1\"");
     assert!(store.pull_task(courses, &due_on(10), None, &beurre).await?);
-    assert_eq!(uids(store.tasks_due(on(10)).await?), ["beurre"]);
+    assert_eq!(
+        uids(store.tasks_due(on(10), DueScope::All).await?.tasks),
+        ["beurre"]
+    );
     let revision = local_of(store, courses, "beurre")
         .await?
         .ok_or_else(|| fail("tâche reprise"))?
@@ -810,8 +813,17 @@ where
             .pull_task(courses, &due_on(12), Some(revision), &beurre)
             .await?
     );
-    assert_eq!(uids(store.tasks_due(on(12)).await?), ["beurre"]);
-    assert!(store.tasks_due(on(10)).await?.is_empty());
+    assert_eq!(
+        uids(store.tasks_due(on(12), DueScope::All).await?.tasks),
+        ["beurre"]
+    );
+    assert!(
+        store
+            .tasks_due(on(10), DueScope::All)
+            .await?
+            .tasks
+            .is_empty()
+    );
 
     // Délier : liens oubliés, listes et tâches gardées.
     store

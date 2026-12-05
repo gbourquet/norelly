@@ -28,7 +28,7 @@ use norelly_domain::ports::{
     TimeZones,
 };
 use norelly_domain::tasks::agenda::{
-    DueDays, due_instant, rings, task_due_reminder, task_next_reminder,
+    DueDays, DueScope, MAX_AGENDA_TASKS, due_instant, rings, task_due_reminder, task_next_reminder,
 };
 use norelly_domain::tasks::page::{StoredTask, TaskId};
 use tokio::sync::Notify;
@@ -111,16 +111,26 @@ impl<
 
     /// Tâches dont l'échéance peut porter un rappel dû dans `range`
     /// (élargie des quatre semaines d'un décalage), avec l'instant de leur
-    /// échéance (dates seules et heures flottantes lues dans `zone`).
+    /// échéance (dates seules et heures flottantes lues dans `zone`) ;
+    /// seules celles qui sonnent encore sont lues. Une lecture tronquée est
+    /// journalisée (la borne seule, rien des tâches).
     async fn tasks_due(
         &self,
         range: ExpansionRange,
         zone: &TimeZoneId,
     ) -> Result<Vec<(StoredTask, Instant)>, StoreError> {
-        Ok(self
+        let due = self
             .tasks
-            .tasks_due(DueDays::around(range))
-            .await?
+            .tasks_due(DueDays::around(range), DueScope::Ringing)
+            .await?;
+        if due.truncated {
+            tracing::warn!(
+                max = MAX_AGENDA_TASKS,
+                "trop de tâches à échéance : les rappels des plus lointaines ne sont pas cherchés"
+            );
+        }
+        Ok(due
+            .tasks
             .into_iter()
             .filter_map(|stored| {
                 let due = due_instant(&stored.task, zone, &self.zones)?;

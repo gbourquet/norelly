@@ -7,7 +7,9 @@
 use norelly_domain::calendar::expansion::ExpansionRange;
 use norelly_domain::calendar::time::TimeZoneId;
 use norelly_domain::ports::{StoreError, TaskQuery, TimeZones};
-use norelly_domain::tasks::agenda::{AgendaTask, DueDays, in_period, sort_agenda};
+use norelly_domain::tasks::agenda::{
+    AgendaTask, DueDays, DueScope, MAX_AGENDA_TASKS, in_period, sort_agenda,
+};
 
 /// Cas d'usage : tâches dont l'échéance tombe dans une période.
 #[derive(Debug)]
@@ -19,16 +21,26 @@ pub struct ReadAgendaTasks<'a, Q, Z> {
 impl<Q: TaskQuery, Z: TimeZones> ReadAgendaTasks<'_, Q, Z> {
     /// Tâches, faites ou non, dont l'échéance tombe dans `range` (de minuit
     /// à minuit dans `zone`, le fuseau de l'utilisateur), dans l'ordre de
-    /// l'agenda.
+    /// l'agenda ; au plus [`MAX_AGENDA_TASKS`] lues, les plus proches du
+    /// début de la période, une lecture tronquée étant journalisée (la
+    /// borne seule, rien des tâches).
     pub async fn execute(
         &self,
         range: ExpansionRange,
         zone: &TimeZoneId,
     ) -> Result<Vec<AgendaTask>, StoreError> {
-        let mut tasks: Vec<AgendaTask> = self
+        let due = self
             .query
-            .tasks_due(DueDays::around(range))
-            .await?
+            .tasks_due(DueDays::around(range), DueScope::All)
+            .await?;
+        if due.truncated {
+            tracing::warn!(
+                max = MAX_AGENDA_TASKS,
+                "trop de tâches à échéance : les plus lointaines ne paraissent pas dans l'agenda"
+            );
+        }
+        let mut tasks: Vec<AgendaTask> = due
+            .tasks
             .into_iter()
             .filter_map(|stored| in_period(stored, range, zone, self.zones))
             .collect();

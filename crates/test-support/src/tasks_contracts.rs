@@ -16,7 +16,7 @@ use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, 
 use norelly_domain::ports::{
     CalendarCodec, StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError,
 };
-use norelly_domain::tasks::agenda::{DueDays, MAX_AGENDA_TASKS, due_day};
+use norelly_domain::tasks::agenda::{DueDays, DueScope, DueTasks, MAX_AGENDA_TASKS, due_day};
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
     MAX_TASK_PAGE, StoredTask, TaskCursor, TaskDueKey, TaskFilter, TaskId, TaskNow, TaskOrder,
@@ -595,8 +595,8 @@ impl TaskQuery for InMemoryTaskStore {
             .collect())
     }
 
-    async fn tasks_due(&self, days: DueDays) -> Result<Vec<StoredTask>, StoreError> {
-        Ok(self
+    async fn tasks_due(&self, days: DueDays, scope: DueScope) -> Result<DueTasks, StoreError> {
+        let mut tasks: Vec<StoredTask> = self
             .state()
             .tasks
             .iter()
@@ -608,9 +608,13 @@ impl TaskQuery for InMemoryTaskStore {
                     .as_ref()
                     .is_some_and(|due| days.contains(due_day(due)))
             })
-            .take(MAX_AGENDA_TASKS)
+            .filter(|stored| scope.keeps(&stored.task))
             .cloned()
-            .collect())
+            .collect();
+        tasks.sort_by_key(|stored| (stored.task.input().due.as_ref().map(due_day), stored.id));
+        let truncated = tasks.len() > MAX_AGENDA_TASKS;
+        tasks.truncate(MAX_AGENDA_TASKS);
+        Ok(DueTasks { tasks, truncated })
     }
 }
 
@@ -797,12 +801,19 @@ where
     // tâche faite à celui de l'ancienne.
     let on = |day: Date| DueDays::new(day, day).unwrap_or_else(|| panic!("jours"));
     let ids = |found: Vec<StoredTask>| found.iter().map(|s| s.id).collect::<Vec<_>>();
-    assert_eq!(ids(store.tasks_due(on(august)).await?), vec![repeating.id]);
+    assert_eq!(
+        ids(store.tasks_due(on(august), DueScope::All).await?.tasks),
+        vec![repeating.id]
+    );
     let Some(old) = repeating.task.input().due.as_ref() else {
         panic!("tâche répétée à échéance");
     };
     assert!(
-        ids(store.tasks_due(on(due_day(old))).await?).contains(&added.id),
+        ids(store
+            .tasks_due(on(due_day(old)), DueScope::All)
+            .await?
+            .tasks)
+        .contains(&added.id),
         "tâche faite au jour de l'ancienne échéance"
     );
     let list = repeating.list;
@@ -898,7 +909,7 @@ where
         .await?;
 
     // Tâches par jour d'échéance tel qu'écrit, toutes listes, faites ou
-    // non, par ordre d'ajout.
+    // non, par jour d'échéance puis ordre d'ajout.
     let due_ids = |found: Vec<StoredTask>| -> Vec<String> {
         found
             .iter()
@@ -910,34 +921,37 @@ where
     assert_eq!(
         due_ids(
             store
-                .tasks_due(days(date(2025, 6, 3), date(2025, 6, 4)))
+                .tasks_due(days(date(2025, 6, 3), date(2025, 6, 4)), DueScope::All)
                 .await?
+                .tasks
         ),
         vec![
             "rapport@norelly.test",
-            "flottante@norelly.test",
-            "poubelles@norelly.test"
+            "poubelles@norelly.test",
+            "flottante@norelly.test"
         ]
     );
     assert_eq!(
         due_ids(
             store
-                .tasks_due(days(date(2025, 5, 30), date(2025, 6, 5)))
+                .tasks_due(days(date(2025, 5, 30), date(2025, 6, 5)), DueScope::All)
                 .await?
+                .tasks
         ),
         vec![
-            "rapport@norelly.test",
             "facture@norelly.test",
+            "rapport@norelly.test",
+            "poubelles@norelly.test",
             "flottante@norelly.test",
             "utc@norelly.test",
-            "poubelles@norelly.test",
             "loyer@norelly.test"
         ]
     );
     assert_eq!(
         store
-            .tasks_due(days(date(2025, 6, 6), date(2026, 1, 1)))
-            .await?,
+            .tasks_due(days(date(2025, 6, 6), date(2026, 1, 1)), DueScope::All)
+            .await?
+            .tasks,
         vec![]
     );
 
@@ -1033,8 +1047,9 @@ where
     // Une tâche faite reste dans l'agenda ; une échéance déplacée suit.
     assert!(
         store
-            .tasks_due(days(date(2025, 6, 3), date(2025, 6, 3)))
+            .tasks_due(days(date(2025, 6, 3), date(2025, 6, 3)), DueScope::All)
             .await?
+            .tasks
             .iter()
             .any(|stored| stored.id == target.id)
     );
@@ -1043,8 +1058,9 @@ where
     store.replace_task(target.id, &task(moved)).await?;
     assert_eq!(
         store
-            .tasks_due(days(date(2025, 7, 1), date(2025, 7, 1)))
+            .tasks_due(days(date(2025, 7, 1), date(2025, 7, 1)), DueScope::All)
             .await?
+            .tasks
             .into_iter()
             .map(|stored| stored.id)
             .collect::<Vec<_>>(),
@@ -1052,8 +1068,9 @@ where
     );
     assert!(
         !store
-            .tasks_due(days(date(2025, 6, 3), date(2025, 6, 3)))
+            .tasks_due(days(date(2025, 6, 3), date(2025, 6, 3)), DueScope::All)
             .await?
+            .tasks
             .iter()
             .any(|stored| stored.id == target.id),
         "plus au jour de son ancienne échéance"
@@ -1114,8 +1131,9 @@ where
     assert_eq!(store.task(target.id).await?, None);
     assert_eq!(
         store
-            .tasks_due(days(date(2025, 5, 30), date(2025, 6, 5)))
-            .await?,
+            .tasks_due(days(date(2025, 5, 30), date(2025, 6, 5)), DueScope::All)
+            .await?
+            .tasks,
         vec![],
         "tâches supprimées avec leur liste"
     );
@@ -1219,8 +1237,9 @@ where
         .await?;
     let july = DueDays::new(date(2025, 6, 30), date(2025, 7, 2)).unwrap_or_else(|| panic!("jours"));
     let dated: Vec<String> = store
-        .tasks_due(july)
+        .tasks_due(july, DueScope::All)
         .await?
+        .tasks
         .iter()
         .map(|stored| stored.task.input().title.clone())
         .collect();
@@ -1408,10 +1427,104 @@ async fn filters_and_orders_contract<S: TaskQuery>(
     Ok(())
 }
 
+/// Contrat de la lecture des tâches à échéance (base sans liste au
+/// départ) : par jour d'échéance puis ordre d'ajout ; les rappels ne
+/// lisent que les tâches qui sonnent encore ; au plus [`MAX_AGENDA_TASKS`],
+/// troncature signalée. Des tâches faites reçues en masse ne masquent pas
+/// celles qui sonnent.
+pub async fn due_tasks_contract<S>(store: &S) -> Result<(), TaskStoreError>
+where
+    S: TaskStore + TaskQuery,
+{
+    let mine = store.create_task_list(&named("Mes tâches"), true).await?;
+    let received = store.create_task_list(&named("Reçue"), false).await?;
+    let due_task = |uid: &str, on: Date, status: TaskStatus| {
+        let mut input = TaskInput::new(uid);
+        input.title = "Tâche".to_owned();
+        input.due = Some(EventTime::Date(on));
+        input.status = Some(status);
+        if status == TaskStatus::Completed {
+            input.completed = Some(Instant::from_utc(wall(on, 12, 0)));
+        }
+        task(input)
+    };
+    let ids = |found: &[StoredTask]| found.iter().map(|s| s.id).collect::<Vec<_>>();
+    let (tenth, eleventh, twelfth) = (date(2025, 6, 10), date(2025, 6, 11), date(2025, 6, 12));
+    let window = DueDays::new(tenth, twelfth).unwrap_or_else(|| panic!("jours"));
+
+    // Par jour d'échéance, puis ordre d'ajout ; une tâche annulée paraît
+    // dans l'agenda mais ne sonne pas.
+    let later = store
+        .create_task(
+            mine.id,
+            &due_task("tard@t", twelfth, TaskStatus::NeedsAction),
+        )
+        .await?;
+    let sooner = store
+        .create_task(
+            mine.id,
+            &due_task("tot@t", eleventh, TaskStatus::NeedsAction),
+        )
+        .await?;
+    let cancelled = store
+        .create_task(
+            mine.id,
+            &due_task("annulee@t", eleventh, TaskStatus::Cancelled),
+        )
+        .await?;
+    let done = store
+        .create_task(
+            mine.id,
+            &due_task("faite@t", eleventh, TaskStatus::Completed),
+        )
+        .await?;
+    let all = store.tasks_due(window, DueScope::All).await?;
+    assert_eq!(
+        ids(&all.tasks),
+        vec![sooner.id, cancelled.id, done.id, later.id],
+        "par jour d'échéance, puis ordre d'ajout"
+    );
+    assert!(!all.truncated);
+    let ringing = store.tasks_due(window, DueScope::Ringing).await?;
+    assert_eq!(
+        ids(&ringing.tasks),
+        vec![sooner.id, later.id],
+        "ni faite ni annulée"
+    );
+    assert!(!ringing.truncated);
+
+    // Tâches faites reçues en masse, au premier jour de la période : elles
+    // remplissent l'agenda (troncature signalée), pas les rappels.
+    let flood: Vec<Task> = (0..MAX_AGENDA_TASKS)
+        .map(|i| due_task(&format!("{i}@recu"), tenth, TaskStatus::Completed))
+        .collect();
+    store.import_tasks(received.id, &flood, &[]).await?;
+    let all = store.tasks_due(window, DueScope::All).await?;
+    assert_eq!(all.tasks.len(), MAX_AGENDA_TASKS);
+    assert!(all.truncated, "troncature signalée");
+    assert!(
+        all.tasks.iter().all(|stored| stored.list == received.id),
+        "les échéances les plus proches du début d'abord"
+    );
+    let ringing = store.tasks_due(window, DueScope::Ringing).await?;
+    assert_eq!(
+        ids(&ringing.tasks),
+        vec![sooner.id, later.id],
+        "les tâches faites ne masquent pas celles qui sonnent"
+    );
+    assert!(!ringing.truncated);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::calendar_contracts::FakeCalendarCodec;
+
+    #[tokio::test]
+    async fn faux_stockage_respecte_le_contrat_des_echeances() -> Result<(), TaskStoreError> {
+        due_tasks_contract(&InMemoryTaskStore::default()).await
+    }
 
     #[tokio::test]
     async fn faux_stockage_respecte_le_contrat() -> Result<(), TaskStoreError> {

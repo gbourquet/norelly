@@ -217,6 +217,12 @@ Les tâches restent sur cet ordinateur.
   sur le serveur quelques secondes après ; celles du serveur arrivent à
   chaque synchronisation. Une tâche modifiée des deux côtés garde la
   modification la plus récente.
+- Une tâche que le serveur range avec un événement dans le même élément
+  est laissée de côté : elle n'est ni reprise, ni modifiée, ni supprimée
+  sur le serveur, pour ne pas faire disparaître l'événement. Si elle
+  était déjà là, elle est gardée ici telle quelle, et ses modifications
+  ou sa suppression faites ici ne partent pas sur le serveur tant que
+  l'événement y est rangé avec elle.
 - Une liste que le serveur ne laisse pas modifier est en lecture seule
   ici : un cadenas la signale dans le panneau, ses tâches se consultent
   sans champ d'ajout, sans case à cocher active, sans **Modifier** ni

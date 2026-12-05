@@ -171,18 +171,22 @@ pub fn is_task_list_read_only(list: TaskListId, links: &[RemoteTaskListLink]) ->
 /// Ressource téléchargée `data`, lue par le décodeur (`decoded`) : reprise
 /// dans une liste seulement si elle porte une seule tâche, sans événement
 /// ni méthode iTIP ni élément écarté, et tient sous
-/// [`super::MAX_OBJECT_BYTES`].
+/// [`super::MAX_OBJECT_BYTES`]. Un événement, lu ou écarté, la marque
+/// ([`FetchedResource::foreign_part`]) : la reprendre la ferait réécrire
+/// sans son événement.
 #[must_use]
 pub fn read_task_resource(
     data: &RemoteObjectData,
     decoded: Option<DecodedCalendar>,
 ) -> FetchedResource<Task> {
+    let foreign_part = decoded
+        .as_ref()
+        .is_some_and(|d| !d.objects.is_empty() || d.skipped > 0);
     let object = decoded
         .filter(|d| {
             data.data.len() <= MAX_OBJECT_BYTES
+                && !foreign_part
                 && d.method.is_none()
-                && d.skipped == 0
-                && d.objects.is_empty()
                 && d.tasks.skipped == 0
                 && d.tasks.tasks.len() == 1
         })
@@ -194,6 +198,7 @@ pub fn read_task_resource(
         },
         object,
         last_modified: last_modified(&data.data),
+        foreign_part,
     }
 }
 

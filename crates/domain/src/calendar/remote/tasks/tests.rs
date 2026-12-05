@@ -244,6 +244,17 @@ fn ressource_reprise_si_elle_porte_une_seule_tache() {
 }
 
 #[test]
+fn ressource_qui_porte_aussi_un_evenement_marquee() {
+    let mut with_event = decoded(vec![task("a", "Pain")]);
+    with_event.skipped = 1;
+    let read = read_task_resource(&data(TODO), Some(with_event));
+    assert_eq!(read.object, None);
+    assert!(read.foreign_part);
+    assert!(!read_task_resource(&data(TODO), Some(decoded(vec![task("a", "Pain")]))).foreign_part);
+    assert!(!read_task_resource(&data(TODO), None).foreign_part);
+}
+
+#[test]
 fn date_de_modification_d_une_tache() {
     assert_eq!(last_modified(TODO), Some(1_772_442_000));
 }
@@ -340,6 +351,7 @@ fn fetched(path: &str, tag: &str, object: Option<Task>, at: Option<i64>) -> Fetc
         entry: entry(path, tag),
         object,
         last_modified: at,
+        foreign_part: false,
     }
 }
 

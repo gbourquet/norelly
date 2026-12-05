@@ -894,23 +894,31 @@ pub struct FetchedResource<O = CalendarObject> {
     pub object: Option<O>,
     /// Date de sa dernière modification ([`last_modified`]).
     pub last_modified: Option<i64>,
+    /// La ressource porte aussi la part de l'autre lien (une tâche pour un
+    /// agenda, un événement pour une liste de tâches ; RFC 4791 § 4.1
+    /// l'interdit) : elle est laissée de côté et n'est jamais réécrite ni
+    /// supprimée sur le serveur, même reliée.
+    pub foreign_part: bool,
 }
 
 /// Objet téléchargé `data`, lu par le décodeur (`decoded`, `None` s'il a
 /// refusé le texte) : repris seulement s'il porte un seul objet d'agenda,
-/// sans méthode iTIP, événement écarté ni tâche (lue ou écartée : la
-/// reprendre la ferait réécrire sans sa tâche), et tient sous
-/// [`MAX_OBJECT_BYTES`].
+/// sans méthode iTIP, événement écarté ni tâche, et tient sous
+/// [`MAX_OBJECT_BYTES`]. Une tâche, lue ou écartée, la marque
+/// ([`FetchedResource::foreign_part`]) : la reprendre la ferait réécrire
+/// sans sa tâche.
 #[must_use]
 pub fn read_resource(data: &RemoteObjectData, decoded: Option<DecodedCalendar>) -> FetchedResource {
+    let foreign_part = decoded
+        .as_ref()
+        .is_some_and(|d| !d.tasks.tasks.is_empty() || d.tasks.skipped > 0);
     let object = decoded
         .filter(|d| {
             data.data.len() <= MAX_OBJECT_BYTES
+                && !foreign_part
                 && d.method.is_none()
                 && d.skipped == 0
                 && d.objects.len() == 1
-                && d.tasks.tasks.is_empty()
-                && d.tasks.skipped == 0
         })
         .and_then(|d| d.objects.into_iter().next());
     FetchedResource {
@@ -920,6 +928,7 @@ pub fn read_resource(data: &RemoteObjectData, decoded: Option<DecodedCalendar>) 
         },
         object,
         last_modified: last_modified(&data.data),
+        foreign_part,
     }
 }
 
@@ -1227,7 +1236,9 @@ impl<O> CalendarSyncAction<O> {
 ///   relié : reliés (rien n'est écrit s'ils sont égaux, sinon le plus
 ///   récent gagne) ; `UID` déjà relié : laissé de côté.
 /// - Objet que l'agenda ne peut pas reprendre : laissé de côté, revu
-///   quand il change, jamais supprimé du serveur.
+///   quand il change, jamais supprimé du serveur. S'il porte aussi la
+///   part de l'autre lien ([`FetchedResource::foreign_part`]), il n'est
+///   jamais réécrit non plus, même relié et modifié ici depuis.
 /// - Ressource changée que le serveur n'a pas renvoyée : reliée, elle est
 ///   remise à plus tard ; nouvelle, laissée de côté.
 /// - Objet déplacé sur le serveur (ancienne ressource disparue, nouvelle
@@ -1387,6 +1398,7 @@ impl<'a, O: SyncObject> Planner<'a, O> {
                     entry: entry.clone(),
                     object: None,
                     last_modified: None,
+                    foreign_part: false,
                 },
             },
         };
@@ -1426,6 +1438,12 @@ impl<'a, O: SyncObject> Planner<'a, O> {
         let remote_newer =
             newest_side(local.modified_at, resource.last_modified, self.now) == Side::Remote;
         let action = match &resource.object {
+            // Ressource qui porte aussi la part de l'autre lien : jamais
+            // réécrite, et sa version jamais retenue (une modification
+            // locale ensuite la réécrirait) ; revue à chaque passage.
+            None if resource.foreign_part => CalendarSyncAction::Defer {
+                href: resource.entry.href.clone(),
+            },
             None if local_changed && remote_newer => CalendarSyncAction::Defer {
                 href: resource.entry.href.clone(),
             },
@@ -1450,7 +1468,9 @@ impl<'a, O: SyncObject> Planner<'a, O> {
 
     /// Objet changé sur le serveur, supprimé ici à la date `at`.
     fn deleted_changed(&mut self, resource: &'a FetchedResource<O>, at: i64) {
-        if newest_side(at, resource.last_modified, self.now) == Side::Local {
+        if !resource.foreign_part
+            && newest_side(at, resource.last_modified, self.now) == Side::Local
+        {
             self.actions.push(CalendarSyncAction::DeleteRemote {
                 href: resource.entry.href.clone(),
                 etag: resource.entry.etag.clone(),

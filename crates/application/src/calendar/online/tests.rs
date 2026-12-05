@@ -2087,12 +2087,14 @@ async fn a_sync_stops_reading_after_too_many_slow_objects() {
     assert_eq!(remote_paths(&w, HOME).len(), budget + 2);
 }
 
-/// Ressource non conforme portant un événement et une tâche : laissée de
-/// côté par l'agenda, jamais réécrite ni supprimée sur le serveur.
-#[tokio::test]
-async fn a_resource_that_also_holds_a_task_is_never_rewritten() {
-    const MIXED: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:mixte@example.com\r\nEND:VEVENT\r\n\
-        BEGIN:VTODO\r\nUID:tache@example.com\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+/// Ressource non conforme (RFC 4791 § 4.1) portant un événement et une
+/// tâche, modifiée sur le serveur avant tout changement fait ici.
+const MIXED: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:mixte@example.com\r\nLAST-MODIFIED:20200101T000000Z\r\nEND:VEVENT\r\n\
+    BEGIN:VTODO\r\nUID:tache@example.com\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+
+/// Monde dont le traducteur lit [`MIXED`] comme l'événement `event_uid`
+/// accompagné d'une tâche.
+async fn mixed_world(event_uid: &str) -> World {
     let mut input = norelly_domain::tasks::task::TaskInput::new("tache@example.com");
     input.title = "Pain".into();
     let task = norelly_domain::tasks::task::Task::new(
@@ -2100,7 +2102,7 @@ async fn a_resource_that_also_holds_a_task_is_never_rewritten() {
         &norelly_test_support::calendar_contracts::FakeTimeZones,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let w = world_with(FakeCalendarCodec::new(
+    world_with(FakeCalendarCodec::new(
         MIXED.as_bytes().to_vec(),
         DecodedCalendar {
             tasks: norelly_domain::calendar::codec::DecodedTasks {
@@ -2108,11 +2110,18 @@ async fn a_resource_that_also_holds_a_task_is_never_rewritten() {
                 skipped: 0,
             },
             method: None,
-            objects: vec![single_event("mixte@example.com", paris(day(2), 9, 0))],
+            objects: vec![single_event(event_uid, paris(day(2), 9, 0))],
             skipped: 0,
         },
     ))
-    .await;
+    .await
+}
+
+/// Ressource mixte : laissée de côté par l'agenda, jamais réécrite ni
+/// supprimée sur le serveur.
+#[tokio::test]
+async fn a_resource_that_also_holds_a_task_is_never_rewritten() {
+    let w = mixed_world("mixte@example.com").await;
     linked(&w).await;
     let path = format!("{HOME}mixte.ics");
     model(&w.model).put(&path, MIXED);
@@ -2149,4 +2158,49 @@ async fn a_resource_that_also_holds_a_task_is_never_rewritten() {
     let server = model(&w.model).object(&path).map(|o| o.data.clone());
     assert_eq!(server.as_deref(), Some(MIXED));
     assert_eq!(remote_paths(&w, HOME).len(), 2);
+}
+
+/// Événement relié dont la version du serveur porte désormais aussi une
+/// tâche : ni réécrite (même modifié ici depuis), ni supprimée (même
+/// supprimé ici) ; l'événement d'ici est gardé.
+#[tokio::test]
+async fn a_linked_event_whose_server_version_gains_a_task_is_never_written() {
+    let w = mixed_world("a@example.com").await;
+    linked(&w).await;
+    let path = format!("{HOME}a.ics");
+    put_remote(&w, &path, "a@example.com", 2);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
+    model(&w.model).put(&path, MIXED);
+    w.online
+        .store
+        .replace_object(
+            w.primary.id,
+            &single_event("a@example.com", paris(day(5), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let server = || model(&w.model).object(&path).map(|o| o.data.clone());
+    for now in [60, 120] {
+        w.online
+            .sync(w.account, at(now))
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(server().as_deref(), Some(MIXED));
+        assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
+    }
+    w.online
+        .store
+        .delete_object(w.primary.id, "a@example.com")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .sync(w.account, at(180))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(server().as_deref(), Some(MIXED));
+    assert_eq!(remote_paths(&w, HOME), [path]);
 }

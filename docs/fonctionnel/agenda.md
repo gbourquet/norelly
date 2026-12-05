@@ -278,7 +278,10 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   côté, sans bloquer les autres ; il est relu quand il change. Il en va
   de même d'un événement que le serveur range avec une tâche dans le
   même élément : il n'est ni repris, ni modifié, ni supprimé sur le
-  serveur, pour ne pas faire disparaître la tâche.
+  serveur, pour ne pas faire disparaître la tâche. Si l'événement était
+  déjà là, il est gardé ici tel quel, et ses modifications ou sa
+  suppression faites ici ne partent pas sur le serveur tant que la
+  tâche y est rangée avec lui.
 - Un événement modifié des deux côtés garde la modification la plus
   récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
   Sans connexion, les modifications faites ici attendent la prochaine

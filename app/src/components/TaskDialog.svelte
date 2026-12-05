@@ -180,7 +180,7 @@
     </label>
     <label class="field">
       <span>{m.tasks_notes_label()}</span>
-      <textarea class="input notes" rows="5" bind:value={notes} disabled={busy}></textarea>
+      <textarea class="input notes" rows="4" bind:value={notes} disabled={busy}></textarea>
     </label>
     <div class="due">
       <label class="field">
@@ -313,11 +313,20 @@
     outline-offset: 2px;
   }
 
+  /* Pied toujours visible : quand la fiche dépasse la hauteur de la
+     fenêtre, seul le corps défile sous « Annuler » et « Enregistrer ».
+     La marge négative couvre le rembourrage du bas de la fenêtre. */
   .actions {
+    position: sticky;
+    bottom: calc(-1 * var(--space-5));
+    z-index: 1;
     display: flex;
     justify-content: flex-end;
     gap: var(--space-2);
-    margin-top: var(--space-2);
+    margin: var(--space-2) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+    padding: var(--space-3) var(--space-5) var(--space-5);
+    border-top: var(--border-width) solid var(--color-border);
+    background: var(--color-surface-raised);
   }
 
   .error {

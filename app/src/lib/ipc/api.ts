@@ -1204,8 +1204,8 @@ export const api = {
   deleteTask: (task: number): Promise<boolean> => unwrap(commands.deleteTask(task)),
   createSubtask: (parent: number, draft: TaskDraftDto, zone: string): Promise<TaskDto> =>
     unwrap(commands.createSubtask(parent, draft, zone)),
-  completeTaskWithSubtasks: (task: number): Promise<number> =>
-    unwrap(commands.completeTaskWithSubtasks(task)),
+  completeTaskWithSubtasks: (task: number, zone: string): Promise<number> =>
+    unwrap(commands.completeTaskWithSubtasks(task, zone)),
 
   /** Installe la mise à jour trouvée (l'installateur ferme l'application). */
   installUpdate: (): Promise<void> => unwrap(commands.installUpdate()).then(() => undefined),

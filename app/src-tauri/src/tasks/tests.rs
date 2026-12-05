@@ -593,7 +593,7 @@ async fn sous_taches_ajoutees_cochees_et_supprimees() {
     );
 
     assert_eq!(
-        ok(complete_task_with_subtasks(t.state(), parent.id).await),
+        ok(complete_task_with_subtasks(t.state(), parent.id, ZONE.into()).await),
         1
     );
     assert_eq!(page(&t, list, false).await, vec![]);
@@ -619,7 +619,7 @@ async fn sous_taches_ajoutees_cochees_et_supprimees() {
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Task))
     );
     assert_eq!(
-        code(complete_task_with_subtasks(t.state(), parent.id).await),
+        code(complete_task_with_subtasks(t.state(), parent.id, ZONE.into()).await),
         (ErrorCodeDto::NotFound, Some(FieldDto::Task))
     );
 }
@@ -633,8 +633,51 @@ async fn sous_taches_marquent_leur_liste_a_synchroniser() {
     assert_eq!(changed(&t), Vec::<u32>::new());
     ok(create_subtask(t.state(), in_g, draft("g1"), ZONE.into()).await);
     assert_eq!(changed(&t), vec![g]);
-    ok(complete_task_with_subtasks(t.state(), in_h).await);
+    ok(complete_task_with_subtasks(t.state(), in_h, ZONE.into()).await);
     assert_eq!(changed(&t), vec![g, h]);
+}
+
+#[tokio::test]
+async fn tache_repetee_avec_sous_taches_avance_et_les_remet_a_faire() {
+    let t = test_app().await;
+    let list = new_list(&t, "Maison").await;
+    let mut input = draft("Ménage");
+    input.due = Some(TaskDueDto::Day {
+        date: day(2025, 6, 10),
+    });
+    input.repeat = daily(RepeatEndDto::Never);
+    let chore = ok(create_task(t.state(), list, input, ZONE.into()).await);
+    let dust = ok(create_subtask(t.state(), chore.id, draft("Poussière"), ZONE.into()).await);
+    let floor = ok(create_subtask(t.state(), chore.id, draft("Sol"), ZONE.into()).await);
+    ok(set_task_done(t.state(), dust.id, true, ZONE.into()).await);
+
+    // « Cocher aussi les sous-tâches » : la tâche avance quand même, et ses
+    // sous-tâches sont remises à faire ; sa liste est à synchroniser.
+    assert_eq!(
+        ok(complete_task_with_subtasks(t.state(), chore.id, ZONE.into()).await),
+        1
+    );
+    assert_eq!(changed(&t), vec![list]);
+    let advanced = ok(get_task(t.state(), chore.id, ZONE.into()).await);
+    assert!(!advanced.done);
+    assert_eq!(
+        advanced.due,
+        Some(TaskDueDto::Day {
+            date: day(2025, 6, 11)
+        })
+    );
+    for id in [dust.id, floor.id] {
+        assert!(!ok(get_task(t.state(), id, ZONE.into()).await).done);
+    }
+    let done = ok(list_tasks(t.state(), list, true, None, 50, ZONE.into()).await);
+    assert_eq!(done.tasks.len(), 1, "l'occurrence faite");
+    assert_eq!(done.subtasks, vec![], "sans sous-tâches");
+
+    // Par la case de la tâche : même chose.
+    ok(set_task_done(t.state(), floor.id, true, ZONE.into()).await);
+    let advanced = ok(set_task_done(t.state(), chore.id, true, ZONE.into()).await);
+    assert!(!advanced.done);
+    assert!(!ok(get_task(t.state(), floor.id, ZONE.into()).await).done);
 }
 
 /// Titres d'une vue lue page par page (`limit` tâches par page).

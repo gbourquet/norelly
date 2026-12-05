@@ -812,9 +812,12 @@ export const commands = {
 	createSubtask: (parent: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("create_subtask", { parent, draft, zone })),
 	/**
 	 *  Coche la tâche `task` et ses sous-tâches encore à faire, à tous les
-	 *  niveaux ; rend le nombre de sous-tâches cochées.
+	 *  niveaux ; rend le nombre de sous-tâches cochées. Une tâche répétée
+	 *  avance à son échéance suivante (calculée dans le fuseau IANA `zone`)
+	 *  comme par [`set_task_done`] : ses sous-tâches sont remises à faire, et
+	 *  le nombre rendu est celui des sous-tâches remises à faire.
 	 */
-	completeTaskWithSubtasks: (task: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("complete_task_with_subtasks", { task })),
+	completeTaskWithSubtasks: (task: number, zone: string) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("complete_task_with_subtasks", { task, zone })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**

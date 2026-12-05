@@ -691,31 +691,34 @@ pub async fn create_subtask(
 }
 
 /// Coche la tâche `task` et ses sous-tâches encore à faire, à tous les
-/// niveaux ; rend le nombre de sous-tâches cochées.
+/// niveaux ; rend le nombre de sous-tâches cochées. Une tâche répétée
+/// avance à son échéance suivante (calculée dans le fuseau IANA `zone`)
+/// comme par [`set_task_done`] : ses sous-tâches sont remises à faire, et
+/// le nombre rendu est celui des sous-tâches remises à faire.
 #[tauri::command]
 #[specta::specta]
 pub async fn complete_task_with_subtasks(
     state: State<'_, AppState>,
     task: u32,
+    zone: String,
 ) -> Result<u32, IpcError> {
     let id = task_id(task)?;
-    let edit = EditTasks {
+    let zone = user_zone(&state, &zone)?;
+    let checked = CompleteTask {
         store: &state.tasks.store,
         zones: &state.calendar.zones,
-    };
-    let checked = edit
-        .complete_with_subtasks(id, Instant::saturating_from_unix_seconds(unix_now()))
-        .await
-        .map_err(failure)?;
-    let list = ReadTasks {
-        query: &state.tasks.store,
+        expander: &state.calendar.expander,
     }
-    .task(id)
+    .with_subtasks(
+        id,
+        Instant::saturating_from_unix_seconds(unix_now()),
+        &new_uid()?,
+        &zone,
+    )
     .await
-    .map_err(failure)?
-    .list;
-    state.task_list_changed(&[list]);
-    Ok(u32::try_from(checked).unwrap_or(u32::MAX))
+    .map_err(failure)?;
+    state.task_list_changed(&[checked.task.list]);
+    Ok(u32::try_from(checked.subtasks).unwrap_or(u32::MAX))
 }
 
 /// Supprime la tâche `task` et ses sous-tâches ; `false` si elle

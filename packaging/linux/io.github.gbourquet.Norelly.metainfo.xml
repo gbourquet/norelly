@@ -76,6 +76,26 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.2.0" date="2026-12-05">
+      <description>
+        <p>Calendar and tasks.</p>
+        <p xml:lang="fr">Agenda et tâches.</p>
+        <ul>
+          <li>Calendar with day, week, month and agenda views, a local calendar and the calendars of each account, in colour.</li>
+          <li xml:lang="fr">Agenda en vues jour, semaine, mois et planning, avec un agenda local et les agendas de chaque compte, en couleur.</li>
+          <li>Meeting invitations by email: reply, propose another time, organise a meeting and follow the replies.</li>
+          <li xml:lang="fr">Invitations par mail : répondre, proposer un autre horaire, organiser une réunion et suivre les réponses.</li>
+          <li>Import and export of .ics files, and subscription to a calendar by link.</li>
+          <li xml:lang="fr">Import et export de fichiers .ics, abonnement à un agenda par lien.</li>
+          <li>Online calendar synchronisation (CalDAV), sharing and free/busy times.</li>
+          <li xml:lang="fr">Synchronisation de l’agenda en ligne (CalDAV), partage et disponibilités.</li>
+          <li>Tasks with due dates, reminders, subtasks and repetition.</li>
+          <li xml:lang="fr">Tâches avec échéances, rappels, sous-tâches et répétition.</li>
+          <li>A conversation deleted from another client disappears from the list.</li>
+          <li xml:lang="fr">Une conversation supprimée depuis un autre client disparaît de la liste.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-23">
       <description>
         <p>First stable release.</p>

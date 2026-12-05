@@ -4,7 +4,8 @@
 // - le champ « Ajouter une tâche » ajoute une tâche (Entrée, puis le
 //   bouton « Ajouter ») ; le nombre de tâches à faire suit ;
 // - la case coche une tâche, qui quitte la liste ; « Afficher les tâches
-//   faites » la montre barrée ; la décocher la remet à faire ;
+//   faites » la montre barrée ; la décocher la remet à faire ; sans tâche
+//   faite, la section et son bouton disparaissent, repliés ;
 // - « Modifier » ouvre la tâche : notes et échéance avec heure,
 //   affichées sous le titre ; « Retirer l'échéance » l'efface ;
 // - une tâche due aujourd'hui paraît dans l'agenda, distincte des
@@ -90,6 +91,8 @@ const row = (title) =>
   view().$(
     `//li[.//span[contains(concat(" ", @class, " "), " text ")][normalize-space()="${title}"]]`,
   );
+/** Bouton « Afficher / Masquer les tâches faites (n) ». */
+const doneToggle = () => view().$("button*=les tâches faites");
 const check = (title) => $(`input[aria-label="Marquer « ${title} » comme faite"]`);
 const uncheck = (title) => $(`input[aria-label="Remettre « ${title} » à faire"]`);
 /** Liste `name` du panneau de gauche. */
@@ -154,22 +157,28 @@ describe("tâches", () => {
     await uncheck(PAIN).waitForDisplayed({ timeout: 10000 });
     await uncheck(PAIN).click();
     await check(PAIN).waitForDisplayed({ timeout: 10000 });
-    await view().$("button*=Masquer les tâches faites").click();
+    // Plus aucune tâche faite : la section se replie, son bouton disparaît.
+    await doneToggle().waitForExist({ reverse: true, timeout: 10000 });
   });
 
   it("ajoute des notes et une échéance, puis retire l'échéance", async () => {
     await button(`Modifier « ${RAPPORT} »`).click();
     const form = dialog("Tâche");
     await form.waitForDisplayed();
-    await form.$("textarea").setValue("Chiffres du trimestre");
+    const notes = form.$("textarea");
+    await notes.setValue("Chiffres du trimestre");
+    await expect(notes).toHaveValue("Chiffres du trimestre");
     await form.$('input[type="date"]').setValue("2030-06-03");
     await form.$('input[type="time"]').setValue("18:30");
+    // La saisie de l'échéance garde les notes tapées avant.
+    await expect(notes).toHaveValue("Chiffres du trimestre");
     await form.$("button=Enregistrer").click();
     await form.waitForDisplayed({ reverse: true, timeout: 10000 });
     await expect(row(RAPPORT)).toHaveText(expect.stringContaining("Chiffres du trimestre"));
     await expect(row(RAPPORT)).toHaveText(expect.stringContaining("Échéance : 3 juin 2030"));
 
-    await row(RAPPORT).$(`button[title="Modifier « ${RAPPORT} »"]`).click();
+    // Un clic sur le titre ouvre aussi la tâche.
+    await row(RAPPORT).$("button.title").click();
     await form.waitForDisplayed();
     await form.$("button=Retirer l'échéance").click();
     await form.$("button=Enregistrer").click();
@@ -231,7 +240,7 @@ describe("tâches", () => {
     await confirm.waitForDisplayed({ reverse: true, timeout: 10000 });
     await row(DEMENAGER).waitForExist({ reverse: true, timeout: 10000 });
     await expect(uncheck("Cartons")).not.toBeExisting();
-    await view().$("button*=Masquer les tâches faites").click();
+    await doneToggle().waitForExist({ reverse: true, timeout: 10000 });
   });
 
   it("règle priorité et « en cours », puis filtre et trie la liste", async () => {
@@ -354,7 +363,7 @@ describe("tâches", () => {
     ).click();
     await uncheck(POUBELLES).waitForExist({ reverse: true, timeout: 10000 });
     await expect(check(POUBELLES)).toBeDisplayed();
-    await view().$("button*=Masquer les tâches faites").click();
+    await doneToggle().waitForExist({ reverse: true, timeout: 10000 });
 
     // Ses sous-tâches, liste de contrôle réutilisée : une étape cochée le
     // reste ; cocher la tâche, sans question, l'avance et remet l'étape à
@@ -384,8 +393,10 @@ describe("tâches", () => {
       `//li[.//input[@aria-label="Remettre « ${POUBELLES} » à faire"]]//button[@aria-label="Supprimer « ${POUBELLES} »"]`,
     ).click();
     await uncheck(POUBELLES).waitForExist({ reverse: true, timeout: 10000 });
-    await view().$("button*=Masquer les tâches faites").click();
-    await deleteTask("Bac jaune");
+    await doneToggle().waitForExist({ reverse: true, timeout: 10000 });
+    // Une sous-tâche n'a pas de ligne à elle : sa case disparaît.
+    await button(`Supprimer « Bac jaune »`).click();
+    await check("Bac jaune").waitForExist({ reverse: true, timeout: 10000 });
 
     // Arrêter la répétition.
     await button(`Modifier « ${POUBELLES} »`).click();
@@ -478,7 +489,16 @@ describe("tâches", () => {
       expect.stringContaining("> Peux-tu relire le devis avant vendredi ?"),
     );
     await creation.$("button=Enregistrer").click();
-    await creation.waitForDisplayed({ reverse: true, timeout: 10000 });
+    // Fiche refermée ; un refus s'afficherait dans la fiche, cité ici.
+    const refusal = creation.$('[role="alert"]');
+    await waitFor(
+      async () => !(await creation.isDisplayed()) || (await refusal.isExisting()),
+      "fiche « Nouvelle tâche » refermée",
+      10000,
+    );
+    if (await refusal.isExisting()) {
+      throw new Error(`tâche refusée : ${await refusal.getText()}`);
+    }
     await row(RELECTURE).waitForDisplayed({ timeout: 10000 });
 
     await button(`Modifier « ${RELECTURE} »`).click();

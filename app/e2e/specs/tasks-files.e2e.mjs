@@ -13,7 +13,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { $, browser, expect } from "@wdio/globals";
+import { $, $$, browser, expect } from "@wdio/globals";
 import {
   calendarListAction,
   chooseOption,
@@ -87,7 +87,9 @@ describe("import et export des tâches", () => {
   before(async () => {
     await showTasks();
     await $("nav").$("button*=Nouvelle liste").click();
-    const form = dialog("Nouvelle liste");
+    // Le bouton « Nouvelle liste » ouvre la fenêtre « Nouvelle liste de
+    // tâches ».
+    const form = dialog("Nouvelle liste de tâches");
     await form.waitForDisplayed();
     await form.$('input[type="text"]').setValue(LISTE);
     await form.$("button=Créer").click();
@@ -95,7 +97,13 @@ describe("import et export des tâches", () => {
     await listButton(LISTE).waitForDisplayed({ timeout: 10000 });
   });
 
+  // Un scénario interrompu peut laisser une fenêtre ouverte : elle est
+  // refermée pour que la liste soit supprimée.
   after(async () => {
+    for (let i = 0; i < 5 && (await $$('[role="dialog"][data-state="open"]')).length > 0; i++) {
+      await browser.keys("Escape");
+      await browser.pause(300);
+    }
     await deleteListIfPresent();
     await resetToMail();
   });

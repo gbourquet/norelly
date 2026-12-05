@@ -4043,12 +4043,15 @@ pub enum TaskOrderDto {
     Priority,
 }
 
-/// Page de tâches filtrée et triée ; `next` : curseur opaque à repasser
-/// comme `after` pour la page suivante, absent à la fin.
+/// Page de tâches du premier niveau filtrée et triée ; `next` : curseur
+/// opaque à repasser comme `after` pour la page suivante, absent à la
+/// fin. `subtasks` : les sous-tâches de celles qui en ont, comme
+/// [`TaskPageDto`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct TaskViewPageDto {
     pub tasks: Vec<TaskDto>,
     pub next: Option<String>,
+    pub subtasks: Vec<SubtaskGroupDto>,
 }
 
 /// Saisie d'une tâche, revalidée par le domaine.

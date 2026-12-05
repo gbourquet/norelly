@@ -12,7 +12,7 @@
 
 use norelly_application::account_actor::unix_now;
 use norelly_application::tasks::{
-    EditTasks, EnsureDefaultTaskList, ManageTaskLists, ReadTasks, TaskFailure,
+    EditTasks, EnsureDefaultTaskList, ManageTaskLists, ReadTasks, TaskFailure, TaskOutlinePage,
 };
 use norelly_calendar::JiffTimeZones;
 use norelly_domain::calendar::event::EventTime;
@@ -196,6 +196,44 @@ fn task_now(zone: &TimeZoneId, zones: &impl TimeZones) -> Result<TaskNow, IpcErr
         zones,
     )
     .map_err(|_| IpcError::invalid(FieldDto::TimeZone))
+}
+
+/// Tâches du premier niveau d'une page, puis les sous-tâches de celles
+/// qui en ont, avec leur avancement.
+fn outline_dtos(
+    page: &TaskOutlinePage,
+    zone: &TimeZoneId,
+    zones: &impl TimeZones,
+) -> Result<(Vec<TaskDto>, Vec<SubtaskGroupDto>), IpcError> {
+    let dto = |stored: &StoredTask| task_dto(stored, zone, zones);
+    let mut subtasks = Vec::new();
+    for entry in page
+        .entries
+        .iter()
+        .filter(|entry| !entry.subtasks.is_empty())
+    {
+        subtasks.push(SubtaskGroupDto {
+            parent: id32(entry.stored.id.get())?,
+            done: u32::try_from(entry.progress.done).unwrap_or(u32::MAX),
+            total: u32::try_from(entry.progress.total).unwrap_or(u32::MAX),
+            items: entry
+                .subtasks
+                .iter()
+                .map(|sub| {
+                    Ok(SubtaskDto {
+                        task: dto(&sub.stored)?,
+                        below: u32::try_from(sub.below).unwrap_or(u32::MAX),
+                    })
+                })
+                .collect::<Result<_, IpcError>>()?,
+        });
+    }
+    let tasks = page
+        .entries
+        .iter()
+        .map(|entry| dto(&entry.stored))
+        .collect::<Result<_, _>>()?;
+    Ok((tasks, subtasks))
 }
 
 fn list_dto(summary: &TaskListSummary) -> Result<TaskListDto, IpcError> {
@@ -390,35 +428,9 @@ pub async fn list_tasks(
     .outline(id, view, after, size)
     .await
     .map_err(IpcError::storage)?;
-    let dto = |stored: &StoredTask| task_dto(stored, &zone, zones);
-    let mut subtasks = Vec::new();
-    for entry in page
-        .entries
-        .iter()
-        .filter(|entry| !entry.subtasks.is_empty())
-    {
-        subtasks.push(SubtaskGroupDto {
-            parent: id32(entry.stored.id.get())?,
-            done: u32::try_from(entry.progress.done).unwrap_or(u32::MAX),
-            total: u32::try_from(entry.progress.total).unwrap_or(u32::MAX),
-            items: entry
-                .subtasks
-                .iter()
-                .map(|sub| {
-                    Ok(SubtaskDto {
-                        task: dto(&sub.stored)?,
-                        below: u32::try_from(sub.below).unwrap_or(u32::MAX),
-                    })
-                })
-                .collect::<Result<_, IpcError>>()?,
-        });
-    }
+    let (tasks, subtasks) = outline_dtos(&page, &zone, zones)?;
     Ok(TaskPageDto {
-        tasks: page
-            .entries
-            .iter()
-            .map(|entry| dto(&entry.stored))
-            .collect::<Result<_, _>>()?,
+        tasks,
         next: page
             .next
             .map(|cursor| id32(cursor.last().get()))
@@ -456,16 +468,14 @@ pub async fn view_tasks(
     let page = ReadTasks {
         query: &state.tasks.store,
     }
-    .page(id, view, after, size)
+    .outline(id, view, after, size)
     .await
     .map_err(IpcError::storage)?;
+    let (tasks, subtasks) = outline_dtos(&page, &zone, zones)?;
     Ok(TaskViewPageDto {
-        tasks: page
-            .tasks
-            .iter()
-            .map(|stored| task_dto(stored, &zone, zones))
-            .collect::<Result<_, _>>()?,
+        tasks,
         next: page.next.map(cursor_text),
+        subtasks,
     })
 }
 

@@ -510,6 +510,22 @@ async fn sous_taches_ajoutees_cochees_et_supprimees() {
     );
     assert_eq!(
         code(complete_task_with_subtasks(t.state(), parent.id).await),
+        (ErrorCodeDto::NotFound, Some(FieldDto::Task))
+    );
+}
+
+#[tokio::test]
+async fn sous_taches_marquent_leur_liste_a_synchroniser() {
+    let t = test_app().await;
+    let (g, h) = (new_list(&t, "G").await, new_list(&t, "H").await);
+    let in_g = seeded(&t, g, "g").await;
+    let in_h = seeded(&t, h, "h").await;
+    assert_eq!(changed(&t), Vec::<u32>::new());
+    ok(create_subtask(t.state(), in_g, draft("g1"), ZONE.into()).await);
+    assert_eq!(changed(&t), vec![g]);
+    ok(complete_task_with_subtasks(t.state(), in_h).await);
+    assert_eq!(changed(&t), vec![g, h]);
+}
 
 /// Titres d'une vue lue page par page (`limit` tâches par page).
 async fn view_titles(
@@ -564,18 +580,6 @@ async fn priorite_et_en_cours_reglables() {
     );
 }
 
-#[tokio::test]
-async fn sous_taches_marquent_leur_liste_a_synchroniser() {
-    let t = test_app().await;
-    let (g, h) = (new_list(&t, "G").await, new_list(&t, "H").await);
-    let in_g = seeded(&t, g, "g").await;
-    let in_h = seeded(&t, h, "h").await;
-    assert_eq!(changed(&t), Vec::<u32>::new());
-    ok(create_subtask(t.state(), in_g, draft("g1"), ZONE.into()).await);
-    assert_eq!(changed(&t), vec![g]);
-    ok(complete_task_with_subtasks(t.state(), in_h).await);
-    assert_eq!(changed(&t), vec![g, h]);
-
 async fn add_due(t: &TestApp, list: u32, title: &str, due: Option<TaskDueDto>) -> TaskDto {
     let mut input = draft(title);
     input.due = due;
@@ -598,6 +602,12 @@ async fn vue_filtree_et_triee_par_pages() {
     let low = Some(TaskPriorityDto::Low);
     ok(set_task_priority(t.state(), bare.id, low, ZONE.into()).await);
     ok(set_task_done(t.state(), finished.id, true, ZONE.into()).await);
+    // Une sous-tâche : sous sa tâche, jamais au premier niveau de la vue.
+    let step = ok(create_subtask(t.state(), later.id, draft("Étape"), ZONE.into()).await);
+    let page = ok(view_tasks(t.state(), list, F::Open, O::Priority, None, 50, ZONE.into()).await);
+    assert_eq!(page.subtasks.len(), 1);
+    assert_eq!(page.subtasks[0].parent, later.id);
+    assert_eq!(page.subtasks[0].items[0].task.id, step.id);
 
     for limit in [1, 2, 50] {
         assert_eq!(

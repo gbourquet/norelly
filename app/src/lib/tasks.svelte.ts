@@ -212,7 +212,7 @@ export class TasksState {
   /** Page de la vue filtrée ou triée, après le curseur `after`. */
   async #viewPage(after: string | null) {
     const id = this.selectedId;
-    if (id === null) return { tasks: [], next: null };
+    if (id === null) return { tasks: [], next: null, subtasks: [] };
     return this.#api.viewTasks(id, this.filter, this.order, after, TASK_PAGE, this.#zone());
   }
 
@@ -228,18 +228,21 @@ export class TasksState {
   async select(id: number): Promise<void> {
     this.selectedId = id;
     try {
-      this.groups = {};
+      // Sous-tâches remplacées une fois la page lue : rien ne disparaît
+      // de l'écran pendant la lecture.
       if (this.#isDefault) {
         const open = await this.#page(false, null);
         this.open = open.tasks;
         this.#openNext = open.next;
         this.#viewNext = null;
+        this.groups = {};
         this.#keep(open.subtasks);
       } else {
         const page = await this.#viewPage(null);
         this.open = page.tasks;
         this.#viewNext = page.next;
         this.#openNext = null;
+        this.groups = {};
         this.#keep(page.subtasks);
       }
       if (this.doneSection && this.showDone) await this.#loadDone();
@@ -340,8 +343,9 @@ export class TasksState {
     this.groups = next;
   }
 
-  /** Relit la liste choisie (après une écriture qui touche des
-   * sous-tâches : avancement et plan recalculés par Rust). */
+  /** Relit la liste choisie depuis le début, et ses nombres (après une
+   * écriture qui touche des sous-tâches, ou hors vue par défaut : filtre,
+   * ordre, avancement et plan recalculés par Rust). */
   async #reload(): Promise<void> {
     if (this.selectedId !== null) await this.select(this.selectedId);
     await this.#refreshCounts();
@@ -458,7 +462,6 @@ export class TasksState {
       const updated = await this.#api.setTaskDone(task.id, done, this.#zone());
       if (!this.#isDefault) {
         await this.#reload();
-        await this.#refreshCounts();
         return;
       }
       this.open = this.open.filter((t) => t.id !== task.id);
@@ -529,7 +532,6 @@ export class TasksState {
       }
       // Tâche faite remise en cours : elle change de section ou de vue.
       await this.#reload();
-      await this.#refreshCounts();
       return null;
     } catch (e) {
       return errorText(e);
@@ -551,11 +553,6 @@ export class TasksState {
       };
     }
     this.groups = groups;
-  }
-
-  /** Relit la liste affichée depuis le début. */
-  async #reload(): Promise<void> {
-    if (this.selectedId !== null) await this.select(this.selectedId);
   }
 
   /** Crée la liste `name` et la choisit ; renvoie le texte du refus. */

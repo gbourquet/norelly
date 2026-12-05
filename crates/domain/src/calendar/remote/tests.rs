@@ -701,7 +701,12 @@ fn fetch_only_new_or_changed() {
     ];
     let locals = vec![local("a", "A", 1, 100)];
     assert_eq!(
-        hrefs_to_fetch(&links, &locals, &remote, true),
+        hrefs_to_fetch(
+            &links,
+            &LocalObjects::readable(locals.clone()),
+            &remote,
+            true
+        ),
         vec![href("/cal/home/b.ics")]
     );
 }
@@ -756,7 +761,12 @@ fn resources_about_to_be_written_over_are_read_first() {
     // Réécrite ou supprimée sur le serveur au passage : relue d'abord (une
     // ressource reliée avant qu'une tâche y soit vue peut en porter une).
     assert_eq!(
-        hrefs_to_fetch(&links, &locals, &remote, true),
+        hrefs_to_fetch(
+            &links,
+            &LocalObjects::readable(locals.clone()),
+            &remote,
+            true
+        ),
         vec![
             href("/cal/home/edited.ics"),
             href("/cal/home/gone.ics"),
@@ -764,7 +774,26 @@ fn resources_about_to_be_written_over_are_read_first() {
         ]
     );
     // Agenda en lecture seule : rien n'y est écrit, rien à relire.
-    assert!(hrefs_to_fetch(&links, &locals, &remote, false).is_empty());
+    assert!(
+        hrefs_to_fetch(
+            &links,
+            &LocalObjects::readable(locals.clone()),
+            &remote,
+            false
+        )
+        .is_empty()
+    );
+    // Objet relié illisible ici : pas absent d'ici, rien ne sera écrit sur
+    // sa ressource, rien à relire.
+    let unreadable = LocalObjects {
+        objects: locals.clone(),
+        unreadable: vec!["gone".into()],
+        unnamed: false,
+    };
+    assert_eq!(
+        hrefs_to_fetch(&links, &unreadable, &remote, true),
+        vec![href("/cal/home/edited.ics"), href("/cal/home/deleted.ics")]
+    );
 }
 
 #[test]

@@ -3620,7 +3620,10 @@ async fn trapped_task_updates_cannot_alter_the_database() -> Result<(), Box<dyn 
         .map(|s| s.stored.list.name.as_str().to_owned())
         .collect();
     assert_eq!(names, ["Mes tâches", PAYLOADS[1]]);
-    assert_eq!(store.local_tasks(list).await?.len(), payloads.len() + 1);
+    assert_eq!(
+        store.local_tasks(list).await?.objects.len(),
+        payloads.len() + 1
+    );
     assert_eq!(
         store.task(witness.id).await?,
         Some(witness),

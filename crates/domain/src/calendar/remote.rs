@@ -1036,22 +1036,28 @@ pub fn unchanged_view(links: &[ResourceLink]) -> Vec<RemoteResource> {
 /// modifié ou supprimé ici) : relues d'abord, pour ne jamais écraser une
 /// ressource qui porte aussi la part de l'autre lien
 /// ([`FetchedResource::foreign_part`]), même reliée par une version qui ne
-/// la voyait pas.
+/// la voyait pas. Une ressource reliée à un objet illisible ici n'est pas
+/// relue : rien n'y sera écrit ([`hold_unreadable`]).
 #[must_use]
 pub fn hrefs_to_fetch<O: SyncObject>(
     links: &[ResourceLink],
-    local: &[LocalObject<O>],
+    local: &LocalObjects<O>,
     remote: &[RemoteResource],
     writable: bool,
 ) -> Vec<Href> {
     let known: HashMap<&Href, &ResourceLink> = links.iter().map(|l| (&l.href, l)).collect();
-    let local: HashMap<&str, &LocalObject<O>> =
-        local.iter().map(|l| (l.object.sync_uid(), l)).collect();
+    let held = held_by_unreadable(links, local);
+    let local: HashMap<&str, &LocalObject<O>> = local
+        .objects
+        .iter()
+        .map(|l| (l.object.sync_uid(), l))
+        .collect();
     let mut seen = HashSet::new();
     remote
         .iter()
         .filter(|e| {
             seen.insert(&e.href)
+                && !held.contains(&e.href)
                 && known.get(&e.href).is_none_or(|link| {
                     link.etag != e.etag || (writable && writes_over(link, &local))
                 })
@@ -1721,6 +1727,30 @@ pub fn guard_actions<O>(
         .collect()
 }
 
+/// Ressources reliées à un objet illisible ici ([`LocalObjects`]) : son
+/// `UID` est parmi les illisibles, ou, si un illisible n'a pas d'`UID`
+/// lisible, tout objet relié absent des objets lus.
+fn held_by_unreadable<'a, O: SyncObject>(
+    links: &'a [ResourceLink],
+    local: &LocalObjects<O>,
+) -> HashSet<&'a Href> {
+    if local.unreadable.is_empty() && !local.unnamed {
+        return HashSet::new();
+    }
+    let readable: HashSet<&str> = local.objects.iter().map(|l| l.object.sync_uid()).collect();
+    let unreadable: HashSet<&str> = local.unreadable.iter().map(String::as_str).collect();
+    links
+        .iter()
+        .filter(|l| l.state == ResourceState::Linked)
+        .filter(|l| match l.uid.as_deref() {
+            Some(uid) if readable.contains(uid) => false,
+            Some(uid) => local.unnamed || unreadable.contains(uid),
+            None => local.unnamed,
+        })
+        .map(|l| &l.href)
+        .collect()
+}
+
 /// Garde-fou des objets illisibles ici (`local`, [`LocalObjects`]) : un
 /// objet relié que la base n'a pas pu relire n'est pas un objet supprimé
 /// ici. Toute action sur sa ressource (suppression ou réécriture sur le
@@ -1738,18 +1768,8 @@ pub fn hold_unreadable<O: SyncObject>(
     if local.unreadable.is_empty() && !local.unnamed {
         return actions;
     }
-    let readable: HashSet<&str> = local.objects.iter().map(|l| l.object.sync_uid()).collect();
     let unreadable: HashSet<&str> = local.unreadable.iter().map(String::as_str).collect();
-    let held: HashSet<&Href> = links
-        .iter()
-        .filter(|l| l.state == ResourceState::Linked)
-        .filter(|l| match l.uid.as_deref() {
-            Some(uid) if readable.contains(uid) => false,
-            Some(uid) => local.unnamed || unreadable.contains(uid),
-            None => local.unnamed,
-        })
-        .map(|l| &l.href)
-        .collect();
+    let held = held_by_unreadable(links, local);
     actions
         .into_iter()
         .map(|action| {

@@ -180,6 +180,7 @@ describe("vue de la liste", () => {
     expect(screen.getByLabelText("Marquer « Pain » comme faite")).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Modifier « Pain »" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Supprimer « Pain »" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ajouter une sous-tâche à « Pain »" })).toBeNull();
     expect(screen.getByText("Pain")).toBeInTheDocument();
   });
 
@@ -247,8 +248,15 @@ describe("sous-tâches", () => {
   it("« Ajouter une sous-tâche » ouvre un champ, Entrée l'ajoute", async () => {
     const { api, tasks } = await shown();
     render(TasksView, { props: { tasks, onOpen: vi.fn() } });
+    // Le bouton est dans la ligne de la tâche, à côté de « Modifier » :
+    // une tâche sans sous-tâche n'a pas de seconde ligne.
+    const row = screen.getByLabelText("Marquer « Pain » comme faite").closest("li");
+    if (row === null) throw new Error("ligne de « Pain » introuvable");
+    expect(row.nextElementSibling).toBe(
+      screen.getByLabelText("Marquer « Rapport » comme faite").closest("li"),
+    );
     await fireEvent.click(
-      screen.getByRole("button", { name: "Ajouter une sous-tâche à « Pain »" }),
+      within(row).getByRole("button", { name: "Ajouter une sous-tâche à « Pain »" }),
     );
     const field = screen.getByLabelText("Nouvelle sous-tâche de « Pain »");
     await fireEvent.input(field, { target: { value: " Farine " } });
@@ -260,6 +268,10 @@ describe("sous-tâches", () => {
     );
     await fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
     expect(screen.queryByLabelText("Nouvelle sous-tâche de « Pain »")).not.toBeInTheDocument();
+    // Le focus revient au bouton qui a ouvert le champ.
+    expect(
+      within(row).getByRole("button", { name: "Ajouter une sous-tâche à « Pain »" }),
+    ).toHaveFocus();
   });
 
   it("cocher une tâche aux sous-tâches à faire demande ; supprimer dit combien", async () => {

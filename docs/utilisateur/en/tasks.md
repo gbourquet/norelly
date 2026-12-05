@@ -33,8 +33,8 @@ back on the to-do list.
 
 ## Breaking a task into steps
 
-Under a task, click **Add a subtask**, type the step, then press
-**Enter**. Add as many as you need, then click **Close**.
+On a task's row, next to **Edit**, click **Subtask**, type the step,
+then press **Enter**. Add as many as you need, then click **Close**.
 
 The steps appear indented under the task. Tick them off one by one: the
 task shows how far along you are, for example “2 of 5”.

@@ -44,10 +44,12 @@ Les tâches restent sur cet ordinateur.
 
 ### Sous-tâches
 
-- Une grosse tâche se découpe en étapes : le bouton **Ajouter une
-  sous-tâche**, sous chaque tâche, ouvre un champ ; taper un titre puis
-  **Entrée** (ou **Ajouter**) ajoute l'étape sous la tâche. **Fermer**
-  referme le champ.
+- Une grosse tâche se découpe en étapes : le bouton **Sous-tâche**, sur
+  la ligne de chaque tâche à côté de **Modifier**, ouvre un champ sous la
+  tâche ; taper un titre puis **Entrée** (ou **Ajouter**) ajoute l'étape
+  sous la tâche. **Fermer** referme le champ. Une tâche sans sous-tâche
+  tient sur une seule ligne. Une liste en lecture seule n'a pas ce
+  bouton.
 - Les sous-tâches s'affichent en retrait sous leur tâche, chacune avec
   sa case, **Modifier** et **Supprimer**. On les coche une à une.
 - Une tâche qui a des sous-tâches montre son avancement : « 2 sur 5 »

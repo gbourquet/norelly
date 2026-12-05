@@ -33,9 +33,9 @@ pour la remettre à faire.
 
 ## Découper une tâche en étapes
 
-Sous une tâche, cliquez sur **Ajouter une sous-tâche**, tapez l'étape
-puis appuyez sur **Entrée**. Ajoutez-en autant que nécessaire, puis
-cliquez sur **Fermer**.
+Sur la ligne d'une tâche, à côté de **Modifier**, cliquez sur
+**Sous-tâche**, tapez l'étape puis appuyez sur **Entrée**. Ajoutez-en
+autant que nécessaire, puis cliquez sur **Fermer**.
 
 Les étapes s'affichent en retrait sous la tâche. Cochez-les une à une :
 la tâche montre où vous en êtes, par exemple « 2 sur 5 ».

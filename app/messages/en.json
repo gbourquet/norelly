@@ -1707,7 +1707,7 @@
   "tasks_subtasks_more_one": "+ 1 more subtask",
   "tasks_subtasks_more_many": "+ {count} more subtasks",
   "tasks_subtasks_of": "Subtasks of “{title}”",
-  "tasks_add_subtask": "Add a subtask",
+  "tasks_add_subtask": "Subtask",
   "tasks_add_subtask_to": "Add a subtask to “{title}”",
   "tasks_subtask_label": "New subtask of “{title}”",
   "tasks_subtask_placeholder": "Subtask title, then Enter",

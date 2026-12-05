@@ -1,17 +1,19 @@
 <script lang="ts">
   // Tâches de la liste choisie : champ « Ajouter une tâche » (Entrée ou
   // bouton « Ajouter »), tâches à faire avec leur case, leur échéance et
-  // les boutons « Modifier » et « Supprimer » ; un clic sur le titre
-  // ouvre aussi la tâche. Étiquettes de priorité et « En cours » à côté
-  // du titre. Sous chaque tâche, ses sous-tâches et « Ajouter une
-  // sous-tâche » (TaskSubtasks) ; cocher ou supprimer une tâche qui a des
-  // sous-tâches passe par une confirmation (TaskConfirmDialogs). Menus
+  // les boutons « Modifier », « Sous-tâche » et « Supprimer » ; un clic
+  // sur le titre ouvre aussi la tâche. Étiquettes de priorité et « En
+  // cours » à côté du titre. Sous la tâche, ses sous-tâches et le champ
+  // ouvert par « Sous-tâche » (TaskSubtasks) ; cocher ou supprimer une
+  // tâche qui a des sous-tâches passe par une confirmation
+  // (TaskConfirmDialogs). Menus
   // « Afficher » (filtre) et « Trier par » au-dessus de la liste. Avec
   // « À faire », les tâches faites se consultent en dépliant leur section,
   // sous la liste. Textes affichés échappés.
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import ListPlusIcon from "@lucide/svelte/icons/list-plus";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import NotesIcon from "@lucide/svelte/icons/notebook-pen";
@@ -35,6 +37,8 @@
 
   let title = $state("");
   let adding = $state(false);
+  /** Tâche dont le champ « nouvelle sous-tâche » est ouvert. */
+  let subtaskFor = $state<number | null>(null);
   const list = $derived(tasks.selected);
   /** Liste reliée en lecture seule : ses tâches se consultent seulement. */
   const readOnly = $derived(list?.read_only ?? false);
@@ -60,6 +64,12 @@
     } finally {
       adding = false;
     }
+  }
+
+  /** Referme le champ d'ajout ; le focus revient au bouton qui l'a ouvert. */
+  function closeSubtask(task: TaskDto): void {
+    subtaskFor = null;
+    document.getElementById(`subtask-add-${task.id}`)?.focus();
   }
 </script>
 
@@ -142,6 +152,17 @@
       >
         <PencilIcon size={16} aria-hidden="true" />
         <span class="row-label">{m.tasks_edit()}</span>
+      </button>
+      <button
+        id="subtask-add-{task.id}"
+        class="btn btn-ghost row-action"
+        type="button"
+        title={m.tasks_add_subtask_to({ title: task.title })}
+        aria-label={m.tasks_add_subtask_to({ title: task.title })}
+        onclick={() => (subtaskFor = task.id)}
+      >
+        <ListPlusIcon size={16} aria-hidden="true" />
+        <span class="row-label">{m.tasks_add_subtask()}</span>
       </button>
       <button
         class="btn btn-ghost row-action"
@@ -235,7 +256,13 @@
     <ul class="list">
       {#each tasks.open as task (task.id)}
         {@render row(task)}
-        <TaskSubtasks {tasks} {task} {onOpen} />
+        <TaskSubtasks
+          {tasks}
+          {task}
+          {onOpen}
+          adding={subtaskFor === task.id}
+          onCloseAdd={() => closeSubtask(task)}
+        />
       {/each}
     </ul>
   {/if}
@@ -262,7 +289,13 @@
         <ul class="list">
           {#each tasks.done as task (task.id)}
             {@render row(task)}
-            <TaskSubtasks {tasks} {task} {onOpen} />
+            <TaskSubtasks
+              {tasks}
+              {task}
+              {onOpen}
+              adding={subtaskFor === task.id}
+              onCloseAdd={() => closeSubtask(task)}
+            />
           {/each}
         </ul>
       {/if}
@@ -315,6 +348,12 @@
     gap: var(--space-2);
     color: var(--color-text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  /* Libellé sur une ligne : le menu ne le comprime pas. */
+  .option span {
+    flex: none;
+    white-space: nowrap;
   }
 
   .heading {

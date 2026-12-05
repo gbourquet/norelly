@@ -342,6 +342,21 @@ describe("sous-tâches", () => {
     );
     await tasks.show("Mes tâches");
     expect(await screen.findByText("+ 250 autres sous-tâches")).toBeInTheDocument();
+
+    // Page qui a déjà montré toutes les sous-tâches qu'elle peut : aucune
+    // détaillée sous cette tâche, l'avancement et le nombre restent.
+    api.listTasks.mockImplementation(async (_list: number, done: boolean) =>
+      done
+        ? { tasks: [], next: null, subtasks: [] }
+        : {
+            tasks: [task(6, "Déménager")],
+            next: null,
+            subtasks: [{ parent: 6, done: 3, total: 200, items: [], hidden: 200 }],
+          },
+    );
+    await tasks.show("Mes tâches");
+    expect(await screen.findByText("+ 200 autres sous-tâches")).toBeInTheDocument();
+    expect(screen.getByText("3 sur 200")).toBeInTheDocument();
   });
 });
 

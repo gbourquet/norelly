@@ -5,8 +5,8 @@ use crate::ipc::{
 };
 use crate::test_app::{TestApp, test_app};
 use norelly_domain::tasks::page::{MAX_NOTES_EXCERPT_CHARS, MAX_PAGE_NOTES_BYTES, MAX_TASK_PAGE};
-use norelly_domain::tasks::subtasks::MAX_SUBTASKS_SHOWN;
-use norelly_domain::tasks::task::MAX_TASK_NOTES_CHARS;
+use norelly_domain::tasks::subtasks::{MAX_PAGE_SUBTASKS_SHOWN, MAX_SUBTASKS_SHOWN};
+use norelly_domain::tasks::task::{MAX_TASK_NOTES_CHARS, MAX_TASK_TITLE_CHARS};
 
 const ZONE: &str = "Europe/Paris";
 
@@ -1057,5 +1057,65 @@ async fn les_ecritures_partent_de_la_tache_enregistree_pas_de_l_extrait() {
             ok(get_task(t.state(), task.id, ZONE.into()).await).notes,
             long_notes(1)
         );
+    }
+}
+
+/// Titre au plus long, à 4 octets par caractère.
+fn long_title() -> String {
+    "🦀".repeat(MAX_TASK_TITLE_CHARS)
+}
+
+#[tokio::test]
+async fn une_page_maximale_aux_titres_et_notes_maximaux_reste_bornee() {
+    let t = test_app().await;
+    let list = new_list(&t, "Pire cas").await;
+    let mut tops = Vec::new();
+    for tag in 0..MAX_TASK_PAGE {
+        let mut input = draft(&long_title());
+        input.notes = long_notes(tag);
+        tops.push(ok(create_task(t.state(), list, input, ZONE.into()).await).id);
+    }
+    // Assez de sous-tâches pour dépasser ce qu'une page montre.
+    let parents = MAX_PAGE_SUBTASKS_SHOWN / MAX_SUBTASKS_SHOWN + 1;
+    for parent in &tops[..parents] {
+        for _ in 0..MAX_SUBTASKS_SHOWN {
+            let mut input = draft(&long_title());
+            input.notes = "🦀".repeat(MAX_NOTES_EXCERPT_CHARS * 2);
+            ok(create_subtask(t.state(), *parent, input, ZONE.into()).await);
+        }
+    }
+
+    let page = ok(list_tasks(t.state(), list, false, None, page_limit(), ZONE.into()).await);
+    let view = ok(view_tasks(
+        t.state(),
+        list,
+        TaskFilterDto::Open,
+        TaskOrderDto::Added,
+        None,
+        page_limit(),
+        ZONE.into(),
+    )
+    .await);
+    for (tasks, groups) in [(&page.tasks, &page.subtasks), (&view.tasks, &view.subtasks)] {
+        assert_eq!(tasks.len(), MAX_TASK_PAGE);
+        assert_eq!(groups.len(), parents);
+        let shown: usize = groups.iter().map(|group| group.items.len()).sum();
+        assert_eq!(shown, MAX_PAGE_SUBTASKS_SHOWN);
+        for group in groups.iter() {
+            // « + n autres sous-tâches » compte celles qui ne sont pas
+            // envoyées ; l'avancement porte sur toutes.
+            let hidden = usize::try_from(group.hidden).unwrap_or(usize::MAX);
+            assert_eq!(group.items.len() + hidden, MAX_SUBTASKS_SHOWN);
+            assert_eq!(group.total, u32::try_from(MAX_SUBTASKS_SHOWN).unwrap_or(0));
+        }
+    }
+    // Pire cas d'une page : toutes ses lignes au titre le plus long, plus
+    // le budget des notes ; quelques mégaoctets au plus.
+    let bound = (MAX_TASK_PAGE + MAX_PAGE_SUBTASKS_SHOWN) * (4 * MAX_TASK_TITLE_CHARS + 1024)
+        + MAX_PAGE_NOTES_BYTES;
+    assert!(bound <= 8 * 1024 * 1024, "{bound}");
+    for json in [serde_json::to_vec(&page), serde_json::to_vec(&view)] {
+        let size = json.map_or(usize::MAX, |json| json.len());
+        assert!(size <= bound, "{size}");
     }
 }

@@ -251,7 +251,7 @@ fn outline_dtos(
     for entry in page
         .entries
         .iter()
-        .filter(|entry| !entry.subtasks.is_empty())
+        .filter(|entry| entry.progress.total > 0)
     {
         subtasks.push(SubtaskGroupDto {
             parent: id32(entry.stored.id.get())?,

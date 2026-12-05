@@ -269,7 +269,9 @@ pub struct SubtaskEntry {
 /// Tâche du premier niveau, son avancement (sur toutes ses sous-tâches)
 /// et ses sous-tâches, à plat, par ordre d'ajout : les
 /// [`MAX_SUBTASKS_SHOWN`](norelly_domain::tasks::subtasks::MAX_SUBTASKS_SHOWN)
-/// premières, et le nombre des autres (`hidden`).
+/// premières (moins si la page a déjà montré les siennes :
+/// [`MAX_PAGE_SUBTASKS_SHOWN`](norelly_domain::tasks::subtasks::MAX_PAGE_SUBTASKS_SHOWN)),
+/// et le nombre des autres (`hidden`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskEntry {
     pub stored: StoredTask,
@@ -420,7 +422,8 @@ impl<Q: TaskQuery> ReadTasks<'_, Q> {
     /// (filtre et ordre ; une tâche à faire ou faite, quel que soit l'état
     /// de ses sous-tâches), chacune avec son avancement et ses sous-tâches
     /// à plat ([`TaskOutline`] : boucles rompues, parente absente au
-    /// premier niveau). Une tâche illisible est écartée.
+    /// premier niveau), bornées pour toute la page
+    /// ([`TaskOutline::page_groups`]). Une tâche illisible est écartée.
     pub async fn outline(
         &self,
         list: TaskListId,
@@ -430,7 +433,7 @@ impl<Q: TaskQuery> ReadTasks<'_, Q> {
     ) -> Result<TaskOutlinePage, StoreError> {
         let outline = TaskOutline::new(self.query.task_links(list).await?);
         let top = outline.top_level_page(&view, after, size);
-        let groups: Vec<SubtaskGroup> = top.ids.iter().map(|id| outline.group(*id)).collect();
+        let groups: Vec<SubtaskGroup> = outline.page_groups(&top.ids);
         let mut wanted = top.ids.clone();
         for group in &groups {
             wanted.extend(group.shown.iter().map(|sub| sub.id));

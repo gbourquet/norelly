@@ -32,6 +32,7 @@ import {
   addTestAccount,
   calendarListAction,
   resetToMail,
+  showMail,
 } from "./helpers.mjs";
 
 const control = process.env.NORELLY_E2E_CARDDAV ?? "";
@@ -68,15 +69,6 @@ async function resetServer() {
 async function remoteObjects() {
   const response = await fetch(`${control}/agenda-en-ligne`);
   return response.json();
-}
-
-/** Vue du courrier : le menu « ⋯ » d'un compte n'est que dans celle-ci. */
-async function showMail() {
-  const toolbar = $('[role="toolbar"][aria-label="Navigation dans l\'agenda"]');
-  if (await toolbar.isExisting()) {
-    await $("nav").$("button=Courrier").click();
-    await toolbar.waitForExist({ reverse: true, timeout: 10000 });
-  }
 }
 
 async function openOnlineCalendar() {

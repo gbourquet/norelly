@@ -124,12 +124,22 @@ export async function resetToMail() {
     await browser.keys("Escape");
     await browser.pause(300);
   }
-  const toolbar = $('[role="toolbar"][aria-label="Navigation dans l\'agenda"]');
-  if (await toolbar.isExisting()) {
-    await $("nav").$("button=Courrier").click();
-    await toolbar.waitForExist({ reverse: true, timeout: 10000 });
-  }
+  await showMail();
   if (await $(`aria/Actions du compte ${address}`).isExisting()) await removeTestAccount();
+}
+
+/**
+ * Affiche le courrier, quelle que soit la vue affichée (agenda, tâches,
+ * carnet) : le menu « ⋯ » d'un compte n'est que dans celle-ci.
+ */
+export async function showMail() {
+  const mail = $('//nav//button[normalize-space()="Courrier"]');
+  if ((await mail.getAttribute("aria-pressed")) === "true") return;
+  await mail.click();
+  await browser.waitUntil(async () => (await mail.getAttribute("aria-pressed")) === "true", {
+    timeout: 10000,
+    timeoutMsg: "attendu : le courrier affiché",
+  });
 }
 
 /**

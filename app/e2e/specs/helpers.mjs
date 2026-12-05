@@ -43,6 +43,17 @@ export async function addTestAccount() {
   }
   await entry.waitForDisplayed({ timeout: 60000 });
   await expect($("#imap-host")).not.toBeDisplayed();
+  // Le dialogue se referme une fois le compte ajouté. Resté ouvert (« Un
+  // compte existe déjà », compte laissé par un scénario précédent
+  // interrompu), son voile intercepterait tous les clics suivants : l'échec
+  // est signalé ici, à sa cause.
+  await $(
+    '//*[@role="dialog"][@data-state="open"][.//*[normalize-space()="Ajouter un compte"]]',
+  ).waitForExist({
+    reverse: true,
+    timeout: 60000,
+    timeoutMsg: "dialogue « Ajouter un compte » resté ouvert : compte de test déjà présent ?",
+  });
 }
 
 /**

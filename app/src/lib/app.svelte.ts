@@ -54,7 +54,11 @@ import type {
   MailLinkDto,
   ScopeDto,
   SitePageDto,
+  TaskDraftDto,
+  TaskDto,
+  TaskListDto,
 } from "./ipc/api";
+import { TasksState } from "./tasks.svelte";
 import { longDate } from "./format";
 import { UpdatesState } from "./updates.svelte";
 import type { ConversationMessage } from "./ipc/api";
@@ -104,7 +108,11 @@ export type DialogName =
   | "online-calendar"
   | "calendar-edit"
   | "calendar-delete"
-  | "calendar-import";
+  | "calendar-import"
+  | "task-list-new"
+  | "task-list-rename"
+  | "task-list-delete"
+  | "task-edit";
 
 export interface AppContext {
   selectedAccount: AccountDto | null;
@@ -156,7 +164,7 @@ function personKind(person: CorrespondentDto | null): PersonKind {
 }
 
 /** Vue affichée dans les panneaux de liste et de lecture. */
-export type ViewName = "mail" | "contacts" | "calendar";
+export type ViewName = "mail" | "contacts" | "calendar" | "tasks";
 
 class AppState {
   accounts = $state<AccountDto[]>([]);
@@ -215,8 +223,9 @@ class AppState {
   }
 
   context(): AppContext {
-    if (this.view === "calendar") {
-      // Courrier et carnet masqués : leurs commandes ne visent rien.
+    if (this.view === "calendar" || this.view === "tasks") {
+      // Courrier et carnet masqués : leurs commandes ne visent rien ;
+      // celles de l'agenda non plus dans les tâches.
       return {
         selectedAccount: this.selectedAccount,
         folder: null,
@@ -236,7 +245,7 @@ class AppState {
         listsView: false,
         listTargets: 0,
         person: null,
-        calendarView: true,
+        calendarView: this.view === "calendar",
       };
     }
     if (this.view === "contacts") {
@@ -352,6 +361,79 @@ class AppState {
 
   /** Contacts dont la suppression est demandée (dialogue ouvert). */
   contactsToDelete = $state<number[]>([]);
+
+  /** Liste de tâches à renommer ou à supprimer (dialogue ouvert). */
+  taskListTarget = $state<TaskListDto | null>(null);
+  /** Tâche ouverte dans son dialogue (notes, échéance). */
+  taskToEdit = $state<TaskDto | null>(null);
+  /** Nouvelle tâche préremplie d'après un mail (fiche ouverte sans tâche
+   * enregistrée). */
+  taskFromMail = $state<TaskDraftDto | null>(null);
+  /** Le mail d'origine de la tâche ouverte n'est plus là (signalé sur la
+   * fiche). */
+  taskMailMissing = $state(false);
+
+  /** Affiche les tâches à la place du courrier : « Mes tâches » créée
+   * d'office, avec son nom dans la langue de l'interface. */
+  async showTasks(): Promise<void> {
+    if (this.view === "tasks") return;
+    this.view = "tasks";
+    this.contactTarget = null;
+    search.close();
+    await tasks.show(m.tasks_default_list());
+  }
+
+  /** Dialogue d'une liste de tâches : renommer ou supprimer `list`. */
+  openTaskList(dialog: "task-list-rename" | "task-list-delete", list: TaskListDto): void {
+    this.taskListTarget = list;
+    this.open(dialog);
+  }
+
+  /** Ouvre la tâche `id` (depuis la liste, l'agenda ou un rappel),
+   * relue avec ses notes complètes ; un refus (tâche supprimée
+   * entre-temps) s'affiche dans la vue Tâches ou dans l'agenda. */
+  async openTaskById(id: number): Promise<void> {
+    let task: TaskDto;
+    try {
+      task = await api.getTask(id, systemTimeZone());
+    } catch (e) {
+      if (this.view === "tasks") tasks.error = errorText(e);
+      else calendar.error = errorText(e);
+      return;
+    }
+    await this.openTask(task);
+  }
+
+  /** Dialogue de la tâche `task` : titre, notes, échéance. Une tâche
+   * d'une page ne porte que le début de ses notes : relue d'abord, la
+   * fiche ne montre ni n'enregistre jamais l'extrait. */
+  async openTask(task: TaskDto): Promise<void> {
+    if (task.notes_truncated) {
+      await this.openTaskById(task.id);
+      return;
+    }
+    this.taskToEdit = task;
+    this.taskFromMail = null;
+    this.taskMailMissing = false;
+    this.open("task-edit");
+  }
+
+  /** Fiche d'une nouvelle tâche préremplie (`draft`, d'après un mail). */
+  newTaskFromMail(draft: TaskDraftDto): void {
+    this.taskToEdit = null;
+    this.taskFromMail = draft;
+    this.taskMailMissing = false;
+    this.open("task-edit");
+  }
+
+  /** « Ouvrir le mail d'origine » de la tâche ouverte : courrier affiché
+   * sur le mail, fiche fermée ; mail supprimé : signalé sur la fiche. */
+  async openTaskMail(): Promise<void> {
+    const link = this.taskToEdit?.mail ?? null;
+    if (link === null) return;
+    if (await openLinkedMail(link)) this.close();
+    else this.taskMailMissing = true;
+  }
 
   /** Affiche le carnet d'adresses à la place du courrier. */
   async showContacts(): Promise<void> {
@@ -673,18 +755,24 @@ export const search = new SearchState(api);
 
 /** Agenda : vues jour et semaine, dans le fuseau du système et la langue
  * de l'interface. */
-export const calendar = new CalendarState(api, { locale: () => activeLocale() });
+export const calendar = new CalendarState(api, { locale: () => activeLocale(), tasks: api });
 
 /** Recherche dans l'agenda (champ de la barre de l'agenda, « / »). */
 export const calendarSearch = new CalendarSearchState(api);
 
 /** Gestion des agendas : créer, renommer, couleur, afficher, supprimer. */
 export const calendarManager = new CalendarManager(api, calendar);
+
+/** Tâches : listes et tâches de la liste choisie, échéances dans le
+ * fuseau du système. */
+export const tasks = new TasksState(api);
 /** Partage des agendas en ligne et invitations reçues. */
 export const calendarSharing = new CalendarSharing(api, calendar);
 /** Import d'un agenda : aperçu d'un fichier, agenda de destination,
  * confirmation. */
-export const calendarImport = new CalendarImportState(api);
+export const calendarImport = new CalendarImportState(api, {
+  defaultTaskList: () => m.tasks_default_list(),
+});
 /** Événement de l'agenda : création rapide, fiche, dialogue ; la grille
  * est relue après chaque enregistrement. Un nouvel événement va dans le
  * premier agenda affiché. La fiche d'un événement créé depuis un mail
@@ -780,6 +868,37 @@ async function createEventFromMessage(): Promise<void> {
     mail: prefill.mail,
   });
 }
+/** « Créer une tâche » : le dernier message de la conversation ouverte
+ * (ou visée, ouverte d'abord) préremplit la fiche d'une nouvelle tâche
+ * (titre, notes citant l'expéditeur et la date, lien vers le mail,
+ * décidés par Rust), dans la liste de tâches affichée. */
+async function createTaskFromMessage(): Promise<void> {
+  if (mail.opened === null) await mail.open();
+  const message = mail.messages.at(-1);
+  if (message === undefined) return;
+  let prefill;
+  try {
+    prefill = await api.prepareTaskFromMessage(
+      message.id,
+      m.task_from_mail_attribution({
+        from: citedSender(message.from),
+        date: longDate(message.date),
+      }),
+    );
+  } catch (e) {
+    mail.notice = { text: errorText(e), undoable: false };
+    return;
+  }
+  await app.showTasks();
+  app.newTaskFromMail({
+    title: prefill.title,
+    notes: prefill.notes,
+    due: null,
+    mail: prefill.mail,
+    repeat: { kind: "never" },
+  });
+}
+
 /** Rappels de l'agenda : manqués présentés au lancement, rappels à
  * échéance notifiés, report et acquittement. */
 export const reminders = new RemindersState(api, {
@@ -1263,11 +1382,37 @@ export function registerAppCommands(): () => void {
       run: () => app.showCalendar(),
     }),
     registry.register({
+      id: "tasks.open",
+      title: m.cmd_tasks(),
+      group: m.group_tasks(),
+      shortcut: "Ctrl+3",
+      keywords: words(m.cmd_tasks_keywords()),
+      run: () => app.showTasks(),
+    }),
+    registry.register({
+      id: "tasks.new-list",
+      title: m.cmd_tasks_new_list(),
+      group: m.group_tasks(),
+      keywords: words(m.cmd_tasks_new_list_keywords()),
+      run: async () => {
+        await app.showTasks();
+        app.open("task-list-new");
+      },
+    }),
+    registry.register({
       id: "calendar.reminders",
       title: m.cmd_calendar_reminders(),
       group: m.group_calendar(),
       keywords: words(m.cmd_calendar_reminders_keywords()),
       run: () => reminders.show(),
+    }),
+    registry.register({
+      id: "calendar.toggle-tasks",
+      title: m.cmd_calendar_toggle_tasks(),
+      group: m.group_calendar(),
+      keywords: words(m.cmd_calendar_toggle_tasks_keywords()),
+      when: (ctx) => ctx.calendarView,
+      run: () => calendar.setShowTasks(!calendar.showTasks),
     }),
     registry.register({
       id: "calendar.new",
@@ -1440,6 +1585,16 @@ export function registerAppCommands(): () => void {
       // la liste (menu contextuel), ouverte d'abord.
       when: (ctx) => (ctx.reading ? mail.messages.length > 0 : ctx.hasTargets && ctx.marked === 0),
       run: () => createEventFromMessage(),
+    }),
+    registry.register({
+      id: "tasks.from-message",
+      title: m.cmd_tasks_from_message(),
+      group: m.group_tasks(),
+      keywords: words(m.cmd_tasks_from_message_keywords()),
+      // Comme « Créer un événement » : conversation ouverte, ou une seule
+      // visée dans la liste (menu contextuel), ouverte d'abord.
+      when: (ctx) => (ctx.reading ? mail.messages.length > 0 : ctx.hasTargets && ctx.marked === 0),
+      run: () => createTaskFromMessage(),
     }),
     ...(
       [

@@ -23,6 +23,7 @@ fn single(uid: &str, n: u8) -> CalendarObject {
 
 fn file(method: Option<Method>, objects: Vec<CalendarObject>) -> DecodedCalendar {
     DecodedCalendar {
+        tasks: Default::default(),
         method,
         objects,
         skipped: 0,

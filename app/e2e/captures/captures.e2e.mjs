@@ -1262,6 +1262,68 @@ ${lang === "fr" ? "Cliquez ici." : "Click here."}
     });
   });
 
+  it("tâches : liste, tâche ouverte (à la souris)", async () => {
+    await $("nav")
+      .$(`button=${msg("sidebar_tasks")}`)
+      .click();
+    const view = $(`section[aria-label^="${msg("tasks_view", { name: "" })}"]`);
+    await view.waitForDisplayed({ timeout: 20000 });
+    const titles =
+      lang === "fr"
+        ? ["Acheter du pain", "Rappeler le plombier", "Envoyer le rapport annuel"]
+        : ["Buy bread", "Call the plumber back", "Send the annual report"];
+    const field = view.$(`input[placeholder="${msg("tasks_add_placeholder")}"]`);
+    for (const title of titles) {
+      await field.setValue(title);
+      await browser.keys("Enter");
+      await $(`input[aria-label="${msg("tasks_check", { title })}"]`).waitForExist({
+        timeout: 10000,
+      });
+    }
+    // Une tâche faite (section repliée), une avec notes et échéance.
+    const first = $(`input[aria-label="${msg("tasks_check", { title: titles[0] })}"]`);
+    await first.click();
+    await first.waitForExist({ reverse: true, timeout: 10000 });
+    await button(msg("tasks_edit_task", { title: titles[2] })).click();
+    const form = dialogTitled(msg("tasks_dialog_title"));
+    await form.waitForDisplayed();
+    await form
+      .$("textarea")
+      .setValue(lang === "fr" ? "Chiffres du trimestre à joindre" : "Attach the quarter's figures");
+    await form.$('input[type="date"]').setValue("2030-06-03");
+    await form.$('input[type="time"]').setValue("18:00");
+    await capture("tasks-dialog");
+    await form.$(`button=${msg("tasks_save")}`).click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await capture("tasks-list");
+    // Une tâche due aujourd'hui une heure après l'heure courante : la
+    // semaine de l'agenda s'ouvre défilée vers l'heure courante, la tâche y
+    // est donc visible quelle que soit l'heure de la capture.
+    await button(msg("tasks_edit_task", { title: titles[1] })).click();
+    await form.waitForDisplayed();
+    const now = new Date();
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+      .map((n) => String(n).padStart(2, "0"))
+      .join("-");
+    await form.$('input[type="date"]').setValue(today);
+    const hour = String(Math.min(now.getHours() + 1, 22)).padStart(2, "0");
+    await form.$('input[type="time"]').setValue(`${hour}:00`);
+    await form.$(`button=${msg("tasks_save")}`).click();
+    await form.waitForDisplayed({ reverse: true, timeout: 10000 });
+    await $("nav")
+      .$(`button=${msg("sidebar_calendar")}`)
+      .click();
+    await button(msg("calendar_view_week")).click();
+    await $(
+      `button[aria-label^="${msg("calendar_task_open_at", { title: titles[1], time: "" }).split(",")[0]}"]`,
+    ).waitForDisplayed({ timeout: 20000 });
+    await capture("calendar-tasks");
+    await $("nav")
+      .$(`button=${msg("sidebar_mail")}`)
+      .click();
+    await view.waitForExist({ reverse: true, timeout: 10000 });
+  });
+
   // En dernier : ouvrir ce menu ramène le focus en bas de la barre latérale,
   // ce qui déplacerait la liste des dossiers des scénarios suivants.
   it("menu « Aide » (à la souris)", async () => {

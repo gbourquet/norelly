@@ -17,11 +17,12 @@ use std::collections::HashMap;
 
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::agenda::CalendarId;
+use norelly_domain::calendar::event::{MAX_EVENT_UID_CHARS, MAX_OPAQUE_PROPERTIES_BYTES};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::remote::{
     CTag, CalendarSyncReport, CollectionState, DavUrl, DavUsername, ETag, Href, LinkTarget,
-    LocalObject, PlannedLink, RemoteCalendarLink, RemoteCalendarSettings, RemoteResource,
-    RemoteService, ResourceLink, ResourceState, SyncFailure, SyncToken,
+    LocalObject, LocalObjects, PlannedLink, RemoteCalendarLink, RemoteCalendarSettings,
+    RemoteResource, RemoteService, ResourceLink, ResourceState, SyncFailure, SyncToken,
 };
 use norelly_domain::ports::{
     CalendarSyncRecord, CalendarSyncStore, CalendarSyncStoreError, StoreError,
@@ -29,11 +30,58 @@ use norelly_domain::ports::{
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::{
-    ObjectRow, SqliteCalendarStore, assemble, event_rows, insert_object, max_event_data_bytes,
-    object_id, owner_column, skip_corrupted,
+    EventRow, ObjectRow, SqliteCalendarStore, build, event_rows, insert_object,
+    max_event_data_bytes, object_id, owner_column, skip_corrupted,
 };
 use crate::contact_lists::tolerant;
 use crate::store_error;
+
+/// Lignes d'événements des objets de l'agenda `?1`, colonnes bornées :
+/// JSON à `?2` octets, propriétés inconnues à `?3`, `UID` à `?4` ; une
+/// colonne au-delà n'est pas chargée (`octet_length` compte les octets
+/// sans lire le contenu) et rend la ligne illisible.
+const LOCAL_EVENTS: &str = "SELECT o.id, o.calendar_id, \
+         CASE WHEN octet_length(o.uid) <= ?4 THEN o.uid END, e.position, \
+         CASE WHEN octet_length(e.data) <= ?2 THEN e.data END, \
+         CASE WHEN octet_length(e.extra) <= ?3 THEN e.extra END, \
+         octet_length(e.data) > ?2 \
+     FROM calendar_objects o \
+     JOIN calendar_events e ON e.object_id = o.id \
+     WHERE o.calendar_id = ?1 \
+     ORDER BY o.id, e.position";
+
+/// Octets au plus des propriétés inconnues d'un événement
+/// ([`MAX_OPAQUE_PROPERTIES_BYTES`]).
+fn max_extra_bytes() -> i64 {
+    i64::try_from(MAX_OPAQUE_PROPERTIES_BYTES).unwrap_or(i64::MAX)
+}
+
+/// Octets au plus d'un `UID` que le domaine accepte :
+/// [`MAX_EVENT_UID_CHARS`] caractères de quatre octets.
+fn max_uid_bytes() -> i64 {
+    i64::try_from(4 * MAX_EVENT_UID_CHARS).unwrap_or(i64::MAX)
+}
+
+/// Objets relus de lignes d'événements triées par objet puis position,
+/// par identifiant ; un objet dont une ligne est illisible ou refusée est
+/// écarté (journalisé).
+fn assemble_by_object(rows: Vec<(i64, Option<EventRow>)>) -> HashMap<i64, CalendarObject> {
+    let mut objects = HashMap::new();
+    let mut rows = rows.into_iter().peekable();
+    while let Some((object, first)) = rows.next() {
+        let mut group = vec![first];
+        while let Some((_, next)) = rows.next_if(|(id, _)| *id == object) {
+            group.push(next);
+        }
+        match build(group) {
+            Ok(entry) => {
+                objects.insert(object, entry.object);
+            }
+            Err(defect) => skip_corrupted("calendar_objects", object, &defect),
+        }
+    }
+    objects
+}
 
 /// L'agenda `calendar` est relié à un agenda du serveur en lecture seule.
 pub(super) fn is_remote_read_only(
@@ -441,52 +489,56 @@ impl CalendarSyncStore for SqliteCalendarStore {
             .await
     }
 
-    async fn local_objects(&self, calendar: CalendarId) -> Result<Vec<LocalObject>, StoreError> {
-        let (rows, marks) = self
+    async fn local_objects(&self, calendar: CalendarId) -> Result<LocalObjects, StoreError> {
+        let (rows, objects) = self
             .db
             .read(move |c| {
                 let rows = event_rows(
                     c,
-                    "SELECT o.id, o.calendar_id, o.uid, e.position, \
-                         CASE WHEN octet_length(e.data) <= ?2 THEN e.data END, e.extra, \
-                         octet_length(e.data) > ?2 \
-                     FROM calendar_objects o \
-                     JOIN calendar_events e ON e.object_id = o.id \
-                     WHERE o.calendar_id = ?1 \
-                     ORDER BY o.id, e.position",
-                    params![calendar.get(), max_event_data_bytes()],
+                    LOCAL_EVENTS,
+                    params![
+                        calendar.get(),
+                        max_event_data_bytes(),
+                        max_extra_bytes(),
+                        max_uid_bytes()
+                    ],
                 )?;
                 let mut stmt = c
                     .prepare_cached(
-                        "SELECT uid, revision, modified_at FROM calendar_objects \
-                         WHERE calendar_id = ?1",
+                        "SELECT id, CASE WHEN octet_length(uid) <= ?2 THEN uid END, \
+                         revision, modified_at FROM calendar_objects \
+                         WHERE calendar_id = ?1 ORDER BY id",
                     )
                     .map_err(store_error)?;
-                let marks = stmt
-                    .query_map([calendar.get()], |r| {
+                let objects = stmt
+                    .query_map(params![calendar.get(), max_uid_bytes()], |r| {
                         Ok((
-                            r.get::<_, String>(0)?,
-                            (r.get::<_, i64>(1)?, r.get::<_, i64>(2)?),
+                            r.get::<_, i64>(0)?,
+                            tolerant(r.get::<_, String>(1))?,
+                            tolerant(r.get::<_, i64>(2))?.unwrap_or(0),
+                            tolerant(r.get::<_, i64>(3))?.unwrap_or(0),
                         ))
                     })
                     .map_err(store_error)?
-                    .collect::<Result<HashMap<_, _>, _>>()
+                    .collect::<Result<Vec<_>, _>>()
                     .map_err(store_error)?;
-                Ok((rows, marks))
+                Ok((rows, objects))
             })
             .await?;
-        Ok(assemble(rows)
-            .into_iter()
-            .map(|entry| {
-                let (revision, modified_at) =
-                    marks.get(entry.object.uid()).copied().unwrap_or((0, 0));
-                LocalObject {
-                    object: entry.object,
+        let mut built = assemble_by_object(rows);
+        let mut local = LocalObjects::readable(Vec::new());
+        for (id, uid, revision, modified_at) in objects {
+            match (built.remove(&id), uid) {
+                (Some(object), _) => local.objects.push(LocalObject {
+                    object,
                     revision,
                     modified_at,
-                }
-            })
-            .collect())
+                }),
+                (None, Some(uid)) => local.unreadable.push(uid),
+                (None, None) => local.unnamed = true,
+            }
+        }
+        Ok(local)
     }
 
     async fn pull(

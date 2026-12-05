@@ -16,7 +16,8 @@ use norelly_domain::account::AccountId;
 use norelly_domain::address::EmailAddress;
 use norelly_domain::calendar::agenda::CalendarName;
 use norelly_domain::calendar::codec::{
-    CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
+    CalendarCodecError, DecodedCalendar, DecodedTasks, MAX_ICALENDAR_BYTES, MAX_ICALENDAR_EVENTS,
+    MAX_ICALENDAR_TASKS,
 };
 use norelly_domain::calendar::event::{
     Event, EventDuration, EventEnd, EventInput, EventTime, OpaqueProperties,
@@ -39,6 +40,8 @@ use norelly_domain::calendar::time::{
 };
 use norelly_domain::calendar::zone::{LocalResolution, LocalTime, TimeZoneError, zoned_instant};
 use norelly_domain::ports::{CalendarCodec, RecurrenceExpander, TimeZones};
+use norelly_domain::tasks::list::TaskListName;
+use norelly_domain::tasks::task::Task;
 
 // ---------------------------------------------------------------------
 // Fuseaux
@@ -998,6 +1001,9 @@ pub fn recurrence_expander_contract(expander: &impl RecurrenceExpander) {
 /// portent.
 type Exported = Arc<Mutex<Vec<(Vec<u8>, Option<Method>, Vec<CalendarObject>)>>>;
 
+/// Fichiers de tâches écrits par le faux, avec les tâches qu'ils portent.
+type ExportedTasks = Arc<Mutex<Vec<(Vec<u8>, Vec<Task>)>>>;
+
 /// Faux traducteur iCalendar : rend `decoded` pour les octets `known`, et
 /// les objets d'un fichier qu'il a lui-même écrit (un numéro d'ordre) ;
 /// refuse tout autre contenu, et tout fichier trop gros.
@@ -1010,6 +1016,8 @@ pub struct FakeCalendarCodec {
     stamps: Arc<Mutex<Vec<Instant>>>,
     /// Agents d'envoi des ressources écrites pour un serveur, dans l'ordre.
     agents: Arc<Mutex<Vec<norelly_domain::calendar::remote::ScheduleAgent>>>,
+    /// Fichiers de tâches écrits, avec les tâches qu'ils portent.
+    exported_tasks: ExportedTasks,
 }
 
 impl FakeCalendarCodec {
@@ -1021,6 +1029,7 @@ impl FakeCalendarCodec {
             exported: Arc::default(),
             stamps: Arc::default(),
             agents: Arc::default(),
+            exported_tasks: Arc::default(),
         }
     }
 
@@ -1058,11 +1067,29 @@ impl CalendarCodec for FakeCalendarCodec {
         if bytes == self.known.as_slice() {
             return Ok(self.decoded.clone());
         }
+        if let Some((_, tasks)) = self
+            .exported_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(written, _)| written == bytes)
+        {
+            return Ok(DecodedCalendar {
+                method: None,
+                objects: Vec::new(),
+                skipped: 0,
+                tasks: DecodedTasks {
+                    tasks: tasks.clone(),
+                    skipped: 0,
+                },
+            });
+        }
         let exported = self.exported.lock().unwrap_or_else(PoisonError::into_inner);
         exported
             .iter()
             .find(|(written, _, _)| written == bytes)
             .map(|(_, method, objects)| DecodedCalendar {
+                tasks: Default::default(),
                 method: *method,
                 objects: objects.clone(),
                 skipped: 0,
@@ -1119,9 +1146,38 @@ impl CalendarCodec for FakeCalendarCodec {
             .push(stamp);
         Ok(self.export(None, std::slice::from_ref(object)))
     }
+
+    fn encode_task(&self, task: &Task, stamp: Instant) -> Result<Vec<u8>, CalendarCodecError> {
+        let _ = stamp;
+        Ok(self.export_tasks(std::slice::from_ref(task)))
+    }
+
+    fn encode_task_list(
+        &self,
+        name: &TaskListName,
+        tasks: &[Task],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        let _ = (name, stamp);
+        if tasks.len() > MAX_ICALENDAR_TASKS {
+            return Err(CalendarCodecError::TooManyEvents);
+        }
+        Ok(self.export_tasks(tasks))
+    }
 }
 
 impl FakeCalendarCodec {
+    /// Numéro d'ordre d'un fichier de tâches écrit.
+    fn export_tasks(&self, tasks: &[Task]) -> Vec<u8> {
+        let mut exported = self
+            .exported_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let bytes = format!("tâches factices n° {}", exported.len()).into_bytes();
+        exported.push((bytes.clone(), tasks.to_vec()));
+        bytes
+    }
+
     /// Numéro d'ordre d'un fichier écrit ; comme l'adaptateur, le faux
     /// n'écrit pas les marques propres au poste (lien vers un mail,
     /// invitation reçue).
@@ -1142,7 +1198,9 @@ impl FakeCalendarCodec {
 /// (`X-NORELLY-MAIL`, écarté : le lien n'entre jamais par un fichier), un
 /// rappel affiché (lu dans le modèle), une
 /// propriété inconnue et un rappel sonore (gardés opaques), un événement
-/// d'une journée et un VTODO ignoré.
+/// d'une journée ; et des tâches : une à faire (échéance à Paris, priorité
+/// et rappel gardés opaques), une faite (échéance en date seule), un VTODO
+/// sans `UID` et une occurrence modifiée d'une tâche répétée (écartés).
 pub const SAMPLE_ICALENDAR: &str = "BEGIN:VCALENDAR\r\n\
 VERSION:2.0\r\n\
 PRODID:-//Norelly//Tests//FR\r\n\
@@ -1182,8 +1240,32 @@ DTEND;VALUE=DATE:20250715\r\n\
 SUMMARY:Fête nationale\r\n\
 END:VEVENT\r\n\
 BEGIN:VTODO\r\n\
-UID:tache@norelly.test\r\n\
-SUMMARY:Ignorée\r\n\
+UID:rapport@norelly.test\r\n\
+SUMMARY:Rendre le rapport\r\n\
+DESCRIPTION:Relire\\nla conclusion\r\n\
+DUE;TZID=Europe/Paris:20250603T180000\r\n\
+STATUS:NEEDS-ACTION\r\n\
+PRIORITY:1\r\n\
+BEGIN:VALARM\r\n\
+ACTION:DISPLAY\r\n\
+TRIGGER:-PT1H\r\n\
+DESCRIPTION:Rappel\r\n\
+END:VALARM\r\n\
+END:VTODO\r\n\
+BEGIN:VTODO\r\n\
+UID:facture@norelly.test\r\n\
+SUMMARY:Payer la facture\r\n\
+DUE;VALUE=DATE:20250530\r\n\
+STATUS:COMPLETED\r\n\
+COMPLETED:20250529T120000Z\r\n\
+END:VTODO\r\n\
+BEGIN:VTODO\r\n\
+SUMMARY:Sans UID\r\n\
+END:VTODO\r\n\
+BEGIN:VTODO\r\n\
+UID:rapport@norelly.test\r\n\
+RECURRENCE-ID;TZID=Europe/Paris:20250610T180000\r\n\
+SUMMARY:Occurrence\r\n\
 END:VTODO\r\n\
 END:VCALENDAR\r\n";
 
@@ -1231,6 +1313,10 @@ pub fn sample_calendar() -> DecodedCalendar {
     holiday.title = "Fête nationale".to_owned();
 
     DecodedCalendar {
+        tasks: DecodedTasks {
+            tasks: crate::tasks_contracts::sample_tasks(),
+            skipped: 2,
+        },
         method: None,
         objects: vec![
             object(Some(event(series)), vec![event(moved)]),
@@ -1265,6 +1351,7 @@ pub fn calendar_codec_contract(
     assert_eq!(
         codec.decode(&written),
         Ok(DecodedCalendar {
+            tasks: Default::default(),
             method: None,
             objects: expected.objects.clone(),
             skipped: 0,
@@ -1288,6 +1375,7 @@ pub fn calendar_codec_contract(
     assert_eq!(
         codec.decode(&written),
         Ok(DecodedCalendar {
+            tasks: Default::default(),
             method: None,
             objects: vec![without_mail_links(&linked)],
             skipped: 0,
@@ -1379,6 +1467,7 @@ pub fn sample_invitation() -> DecodedCalendar {
     guest.rsvp = true;
     input.attendees = vec![chair, guest];
     DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::Request),
         objects: vec![object(Some(event(input)), vec![])],
         skipped: 0,

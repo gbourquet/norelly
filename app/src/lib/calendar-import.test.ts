@@ -32,6 +32,7 @@ function preview(over: Partial<CalendarImportPreviewDto> = {}): CalendarImportPr
       },
       { calendar: 2, counts: { added: 0, updated: 0, ignored: 5 }, updated_titles: [] },
     ],
+    tasks: null,
     ...over,
   };
 }
@@ -49,8 +50,11 @@ function fakeApi(result: CalendarImportPreviewDto | null | Error = preview()) {
     applyCalendarImport: vi.fn(async () => ({
       calendar: 1,
       counts: { added: 2, updated: 1, ignored: 2 },
+      task_list: null,
+      tasks: null,
     })),
     discardCalendarImport: vi.fn<(token: number) => Promise<void>>(async () => {}),
+    ensureDefaultTaskList: vi.fn<(name: string) => Promise<boolean>>(async () => true),
   } satisfies CalendarImportApi;
 }
 
@@ -96,7 +100,11 @@ describe("import d'un agenda", () => {
     const state = new CalendarImportState(api);
     await state.choose("t", "f", calendars);
     const outcome = await state.confirm();
-    expect(api.applyCalendarImport).toHaveBeenCalledWith(7, { kind: "existing", calendar: 1 });
+    expect(api.applyCalendarImport).toHaveBeenCalledWith(
+      7,
+      { kind: "existing", calendar: 1 },
+      null,
+    );
     expect(outcome?.counts.added).toBe(2);
     expect(state.preview).toBeNull();
   });
@@ -109,12 +117,16 @@ describe("import d'un agenda", () => {
     state.newName = "Agenda Google";
     state.newColor = "#138d90";
     await state.confirm();
-    expect(api.applyCalendarImport).toHaveBeenCalledWith(7, {
-      kind: "new",
-      owner: { kind: "this_computer" },
-      name: "Agenda Google",
-      color: "#138d90",
-    });
+    expect(api.applyCalendarImport).toHaveBeenCalledWith(
+      7,
+      {
+        kind: "new",
+        owner: { kind: "this_computer" },
+        name: "Agenda Google",
+        color: "#138d90",
+      },
+      null,
+    );
   });
 
   it("échec : erreur affichée, aperçu gardé pour réessayer", async () => {
@@ -156,7 +168,11 @@ describe("import d'un agenda", () => {
     expect(state.target).toBe(1);
     expect(state.newName).toBe("billet");
     await state.confirm();
-    expect(api.applyCalendarImport).toHaveBeenCalledWith(7, { kind: "existing", calendar: 1 });
+    expect(api.applyCalendarImport).toHaveBeenCalledWith(
+      7,
+      { kind: "existing", calendar: 1 },
+      null,
+    );
   });
 
   it("pièce jointe qui ne propose rien : pas d'aperçu", async () => {
@@ -181,5 +197,82 @@ describe("pièce jointe qui modifierait des événements", () => {
     await state.choose("t", "f", calendars);
     expect(state.target).toBe(1);
     expect(state.updatedTitles).toEqual(["Revue de projet"]);
+  });
+
+  it("nouvel agenda : destination complète", async () => {
+    const api = fakeApi();
+    const state = new CalendarImportState(api);
+    await state.choose("t", "f", calendars);
+    state.target = "new";
+    await state.confirm();
+    expect(api.applyCalendarImport).toHaveBeenCalledWith(
+      7,
+      { kind: "new", owner: { kind: "this_computer" }, name: "Personnel", color: "#3366cc" },
+      null,
+    );
+  });
+});
+
+const taskLists = {
+  tasks: 3,
+  invalid: 0,
+  lists: [
+    { list: 4, name: "Travail", is_default: false, counts: { added: 1, updated: 2, ignored: 0 } },
+    { list: 9, name: "Mes tâches", is_default: true, counts: { added: 3, updated: 0, ignored: 0 } },
+  ],
+};
+
+describe("import des tâches d'un fichier", () => {
+  it("« Mes tâches » créée d'office, proposée par défaut, chiffrée", async () => {
+    const api = fakeApi(preview({ tasks: taskLists }));
+    const state = new CalendarImportState(api, { defaultTaskList: () => "Mes tâches" });
+    await state.choose("t", "f", calendars);
+    expect(api.ensureDefaultTaskList).toHaveBeenCalledWith("Mes tâches");
+    expect(state.taskList).toBe(9);
+    expect(state.taskCounts).toEqual({ added: 3, updated: 0, ignored: 0 });
+    state.taskList = 4;
+    expect(state.taskCounts).toEqual({ added: 1, updated: 2, ignored: 0 });
+    await state.confirm();
+    expect(api.applyCalendarImport).toHaveBeenCalledWith(7, { kind: "existing", calendar: 1 }, 4);
+  });
+
+  it("fichier de tâches seules : aucun agenda demandé", async () => {
+    const api = fakeApi(
+      preview({
+        events: 0,
+        new_calendar: { added: 0, updated: 0, ignored: 0 },
+        calendars: [],
+        tasks: taskLists,
+      }),
+    );
+    const state = new CalendarImportState(api);
+    await state.choose("t", "f", calendars);
+    expect(state.hasEvents).toBe(false);
+    expect(state.counts).toBeNull();
+    expect(state.canImport).toBe(true);
+    await state.confirm();
+    expect(api.applyCalendarImport).toHaveBeenCalledWith(7, null, 9);
+  });
+
+  it("rien de neuf ni dans l'agenda ni dans la liste : import impossible", async () => {
+    const same = {
+      ...taskLists,
+      lists: [
+        {
+          list: 9,
+          name: "Mes tâches",
+          is_default: true,
+          counts: { added: 0, updated: 0, ignored: 3 },
+        },
+      ],
+    };
+    const state = new CalendarImportState(fakeApi(preview({ tasks: same })));
+    await state.choose("t", "f", calendars);
+    state.target = 2;
+    expect(state.nothingToImport).toBe(true);
+    expect(state.canImport).toBe(false);
+    // Des événements nouveaux dans un autre agenda : importable.
+    state.target = 1;
+    expect(state.nothingToImport).toBe(false);
   });
 });

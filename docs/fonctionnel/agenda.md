@@ -99,15 +99,24 @@ toutes, comme dans Gmail ou Outlook.
   comparées une à une.
 - Quand l'import modifierait des événements de l'agenda choisi, la
   fenêtre en nomme quelques-uns.
+- Un fichier qui contient aussi des tâches (Thunderbird, Apple Rappels,
+  Nextcloud Tâches…) les importe en même temps : la fenêtre dit combien
+  de tâches il contient, propose la liste où les mettre (**Mes tâches**
+  d'abord) et dit combien seront ajoutées, mises à jour ou laissées de
+  côté dans cette liste, avec les mêmes règles que les événements (même
+  tâche reconnue, fichier plus ancien sans effet). Un fichier qui ne
+  contient que des tâches s'importe de la même façon, sans agenda à
+  choisir ; aucun agenda n'est alors créé. Les tâches sont décrites dans
+  [taches.md](taches.md).
 - Un événement reçu par invitation n'est jamais modifié par un import :
   seuls les messages de son organisateur le mettent à jour. Il est
   compté parmi les événements laissés de côté.
 - Les fuseaux horaires du fichier sont respectés, y compris les noms de
   fuseaux propres à Outlook (« Romance Standard Time » devient l'heure
   de Paris).
-- Si tout est déjà dans l'agenda choisi, la fenêtre le dit et ne propose
-  pas d'importer. Après l'import, un message dit combien d'événements ont
-  été ajoutés et mis à jour.
+- Si tout est déjà dans l'agenda (et la liste) choisis, la fenêtre le
+  dit et ne propose pas d'importer. Après l'import, un message dit
+  combien d'événements, et de tâches, ont été ajoutés et mis à jour.
 - Rien n'est importé à moitié : si l'import échoue, l'agenda est laissé
   tel qu'il était (et un nouvel agenda créé pour l'import est retiré) ;
   la fenêtre garde l'aperçu pour réessayer.
@@ -143,6 +152,17 @@ toutes, comme dans Gmail ou Outlook.
   - S'il modifierait des événements déjà dans un agenda, la fenêtre
     propose d'abord un nouvel agenda ; en choisissant cet agenda,
     l'utilisateur voit le nom des événements qui seraient modifiés.
+  - Les tâches qu'il contient avec ses événements sont proposées dans la
+    même fenêtre, pour la liste choisie ; seules les tâches nouvelles
+    sont ajoutées, sans leurs rappels : une tâche déjà dans la liste
+    n'est jamais modifiée par un fichier reçu (laissée de côté). Il ne
+    range rien sous une tâche de l'utilisateur, ni rien de l'utilisateur
+    sous une tâche à lui : une sous-tâche reste sous sa tâche principale
+    seulement si celle-ci est ajoutée du même fichier, sinon elle arrive
+    au premier niveau ; une tâche nouvelle que la liste attend déjà comme
+    tâche principale d'une de ses sous-tâches est laissée de côté. Un
+    fichier joint qui ne contient que des tâches ne propose pas d'ajout :
+    il s'importe depuis l'agenda après l'avoir enregistré.
 - Seuls les premiers fichiers d'agenda d'un message proposent un ajout ;
   les suivants restent des pièces jointes ordinaires. Un fichier lu une
   fois n'est pas relu à chaque ouverture du message.
@@ -213,7 +233,9 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   (nom du serveur seul, ou l'adresse complète donnée par le
   fournisseur) et les liste, tous cochés : couleur et nom du serveur,
   l'agenda principal et ceux en lecture seule signalés. Les listes de
-  tâches ne sont pas proposées. Un refus (mot de passe, serveur
+  tâches du compte sont proposées à part, sous les agendas, toutes
+  cochées aussi (fiche Tâches, « Listes de tâches en ligne ») ; on peut
+  ne relier que des listes. Un refus (mot de passe, serveur
   injoignable, certificat non valable, aucun agenda) est expliqué ;
   rien n'est relié.
 - Les serveurs connus des grands fournisseurs sont essayés d'abord, puis
@@ -242,7 +264,8 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   les événements du serveur arrivent, ceux de l'agenda du compte partent
   sur le serveur. Quand le serveur envoie lui-même les invitations, il
   ne le fait jamais pour les réunions déjà présentes avant de relier :
-  leurs participants ne reçoivent pas une seconde invitation.
+  leurs participants ne reçoivent pas une seconde invitation. Chaque
+  liste de tâches cochée devient une nouvelle liste de tâches ici.
 - Un agenda que le serveur ne laisse pas modifier est en lecture seule
   ici aussi, comme un agenda abonné : un cadenas le signale dans la liste,
   ses événements s'ouvrent en consultation (la fiche explique pourquoi),
@@ -257,15 +280,29 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   la liste des agendas, la lance tout de suite. Une seule synchronisation à la fois
   par compte.
 - Un événement du serveur illisible ou trop long à lire est laissé de
-  côté, sans bloquer les autres ; il est relu quand il change.
+  côté, sans bloquer les autres ; il est relu quand il change. Il en va
+  de même d'un événement que le serveur range avec une tâche dans le
+  même élément : il n'est ni repris, ni modifié, ni supprimé sur le
+  serveur, pour ne pas faire disparaître la tâche. Si l'événement était
+  déjà là, il est gardé ici tel quel, et ses modifications ou sa
+  suppression faites ici ne partent pas sur le serveur tant que la
+  tâche y est rangée avec lui. Pour s'en assurer, même pour un événement
+  relié par une version précédente de Norelly, l'élément du serveur est
+  relu avant chaque modification ou suppression envoyée.
 - Un événement modifié des deux côtés garde la modification la plus
   récente ; rien ne disparaît sans qu'un des deux côtés l'ait supprimé.
+- Un événement d'ici que Norelly ne parvient plus à relire (données
+  abîmées sur cet ordinateur) n'est pas pris pour un événement
+  supprimé : il n'est ni supprimé ni réécrit sur le serveur, et rien
+  n'est repris par-dessus ; il attend, revu à chaque synchronisation.
   Sans connexion, les modifications faites ici attendent la prochaine
   synchronisation.
-- La fenêtre montre ensuite le serveur, le nombre d'agendas reliés, la
+- La fenêtre montre ensuite le serveur, le nombre d'agendas et de
+  listes de tâches reliés (ceux en lecture seule signalés), la
   dernière synchronisation (événements reçus et envoyés) ou la cause de
   son échec.
-- **Délier** garde les agendas et les événements ici, ne supprime rien
+- **Délier** garde les agendas, les événements, les listes de tâches
+  et leurs tâches ici, ne supprime rien
   sur le serveur et oublie le mot de passe. Supprimer le compte délie
   aussi son agenda en ligne.
 
@@ -306,6 +343,23 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   **Jour**. Le nombre de lignes suit la taille de la fenêtre.
 - Un clic sur le numéro d'un jour ouvre ce jour dans l'affichage **Jour** ;
   un clic sur un événement ouvre sa **fiche**.
+
+### Tâches dans l'agenda
+
+- Les tâches à échéance paraissent dans tous les affichages, à côté des
+  événements mais distinctes : bordure en pointillés, icône de liste et
+  case à cocher.
+  - **Jour** et **Semaine** : une tâche sans heure dans le bandeau des
+    journées entières, sous les événements ; une tâche avec heure à son
+    heure, dans la colonne de son jour.
+  - **Mois** : dans son jour, avec son heure s'il y en a une.
+  - **Planning** : à son jour, à sa place dans l'ordre de la journée,
+    précédée de « Échéance » et de son heure.
+- La case coche ou décoche la tâche ; un clic sur son titre ouvre la
+  fenêtre de la tâche.
+- Le bouton **Tâches** de la barre masque ou affiche les tâches ; il est
+  enfoncé quand elles sont affichées. Le choix est retenu, y compris au
+  lancement suivant.
 
 ### Planning
 
@@ -474,6 +528,8 @@ le tenir à jour avec l'agenda du compte, dans les deux sens.
   moment ; il indique combien de rappels attendent.
 - Les événements d'un agenda masqué ne sonnent pas. Un événement
   supprimé n'a plus de rappel.
+- Les rappels des tâches passent par le même panneau, avec l'échéance de
+  la tâche ; un clic sur le titre ouvre la tâche.
 - Un rappel venu d'un autre agenda (fichier, invitation) est gardé : les
   rappels qui affichent un message sont modifiables, les autres (courriel,
   son) restent tels quels.
@@ -694,6 +750,5 @@ utilisent encore l'ancien format vCalendar, en fichiers `.vcs`.
   participants.
 - Déplacer un agenda d'un propriétaire à un autre ; changer l'ordre des
   agendas.
-- Tâches.
 - S'abonner à un agenda publié qui demande un identifiant et un mot
   de passe.

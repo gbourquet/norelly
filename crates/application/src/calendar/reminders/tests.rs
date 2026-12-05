@@ -1,18 +1,26 @@
 use std::sync::Mutex as StdMutex;
 
 use norelly_domain::calendar::agenda::{Calendar, CalendarId, CalendarName, CalendarOwner};
+use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::event::{Event, EventDuration, EventEnd, EventInput};
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::recurrence::{Frequency, RecurrenceRule, RecurrenceRuleInput};
-use norelly_domain::calendar::reminder::Reminder;
+use norelly_domain::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
 use norelly_domain::calendar::time::{Date, SECONDS_PER_DAY};
+use norelly_domain::calendar::time::{DateTime, Time};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::CalendarStore;
+use norelly_domain::ports::{TaskQuery, TaskStore};
+use norelly_domain::tasks::agenda::MAX_AGENDA_TASKS;
+use norelly_domain::tasks::list::{TaskList, TaskListName};
+use norelly_domain::tasks::page::StoredTask;
+use norelly_domain::tasks::task::{Task, TaskInput};
 use norelly_test_support::calendar_contracts::{
     FakeRecurrenceExpander, FakeTimeZones, RecordingRecurrenceExpander,
 };
 use norelly_test_support::calendar_store_contracts::{InMemoryCalendarStore, paris};
 use norelly_test_support::reminder_contracts::InMemoryReminderStore;
+use norelly_test_support::tasks_contracts::InMemoryTaskStore;
 
 use super::*;
 
@@ -22,7 +30,13 @@ const HOUR: i64 = 3600;
 /// Rappels signalés par le planificateur, avec l'instant du signal.
 type Emitted = (Instant, Vec<ReminderView>);
 
-type Service = Reminders<InMemoryCalendarStore, FakeRecurrenceExpander, InMemoryReminderStore>;
+type Service = Reminders<
+    InMemoryCalendarStore,
+    FakeRecurrenceExpander,
+    InMemoryReminderStore,
+    InMemoryTaskStore,
+    FakeTimeZones,
+>;
 
 /// 2 juin 2025 à 8 h UTC, 10 h à Paris.
 fn at(seconds: i64) -> Instant {
@@ -42,6 +56,8 @@ fn service() -> Service {
         query: InMemoryCalendarStore::default(),
         expander: FakeRecurrenceExpander::default(),
         store: InMemoryReminderStore::default(),
+        tasks: InMemoryTaskStore::default(),
+        zones: FakeTimeZones,
     }
 }
 
@@ -88,7 +104,7 @@ async fn add(service: &Service, calendar: CalendarId, input: EventInput) {
 
 fn key(calendar: CalendarId, uid: &str, start: i64) -> ReminderKey {
     ReminderKey {
-        calendar,
+        source: ReminderSource::Calendar(calendar),
         uid: uid.to_owned(),
         occurrence_start: at(start),
     }
@@ -366,6 +382,8 @@ async fn une_serie_au_cout_non_borne_n_est_pas_calculee() -> Result<(), StoreErr
         query: InMemoryCalendarStore::default(),
         expander: RecordingRecurrenceExpander::default(),
         store: InMemoryReminderStore::default(),
+        tasks: InMemoryTaskStore::default(),
+        zones: FakeTimeZones,
     };
     let cal = service
         .query
@@ -410,5 +428,187 @@ async fn une_serie_au_cout_non_borne_n_est_pas_calculee() -> Result<(), StoreErr
     // Hors du runtime async.
     let here = std::thread::current().id();
     assert!(service.expander.threads().iter().all(|t| *t != here));
+    Ok(())
+}
+
+/// Tâche `uid` de la liste par défaut, d'échéance `due`, rappelée
+/// `offsets` secondes après l'échéance (avant si négatif).
+async fn add_task(service: &Service, uid: &str, due: EventTime, offsets: &[i64]) -> StoredTask {
+    let lists = service
+        .tasks
+        .task_lists()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let list = match lists.first() {
+        Some(summary) => summary.stored.id,
+        None => {
+            service
+                .tasks
+                .create_task_list(
+                    &TaskList {
+                        name: TaskListName::new("Mes tâches").unwrap_or_else(|e| panic!("{e}")),
+                    },
+                    true,
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .id
+        }
+    };
+    let mut input = TaskInput::new(uid);
+    input.title = format!("Tâche {uid}");
+    input.due = Some(due);
+    input.reminders = offsets
+        .iter()
+        .map(|offset_seconds| {
+            Reminder::new(ReminderTrigger::Relative {
+                anchor: ReminderAnchor::End,
+                offset_seconds: *offset_seconds,
+            })
+            .unwrap_or_else(|e| panic!("{e}"))
+        })
+        .collect();
+    let task = Task::new(input, &FakeTimeZones).unwrap_or_else(|e| panic!("{e}"));
+    service
+        .tasks
+        .create_task(list, &task)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn task_view(stored: &StoredTask, due: i64, fire_at: i64, all_day: bool) -> ReminderView {
+    ReminderView {
+        key: ReminderKey {
+            source: ReminderSource::Task(stored.id),
+            uid: stored.task.uid().to_owned(),
+            occurrence_start: at(due),
+        },
+        fire_at: at(fire_at),
+        title: stored.task.input().title.clone(),
+        all_day,
+    }
+}
+
+/// 2 juin 2025 à 8 h UTC.
+fn eight_utc() -> EventTime {
+    EventTime::Utc(DateTime::new(
+        june(2),
+        Time::new(8, 0, 0).unwrap_or_else(|e| panic!("{e}")),
+    ))
+}
+
+#[tokio::test]
+async fn rappels_d_une_tache_comme_ceux_d_un_evenement() -> Result<(), StoreError> {
+    let service = service();
+    let cal = calendar(&service, true).await;
+    add(&service, cal, meeting("a", 2, 10, &[10])).await;
+    // Échéance à 8 h UTC (10 h à Paris), rappel un quart d'heure avant.
+    let timed = add_task(&service, "rapport", eight_utc(), &[-15 * MINUTE]).await;
+    // Échéance le 2 juin (minuit à Paris, 22 h UTC la veille), rappel à
+    // 9 h 30 à Paris.
+    let dated = add_task(
+        &service,
+        "facture",
+        EventTime::Date(june(2)),
+        &[9 * HOUR + 30 * MINUTE],
+    )
+    .await;
+
+    assert_eq!(service.tick(at(-HOUR), &zone()).await?, vec![]);
+    assert_eq!(
+        service.next_wake(at(-HOUR), &zone()).await?,
+        at(-30 * MINUTE)
+    );
+    let fresh = service.tick(at(-9 * MINUTE), &zone()).await?;
+    assert_eq!(fresh.len(), 3, "{fresh:?}");
+    assert!(fresh.contains(&view(cal, "a", 0, -10 * MINUTE)));
+    assert!(fresh.contains(&task_view(&timed, 0, -15 * MINUTE, false)));
+    assert!(fresh.contains(&task_view(&dated, -10 * HOUR, -30 * MINUTE, true)));
+
+    // Report, comme pour un événement.
+    let snoozed = task_view(&timed, 0, -15 * MINUTE, false).key;
+    let delay = SnoozeDelay::minutes(5).unwrap_or_else(|e| panic!("{e}"));
+    assert!(service.snooze(&snoozed, delay, at(-9 * MINUTE)).await?);
+    assert_eq!(service.active(at(-8 * MINUTE)).await?.reminders.len(), 2);
+    assert_eq!(
+        service.tick(at(-3 * MINUTE), &zone()).await?,
+        vec![task_view(&timed, 0, -15 * MINUTE, false)],
+        "report échu : sonne de nouveau"
+    );
+
+    // Une tâche cochée ne sonne plus : son rappel est acquitté.
+    service
+        .tasks
+        .replace_task(dated.id, &dated.task.completed_at(at(-2 * MINUTE)))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let active = service.active(at(-MINUTE)).await?;
+    assert!(
+        active
+            .reminders
+            .iter()
+            .all(|r| r.key.source != ReminderSource::Task(dated.id)),
+        "{active:?}"
+    );
+    assert_eq!(service.store.pending_reminders().await?.len(), 2);
+    // Supprimée : de même.
+    service
+        .tasks
+        .delete_task(timed.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        service.active(at(-MINUTE)).await?.reminders,
+        vec![view(cal, "a", 0, -10 * MINUTE)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tache_cochee_ne_sonne_pas() -> Result<(), StoreError> {
+    let service = service();
+    let stored = add_task(&service, "faite", eight_utc(), &[-15 * MINUTE]).await;
+    service
+        .tasks
+        .replace_task(stored.id, &stored.task.completed_at(at(-2 * HOUR)))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(service.tick(at(-HOUR), &zone()).await?, vec![]);
+    assert_eq!(service.tick(at(0), &zone()).await?, vec![]);
+    assert_eq!(
+        service.next_wake(at(0), &zone()).await?,
+        at(SECONDS_PER_DAY),
+        "seulement l'horizon"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tache_plus_tardive_sonne_malgre_la_masse_des_rappels() -> Result<(), StoreError> {
+    let service = service();
+    // Plus de tâches à rappel qu'une lecture n'en rend, dues la veille,
+    // rappelées trois semaines après (hors de la fenêtre).
+    for i in 0..=MAX_AGENDA_TASKS {
+        add_task(
+            &service,
+            &format!("{i}@masse"),
+            EventTime::Date(june(1)),
+            &[21 * SECONDS_PER_DAY],
+        )
+        .await;
+    }
+    let late = add_task(&service, "tardive", eight_utc(), &[-15 * MINUTE]).await;
+
+    assert_eq!(
+        service.next_wake(at(-HOUR), &zone()).await?,
+        at(-15 * MINUTE),
+        "la tâche la plus tardive est vue"
+    );
+    assert_eq!(service.tick(at(-HOUR), &zone()).await?, vec![]);
+    assert_eq!(
+        service.tick(at(-9 * MINUTE), &zone()).await?,
+        vec![task_view(&late, 0, -15 * MINUTE, false)],
+        "elle sonne"
+    );
     Ok(())
 }

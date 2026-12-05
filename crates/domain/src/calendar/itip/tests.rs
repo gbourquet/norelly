@@ -35,6 +35,7 @@ fn event(input: EventInput) -> Event {
 
 fn request(input: EventInput) -> ItipMessage {
     ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::Request),
         objects: vec![CalendarObject::single(event(input)).unwrap()],
         skipped: 0,
@@ -174,6 +175,7 @@ fn message_itip_d_un_seul_objet_avec_methode() {
     let one = CalendarObject::single(event(meeting("u"))).unwrap();
     let other = CalendarObject::single(event(meeting("v"))).unwrap();
     let decoded = |method, objects| DecodedCalendar {
+        tasks: Default::default(),
         method,
         objects,
         skipped: 0,
@@ -334,6 +336,7 @@ fn requete_deja_connue_ou_autre_methode_sans_effet() {
         InvitationEffect::Nothing
     );
     let cancel = ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::Cancel),
         objects: vec![existing.clone()],
         skipped: 0,

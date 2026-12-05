@@ -442,19 +442,7 @@ impl Event {
             return Err(EventError::RecurringOverride);
         }
         if let Some(rule) = &input.rule {
-            if kind == TimeKind::AllDay && rule.sets_time_of_day() {
-                return Err(EventError::RuleNotAllDay);
-            }
-            if let RecurrenceEnd::Until(until) = rule.end() {
-                let expected = match kind {
-                    TimeKind::AllDay => matches!(until, EventTime::Date(_)),
-                    TimeKind::Floating => matches!(until, EventTime::Floating(_)),
-                    TimeKind::Fixed => matches!(until, EventTime::Utc(_)),
-                };
-                if !expected {
-                    return Err(EventError::UntilKindMismatch);
-                }
-            }
+            check_rule_fits(rule, &input.start)?;
         }
         if input.rdates.len() > MAX_EVENT_EXCEPTIONS || input.exdates.len() > MAX_EVENT_EXCEPTIONS {
             return Err(EventError::TooManyExceptions);
@@ -640,6 +628,29 @@ fn check_participants(input: &EventInput) -> Result<(), EventError> {
     Ok(())
 }
 
+/// La règle `rule` s'applique-t-elle à une série qui commence à `start`
+/// (début d'un événement, échéance d'une tâche) ? Sans heure fixée ni
+/// fréquence sous le jour pour une journée entière (`RuleNotAllDay`) ;
+/// `UNTIL` en date pour une journée entière, flottant pour un début
+/// flottant, UTC sinon (`UntilKindMismatch`).
+pub fn check_rule_fits(rule: &RecurrenceRule, start: &EventTime) -> Result<(), EventError> {
+    let kind = start.kind();
+    if kind == TimeKind::AllDay && rule.sets_time_of_day() {
+        return Err(EventError::RuleNotAllDay);
+    }
+    if let RecurrenceEnd::Until(until) = rule.end() {
+        let expected = match kind {
+            TimeKind::AllDay => matches!(until, EventTime::Date(_)),
+            TimeKind::Floating => matches!(until, EventTime::Floating(_)),
+            TimeKind::Fixed => matches!(until, EventTime::Utc(_)),
+        };
+        if !expected {
+            return Err(EventError::UntilKindMismatch);
+        }
+    }
+    Ok(())
+}
+
 /// `UID` reçu pour désigner un événement (interface, commande) : celui
 /// qu'accepte [`Event::new`].
 pub fn check_uid(uid: &str) -> Result<(), EventError> {
@@ -660,14 +671,33 @@ fn check_text(
     max_chars: usize,
     multi_line: bool,
 ) -> Result<(), EventError> {
+    match text_fault(text, max_chars, multi_line) {
+        None => Ok(()),
+        Some(TextFault::TooLong) => Err(EventError::TooLong(field)),
+        Some(TextFault::InvalidCharacter) => Err(EventError::InvalidCharacter(field)),
+    }
+}
+
+/// Défaut d'un texte d'agenda ou de tâche ([`text_fault`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextFault {
+    TooLong,
+    InvalidCharacter,
+}
+
+/// Défaut du texte `text` selon les règles de [`check_text`] : plus de
+/// `max_chars` caractères, ou un caractère refusé ; `None` s'il est
+/// acceptable. Règle partagée par les textes des événements et des
+/// tâches.
+pub(crate) fn text_fault(text: &str, max_chars: usize, multi_line: bool) -> Option<TextFault> {
     if text.chars().count() > max_chars {
-        return Err(EventError::TooLong(field));
+        return Some(TextFault::TooLong);
     }
     let allowed = |c: char| !c.is_control() || (multi_line && matches!(c, '\n' | '\t'));
     if text.chars().all(allowed) && !has_hidden_format(text) {
-        Ok(())
+        None
     } else {
-        Err(EventError::InvalidCharacter(field))
+        Some(TextFault::InvalidCharacter)
     }
 }
 
@@ -731,7 +761,7 @@ fn truncate(chars: impl Iterator<Item = char>, max_chars: usize) -> String {
 
 /// Fuseaux jamais consultés : relecture d'un événement enregistré
 /// ([`Event::from_stored`]).
-struct NoZones;
+pub(crate) struct NoZones;
 
 impl TimeZones for NoZones {
     fn resolve(

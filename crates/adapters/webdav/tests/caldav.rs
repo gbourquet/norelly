@@ -97,6 +97,9 @@ async fn discovery_reads_calendars_rights_colours_and_the_default() {
     assert!(home.events && home.writable);
     assert_eq!(home.color.map(|c| c.to_hex()), Some("#3366cc".to_owned()));
     assert!(!service.calendars[2].events);
+    // Collections qui acceptent les tâches (VTODO) : listes de tâches.
+    assert!(service.calendars[2].tasks);
+    assert!(home.tasks);
     // Le mot de passe n'est parti qu'après la demande du serveur.
     let first = server.requests().into_iter().next();
     assert_eq!(first.map(|r| r.authorized), Some(false));

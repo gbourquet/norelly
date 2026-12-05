@@ -46,7 +46,7 @@ const PRODUCT_ID: &str = "-//Norelly//Norelly//FR";
 const MAIL_LINK_PROPERTY: &str = "X-NORELLY-MAIL";
 
 /// `name` est [`MAIL_LINK_PROPERTY`].
-fn is_mail_link(name: &ICalendarProperty) -> bool {
+pub(crate) fn is_mail_link(name: &ICalendarProperty) -> bool {
     matches!(name, ICalendarProperty::Other(name) if name.eq_ignore_ascii_case(MAIL_LINK_PROPERTY))
 }
 
@@ -63,7 +63,7 @@ fn is_mail_link(name: &ICalendarProperty) -> bool {
 /// `CATEGORIES`, `COMMENT`, `CONTACT`, `EXDATE`, `RDATE`,
 /// `REQUEST-STATUS`, `RELATED-TO`, `RESOURCES`, `CONFERENCE`, `IMAGE`, les
 /// propriétés `X-` et inconnues.
-fn single_valued(name: &ICalendarProperty) -> Option<ICalendarProperty> {
+pub(crate) fn single_valued(name: &ICalendarProperty) -> Option<ICalendarProperty> {
     use ICalendarProperty as P;
     match name {
         P::Duration => Some(P::Dtend),
@@ -122,7 +122,7 @@ fn model_owned(name: &ICalendarProperty) -> bool {
 /// (RFC 9073). Un VEVENT, VTODO, VJOURNAL, VFREEBUSY, VTIMEZONE ou
 /// VCALENDAR imbriqué, ou un composant inconnu, est écarté : réécrit, il
 /// ferait lire à d'autres clients un objet que Norelly n'a pas validé.
-fn nestable(kind: &ICalendarComponentType) -> bool {
+pub(crate) fn nestable(kind: &ICalendarComponentType) -> bool {
     matches!(
         kind,
         ICalendarComponentType::VAlarm
@@ -227,6 +227,7 @@ fn decode_text(text: &str) -> Result<DecodedCalendar, CalendarCodecError> {
     }
     let mut decoded = grouped.finish();
     decoded.method = method;
+    decoded.tasks = crate::todo::read_tasks(&calendars);
     Ok(decoded)
 }
 
@@ -296,6 +297,7 @@ impl Grouped {
             }
         }
         DecodedCalendar {
+            tasks: Default::default(),
             method: None,
             objects,
             skipped: self.skipped,
@@ -304,7 +306,7 @@ impl Grouped {
 }
 
 /// Texte d'une propriété (valeurs jointes par une virgule).
-fn text_of(entry: &ICalendarEntry) -> String {
+pub(crate) fn text_of(entry: &ICalendarEntry) -> String {
     entry
         .values
         .iter()
@@ -511,7 +513,10 @@ fn read_event(calendar: &ICalendar, id: u32, resolver: &TzResolver<&str>) -> Opt
 /// seulement un texte (`DESCRIPTION`) ou des identifiants (`UID`,
 /// `X-WR-ALARMUID`), que le modèle ne garde pas. Tout autre VALARM
 /// (courriel, son, répétition, propriété inconnue) reste opaque : `None`.
-fn read_reminder(component: &ICalendarComponent, resolver: &TzResolver<&str>) -> Option<Reminder> {
+pub(crate) fn read_reminder(
+    component: &ICalendarComponent,
+    resolver: &TzResolver<&str>,
+) -> Option<Reminder> {
     if component.component_type != ICalendarComponentType::VAlarm
         || !component.component_ids.is_empty()
     {
@@ -584,7 +589,11 @@ fn read_trigger(entry: &ICalendarEntry, resolver: &TzResolver<&str>) -> Option<R
 /// Écrit les sous-composants `ids` (rappels…) tels quels, sans récursion
 /// (imbrication hostile) ; ceux qui n'ont pas leur place dans un VEVENT
 /// sont écartés avec leur contenu, à toute profondeur.
-fn write_subcomponents(calendar: &ICalendar, ids: &[u32], out: &mut String) -> std::fmt::Result {
+pub(crate) fn write_subcomponents(
+    calendar: &ICalendar,
+    ids: &[u32],
+    out: &mut String,
+) -> std::fmt::Result {
     enum Step<'a> {
         Open(&'a ICalendarComponent),
         Close(&'a ICalendarComponent),
@@ -768,11 +777,11 @@ enum Mode<'a> {
 }
 
 /// Nom d'agenda que lisent Google, Outlook et Apple à l'import.
-const CALENDAR_NAME_PROPERTY: &str = "X-WR-CALNAME";
+pub(crate) const CALENDAR_NAME_PROPERTY: &str = "X-WR-CALNAME";
 
 /// Horodate le VEVENT `id` de `stamp` (`DTSTAMP`, juste après l'`UID`)
 /// s'il ne l'est pas déjà.
-fn stamp_if_missing(calendar: &mut ICalendar, id: u32, stamp: Instant) {
+pub(crate) fn stamp_if_missing(calendar: &mut ICalendar, id: u32, stamp: Instant) {
     let stamped = calendar.components.get(id as usize).is_some_and(|event| {
         event
             .entries
@@ -786,7 +795,7 @@ fn stamp_if_missing(calendar: &mut ICalendar, id: u32, stamp: Instant) {
 
 /// Horodate le VEVENT `id` de `stamp` (`DTSTAMP`, juste après l'`UID`), à
 /// la place de l'horodatage qu'il portait.
-fn restamp(calendar: &mut ICalendar, id: u32, stamp: Instant) {
+pub(crate) fn restamp(calendar: &mut ICalendar, id: u32, stamp: Instant) {
     if let Some(event) = calendar.components.get_mut(id as usize) {
         event
             .entries
@@ -801,7 +810,7 @@ fn restamp(calendar: &mut ICalendar, id: u32, stamp: Instant) {
 
 /// Date de modification du VEVENT `id` : `stamp` (`LAST-MODIFIED`, juste
 /// après l'horodatage), à la place de celle qu'il portait.
-fn set_last_modified(calendar: &mut ICalendar, id: u32, stamp: Instant) {
+pub(crate) fn set_last_modified(calendar: &mut ICalendar, id: u32, stamp: Instant) {
     if let Some(event) = calendar.components.get_mut(id as usize) {
         event
             .entries

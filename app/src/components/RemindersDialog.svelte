@@ -1,7 +1,8 @@
 <script lang="ts">
   // Panneau des rappels : rappels arrivés à échéance, ou manqués pendant
   // que Norelly était fermé (au lancement, tous ensemble). Pour chacun,
-  // le titre et l'heure de l'événement, « Ouvrir l'événement »,
+  // le titre et l'heure de l'événement (ou l'échéance de la tâche),
+  // « Ouvrir l'événement » (ou la tâche),
   // « Reporter » (5 minutes à un jour) et « Ignorer » ; « Tout ignorer »
   // en bas. Le texte est affiché échappé.
   import { m } from "../lib/paraglide/messages.js";
@@ -9,8 +10,10 @@
   import BellRingIcon from "@lucide/svelte/icons/bell-ring";
   import {
     SNOOZE_MINUTES,
+    alertKey,
     alertTitle,
     alertWhen,
+    isTaskAlert,
     snoozeLabel,
     type RemindersState,
   } from "../lib/reminders.svelte";
@@ -19,7 +22,7 @@
   interface Props {
     reminders: RemindersState;
     locale: string;
-    /** Ouvre la fiche de l'événement du rappel. */
+    /** Ouvre la fiche de l'événement, ou la tâche, du rappel. */
     onOpenEvent: (alert: ReminderAlertDto) => void;
   }
 
@@ -47,14 +50,14 @@
       <p class="muted" role="status">{m.reminders_empty()}</p>
     {:else}
       <ul class="alerts">
-        {#each reminders.alerts as alert (`${alert.calendar}/${alert.uid}/${alert.occurrence}`)}
+        {#each reminders.alerts as alert (alertKey(alert))}
           <li class="alert">
             <BellRingIcon size={18} aria-hidden="true" />
             <div class="text">
               <button
                 class="btn btn-ghost title"
                 type="button"
-                title={m.reminders_open_event()}
+                title={isTaskAlert(alert) ? m.reminders_open_task() : m.reminders_open_event()}
                 onclick={() => onOpenEvent(alert)}>{alertTitle(alert)}</button
               >
               <span class="muted">{alertWhen(alert, locale)}</span>

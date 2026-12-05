@@ -79,6 +79,33 @@ export function layoutColumns(items: TimedItem[]): Placement[] {
   return placements;
 }
 
+/** Tâche à heure fixe d'une journée : minutes depuis minuit de son
+ * échéance. */
+export interface TimedTask {
+  key: string;
+  due: number;
+}
+
+/** Durée comptée pour la pastille d'une tâche à heure fixe : au moins sa
+ * hauteur à l'écran, pour qu'elle ne recouvre ni un événement ni une
+ * autre tâche qui commence pendant ce temps. */
+export const TASK_MINUTES = 30;
+
+/** Colonnes d'une journée, événements et tâches à heure fixe ensemble :
+ * une tâche se place comme un événement de `TASK_MINUTES` à partir de son
+ * échéance (borné à minuit), et partage la largeur avec ce qu'elle
+ * chevauche. */
+export function layoutDay(events: TimedItem[], tasks: TimedTask[]): Placement[] {
+  return layoutColumns([
+    ...events,
+    ...tasks.map((t) => ({
+      key: t.key,
+      start: t.due,
+      end: Math.min(t.due + TASK_MINUTES, MINUTES_PER_DAY),
+    })),
+  ]);
+}
+
 /** Morceau d'un événement dans un jour affiché : minutes depuis minuit,
  * et s'il continue avant ou après ce jour. */
 export interface Segment {

@@ -28,8 +28,9 @@ export async function addTestAccount() {
   // Certificats autosignés : confiance explicite si l'exception n'existe pas déjà.
   // L'entrée du compte est cherchée dans la liste des comptes : l'adresse
   // peut aussi s'afficher ailleurs (expéditeur ou participant d'un message
-  // déjà synchronisé).
-  const entry = $('nav ul[aria-label="Comptes"]').$(`span=${address}`);
+  // déjà synchronisé). Sélecteur d'un seul tenant : sans compte, la liste
+  // n'existe pas encore et l'entrée est simplement absente.
+  const entry = $(`//nav//ul[@aria-label="Comptes"]//span[normalize-space()="${address}"]`);
   for (let i = 0; i < 2; i++) {
     const trust = $("button=Faire confiance à ce serveur");
     await browser.waitUntil(
@@ -43,6 +44,17 @@ export async function addTestAccount() {
   }
   await entry.waitForDisplayed({ timeout: 60000 });
   await expect($("#imap-host")).not.toBeDisplayed();
+  // Le dialogue se referme une fois le compte ajouté. Resté ouvert (« Un
+  // compte existe déjà », compte laissé par un scénario précédent
+  // interrompu), son voile intercepterait tous les clics suivants : l'échec
+  // est signalé ici, à sa cause.
+  await $(
+    '//*[@role="dialog"][@data-state="open"][.//*[normalize-space()="Ajouter un compte"]]',
+  ).waitForExist({
+    reverse: true,
+    timeout: 60000,
+    timeoutMsg: "dialogue « Ajouter un compte » resté ouvert : compte de test déjà présent ?",
+  });
 }
 
 /**
@@ -124,12 +136,50 @@ export async function resetToMail() {
     await browser.keys("Escape");
     await browser.pause(300);
   }
-  const toolbar = $('[role="toolbar"][aria-label="Navigation dans l\'agenda"]');
-  if (await toolbar.isExisting()) {
-    await $("nav").$("button=Courrier").click();
-    await toolbar.waitForExist({ reverse: true, timeout: 10000 });
-  }
+  await showMail();
   if (await $(`aria/Actions du compte ${address}`).isExisting()) await removeTestAccount();
+}
+
+/**
+ * Supprime les listes de tâches `names` (menu « ⋯ » de la liste, puis
+ * confirmation) ; une liste absente est ignorée. Délier l'agenda en ligne
+ * garde ses listes ici, dans le profil commun aux fichiers de scénarios :
+ * le fichier suivant qui relie les mêmes listes les recevrait sous un
+ * autre nom (« Tâches 2 »), à côté des anciennes.
+ */
+export async function deleteTaskLists(names) {
+  await $("nav").$("button=Tâches").click();
+  await $('section[aria-label^="Tâches de la liste "]').waitForDisplayed({ timeout: 20000 });
+  for (const name of names) {
+    const actions = $(`//button[@aria-label="Actions de la liste ${name}"]`);
+    if (!(await actions.isExisting())) continue;
+    await openMenu(actions);
+    const item = $(
+      '//*[@role="menuitem"][.//*[contains(@class, "menu-label")][normalize-space()="Supprimer la liste…"]]',
+    );
+    await item.waitForDisplayed({ timeout: 10000 });
+    await item.click();
+    const confirm = $(
+      `//*[@role="dialog"][@data-state="open"][.//*[@role="heading"][normalize-space()="Supprimer la liste « ${name} » ?"]]`,
+    );
+    await confirm.waitForDisplayed({ timeout: 10000 });
+    await confirm.$("button=Supprimer la liste").click();
+    await actions.waitForExist({ reverse: true, timeout: 10000 });
+  }
+}
+
+/**
+ * Affiche le courrier, quelle que soit la vue affichée (agenda, tâches,
+ * carnet) : le menu « ⋯ » d'un compte n'est que dans celle-ci.
+ */
+export async function showMail() {
+  const mail = $('//nav//button[normalize-space()="Courrier"]');
+  if ((await mail.getAttribute("aria-pressed")) === "true") return;
+  await mail.click();
+  await browser.waitUntil(async () => (await mail.getAttribute("aria-pressed")) === "true", {
+    timeout: 10000,
+    timeoutMsg: "attendu : le courrier affiché",
+  });
 }
 
 /**
@@ -423,6 +473,42 @@ export async function saveFile(title, file) {
   await xdotool("type", "--delay", "20", file);
   await browser.pause(300);
   await xdotool("key", "Return");
+}
+
+/**
+ * Coche (`marked` vrai) ou décoche la case du contact `name` dans la liste
+ * du carnet, puis attend que la case et le compteur des contacts cochés
+ * (`count`, absent : aucun contact coché) le montrent.
+ *
+ * Juste après la fermeture d'une fenêtre, WebKitWebDriver peut répondre
+ * « élément périmé » à un clic pourtant transmis à la page : la case a
+ * changé d'état. Recliquer à l'aveugle la remettrait dans l'état d'avant ;
+ * c'est donc l'état de la case, relu dans la page, qui décide d'un second
+ * clic.
+ */
+export async function markContact(name, marked, count) {
+  // Sélecteur d'un seul tenant : relu en entier si la ligne est redessinée.
+  const box = $(`//*[@role="option"][.//*[normalize-space()="${name}"]]//input[@type="checkbox"]`);
+  for (let attempt = 1; attempt <= 2 && (await box.isSelected()) !== marked; attempt += 1) {
+    await box.waitForClickable({ timeout: 10000 });
+    try {
+      await box.click();
+      break;
+    } catch (e) {
+      const stale = /stale element|was not found/i.test(String(e?.message));
+      if (!stale || attempt >= 2) throw e;
+    }
+  }
+  await browser.waitUntil(async () => (await box.isSelected()) === marked, {
+    timeout: 10000,
+    timeoutMsg: `case de « ${name} » attendue ${marked ? "cochée" : "décochée"}`,
+  });
+  const counter = $('section[aria-label="Contacts sélectionnés"] span[role="status"]');
+  if (count === undefined) {
+    await counter.waitForExist({ reverse: true, timeout: 10000 });
+  } else {
+    await expect(counter).toHaveText(`${count} contact(s) sélectionné(s)`);
+  }
 }
 
 /**

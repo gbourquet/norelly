@@ -20,6 +20,7 @@ mod convert;
 mod expand;
 mod itip;
 mod text;
+mod todo;
 mod vcal;
 mod zones;
 
@@ -34,6 +35,8 @@ use norelly_domain::calendar::remote::ScheduleAgent;
 use norelly_domain::calendar::time::{DateTime, Instant, TimeZoneId};
 use norelly_domain::calendar::zone::{LocalResolution, LocalTime, TimeZoneError};
 use norelly_domain::ports::{CalendarCodec, RecurrenceExpander, TimeZones};
+use norelly_domain::tasks::list::TaskListName;
+use norelly_domain::tasks::task::Task;
 
 /// Fuseaux IANA par `jiff`, base embarquée.
 #[derive(Debug, Default, Clone, Copy)]
@@ -107,5 +110,18 @@ impl CalendarCodec for ICalendarCodec {
         agent: ScheduleAgent,
     ) -> Result<Vec<u8>, CalendarCodecError> {
         codec::encode_resource(object, stamp, agent)
+    }
+
+    fn encode_task(&self, task: &Task, stamp: Instant) -> Result<Vec<u8>, CalendarCodecError> {
+        todo::encode_task(task, stamp)
+    }
+
+    fn encode_task_list(
+        &self,
+        name: &TaskListName,
+        tasks: &[Task],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, CalendarCodecError> {
+        todo::encode_task_list(name, tasks, stamp)
     }
 }

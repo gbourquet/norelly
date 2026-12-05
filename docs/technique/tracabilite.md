@@ -749,7 +749,7 @@ Fiche : [agenda.md](../fonctionnel/agenda.md). Décision : ADR-018.
 | Commandes : dates (`Date::new`), fuseau IANA (`TimeZoneId::new`, puis `local_days`) et noms (`CalendarName::new`) revalidés ; heures rendues en heures murales du fuseau demandé (`JiffTimeZones::to_local`) ; refus en `invalid_input` sur `period`, `time_zone` ou `calendar_name` | `app/src-tauri/src/calendar.rs` (`list_calendars`, `ensure_primary_calendars`, `read_calendar_period`) |
 | Fuseau de l'utilisateur : celui du système, lu par la webview (`Intl.DateTimeFormat().resolvedOptions().timeZone`) et revalidé en Rust | `app/src/lib/calendar-format.ts` (`systemTimeZone`) |
 | Vues extensibles (`CALENDAR_VIEWS` : jours affichés, pas de navigation) ; semaine au premier jour de la langue (`firstDayOfWeek`) ; une réponse dépassée est ignorée | `app/src/lib/calendar.svelte.ts`, `app/src/lib/calendar-dates.ts` |
-| Chevauchements : un groupe d'événements qui se recoupent se partage la largeur, première colonne libre, extension sur les colonnes libres, durée minimale `MIN_EVENT_MINUTES` ; découpage aux minuits ; bandeau pour la journée entière et les événements d'au moins 24 h, barres sur des lignes distinctes | `app/src/lib/calendar-layout.ts` |
+| Chevauchements : un groupe d'événements qui se recoupent se partage la largeur, première colonne libre, extension sur les colonnes libres, durée minimale `MIN_EVENT_MINUTES` ; tâche à heure fixe placée avec les événements de son jour comme un événement de `TASK_MINUTES` (`layoutDay`) ; découpage aux minuits ; bandeau pour la journée entière et les événements d'au moins 24 h, barres sur des lignes distinctes | `app/src/lib/calendar-layout.ts` |
 | Heures au format de la langue (12 ou 24 h, `Intl`), titre de la période | `app/src/lib/calendar-format.ts` |
 | Bascule Courrier / Agenda, barre de l'agenda | `app/src/lib/visible-actions.ts` (`viewSwitchActions`, `calendarToolbar`), `Sidebar.svelte`, `CalendarView.svelte`, `MiniCalendar.svelte`, `CalendarList.svelte` |
 
@@ -871,6 +871,10 @@ Décisions : ADR-018 ; flux de l'import d'un carnet (ADR-012).
 | Bilan sans construire les objets (`count_calendar_import`) : mêmes chiffres que le plan (même parcours `walk`), objets de l'agenda passés par référence, titres d'au plus `MAX_UPDATED_TITLES` objets modifiés | `crates/domain/src/calendar/import.rs` |
 | Écriture par lot (`CalendarStore::import_objects`) : tout ou rien dans une transaction (`UnknownCalendar`, `DuplicateUid`, `UnknownObject`) ; lecture par `UID` dans tous les agendas (`CalendarQuery::entries_with_uids` : identifiants et `UID` lus d'abord, contenu des seuls objets cherchés) ; suite `calendar_import_contract` jouée contre le faux et SQLite | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/calendar.rs`, `crates/test-support/src/calendar_store_contracts.rs` |
 | Cas d'usage, quel que soit l'origine des octets et le décodeur (entrée `DecodedCalendar`) : source (`CalendarImportOrigin` : fichier ou pièce jointe, traduite en `ImportSource`) ; aperçu chiffré pour chaque agenda et pour un nouvel agenda (`PreviewCalendarImport` : objets lus une fois, rangés par agenda, comptés sans copie, titres des objets modifiés) ; import (`ApplyCalendarImport`) dans un agenda existant ou un nouvel agenda (`CreateCalendar` : nom libre, compte existant), plan recalculé contre l'agenda relu, relu et recalculé si l'agenda change avant l'écriture (`plan_outdated`, au plus `MAX_CALENDAR_IMPORT_ATTEMPTS`), nouvel agenda retiré si l'import échoue | `crates/application/src/calendar/import.rs` |
+| Tâches du fichier (`DecodedTasks`) : fichier de tâches seules importable (`check_file_importable`) ; plan par liste (`plan_task_import`, `count_task_import`) : tâche absente ajoutée ; même contenu (`same_task_content` : hors `DTSTAMP`, `LAST-MODIFIED`, `CREATED`) ou version plus ancienne (`task_revision` : `SEQUENCE` puis `DTSTAMP` lus au premier niveau des propriétés gardées, lignes repliées recollées, valeur illisible comptée zéro) : ignorée ; sinon remplacée ; `UID` répété ignoré ; d'une pièce jointe, aucune tâche connue remplacée et rappels de l'expéditeur retirés, ceux du modèle (rapportés à l'échéance ou à un instant fixé) comme ceux gardés opaques (`Task::without_reminders`), parente gardée seulement si elle est ajoutée par le même import, sinon premier niveau (`Task::without_parent`), nouvelle tâche dont l'`UID` est déjà cité comme parente dans la liste ignorée (`parents`, lus de `task_links` par le cas d'usage) ; fichier choisi : rappels et parentés du fichier gardés | `crates/domain/src/tasks/import.rs`, `crates/domain/src/calendar/import.rs` |
+| Tâches lues par `UID` dans toutes les listes (`TaskQuery::tasks_with_uids`) ; écriture par lot (`TaskStore::import_tasks`) : tout ou rien (`UnknownList`, `UnknownTask`, `DuplicateUid`) ; suite `task_import_contract` jouée contre le faux et SQLite ; d'une pièce jointe, parentes citées par chaque liste lues de ses liens (`TaskQuery::task_links`) pour le plan ; aperçu par liste, la liste par défaut d'abord (`PreviewTaskImport`), import dans une liste existante, plan recalculé si la liste change (`ApplyTaskImport`, `task_plan_outdated`) | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/tasks.rs`, `crates/test-support/src/tasks_contracts.rs`, `crates/application/src/tasks/import.rs` |
+| Tâches d'un fichier dans l'IPC : aperçu avec une partie tâches (`CalendarImportPreviewDto.tasks`, `TaskImportPreviewDto` : lues, illisibles, bilan et nom de chaque liste, la liste par défaut d'abord), fichier de tâches seules accepté (`check_file_importable`, aucune lecture des agendas) ; `apply_calendar_import(token, destination?, task_list?)` : chacun exigé seulement si le fichier en porte (`invalid` `calendar` ou `task_list`, aperçu rendu), aucun agenda créé sans événement, liste revalidée (`TaskListId::new`), tâches écrites après les événements, `AppState::task_list_changed` après un import qui écrit des tâches ; bilan `CalendarImportOutcomeDto` (`calendar`, `task_list`, `tasks` optionnels) ; pièce jointe : même chemin (`preview_decoded`) | `app/src-tauri/src/calendar/import.rs`, `app/src-tauri/src/ipc.rs` |
+| Interface : « Mes tâches » créée avant l'aperçu (`ensureDefaultTaskList`), proposée d'office ; « Mettre les tâches dans » et bilan des tâches dans la fenêtre d'import, agenda masqué pour un fichier sans événement ; import possible si l'agenda ou la liste reçoit quelque chose ; bilan combiné (`importNotice`) | `app/src/lib/calendar-import.svelte.ts`, `app/src/components/CalendarImportDialog.svelte`, `app/src/lib/task-files.ts` |
 | Commandes IPC `preview_calendar_import` (sélecteur natif, fichier ordinaire lu en Rust, `MAX_ICALENDAR_BYTES` vérifié avant lecture et lecture bornée, `read_bounded_file` commun avec l'import d'un carnet ; décodage hors des fils asynchrones ; aperçu chiffré et jeton ; nom de fichier nettoyé), `apply_calendar_import` (destination revalidée par le domaine avant de consommer le jeton : `CalendarId::new`, `CalendarName::new`, `LabelColor::parse`, `AccountId::new` ; jeton à usage unique, rendu après un échec ; rappels replanifiés), `discard_calendar_import` ; `preview_decoded` pour toute autre source d'octets, source gardée avec le jeton jusqu'à l'import ; titres des objets modifiés nettoyés (`server_text`, `CalendarImportTargetDto.updated_titles`) ; créneau d'aperçu générique (`PendingImport<T>`) partagé avec l'import d'un carnet ; codes `calendar_import_too_large`, `calendar_import_too_many_events`, `calendar_import_unknown_format`, `calendar_import_read_failed`, `calendar_import_expired`, `calendar_import_no_events`, `calendar_import_not_an_agenda`, `calendar_import_conflict` | `app/src-tauri/src/calendar/import.rs`, `app/src-tauri/src/contact_import.rs`, `app/src-tauri/src/ipc.rs` |
 | Interface : « Importer un agenda… » dans « Plus… » sous la liste des agendas (`calendarListActions().more`), commande `calendar.import` ; aperçu (fichier, nombre d'événements, agenda de destination ou nouvel agenda nommé d'après le fichier, ajoutés, mis à jour, laissés de côté, illisibles, titres des événements modifiés dans l'agenda choisi), import impossible sans rien à écrire ou sans nom, erreur gardée pour réessayer | `app/src/lib/calendar-import.svelte.ts`, `CalendarImportDialog.svelte`, `visible-actions.ts` (`calendarListActions`), `app/src/lib/app.svelte.ts` |
 
@@ -900,7 +904,13 @@ Décisions : ADR-018 ; flux de l'import d'un carnet (ADR-012).
   (aperçu par agenda, nouvel agenda, nom pris, agenda modifié pendant
   l'import, abandon, nouvel agenda retiré, pièce jointe sans effet sur
   une réunion de l'utilisateur ni sur un rendez-vous organisé par un
-  tiers, billet sans organisateur mis à jour).
+  tiers, billet sans organisateur mis à jour) ;
+  `crates/application/src/tasks/import/tests.rs` (pièce jointe qui ne
+  prend pas une sous-tâche de la liste).
+- Tâches d'une pièce jointe : parentes hors du fichier retirées, tâche
+  attendue comme parente ignorée, par le plan
+  (`crates/domain/src/tasks/import/tests.rs`) et par le vrai décodeur
+  (`crates/adapters/calendar/tests/tasks.rs`).
 - Commandes : `app/src-tauri/src/calendar/import/tests.rs` (codes,
   destination revalidée, lecture bornée, jeton).
 - Fuzzing : `fuzz/fuzz_targets/calendar_import.rs` (décodage puis plan,
@@ -1108,29 +1118,54 @@ l'adaptateur).
 | Répétition du brouillon (`Repeat` : `Never`, `Simple`, `Keep`) : `Keep` ou choix identique garde la règle (fin réécrite si le début change de forme, `retimed_rule`), un autre choix la remplace, `Never` retire règle et dates | `crates/domain/src/calendar/edit.rs` (`apply`) |
 | Portées (`EditScope`) : « cet événement » (occurrence modifiée `RECURRENCE-ID` copiée de la série ou existante, `SEQUENCE` + 1 ; suppression : `EXDATE`, occurrence modifiée retirée) ; « celui-ci et les suivants » (ancienne série : `UNTIL` la veille d'une journée entière, une seconde avant sinon, en UTC pour un fuseau ; dates et occurrences modifiées à partir de la date retirées ; nouvelle série d'`UID` reçu, `COUNT` restant compté par le port d'expansion par fenêtres bornées, exceptions reprises si l'heure ne change pas ; depuis la première date : « tous ») ; « tous » (série décalée d'autant de jours que l'occurrence, exceptions gardées si le début ne change pas) ; clé revalidée (occurrence modifiée de l'objet, ou engendrée par la série : `NotAnOccurrence`) ; une occurrence seule ne change pas d'agenda (`OccurrenceMove`) | `crates/domain/src/calendar/series.rs` |
 | Cas d'usage : lire une occurrence (`ReadOccurrence`), la modifier (`UpdateOccurrence` : nouvelle série créée avant la coupe de l'ancienne), la supprimer (`DeleteOccurrence`) | `crates/application/src/calendar/events.rs` |
+| Tâche répétée : règle appliquée à l'échéance (`TaskInput::rule`, sans échéance `RuleWithoutDue`, règle acceptée pour sa forme : `check_rule_fits`, celle des événements) ; saisie par le même choix (`TaskDraft::repeat` : `Never` arrête la répétition, `Simple`, `Keep` ou choix identique garde la règle, `InvalidRepeat`) ; présentation (`task_repeat_view`, `rule_repeat_view` commun aux événements) | `crates/domain/src/tasks/task.rs`, `crates/domain/src/tasks/edit.rs`, `crates/domain/src/tasks/repeat.rs`, `crates/domain/src/calendar/repeat.rs` |
+| Tâche répétée cochée (`complete_task`) : l'occurrence faite devient une nouvelle tâche faite, sans règle, d'`UID` reçu, à l'échéance cochée ; la tâche répétée garde son `UID` et sa règle et avance à l'échéance suivante (premier début après l'échéance, calculé par `RecurrenceExpander` sur au plus `MAX_NEXT_DUE_SEARCH_WINDOWS` périodes de `MAX_EXPANSION_DAYS` jours), à faire ; `COUNT` décompté ; dernière occurrence (`COUNT` épuisé, `UNTIL` passé, rien dans la borne) ou tâche déjà faite : la tâche elle-même est cochée, sans suivante | `crates/domain/src/tasks/repeat.rs` |
+| Sous-tâches d'une tâche répétée cochée (`subtasks_on_completion`) : tâche avancée, ses sous-tâches faites ou en cours remises à faire (`Task::restarted` : sans fin ni avancement, révision augmentée), avec ou sans « Cocher aussi les sous-tâches » ; elles gardent leur `RELATED-TO` vers l'`UID` de la tâche répétée, l'occurrence faite (nouvel `UID`) n'en a aucune ; tâche qui n'avance pas (non répétée, dernière occurrence) : sous-tâches à faire cochées sur demande seulement | `crates/domain/src/tasks/repeat.rs`, `crates/domain/src/tasks/task.rs` |
+| Écriture d'une tâche répétée cochée en une transaction (`TaskStore::advance_task` : tâche avancée et sous-tâches remises à faire à leur place, tâche faite en fin de liste, toutes marquées à synchroniser, refus sans effet : tâche ou sous-tâche absente de la liste, `UID` pris) ; d'une tâche qui n'avance pas cochée avec ses sous-tâches, de même (`TaskStore::complete_tasks` : la tâche et ses sous-tâches cochées à leur place, toutes marquées à synchroniser, liste en lecture seule ou refus sur la dernière sous-tâche sans effet ; pas de borne : la transaction unique rend le coût d'une longue liste négligeable), contrat joué contre le faux et SQLite ; règle stockée dans le JSON de la tâche (`RuleRecord`) ; cas d'usage `CompleteTask` (`execute`, `with_subtasks`) | `crates/domain/src/ports.rs`, `crates/adapters/sqlite/src/tasks.rs`, `crates/adapters/sqlite/src/tasks/record.rs`, `crates/test-support/src/tasks_contracts.rs`, `crates/application/src/tasks.rs` |
+| `RRULE` d'un VTODO lue seulement si elle part de l'échéance (pas de `DTSTART`, échéance lisible, règle acceptée pour elle, `UNTIL` ramené à sa forme), opaque sinon ; une tâche répétée dans Norelly n'écrit ni `DTSTART` ni autre `RRULE` opaques | `crates/adapters/calendar/src/todo.rs` (`due_rule`, `append_opaque`) |
 | Commandes : clé d'occurrence relue strictement (`AAAA-MM-JJ`, `AAAA-MM-JJTHH:MM:SS`, fuseau), `UID` de la nouvelle série tiré par `getrandom` ; refus en codes (`event_occurrence_move`, `invalid_input` sur `event_repeat` ou `event`, `not_found` sur `event`) ; répétition dans `EventDraftDto` (`RepeatInputDto`) et `CalendarEventDto` (`RepeatDto`, `occurrence`) | `app/src-tauri/src/calendar/occurrences.rs` (`get_calendar_occurrence`, `update_calendar_occurrence`, `delete_calendar_occurrence`), `app/src-tauri/src/calendar/events.rs` |
+| Tâche répétée par commande : `TaskDto.repeat` (présentation `task_repeat_view`), `TaskDraftDto.repeat` (`RepeatInputDto` revalidé, date de fin illisible ou refus de la règle : `invalid_input` sur `task_repeat`, sans échéance : sur `task_due`) ; `set_task_done` et `complete_task_with_subtasks` cochés par `CompleteTask` (`UID` de l'occurrence faite tiré par `getrandom`, fuseau de l'utilisateur), liste marquée à synchroniser | `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs`, `crates/application/src/tasks.rs` |
+| Champ « Répéter » partagé par l'événement et la tâche (`RepeatField`, libellés selon le jour de l'échéance, grisé sans échéance) ; « Se répète : … » sous le titre ; une tâche répétée cochée reste à faire, les tâches faites relues ; cochée sans la question des sous-tâches (`requestDone`), avancement de ses sous-tâches relu | `app/src/components/RepeatField.svelte`, `app/src/components/TaskDialog.svelte`, `app/src/components/TasksView.svelte`, `app/src/lib/tasks.svelte.ts` |
 | Champ « Répéter » (choix simples libellés selon le jour du début, personnalisée, règle reçue résumée et gardée), résumé de la fiche, occurrence ouverte à sa date | `app/src/lib/repeat.ts`, `app/src/lib/event-editor.svelte.ts`, `EventDialog.svelte`, `EventDetailsDialog.svelte`, `App.svelte` (`onOpen`) |
 | Question de portée réutilisable (`ScopeQuestion.ask`, « cet événement » retiré si la répétition ou l'agenda changent) avant d'enregistrer ou de supprimer une occurrence | `app/src/lib/recurring-scope.svelte.ts`, `RecurringScopeDialog.svelte` |
 
 ### Clés des messages
 
-`repeat_*`, `scope_*`, `event_field_repeat`, `field_event_repeat`, `err_event_occurrence_move`, `err_event_series_read_only`, `event_series_read_only`.
+`repeat_*`, `scope_*`, `event_field_repeat`, `field_event_repeat`, `field_task_repeat`, `tasks_repeats`, `tasks_repeat_needs_due`, `err_event_occurrence_move`, `err_event_series_read_only`, `event_series_read_only`.
 
 ### Vérifications et compléments
 
 - Domaine : `repeat.rs` (présentation simple ou personnalisée, règle
   construite et relue, refus), `edit.rs` (répétition à la création et à
-  la modification, fin réécrite en journée entière), `series/tests.rs`
+  la modification, fin réécrite en journée entière), `tasks/repeat/tests.rs`
+  (tâche répétée cochée, `COUNT`, dernière occurrence, recherche
+  bornée), `tasks/edit.rs` et `tasks/task/tests.rs` (répétition d'une
+  tâche saisie, gardée, arrêtée, refusée), `series/tests.rs`
   (chaque portée, première date, occurrence modifiée existante, `COUNT`
   au-delà d'une fenêtre bornée, journée entière, flottant, clé inconnue,
   occurrence seule).
 - Cas d'usage : `crates/application/src/calendar/events/tests.rs`
-  (occurrence lue, portées, déplacement, découpage refusé sans effet).
+  (occurrence lue, portées, déplacement, découpage refusé sans effet),
+  `crates/application/src/tasks/tests.rs` (tâche répétée cochée jusqu'à
+  sa dernière occurrence, sous-tâches remises à faire).
+- Stockage et traducteur : `task_store_contract` (`advance_task`, sous-tâches
+  comprises) et `task_sync_store_contract` (avance marquée à synchroniser)
+  contre le faux et SQLite, exemples répétés de `other_tasks` relus à
+  l'identique ; `crates/adapters/calendar/tests/tasks.rs` (règle lue,
+  gardée opaque, remplacée).
 - Commandes contre SQLite réel (`app/src-tauri/src/calendar/events/tests.rs`) :
   série créée et relue, occurrence lue, modifiée, découpée, supprimée,
   clés refusées ; `occurrences.rs` (lecture stricte des clés).
+- Commandes des tâches (`app/src-tauri/src/tasks/tests.rs`) : tâche répétée
+  aux sous-tâches avancée par la case ou par « Cocher aussi les sous-tâches ».
+- Injection SQL : `crates/application/tests/hostile_message_sql.rs`
+  (`trapped_task_updates_cannot_alter_the_database` : tâche répétée
+  piégée cochée, sous-tâches remises à faire, occurrence faite à l'`UID`
+  piégé ; réimport d'un fichier en version plus récente ; priorité et
+  tâche en cours ; lecture de l'agenda).
 - Interface : `repeat.test.ts`, `recurring-scope.test.ts`,
-  `event-editor.test.ts`.
+  `event-editor.test.ts`, `tasks.test.ts` (tâche répétée cochée sans
+  question, sous-tâches remises à faire).
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (série
   quotidienne, « cet événement », « les suivants », « tous »).
 
@@ -1185,6 +1220,56 @@ lancement, regroupés), ADR-015 (notifications natives).
 - Scénario de bout en bout : `app/e2e/specs/calendar.e2e.mjs` (rappel
   ajouté, fiche, rappel retiré, panneau des rappels).
 
+## Tâches : échéances dans l'agenda et rappels
+
+Décisions : ADR-018 (agenda, rappels seulement quand Norelly tourne,
+rattrapage au lancement), ADR-015 (notifications natives).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Rappels d'une tâche : décalage de l'échéance (`RELATED=END`) ou instant fixé, dix au plus ; un décalage du début est refusé (gardé opaque par le traducteur) ; un décalage saisi est rapporté à l'échéance | `crates/domain/src/tasks/task.rs` (`TaskError::Reminder`), `edit.rs` (`on_due`) |
+| VALARM d'un VTODO lus et écrits : affichés, rapportés à l'échéance ou à un instant fixé, dans le modèle ; les autres opaques | `crates/adapters/calendar/src/todo.rs` (`due_anchored`) |
+| Jour d'échéance tel qu'écrit, jours lus élargis de deux jours (écart entre fuseaux), tâche placée si son échéance tombe dans la période (date seule : sur la journée), ordre de l'agenda ; aucune copie en événement | `crates/domain/src/tasks/agenda.rs` (`due_day`, `DueDays`, `in_period`, `sort_agenda`) |
+| Rappels dus et prochaine échéance d'une tâche, tant qu'elle n'est ni faite ni annulée ; clé du rappel : la tâche et son échéance (`ReminderSource::Task`) | `agenda.rs` (`rings`, `task_due_reminder`, `task_next_reminder`), `crates/domain/src/calendar/reminder.rs` (`ReminderSource`) |
+| Port de requête : tâches par jour d'échéance (index `tasks.due_day`), par jour puis ordre d'ajout, au plus `MAX_AGENDA_TASKS` par lecture, suite au curseur (`DueCursor`, `DueTasks::next`) ; toutes pour l'agenda (troncature journalisée sans rien des tâches), seulement celles qui sonnent et ont un rappel pour les rappels (`DueScope` : ni faites, ni annulées, au moins un rappel), lues en entier page par page par le planificateur (`for_each_due_task`) : des tâches faites, sans rappel ou à rappel reçues en masse ne masquent pas les autres ; colonnes de texte d'une tâche (JSON, propriétés inconnues, `UID`, parente) chargées seulement en deçà de leur borne, ligne écartée sinon ; état des rappels dus des tâches (`task_reminders`), mêmes règles que ceux des événements, supprimé avec la tâche | `crates/domain/src/ports.rs` (`TaskQuery::tasks_due`), `crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`, migration 42 |
+| Lecture des tâches d'une période ; passage du planificateur, présentation, report et acquittement des rappels de tâche par le même mécanisme (tâche supprimée, faite ou annulée : rappel acquitté) ; une tâche à rappel sonne malgré la masse des autres (`tache_plus_tardive_sonne_malgre_la_masse_des_rappels`) | `crates/application/src/tasks/agenda.rs` (`ReadAgendaTasks`), `crates/application/src/calendar/reminders.rs` |
+| Commandes : `read_calendar_tasks` (jours et fuseau revalidés) ; rappel désigné par la tâche (`task`) au lieu de l'agenda, revalidé ; une tâche écrite ici (`AppState::task_list_changed`) recalcule les rappels | `app/src-tauri/src/calendar/agenda_tasks.rs`, `reminders.rs`, `state.rs` |
+| Rappels saisis dans la fiche d'une tâche (`TaskDraftDto.reminders` : absent garde ceux de la tâche, liste vide les retire, au plus `MAX_REMINDERS_PER_EVENT`, chacun revalidé, refus `task_reminders`) et rendus (`TaskDto.reminders`) | `app/src-tauri/src/tasks.rs` (`draft_of`, `task_dto`), `ipc.rs` |
+| Interface : choix des rappels rapportés à l'échéance (`ReminderAnchor` `due`, composant des événements réutilisé) ; tâches de la période lues avec les événements, une année pour le planning, cochables, ouvertes par leur identifiant ; réglage « Tâches » retenu (`CALENDAR_TASKS_KEY`) ; alerte d'une tâche : échéance, clé propre, ouvre la tâche | `app/src/lib/event-reminders.ts`, `tasks.svelte.ts` (`TaskReminders`), `calendar.svelte.ts`, `calendar-planning.ts` (`withTasks`), `reminders.svelte.ts` (`isTaskAlert`, `alertKey`), `app.svelte.ts` (`openTaskById`, `calendar.toggle-tasks`), `visible-actions.ts`, `components/CalendarTask.svelte`, `CalendarView.svelte`, `CalendarMonth.svelte`, `CalendarPlanning.svelte`, `TaskDialog.svelte`, `RemindersDialog.svelte` |
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/tasks/agenda/tests.rs`
+  (`les_rappels_ne_lisent_que_les_taches_a_rappel`),
+  `tasks/task/tests.rs` (`rappels_rapportes_a_l_echeance_ou_a_un_instant`),
+  `tasks/edit.rs` (`rappels_ramenes_a_l_echeance`).
+- Traducteur : `crates/adapters/calendar/tests/tasks.rs`
+  (`rappels_de_l_echeance_lus_et_reecrits`).
+- Contrats : `crates/test-support/src/tasks_contracts.rs` (`tasks_due`,
+  `due_tasks_contract` : tâches sans rappel en masse, pagination au
+  curseur),
+  `reminder_contracts.rs` (rappel d'une tâche), joués contre les faux et
+  SQLite ; montée depuis la version 40
+  (`upgrading_from_v40_fills_task_due_days`), rappels supprimés avec leur
+  tâche ; colonnes trop grosses non chargées
+  (`crates/adapters/sqlite/src/tasks/tests.rs`,
+  `oversized_text_columns_are_not_loaded`).
+- Cas d'usage : `crates/application/src/tasks/agenda/tests.rs`,
+  `calendar/reminders/tests.rs` (`rappels_d_une_tache_comme_ceux_d_un_evenement`).
+- Injection SQL : `crates/application/tests/hostile_message_sql.rs`
+  (`trapped_task_updates_cannot_alter_the_database` : tâches piégées
+  lues par l'agenda, faites ou non).
+- Commandes contre SQLite réel : `app/src-tauri/src/calendar/agenda_tasks/tests.rs`,
+  `reminders/tests.rs` (`rappel_d_une_tache_presente_reporte_et_ignore`).
+  `app/src-tauri/src/tasks/tests.rs` (`rappels_saisis_gardes_ou_retires`).
+- Interface : `app/src/lib/event-reminders.test.ts`, `tasks.test.ts`
+  (rappels saisis dans la fiche), `calendar.test.ts` (tâches dans
+  l'agenda), `calendar-planning.test.ts`, `reminders.test.ts`,
+  `app-tasks.test.ts` ; de bout en bout : `app/e2e/specs/tasks.e2e.mjs`
+  (tâche dans l'agenda), capture `calendar-tasks`.
+
 ## Agenda : déplacer et redimensionner un événement à la souris
 
 Fiche : [agenda.md](../fonctionnel/agenda.md) (« Déplacer ou changer la
@@ -1231,6 +1316,8 @@ du carnet).
 | Fichier d'export : un VCALENDAR sans `METHOD`, `VERSION`, `PRODID`, `X-WR-CALNAME` (nom de l'agenda, échappé), un VTIMEZONE par fuseau utilisé avant les événements, chaque événement horodaté (`DTSTAMP` gardé, sinon celui de l'export), propriétés inconnues réécrites, lignes pliées à 75 octets ; lien vers un mail jamais écrit ; relu par `decode`, mêmes objets | `crates/domain/src/ports.rs` (`CalendarCodec::encode_calendar`), `crates/adapters/calendar/src/codec.rs` (`encode_calendar`, `Mode`) |
 | Tous les objets d'un agenda, affiché ou masqué, bornés (un de plus que la borne, pour la détecter) | `crates/domain/src/ports.rs` (`CalendarQuery::calendar_objects`), `crates/adapters/sqlite/src/calendar.rs` |
 | Export : agenda lu, contrôlé et mis en forme (hors du runtime async) avant d'ouvrir le sélecteur ; liens vers un mail retirés | `crates/application/src/calendar/export.rs` (`ExportCalendar`) |
+| Commande `export_task_list` (liste revalidée, fichier préparé avant le sélecteur d'enregistrement, écrit de façon atomique ; codes `task_list_export_empty`, `task_list_export_too_large`, `not_found` `task_list`) ; « Exporter… » dans le menu « ⋯ » de chaque liste, bilan ou refus affiché (`exportTaskList`) ; lien vers un mail retiré avant l'export (`Task::without_mail_link`) | `app/src-tauri/src/tasks/export.rs`, `app/src/components/TaskLists.svelte`, `app/src/lib/task-files.ts`, `crates/application/src/tasks/export.rs` |
+| Export d'une liste de tâches : toutes ses tâches, faites comprises, par ordre d'ajout, lues page après page (un de plus que la borne) ; liste vide refusée (`Empty`), au-delà de `MAX_TASK_EXPORT_TASKS` refusée (`TooLarge`) ; nom proposé tiré du nom de la liste par la règle de l'agenda ; un VTODO par tâche, propriétés inconnues réécrites, horodatage ajouté s'il manque, mis en forme hors du runtime async | `crates/domain/src/tasks/export.rs` (`check_task_list_export`, `task_list_file_name`), `crates/application/src/tasks/export.rs` (`ExportTaskList`), `crates/adapters/calendar/src/todo.rs` (`encode_task_list`) |
 | Événement envoyé : objet entier (série et occurrences modifiées), `METHOD:PUBLISH`, horodaté de l'envoi, lien vers un mail retiré ; rangé dans le stockage des pièces jointes du compte qui envoie, type `text/calendar` recalculé d'après l'extension ; brouillon sans destinataire, titre en sujet | `crates/application/src/calendar/export.rs` (`EventForMail`), `app/src-tauri/src/calendar/export.rs` (`prepare_event_mail`, `event_draft`), `app/src-tauri/src/compose.rs` (`content_type_of`) |
 | Commandes : identifiants revalidés (`CalendarId::new`, `check_uid`, `AccountId::new`) ; chemin choisi dans le sélecteur du système, jamais par l'interface ; écriture atomique (temporaire privé, synchronisé, renommé ; cible intacte en cas d'échec) ; refus en codes `calendar_export_empty`, `calendar_export_too_large`, `not_found` (`calendar`, `event`, `account`) | `app/src-tauri/src/calendar/export.rs` (`export_calendar`, `share_error`), `app/src-tauri/src/contact_export.rs` (`ExportFile`) |
 | « Exporter… » dans le menu « ⋯ » de chaque agenda, bilan sous la liste ; « Envoyer par mail » dans la fiche d'un événement (lecture seule comprise), proposé s'il y a un compte ; éditeur ouvert sur le brouillon | `CalendarList.svelte`, `app/src/lib/calendar-manage.svelte.ts` (`exportCalendar`), `EventDetailsDialog.svelte`, `app/src/lib/event-editor.svelte.ts` (`canMail`, `sendByMail`), `app/src/lib/app.svelte.ts` (`mailEvent`) |
@@ -1562,8 +1649,11 @@ ADR-014).
 | Découverte : table des fournisseurs, puis cible SRV `_caldavs._tcp` (`srv_server`), enfin adresse bien connue et racine du serveur saisi (`discovery_candidates`, `CandidateSource`) ; aucune recherche SRV depuis le serveur d'un fournisseur connu (`srv_lookup_wanted`) ; refus `401` ou `403` (`CalDavError::Unauthorized`) d'une adresse essayée avec le secret : arrêt, aucun autre hôte essayé, même reçu avant tout envoi du secret (`403` direct, `401` sans défi Basic) ; `404`, `5xx` ou réponse sans agenda : adresse suivante ; hôte à confirmer sondé sans identifiants qui refuse ainsi : adresse suivante (`OnlineCalendars::explore`, `status_error`) ; mot de passe envoyé seulement après un défi `401` Basic ; toute adresse suivie (citée, redirection, `MAX_DAV_REDIRECTS` au plus) admise par l'origine du secret (`SecretOrigin::allows`, `SecretOrigin::cite`) | `remote.rs`, `crates/domain/src/discovery.rs` (`SrvService::Caldavs`), `crates/adapters/webdav/src/caldav.rs` |
 | Hôte à confirmer avant l'envoi du secret : cible SRV qui n'est ni l'origine saisie (hôte et port, `DavUrl::same_origin`) ni un hôte du fournisseur connu du domaine, ou mot de passe du courrier vers un hôte qui n'est ni le serveur ni un hôte autorisé du fournisseur du domaine (`requires_host_confirmation`) ; sondé sans identifiants (`CalDavClient::probe`), montré (`confirmation_host`) ; confirmé ou écarté (« Ne pas envoyer » : origine écartée pour toute la découverte, adresse suivante essayée) avec l'hôte montré et l'identifiant de l'étape (`DiscoveryStep::ConfirmHost { step }`, `confirm_step`), seulement comparés à ceux gardés en Rust (`OnlineCalendarError::HostChanged` s'ils diffèrent, rien d'envoyé ni retiré ; l'interface oublie alors la recherche, `forgetOnlineCalendarSearch`) ; une étape à la fois (`DiscoveryState::Exploring`), numéro de recherche (`generation`) : une étape lente d'une recherche remplacée ou oubliée n'est jamais remise, son exploration s'arrête avant toute nouvelle requête (`is_current`), la liaison n'oublie que la découverte qu'elle relie et, sous le verrou de synchronisation du compte, refuse un compte déjà relié avant tout accès au trousseau (`AlreadyLinked` : le secret en service n'est jamais remplacé) ; liaison en échec : mot de passe effacé du trousseau, sauf si le compte se trouve relié avec exactement les réglages de cette liaison (enregistrée avant l'erreur : erreur rendue, mot de passe gardé), le mot de passe du courrier est lu au trousseau après l'inscription de la découverte dans l'état `DiscoveryState::ReadingSecret` (refusé par la confirmation et la liaison ; un oubli, une purge ou une nouvelle recherche pendant la lecture l'emportent, le secret lu est oublié ; lecture en échec : découverte retirée), une confirmation rejouée ne retire pas les agendas trouvés ; découverte gardée `DISCOVERY_TTL_SECONDS` au plus (`discovery_expired`, horloge en paramètre), purgée pour tous les comptes à chaque découverte et à chaque réveil du planificateur (`purge_expired_discoveries`), oubliée à la fermeture de la fenêtre ; délai de purge : sans fermeture de la fenêtre ni nouvelle découverte, le secret d'une découverte échue reste en mémoire jusqu'au réveil suivant du planificateur, soit environ `DISCOVERY_TTL_SECONDS` + `MAX_CALENDAR_SYNC_SLEEP` (10 + 5 min), davantage si une synchronisation longue retarde ce réveil ; une découverte échue n'est plus reprise (confirmation, refus, liaison : `discovery_expired` vérifié à chaque appel) | `remote.rs`, `crates/adapters/webdav/src/caldav.rs` (`probe`), `client.rs` (`send_anonymous`), `crates/application/src/calendar/online.rs` (`OnlineCalendars::discover`, `confirm_host`, `skip_host`, `forget_discovery`, `purge_expired_discoveries`, `run_calendar_sync_scheduler`, `DiscoveryStep`) |
 | « Même mot de passe que le courrier » refusé pour un compte OAuth (`OnlineCalendarError::MailPasswordOAuth`, code `online_calendar_mail_password_oauth`) : la clé du courrier y garde le jeton de rafraîchissement ; case masquée dans la fenêtre | `online.rs` (`OnlineAccount`), `app/src-tauri/src/calendar/online.rs`, `OnlineCalendarDialog.svelte` |
-| Agendas proposés : collections d'événements seulement (`accepts_events`, listes de tâches écartées), lecture seule sans `write-content` (`writable`), nom nettoyé et couleur relue (`clean_calendar_name`, `parse_calendar_color`), agenda par défaut (`schedule-default-calendar-URL`) relié à l'agenda principal du compte (`proposed_calendars`, `plan_links`) ; choix revalidé parmi la dernière découverte gardée en Rust (`chosen_calendars`, `LinkChoiceError`) | `remote.rs`, `crates/application/src/calendar/online.rs` |
-| Synchronisation : la dernière modification gagne (`last_modified`, révision et date posées par déclencheur), rien ne disparaît sans suppression d'un côté, écritures conditionnelles (`If-Match`, `If-None-Match: *`), jeton `sync-collection` refusé : liste complète ; état de la collection retenu seulement après une synchronisation achevée (un agenda en lecture seule n'attend aucune écriture : ses objets d'ici restent ici, `guard_actions`) ; objets du serveur lus hors du runtime async en au plus `OBJECT_READ_TIMEOUT`, au-delà laissés de côté (`read_off_runtime`, `ReadTimedOut`) ; au plus `MAX_READ_TIMEOUTS_PER_SYNC` lectures trop longues par synchronisation d'un compte, les objets restants remis au passage suivant, jamais supprimés ; marques propres au poste jamais reprises du serveur (`pulled_object`, `CalendarObject::with_local_marks_of`) ; adresses d'agenda relues en base revalidées contre l'origine des réglages avant tout envoi du secret, sinon signalées et sautées (`allowed`) ; bornes `MAX_REMOTE_OBJECTS`, `MAX_OBJECT_BYTES`, `MAX_MULTIGET_HREFS` | `remote.rs`, `crates/domain/src/calendar/object.rs`, `crates/application/src/calendar/online.rs`, `crates/application/src/calendar.rs` (`read_off_runtime`), `crates/adapters/webdav/src/caldav.rs`, `crates/adapters/sqlite/src/calendar/remote.rs` |
+| Agendas proposés : collections d'événements seulement (`accepts_events` ; les listes de tâches sont proposées à part, ligne suivante), lecture seule sans `write-content` (`writable`), nom nettoyé et couleur relue (`clean_calendar_name`, `parse_calendar_color`), agenda par défaut (`schedule-default-calendar-URL`) relié à l'agenda principal du compte (`proposed_calendars`, `plan_links`) ; choix revalidé parmi la dernière découverte gardée en Rust (`chosen_calendars`, `LinkChoiceError`) | `remote.rs`, `crates/application/src/calendar/online.rs` |
+| Listes de tâches (complément du 2026-12-04) : collections dont l'ensemble des composants cite `VTODO` proposées à part (`accepts_tasks`, `proposed_task_lists`, `RemoteCalendar::tasks`, `DiscoveryStep::Calendars` et `OnlineCalendarSearchDto.task_lists`), une collection mixte l'étant aussi comme agenda ; choix des agendas et des listes revalidé parmi la dernière découverte, des listes seulement admis, rien refusé (`chosen_collections`) ; chaque liste reliée à une nouvelle liste locale nommée sans collision (`plan_task_list_links`) ; liaison défaite si les listes ne peuvent pas être reliées (`link_with_task_lists`) ; même moteur que les agendas, plan générique (`SyncObject`, `plan_sync`, `guard_actions`, `remote_view`, `fetch`), ressource reprise seulement si elle porte une seule tâche (`read_task_resource`), et comme événement seulement si elle ne porte aucune tâche, lue ou écartée (`read_resource` ; symétrique pour une liste, `read_task_resource`) : ressource mixte non conforme marquée (`FetchedResource::foreign_part`), laissée de côté, jamais réécrite ni supprimée, même reliée et modifiée ou supprimée ici (`plan_sync` : remise à plus tard, version jamais retenue ; suppression ici sans suppression sur le serveur), tests `a_resource_that_also_holds_a_task_is_never_rewritten`, `a_linked_event_whose_server_version_gains_a_task_is_never_written` ; ressource inchangée à réécrire ou supprimer (objet relié modifié, absent ou supprimé ici) relue d'abord dans une collection modifiable, pour qu'un lien noué par une version qui ne voyait pas la tâche ne la réécrive jamais sans elle (`hrefs_to_fetch`, `plan_sync` : part de l'autre lien, jamais écrite ; lecture remise à plus tard, écriture en attente), tests `resources_about_to_be_written_over_are_read_first`, `an_unchanged_resource_read_again_with_a_task_is_never_written`, `an_anterior_link_to_a_mixed_resource_is_not_rewritten`, `an_anterior_link_to_a_mixed_resource_is_not_deleted`, dates d'un VTODO (`last_modified`), tâches égales aux horodatages près (`same_task`) ; déliaison et suppression d'une liste : lien oublié, listes et tâches gardées ici, rien supprimé sur le serveur ; modification locale d'une liste reliée : son compte dû (`LocalTaskChanges`, `CalendarSyncControl::local_task_change`, `AppState::task_list_changed`) ; port `TaskSyncStore`, tables `caldav_task_lists` et `caldav_task_resources`, révision et date des tâches posées par déclencheur (migration 44) ; `NoTaskSync` : aucune liste | `crates/domain/src/calendar/remote/tasks.rs`, `remote.rs`, `crates/domain/src/ports.rs`, `crates/adapters/webdav/src/caldav.rs`, `crates/adapters/sqlite/src/tasks/remote.rs`, `crates/adapters/sqlite/migrations/0044_taches_en_ligne.sql`, `crates/application/src/calendar/online.rs` (`sync_task_list`, `apply_task`), `app/src-tauri/src/calendar/online.rs`, `state.rs` |
+| Liste de tâches reliée sans droit d'écriture en lecture seule (`is_task_list_read_only`) : création, modification, case, suppression, import et tâche répétée refusés par le stockage avant toute écriture (`TaskStoreError::ReadOnlyList`, code `task_list_read_only`), la synchronisation seule l'écrit ; `TaskListSummary.read_only` et `TaskListDto.read_only` décidés en Rust ; interface : cadenas dans le panneau, vue en consultation (ni champ d'ajout, ni case active, ni Modifier ni Supprimer, note) ; la liste se renomme et se supprime ici ; tâche reprise : lien vers un mail d'ici gardé, jamais envoyé (`pulled_task`) | `crates/domain/src/ports.rs`, `crates/domain/src/calendar/remote/tasks.rs`, `crates/adapters/sqlite/src/tasks.rs` (`is_list_read_only`, `touches_read_only_list`), `crates/test-support/src/tasks_contracts.rs`, `app/src-tauri/src/tasks.rs`, `ipc.rs`, `app/src/lib/errors.ts`, `TaskLists.svelte`, `TasksView.svelte` |
+| Fenêtre « Agenda en ligne… » : listes de tâches proposées sous les agendas, toutes cochées, nom de repli d'une liste (`online_calendar_list_fallback_name`), listes seules admises (`canLink`), état : listes reliées et celles en lecture seule | `app/src/lib/online-calendar.svelte.ts` (`listChoices`, `chosenLists`, `toggleList`, `link`), `app/src/components/OnlineCalendarDialog.svelte` |
+| Synchronisation : la dernière modification gagne (`last_modified`, révision et date posées par déclencheur), rien ne disparaît sans suppression d'un côté, écritures conditionnelles (`If-Match`, `If-None-Match: *`), jeton `sync-collection` refusé : liste complète ; état de la collection retenu seulement après une synchronisation achevée (un agenda en lecture seule n'attend aucune écriture : ses objets d'ici restent ici, `guard_actions`) ; objets du serveur lus hors du runtime async en au plus `OBJECT_READ_TIMEOUT`, au-delà laissés de côté (`read_off_runtime`, `ReadTimedOut`) ; au plus `MAX_READ_TIMEOUTS_PER_SYNC` lectures trop longues par synchronisation d'un compte, les objets restants remis au passage suivant, jamais supprimés ; marques propres au poste jamais reprises du serveur (`pulled_object`, `CalendarObject::with_local_marks_of`) ; adresses d'agenda relues en base revalidées contre l'origine des réglages avant tout envoi du secret, sinon signalées et sautées (`allowed`) ; bornes `MAX_REMOTE_OBJECTS`, `MAX_OBJECT_BYTES`, `MAX_MULTIGET_HREFS` ; objet ou tâche d'ici illisible (ligne abîmée, colonne au-delà de sa borne, jamais chargée : `local_objects` et `local_tasks` bornés, `TASK_COLUMNS`, `LOCAL_EVENTS`) rendu à part par son `UID` (`LocalObjects::unreadable`, `unnamed` si l'`UID` lui-même ne se lit pas) et jamais pris pour une suppression ici : `hold_unreadable` remet à plus tard toute action sur sa ressource reliée (ni `DeleteRemote`, ni `PushUpdate`, ni reprise, ni oubli du lien) et toute reprise du même `UID`, tests `linked_object_unreadable_here_is_never_deleted_there`, `a_linked_object_unreadable_here_stays_on_the_server`, `une_tache_reliee_illisible_ici_reste_sur_le_serveur`, `unreadable_tasks_are_reported_apart_to_the_sync`, `unreadable_objects_are_reported_apart_to_the_sync` | `remote.rs`, `crates/domain/src/calendar/object.rs`, `crates/adapters/sqlite/src/tasks/remote.rs`, `crates/application/src/calendar/online.rs`, `crates/application/src/calendar.rs` (`read_off_runtime`), `crates/adapters/webdav/src/caldav.rs`, `crates/adapters/sqlite/src/calendar/remote.rs` |
 | Mot de passe au trousseau seulement (`SecretKey::for_caldav`, `caldav:<compte>:password`), recopié depuis celui du courrier en Rust (`PasswordChoice::SameAsMail`), effacé à la déliaison et à la suppression du compte | `crates/domain/src/ports.rs`, `online.rs`, `crates/application/src/accounts.rs` |
 | Liaison en erreur : le mot de passe rangé n'est gardé que si la relecture des réglages prouve que cette liaison est enregistrée ; relecture elle-même en échec, il est effacé (la liaison, si elle était enregistrée, reste sans mot de passe : la synchronisation échoue jusqu'à ce que l'agenda soit délié puis relié) | `online.rs` (`link`), tests `a_link_recorded_before_an_error_keeps_its_password`, `a_link_not_recorded_forgets_its_password`, `a_failed_link_whose_settings_cannot_be_reread_forgets_its_password`, `a_recorded_link_whose_settings_cannot_be_reread_is_left_without_password` |
 | Ports `CalDavClient` et `CalendarSyncStore` ; tables `caldav_accounts`, `caldav_calendars`, `caldav_resources` (migration 37) ; agenda en lecture seule refusé à l'écriture | `ports.rs`, `crates/adapters/sqlite/migrations/0037_agenda_en_ligne.sql`, `crates/adapters/sqlite/src/calendar.rs` (`is_read_only`) |
@@ -1576,7 +1666,10 @@ ADR-014).
 Clés des messages : `online_calendar_*`, `err_online_calendar_*`,
 `field_online_calendar_*`, `cmd_account_online_calendar*`,
 `cmd_calendar_sync_online*`, `calendar_sync_online`,
-`sidebar_online_calendar`, `calendar_online_read_only*`.
+`sidebar_online_calendar`, `calendar_online_read_only*`, `online_calendar_list_*`,
+`online_calendar_unnamed_list`, `online_calendar_linked_lists`,
+`online_calendar_read_only_lists_count`, `tasks_list_read_only`,
+`tasks_read_only_note`, `err_task_list_read_only`.
 
 Vérifications : `crates/domain/src/calendar/remote/tests.rs`,
 `caldav_client_contract` (faux client et client HTTPS contre le faux
@@ -1592,7 +1685,13 @@ compte), `crates/application/tests/hostile_message_sql.rs`
 `caldav_accounts`, `caldav_calendars`, `caldav_resources`,
 `caldav_scheduling`), `app/src-tauri/src/calendar/online/tests.rs`,
 `online-calendar.test.ts`, `visible-actions.test.ts`, `errors.test.ts`,
-`ReadOnlyCalendars` (`events/tests.rs`), `CalendarList.test.ts`,
+`ReadOnlyCalendars` (`events/tests.rs`), `crates/domain/src/calendar/remote/tasks/tests.rs`,
+`task_sync_store_contract` (faux et SQLite,
+`sqlite_task_sync_store_passes_contract`, `upgrading_to_v44_tracks_task_writes`),
+`crates/application/src/calendar/online/task_tests.rs`,
+`task_sync_store_contract` (liste en lecture seule), `app/src-tauri/src/tasks/tests.rs`
+(`une_liste_en_lecture_seule_refuse_les_modifications`), `Tasks.test.ts`,
+`CalendarList.test.ts`,
 `EventDetailsDialog.test.ts`, `calendar-manage.test.ts`,
 scénario `app/e2e/specs/online-calendar.e2e.mjs`.
 
@@ -1665,6 +1764,147 @@ le faux serveur CalDAV, `crates/adapters/webdav/tests/freebusy.rs`),
 `compose.test.ts`, `app-availability.test.ts`,
 `MeetingAvailabilityPanel.test.ts`, `visible-actions.test.ts`,
 `docs.test.ts`.
+
+## Tâches : noter, cocher et ranger ses tâches
+
+Fiche : [taches.md](../fonctionnel/taches.md).
+Décision : ADR-018 (types civils, traducteur iCalendar, bascule
+Courrier / Agenda / Tâches).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Tâche calquée sur VTODO (RFC 5545 § 3.6.2) : `UID` obligatoire, titre obligatoire, notes, échéance (jour, heure flottante, UTC ou d'un fuseau connu), état (`NEEDS-ACTION`, `IN-PROCESS`, `COMPLETED`, `CANCELLED`), instant de fin UTC ; textes bornés, sans caractère de contrôle ; faite = `COMPLETED`, ou sans état avec une fin | `crates/domain/src/tasks/task.rs` (`Task::new`, `Task::is_done`) |
+| Cocher : `COMPLETED` et instant de fin (gardé si déjà faite) ; décocher : `NEEDS-ACTION`, fin retirée | `crates/domain/src/tasks/task.rs` (`completed_at`, `reopened`) |
+| Modification locale (saisie, case cochée ou décochée) : `SEQUENCE` de premier niveau remplacée par la suivante, le reste des propriétés gardé ; un réimport d'une sauvegarde plus ancienne n'écrase pas la tâche | `crates/domain/src/tasks/import.rs` (`next_sequence`, `task_revision`), `edit.rs` (`edited_task`), `task.rs` |
+| Saisie : titre sans blancs autour, notes aux fins de ligne normalisées ; une tâche modifiée garde son `UID`, son état, sa fin et ses propriétés inconnues | `crates/domain/src/tasks/edit.rs` (`new_task`, `edited_task`) |
+| Listes : nom obligatoire et borné, libre à la casse près ; une seule liste par défaut, jamais supprimée ; créée d'office si absente | `crates/domain/src/tasks/list.rs` (`check_list_name_free`, `needs_default_list`, `StoredTaskList::can_be_deleted`), `crates/application/src/tasks.rs` |
+| Pages de tâches par curseur (identifiant croissant = ordre d'ajout), à faire et faites lues à part, taille bornée | `crates/domain/src/tasks/page.rs` |
+| Ports `TaskStore` (écritures) et `TaskQuery` (lectures d'écran) ; `UID` unique dans une liste | `crates/domain/src/ports.rs` |
+| Traducteur : VTODO lus à part des événements (`DecodedCalendar::tasks`), bornés (`MAX_ICALENDAR_TASKS`), refusés, en double ou occurrences (`RECURRENCE-ID`) écartés et comptés ; propriétés hors modèle (priorité, rappel, état inconnu) gardées et réécrites telles quelles ; écriture d'une tâche (ressource) et d'une liste (export) | `crates/adapters/calendar/src/todo.rs` |
+| Stockage : migration 40 (`task_lists`, `tasks`), une liste par défaut (index unique partiel), suppression en cascade ; tâche en JSON revalidée à la lecture (`Task::from_stored`, réservé à l'adaptateur SQLite et aux tests du domaine par `check-domain-deps.sh`) ; ligne illisible écartée et journalisée sans couper les pages | `crates/adapters/sqlite/src/tasks.rs`, `crates/adapters/sqlite/src/tasks/record.rs` |
+| Commandes : listes (`TaskListId::new`, `TaskListName::new`), tâches (`TaskId::new`), échéance (`Date::new`, `Time::new`, fuseau de l'utilisateur revalidé) revalidés ; `UID` tiré à l'entrée ; refus en `task_list_exists` (`task_list_name`), `task_list_default` (`task_list`), `invalid_input` (`task_title`, `task_notes`, `task_due`, `task_list`, `task`, `cursor`, `time_zone`), `not_found` | `app/src-tauri/src/tasks.rs` |
+| Interface : liste choisie, pages, section des tâches faites dépliable, repliée quand la liste n'en a plus (`#foldWhenNoneDone`), ajout par le titre, case, modification, suppression ; champs de l'échéance (jour, heure facultative) ; aucune décision | `app/src/lib/tasks.svelte.ts` |
+| Éléments visibles : bouton **Tâches** de la bascule, listes du panneau avec leur menu « ⋯ » (sans « Supprimer la liste… » pour la liste par défaut), bouton **Nouvelle liste**, champ et bouton **Ajouter**, case, boutons **Modifier** et **Supprimer** de chaque tâche, **Afficher les tâches faites** | `app/src/lib/visible-actions.ts` (`viewSwitchActions`), `Sidebar.svelte`, `TaskLists.svelte`, `TasksView.svelte`, `TaskDialog.svelte`, `TaskListDialog.svelte`, `DeleteTaskListDialog.svelte` |
+| Sous-tâches (`RELATED-TO;RELTYPE=PARENT`, RFC 5545 § 3.8.4.5) : parente validée comme un `UID`, jamais la tâche elle-même (`OwnParent`) ; parente reçue illisible ou soi-même neutralisée, la tâche gardée (`received_parent`) ; nouvelle sous-tâche (`new_subtask`) | `crates/domain/src/tasks/task.rs`, `crates/domain/src/tasks/subtasks.rs` |
+| Plan d'une liste (`TaskOutline`) : un seul niveau affiché, niveaux plus profonds à plat sous la tâche du premier niveau ; parente absente : premier niveau ; boucle rompue à l'affichage à la tâche ajoutée la première ; avancement (« 2 sur 5 »), sous-tâches à tous les niveaux (`descendants`), page des tâches du premier niveau ; sous-tâches à montrer (`group`) : une passe du bas vers le haut (ce que chacune emporte, avancement sur toutes), bornées à `MAX_SUBTASKS_SHOWN` avec le nombre des autres (`hidden`) ; sous-tâches d'une page (`page_groups`) bornées toutes ensemble à `MAX_PAGE_SUBTASKS_SHOWN`, dans l'ordre de la page, les autres comptées dans `hidden`, avancement sur toutes : avec titres et notes au plus long, une page reste de quelques mégaoctets | `crates/domain/src/tasks/subtasks.rs` |
+| Traducteur : premier lien de parenté (`RELTYPE=PARENT` ou sans `RELTYPE`) lu, un second écarté, autres liens opaques ; parente réécrite en `RELATED-TO;RELTYPE=PARENT` | `crates/adapters/calendar/src/todo.rs` (`is_parent_link`) |
+| Stockage : migration 43 (`tasks.parent_uid`), liens d'une liste (`task_links`), tâches par identifiants (`tasks_by_id`), suppression groupée (`delete_tasks`, `json_each` lié) | `crates/adapters/sqlite/src/tasks.rs`, `crates/domain/src/ports.rs` |
+| Cas d'usage : ajouter une sous-tâche (rattachée à la tâche du premier niveau), cocher une tâche avec ses sous-tâches à faire, supprimer une tâche avec toutes ses sous-tâches, page des tâches du premier niveau avec leurs sous-tâches à plat (`outline`) | `crates/application/src/tasks.rs` (`create_subtask`, `complete_with_subtasks`, `delete`, `ReadTasks::outline`) |
+| Commandes `create_subtask`, `complete_task_with_subtasks` (identifiants revalidés, liste marquée à synchroniser) ; `list_tasks` rend les tâches du premier niveau et leurs sous-tâches (`SubtaskGroupDto`, `below` : sous-tâches emportées par une suppression ; `items` bornées, `hidden` : nombre des autres) | `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs` |
+| Interface : bouton **Ajouter une sous-tâche** et champ sous chaque tâche, sous-tâches en retrait avec case, **Modifier**, **Supprimer**, avancement, « + n autres sous-tâches » au-delà de la borne ; dialogue de la case (sous-tâches à faire comptées sur toutes : **Cocher aussi les sous-tâches**, **Cocher seulement la tâche**) et de la suppression (nombre de sous-tâches) ; aucune décision | `app/src/lib/tasks.svelte.ts`, `app/src/components/TaskSubtasks.svelte`, `app/src/components/TaskConfirmDialogs.svelte`, `app/src/components/TasksView.svelte` |
+
+### Clés des messages
+
+`sidebar_tasks`, `group_tasks`, `cmd_tasks*`, `tasks_*`, `field_task*`,
+`err_task_list_exists`, `err_task_list_default`.
+
+### Commandes
+
+`tasks.open` (`Ctrl+3`), `tasks.new-list`.
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/tasks/` (tâche, saisie, listes, pages).
+- Traducteur : contrat `task_codec_contract`
+  (`crates/test-support/src/tasks_contracts.rs`) joué contre le faux et
+  `ICalendarCodec` ; VTODO hostiles et hors modèle
+  (`crates/adapters/calendar/tests/tasks.rs`).
+- Stockage : contrat `task_store_contract` joué contre
+  `InMemoryTaskStore` et `SqliteTaskStore` ; ligne illisible
+  (`crates/adapters/sqlite/src/tasks/tests.rs`) ; montée depuis chaque
+  version (`upgrade_from_every_previous_version_keeps_data`).
+- Cas d'usage contre les faux (`crates/application/src/tasks/tests.rs`).
+- Commandes contre SQLite réel (`app/src-tauri/src/tasks/tests.rs`).
+- Interface : `tasks.test.ts`, `app-tasks.test.ts`,
+  `visible-actions.test.ts`, `docs.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/tasks.e2e.mjs` ; captures
+  `tasks-*`.
+
+## Tâches : créer une tâche depuis un mail
+
+Fiche : [taches.md](../fonctionnel/taches.md) (« Créer une tâche depuis
+un mail »). Décision : ADR-018 (même lien vers le mail que les
+événements).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Préremplissage : titre = sujet sans préfixes de réponse ou de transfert ; notes = attribution reçue de l'interface (expéditeur, date) puis citation `> ` du début du texte, bornée ; aucune échéance ni rien d'autre lu dans le texte (même règle que l'événement, `prefill_from_mail`) | `crates/domain/src/tasks/from_mail.rs` (`prefill_task_from_mail`) |
+| Lien vers le mail d'origine (`MailLink` : compte et `Message-ID`) : pris à la création seulement (`TaskDraft::mail`), gardé à la modification ; retiré pour un partage (`Task::without_mail_link`) | `crates/domain/src/tasks/edit.rs` (`new_task`, `edited_task`), `task.rs` (`TaskInput::mail_link`) |
+| Mail relu localement sans téléchargement (complet, sinon en-têtes : citation vide ; pas encore téléchargé : introuvable), lecture partagée avec l'événement | `crates/application/src/tasks/from_mail.rs` (`PrepareTaskFromMail`), `crates/application/src/calendar/from_mail.rs` (`read_mail`) |
+| Stockage du lien dans le JSON de la tâche (clé `mail`), relu et revalidé (ligne écartée si invalide) ; sans migration | `crates/adapters/sqlite/src/tasks/record.rs` |
+| Jamais par iCalendar : lien jamais écrit dans un VTODO (ressource synchronisée, export) ; `X-NORELLY-MAIL` d'un fichier reçu écarté, ni lien ni propriété gardée | `crates/adapters/calendar/src/todo.rs` (`todo_model_owned`, `read_task`) |
+| Commandes : message (`MessageId::new`) et lien (`AccountId::new`, `MailLink::new`) revalidés, attribution assainie (`server_text`) ; refus en `invalid_input` (`message`, `account`), `not_found` (`message`) ; mail rouvert par `find_linked_mail` (disparu : `null`, sans erreur) | `app/src-tauri/src/task_from_mail.rs` (`prepare_task_from_message`), `app/src-tauri/src/tasks.rs` (`TaskDraftDto::mail`, `TaskDto::mail`) |
+| Commande « Créer une tâche » (dernier message de la conversation ouverte ou visée) : vue Tâches, fenêtre **Nouvelle tâche** préremplie, créée dans la liste affichée ; fenêtre d'une tâche : « Ouvrir le mail d'origine » (courrier, dossier du mail, conversation ouverte) ou mail introuvable signalé | `app/src/lib/app.svelte.ts` (`tasks.from-message`, `newTaskFromMail`, `openTaskMail`), `app/src/lib/tasks.svelte.ts` (`create`), `TaskDialog.svelte` |
+| Éléments visibles : « Plus… » du mail ouvert, menu contextuel d'une conversation | `app/src/lib/visible-actions.ts` (`readerActions`, `menuActions`) |
+
+### Clés des messages
+
+`cmd_tasks_from_message*`, `task_from_mail_attribution`,
+`task_open_mail`, `task_mail_missing`, `tasks_new_dialog_title`.
+
+### Commandes
+
+`tasks.from-message` (sans raccourci : palette, « Plus… », clic droit).
+
+### Vérifications et compléments
+
+- Domaine : `crates/domain/src/tasks/from_mail.rs`, `edit.rs` (lien pris
+  à la création, gardé à la modification), `task/tests.rs` (partage
+  sans lien).
+- Traducteur : `crates/adapters/calendar/tests/tasks.rs`
+  (`lien_vers_le_mail_jamais_ecrit_ni_lu`).
+- Stockage : `crates/adapters/sqlite/src/tasks/record.rs`
+  (`lien_vers_le_mail_garde`).
+- Cas d'usage : `crates/application/src/tasks/from_mail.rs`.
+- Commandes : `app/src-tauri/src/task_from_mail/tests.rs`,
+  `app/src-tauri/src/tasks/tests.rs`
+  (`une_tache_creee_depuis_un_mail_garde_son_lien`).
+- Interface : `app-task-from-mail.test.ts`, `tasks.test.ts`,
+  `visible-actions.test.ts`, `docs.test.ts`.
+- Scénario de bout en bout : `app/e2e/specs/tasks.e2e.mjs`
+  (« crée une tâche depuis un mail »).
+
+## Tâches : priorités, état et filtres
+
+Fiche : [taches.md](../fonctionnel/taches.md).
+Décisions : ADR-018 (agenda, types civils, instant courant reçu en
+paramètre).
+
+### Règles et code
+
+| Règle | Où |
+|---|---|
+| Priorité (`PRIORITY`, 0 à 9) gardée telle que reçue ; trois niveaux à l'affichage : haute (1 à 4), normale (5), basse (6 à 9), aucun pour 0 ou absente (`TaskPriority::level`) ; un niveau choisi écrit 1, 5 ou 9, sauf si la priorité reçue est déjà de ce niveau (`priority_for`, `Task::with_priority`) ; rang de tri 1 à 9, puis 10 sans priorité (`priority_rank`) | `crates/domain/src/tasks/priority.rs`, `crates/domain/src/tasks/task.rs` |
+| « En cours » (`STATUS:IN-PROCESS`) : marquer retire l'instant de fin ; démarquer remet à faire une tâche en cours, sans effet sur une autre (`Task::in_process`) ; avancement (`PERCENT-COMPLETE`, 0 à 100) gardé tel que reçu (`TaskPercent`) | `crates/domain/src/tasks/task.rs`, `crates/domain/src/tasks/priority.rs` |
+| Traducteur : `PRIORITY` et `PERCENT-COMPLETE` lus et écrits par le modèle ; hors bornes, gardés parmi les propriétés inconnues et réécrits, remplacés sans doublon quand l'utilisateur choisit un niveau | `crates/adapters/calendar/src/todo.rs` |
+| Échéance en nombres comparables (`TaskDueKey::of`) : date seule = dernière seconde de son jour en heure murale, heure flottante = heure murale, heure UTC ou d'un fuseau = instant (fuseau inconnu : lue flottante) ; instant courant dans le fuseau de l'utilisateur reçu en paramètre (`TaskNow::new`, jour courant de minuit à minuit, `TaskNow::utc` pour l'export) ; aujourd'hui (`is_today`), en retard (`is_overdue`), clé de tri d'échéance au décalage courant (`due_sort`) | `crates/domain/src/tasks/page.rs` |
+| Filtres (`TaskFilter` : à faire, aujourd'hui et en retard parmi les tâches à faire, faites, toutes) et ordres (`TaskOrder` : ajout, échéance puis sans échéance, priorité puis échéance) ; curseur portant la clé de tri et l'identifiant (`TaskCursor`) ; page de référence (`TaskView::page_of`) ; même vue pour les tâches de premier niveau d'un arbre de sous-tâches (`TaskOutline::top_level_page`) | `crates/domain/src/tasks/page.rs`, `crates/domain/src/tasks/subtasks.rs` |
+| Stockage : rang de priorité et clé d'échéance rangés à chaque écriture (création, remplacement, import), fuseaux résolus par le port `TimeZones` ; filtre, ordre, instant courant et curseur en paramètres liés d'une seule requête (`TASK_PAGE_SQL`) ; contrat : chaque filtre et chaque ordre, pages de toute taille, égal à la page de référence | `crates/adapters/sqlite/src/tasks.rs`, `crates/adapters/sqlite/migrations/0041_taches_filtres.sql`, `crates/test-support/src/tasks_contracts.rs` (`task_store_contract`, `task_import_contract`) |
+| Cas d'usage : régler la priorité (`EditTasks::set_priority`), marquer en cours (`EditTasks::set_in_process`), page selon une vue (`ReadTasks::page`, `ReadTasks::outline`) | `crates/application/src/tasks.rs` |
+| Commandes : page filtrée et triée (`view_tasks`, instant courant pris à l'horloge, fuseau revalidé, curseur opaque revalidé : clé de tri et identifiant), niveau de priorité (`set_task_priority`), en cours (`set_task_in_process`) ; synchronisation demandée après chaque écriture (`AppState::task_list_changed`) ; niveau de priorité et « en cours » dans `TaskDto` | `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs` |
+| Notes dans une page bornées : extrait de `MAX_NOTES_EXCERPT_CHARS` caractères au plus, coupé sur une frontière de caractère, `truncated` si les notes sont plus longues ; budget de `MAX_PAGE_NOTES_BYTES` octets pour tous les extraits d'une page, tâches du premier niveau d'abord puis sous-tâches, extraits vides au-delà (`NotesBudget`) ; `list_tasks` et `view_tasks` n'envoient que l'extrait et `notes_truncated` ; notes complètes par `get_task` et dans la tâche rendue par une écriture ; les écritures (priorité, en cours, cocher, cocher avec les sous-tâches, tâche répétée avancée) partent de la tâche enregistrée, jamais du DTO de page ; la fiche **Tâche** relit la tâche (`get_task`) avant de l'afficher, son enregistrement ne peut donc pas remplacer les notes par l'extrait ; l'agenda (`read_calendar_tasks`) n'envoie pas de notes | `crates/domain/src/tasks/page.rs`, `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs`, `app/src/lib/app.svelte.ts` (`openTask`), `app/src/components/TasksView.svelte` |
+| Interface : menus **Afficher** et **Trier par** toujours visibles au-dessus de la liste, gardés d'une liste à l'autre ; vue par défaut (à faire, ordre d'ajout) avec la section des tâches faites, autre vue relue après chaque changement ; étiquettes de priorité et « En cours » dans la liste ; **Priorité** et **En cours** dans la fenêtre **Tâche** | `app/src/lib/tasks.svelte.ts`, `app/src/components/TasksView.svelte`, `app/src/components/TaskDialog.svelte` |
+
+Vérifications : `crates/domain/src/tasks/priority.rs`,
+`crates/domain/src/tasks/task/tests.rs`,
+`crates/domain/src/tasks/page/tests.rs`,
+`crates/domain/src/tasks/subtasks.rs`,
+`crates/adapters/calendar/tests/tasks.rs`
+(`priorite_et_avancement_lus_valeur_recue_gardee`),
+`crates/adapters/sqlite/src/tasks/tests.rs`,
+`crates/adapters/sqlite/src/tasks/record.rs`,
+`crates/application/src/tasks/tests.rs`,
+`app/src-tauri/src/tasks/tests.rs` (`priorite_et_en_cours_reglables`,
+`vue_filtree_et_triee_par_pages`,
+`une_page_ne_porte_qu_un_extrait_borne_des_notes`,
+`les_ecritures_partent_de_la_tache_enregistree_pas_de_l_extrait`,
+- `une_page_maximale_aux_titres_et_notes_maximaux_reste_bornee`),
+`app/src/lib/tasks.test.ts`, `app/src/lib/app-tasks.test.ts`,
+`app/src/components/Tasks.test.ts`, `app/e2e/specs/tasks.e2e.mjs`.
 
 ## Notifications des nouveaux messages
 

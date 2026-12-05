@@ -19,9 +19,10 @@ use norelly_domain::calendar::agenda::{
 };
 use norelly_domain::calendar::object::CalendarObject;
 use norelly_domain::calendar::remote::scheduling::{SchedulingProperties, ServerScheduling};
+use norelly_domain::calendar::remote::tasks::accepts_tasks;
 use norelly_domain::calendar::remote::{
     CTag, CalDavService, CalendarSyncReport, CollectionState, DavCredentials, DavUrl, ETag, Href,
-    LinkTarget, LocalObject, PlannedLink, RemoteCalendar, RemoteCalendarLink,
+    LinkTarget, LocalObject, LocalObjects, PlannedLink, RemoteCalendar, RemoteCalendarLink,
     RemoteCalendarSettings, RemoteObjectData, RemoteResource, RemoteService, ResourceChanges,
     ResourceLink, ResourceListing, ResourceName, ResourceState, SecretOrigin, SyncFailure,
     SyncToken, accepts_events, clean_calendar_name, new_resource_href, parse_calendar_color,
@@ -266,6 +267,7 @@ impl CalDavClient for FakeCalDavClient {
                     name: clean_calendar_name(&c.name),
                     color: c.color.as_deref().and_then(parse_calendar_color),
                     events: accepts_events(Some(&c.components)),
+                    tasks: accepts_tasks(Some(&c.components)),
                     writable: c.writable,
                     supports_sync: model.supports_sync,
                 })
@@ -604,6 +606,9 @@ pub struct FakeRemoteState {
     unreadable_after_failed_link: bool,
     /// La prochaine relecture des réglages échoue (une seule fois).
     settings_unreadable: bool,
+    /// Objets que la base ne peut plus relire (ligne abîmée) :
+    /// [`InMemoryCalendarStore::make_unreadable`].
+    unreadable_objects: std::collections::BTreeSet<(CalendarId, String)>,
 }
 
 /// Échec simulé d'une liaison du faux stockage
@@ -618,6 +623,16 @@ pub enum LinkFailure {
 }
 
 impl InMemoryCalendarStore {
+    /// L'objet `uid` de l'agenda `calendar` ne se relit plus, comme une
+    /// ligne abîmée de la base : [`CalendarSyncStore::local_objects`] le
+    /// rend à part, par son `UID`.
+    pub fn make_unreadable(&self, calendar: CalendarId, uid: &str) {
+        self.state()
+            .remote
+            .unreadable_objects
+            .insert((calendar, uid.to_owned()));
+    }
+
     /// La prochaine liaison échoue de la façon `failure`, une seule fois.
     pub fn fail_next_link(&self, failure: LinkFailure) {
         self.state().remote.link_failure = Some(failure);
@@ -860,21 +875,22 @@ impl CalendarSyncStore for InMemoryCalendarStore {
             .collect())
     }
 
-    async fn local_objects(&self, calendar: CalendarId) -> Result<Vec<LocalObject>, StoreError> {
+    async fn local_objects(&self, calendar: CalendarId) -> Result<LocalObjects, StoreError> {
         let state = self.state();
-        Ok(state
-            .objects
-            .iter()
-            .filter(|((c, _), _)| *c == calendar)
-            .map(|(key, object)| {
-                let (revision, modified_at) = state.revisions.get(key).copied().unwrap_or((0, 0));
-                LocalObject {
-                    object: object.clone(),
-                    revision,
-                    modified_at,
-                }
-            })
-            .collect())
+        let mut local = LocalObjects::readable(Vec::new());
+        for (key, object) in state.objects.iter().filter(|((c, _), _)| *c == calendar) {
+            if state.remote.unreadable_objects.contains(key) {
+                local.unreadable.push(key.1.clone());
+                continue;
+            }
+            let (revision, modified_at) = state.revisions.get(key).copied().unwrap_or((0, 0));
+            local.objects.push(LocalObject {
+                object: object.clone(),
+                revision,
+                modified_at,
+            });
+        }
+        Ok(local)
     }
 
     async fn pull(
@@ -1005,6 +1021,7 @@ fn remote_calendar(path: &str, name: &str, writable: bool) -> RemoteCalendar {
         name: name.to_owned(),
         color: None,
         events: true,
+        tasks: false,
         writable,
         supports_sync: true,
     }
@@ -1037,6 +1054,7 @@ async fn revision_of<S: CalendarSyncStore>(
     Ok(store
         .local_objects(calendar)
         .await?
+        .objects
         .into_iter()
         .find(|l| l.object.uid() == uid)
         .map(|l| l.revision))
@@ -1197,11 +1215,16 @@ where
         Some(a.clone())
     );
 
+    // Objets tous lisibles : rien n'est rendu à part.
+    let all = store.local_objects(cal).await?;
+    assert!(all.unreadable.is_empty() && !all.unnamed, "{all:?}");
+
     // Modification ici : nouvelle révision, datée.
     store.replace_object(cal, &a).await.map_err(store_error)?;
     let local = store
         .local_objects(cal)
         .await?
+        .objects
         .into_iter()
         .find(|l| l.object.uid() == "a@example.com")
         .ok_or_else(|| fail("objet local"))?;

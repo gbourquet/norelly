@@ -19,6 +19,8 @@ const linked: OnlineCalendarStatus = {
     username: "alice@example.com",
     calendars: [10, 11],
     read_only: [11],
+    task_lists: [],
+    read_only_task_lists: [],
   },
   last_sync: null,
   syncing: false,
@@ -44,6 +46,23 @@ const choices: OnlineCalendarChoiceDto[] = [
   },
 ];
 
+const lists: OnlineCalendarChoiceDto[] = [
+  {
+    url: "https://dav.example.com/cal/home/",
+    name: "Maison",
+    color: null,
+    writable: true,
+    default: false,
+  },
+  {
+    url: "https://dav.example.com/cal/courses/",
+    name: "Courses",
+    color: null,
+    writable: false,
+    default: false,
+  },
+];
+
 function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
   let status = start;
   const api = {
@@ -57,16 +76,19 @@ function fakeApi(start: OnlineCalendarStatus = none, oauth = false) {
       confirm_host: null,
       confirm_step: null,
       calendars: choices,
+      task_lists: lists,
     })),
     confirmOnlineCalendarHost: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
       confirm_host: null,
       confirm_step: null,
       calendars: choices,
+      task_lists: lists,
     })),
     skipOnlineCalendarHost: vi.fn(async (): Promise<OnlineCalendarSearchDto> => ({
       confirm_host: null,
       confirm_step: null,
       calendars: choices,
+      task_lists: lists,
     })),
     forgetOnlineCalendarSearch: vi.fn(async () => null),
     linkOnlineCalendars: vi.fn(async () => {
@@ -125,8 +147,14 @@ describe("agenda en ligne d'un compte", () => {
     expect(state.chosen).toEqual(choices.map((c) => c.url));
     state.toggle(choices[1]?.url ?? "");
     expect(state.chosen).toEqual([choices[0]?.url]);
-    expect(await state.link("Agenda en ligne")).toBe(true);
-    expect(api.linkOnlineCalendars).toHaveBeenCalledWith(1, [choices[0]?.url], "Agenda en ligne");
+    expect(await state.link("Agenda en ligne", "Tâches")).toBe(true);
+    expect(api.linkOnlineCalendars).toHaveBeenCalledWith(
+      1,
+      [choices[0]?.url],
+      "Agenda en ligne",
+      lists.map((l) => l.url),
+      "Tâches",
+    );
     expect(state.linked).toBe(true);
     expect(state.choices).toBeNull();
     expect(state.password).toBe("");
@@ -138,6 +166,7 @@ describe("agenda en ligne d'un compte", () => {
       confirm_host: "example.com",
       confirm_step: "4",
       calendars: [],
+      task_lists: [],
     });
     const state = new OnlineCalendarState(api);
     await state.open(1);
@@ -160,11 +189,13 @@ describe("agenda en ligne d'un compte", () => {
       confirm_host: "example.com",
       confirm_step: "4",
       calendars: [],
+      task_lists: [],
     });
     api.skipOnlineCalendarHost.mockResolvedValueOnce({
       confirm_host: "dav.evil.net",
       confirm_step: "5",
       calendars: [],
+      task_lists: [],
     });
     const state = new OnlineCalendarState(api);
     await state.open(1);
@@ -188,6 +219,7 @@ describe("agenda en ligne d'un compte", () => {
       confirm_host: "dav.evil.net",
       confirm_step: "4",
       calendars: [],
+      task_lists: [],
     });
     api.skipOnlineCalendarHost.mockRejectedValueOnce({ code: "online_calendar_not_found" });
     const state = new OnlineCalendarState(api);
@@ -207,6 +239,7 @@ describe("agenda en ligne d'un compte", () => {
         confirm_host: "example.com",
         confirm_step: "4",
         calendars: [],
+        task_lists: [],
       });
       const expired = new IpcFailure("online_calendar_search_expired");
       api.confirmOnlineCalendarHost.mockRejectedValueOnce(expired);
@@ -227,6 +260,7 @@ describe("agenda en ligne d'un compte", () => {
       confirm_host: "example.com",
       confirm_step: "4",
       calendars: [],
+      task_lists: [],
     });
     let reject: (e: unknown) => void = () => {};
     api.confirmOnlineCalendarHost.mockImplementationOnce(
@@ -269,9 +303,9 @@ describe("agenda en ligne d'un compte", () => {
       expect(state.busy).toBe(true);
       settle(
         outcome === "found"
-          ? { confirm_host: null, confirm_step: null, calendars: choices }
+          ? { confirm_host: null, confirm_step: null, calendars: choices, task_lists: [] }
           : outcome === "host"
-            ? { confirm_host: "dav.evil.net", confirm_step: "9", calendars: [] }
+            ? { confirm_host: "dav.evil.net", confirm_step: "9", calendars: [], task_lists: [] }
             : new IpcFailure("online_calendar_unauthorized"),
       );
       await searching;
@@ -290,6 +324,7 @@ describe("agenda en ligne d'un compte", () => {
         confirm_host: "example.com",
         confirm_step: "4",
         calendars: [],
+        task_lists: [],
       });
       let settle: (found: OnlineCalendarSearchDto | Error) => void = () => {};
       api.confirmOnlineCalendarHost.mockImplementationOnce(
@@ -308,7 +343,7 @@ describe("agenda en ligne d'un compte", () => {
       expect(state.hostToConfirm).toBe("example.com");
       settle(
         outcome === "found"
-          ? { confirm_host: null, confirm_step: null, calendars: choices }
+          ? { confirm_host: null, confirm_step: null, calendars: choices, task_lists: [] }
           : new IpcFailure("online_calendar_unauthorized"),
       );
       await answering;
@@ -340,7 +375,7 @@ describe("agenda en ligne d'un compte", () => {
       expect(state.busy).toBe(true);
       settle(
         outcome === "found"
-          ? { confirm_host: null, confirm_step: null, calendars: choices }
+          ? { confirm_host: null, confirm_step: null, calendars: choices, task_lists: [] }
           : new IpcFailure("online_calendar_unauthorized"),
       );
       await searching;
@@ -357,6 +392,7 @@ describe("agenda en ligne d'un compte", () => {
       confirm_host: "example.com",
       confirm_step: "4",
       calendars: [],
+      task_lists: [],
     });
     let settle: (found: OnlineCalendarSearchDto) => void = () => {};
     api.confirmOnlineCalendarHost.mockImplementationOnce(
@@ -373,7 +409,7 @@ describe("agenda en ligne d'un compte", () => {
     await state.open(1);
     await state.search();
     expect(state.hostToConfirm).toBe("example.com");
-    settle({ confirm_host: null, confirm_step: null, calendars: choices });
+    settle({ confirm_host: null, confirm_step: null, calendars: choices, task_lists: [] });
     await answering;
     expect(state.hostToConfirm).toBe("example.com");
     expect(state.choices).toBeNull();
@@ -397,7 +433,7 @@ describe("agenda en ligne d'un compte", () => {
       await state.search();
       const running =
         action === "link"
-          ? state.link("Agenda")
+          ? state.link("Agenda", "Tâches")
           : action === "sync"
             ? state.sync()
             : state.unlink();
@@ -431,7 +467,7 @@ describe("agenda en ligne d'un compte", () => {
     const state = new OnlineCalendarState(api);
     await state.open(1);
     await state.search();
-    const linking = state.link("Agenda");
+    const linking = state.link("Agenda", "Tâches");
     api.onlineCalendarStatus.mockResolvedValue({ ...none, account: 2 });
     await state.open(2);
     await state.search();
@@ -450,6 +486,7 @@ describe("agenda en ligne d'un compte", () => {
       confirm_host: "example.com",
       confirm_step: "4",
       calendars: [],
+      task_lists: [],
     });
     api.confirmOnlineCalendarHost.mockRejectedValueOnce(
       new IpcFailure("online_calendar_unauthorized"),
@@ -468,6 +505,7 @@ describe("agenda en ligne d'un compte", () => {
       confirm_host: "example.com",
       confirm_step: "4",
       calendars: [],
+      task_lists: [],
     });
     const state = new OnlineCalendarState(api);
     await state.open(1);
@@ -481,7 +519,33 @@ describe("agenda en ligne d'un compte", () => {
     await state.open(1);
     await state.search();
     for (const c of choices) state.toggle(c.url);
+    expect(state.canLink).toBe(true);
+    for (const l of lists) state.toggleList(l.url);
     expect(state.canLink).toBe(false);
+  });
+
+  it("propose les listes de tâches à côté des agendas, toutes cochées ; des listes seules se relient", async () => {
+    const api = fakeApi();
+    const state = new OnlineCalendarState(api);
+    await state.open(1);
+    await state.search();
+    expect(state.listChoices).toEqual(lists);
+    expect(state.chosenLists).toEqual(lists.map((l) => l.url));
+    for (const c of choices) state.toggle(c.url);
+    state.toggleList(lists[0]?.url ?? "");
+    expect(state.chosenLists).toEqual([lists[1]?.url]);
+    // Une même adresse cochée comme agenda ne touche pas la liste.
+    expect(state.chosen).toEqual([]);
+    expect(await state.link("Agenda", "Tâches")).toBe(true);
+    expect(api.linkOnlineCalendars).toHaveBeenCalledWith(
+      1,
+      [],
+      "Agenda",
+      [lists[1]?.url],
+      "Tâches",
+    );
+    expect(state.listChoices).toBeNull();
+    expect(state.chosenLists).toEqual([]);
   });
 
   it("adresse modifiée : les agendas trouvés ne valent plus", async () => {
@@ -491,6 +555,8 @@ describe("agenda en ligne d'un compte", () => {
     state.edited();
     expect(state.choices).toBeNull();
     expect(state.chosen).toEqual([]);
+    expect(state.listChoices).toBeNull();
+    expect(state.chosenLists).toEqual([]);
   });
 
   it("montre l'erreur d'une recherche refusée sans perdre la saisie", async () => {

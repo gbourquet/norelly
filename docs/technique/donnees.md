@@ -80,6 +80,11 @@ système.
 | 37 | `0037_agenda_en_ligne.sql` | agenda en ligne d'un compte, synchronisé par CalDAV (ADR-019) : `calendar_objects.revision` et `modified_at` (révision et date, en secondes Unix, de la dernière écriture d'un objet, posées par déclencheur quel que soit le chemin d'écriture ; 0 pour les objets d'avant la migration : à la première synchronisation, la version du serveur l'emporte) ; `caldav_accounts` (un par compte au plus, supprimé avec lui : service, adresse du serveur trouvée par la découverte, identifiant, dernière synchronisation : date, bilan `pulled`/`pushed`/`skipped` ou code d'échec ; le mot de passe est au trousseau, clé `caldav:<compte>:password`, jamais ici) ; `caldav_calendars` (agenda local relié à une collection du serveur, oublié avec l'agenda ou le compte : adresse, droit d'écriture — 0 : lecture seule ici, refusée par `create_object`, `replace_object` et `delete_object` —, `sync-collection` annoncé, jeton et étiquette `getctag` de la dernière synchronisation achevée) ; `caldav_resources` (ressources connues d'un agenda du serveur, par adresse : ETag, UID, objet local relié, révision synchronisée, date de suppression ici retenue par déclencheur avant suppression). Écritures conditionnelles à la révision attendue (`pull`, `remove_pulled`), en paramètres liés |
 | 38 | `0038_envoi_par_le_serveur.sql` | invitations envoyées par le serveur de l'agenda en ligne (RFC 6638, ADR-019) : `caldav_scheduling` (une ligne par compte relié, `account_id` clé et cascade depuis `caldav_accounts` : oubliée quand le compte est délié ou supprimé ; `auto_schedule` 0 ou 1 : le serveur annonce `calendar-auto-schedule` ; `inbox`, `outbox` : boîtes de réception et d'envoi d'agenda, revalidées par le domaine à la lecture et à l'usage ; `addresses` : adresses mail du compte sur le serveur, une par ligne, revalidées à la lecture). Relue à chaque synchronisation ; une ligne illisible vaut un envoi par mail ; écritures en paramètres liés |
 | 39 | `0039_date_de_liaison.sql` | date de liaison d'un agenda en ligne (ADR-019) : `caldav_calendars.linked_at` (secondes Unix, `unixepoch()` à l'insertion de la liaison, comme `calendar_objects.modified_at` ; 0 pour les agendas reliés avant la migration). Quand le serveur envoie les invitations, seule une réunion modifiée ici après cette date part sans `SCHEDULE-AGENT=CLIENT` : une réunion déjà là à la liaison n'est jamais renvoyée par le serveur |
+| 40 | `0040_taches.sql` | tâches (VTODO) : `task_lists` (nom, une seule liste par défaut, « Mes tâches », créée d'office et jamais supprimée) ; `tasks` (liste, `UID` unique dans la liste, `done` pour lire à part les tâches à faire et les tâches faites, tâche en JSON revalidée par le domaine, propriétés inconnues réécrites telles quelles ; identifiant `AUTOINCREMENT`, croissant dans l'ordre d'ajout, curseur des pages) |
+| 41 | `0041_taches_filtres.sql` | filtres et tris des tâches : `tasks.priority_rank` (1 à 9, 10 sans priorité), `due_local` (échéance en date seule ou à une heure flottante, heure murale), `due_at` (échéance à une heure UTC ou d'un fuseau, secondes Unix), calculés par le domaine à chaque écriture ; « aujourd'hui », « en retard » et l'ordre (échéance, priorité) en paramètres liés, curseur (clé de tri, identifiant) ; priorité et avancement reçus gardés dans le JSON |
+| 42 | `0042_taches_agenda_rappels.sql` | tâches dans l'agenda et leurs rappels : `tasks.due_day` (jour de l'échéance tel qu'écrit, en jours depuis 1970, indexé ; rempli d'après le JSON des tâches déjà là) pour lire les tâches d'une période ; `task_reminders` (rappels dus des tâches pas encore acquittés, un par tâche et échéance, report ; supprimés avec leur tâche), à côté de `calendar_reminders`, avec le même dernier passage (`calendar_reminder_mark`) |
+| 43 | `0043_sous_taches.sql` | sous-tâches : `tasks.parent_uid` (`UID` de la tâche parente, `RELATED-TO;RELTYPE=PARENT`, dans la même liste ; `NULL` sans parente), source de la parente relue avec la tâche et des liens d'une liste (`task_links`) dont le domaine tire le plan : un seul niveau affiché, niveaux plus profonds à plat, boucles rompues et parente absente au premier niveau, à l'affichage seulement ; suppression d'une tâche et de ses sous-tâches en une requête (`json_each`, paramètre lié) |
+| 44 | `0044_taches_en_ligne.sql` | listes de tâches d'un agenda en ligne (ADR-019, complément du 2026-12-04) : `tasks.revision` et `tasks.modified_at` (révision et date de la dernière écriture, posées par déclencheur quel que soit le chemin ; 0 pour les tâches d'avant la migration) ; `caldav_task_lists` (liste locale reliée à une collection du serveur : adresse, droit d'écriture, `sync-collection`, jeton et `getctag` ; oubliée avec la liste ou l'agenda en ligne du compte, la liste et ses tâches restant ici) ; `caldav_task_resources` (ressources connues, comme `caldav_resources` : reliée à une tâche, supprimée ici et datée par déclencheur, ou laissée de côté) |
 
 Le schéma courant complet est la somme de ces fichiers ; ils sont commentés
 en tête et à chaque table.
@@ -93,6 +98,11 @@ en tête et à chaque table.
   l'écriture du message (déclencheurs) ; les messages ne sont jamais
   remplacés par `INSERT OR REPLACE`.
 - Suppression d'un compte : cascade sur toutes ses données.
+- Tâche répétée : sa règle (`RRULE`, appliquée à l'échéance) est gardée
+  dans le JSON de la tâche, sous la forme de celle d'un événement, sans
+  colonne. Cochée, la tâche avancée (même ligne) et l'occurrence faite
+  (nouvelle ligne) s'écrivent dans une seule transaction
+  (`advance_task`), colonnes de tri et de filtre comprises.
 - Dossier renommé ou déplacé sur le serveur (`MailStore::rename_mailboxes`) :
   dans **une seule transaction**, la ligne de `mailboxes` et celles de ses
   sous-dossiers changent de `name` (identifiant, état de synchronisation et
@@ -210,6 +220,30 @@ en tête et à chaque table.
   ou une semaine après son échéance. Les rappels dus et le dernier
   passage (`calendar_reminder_mark`) s'enregistrent dans une même
   transaction. Une ligne illisible est écartée de la lecture.
+- Lecture d'une tâche (`crates/adapters/sqlite/src/tasks.rs`) : chaque
+  colonne de texte n'est chargée qu'en deçà de sa borne, en paramètre lié
+  (`octet_length`, sans lire le contenu) : JSON (`MAX_TASK_DATA_BYTES`),
+  propriétés inconnues (`MAX_OPAQUE_PROPERTIES_BYTES`), `UID` et `UID` de
+  la parente (`MAX_EVENT_UID_CHARS` caractères de quatre octets). Au-delà,
+  la ligne est écartée comme une ligne illisible et journalisée une fois.
+- Tâches dans l'agenda et leurs rappels
+  (`crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`) : `tasks.due_day`
+  garde le jour de l'échéance tel qu'écrit (date, ou jour de l'heure
+  murale), écrit avec la tâche ; une période de l'agenda lit par cet index
+  les jours de la période élargis de deux jours de chaque côté (écart entre
+  fuseaux), puis le domaine garde les tâches dont l'échéance tombe vraiment
+  dans la période (`TaskQuery::tasks_due`, par jour d'échéance puis ordre
+  d'ajout, au plus `MAX_AGENDA_TASKS`, troncature signalée et journalisée
+  sans rien des tâches). Les rappels ne lisent que les tâches qui sonnent
+  encore et ont au moins un rappel (ni faites, colonne `done`, ni
+  annulées, tableau `reminders` non vide, JSON lu en deçà de sa borne et
+  seulement s'il est valide, en paramètres liés), et toute la période,
+  page par page au curseur (jour d'échéance, identifiant) : des tâches
+  faites, sans rappel ou à rappel reçues en masse ne masquent pas celles
+  de l'utilisateur. Les
+  rappels d'une tâche sont dans son JSON ; leur état dû est une ligne de
+  `task_reminders` (tâche, `UID`, échéance), aux mêmes règles que
+  `calendar_reminders`, supprimée avec la tâche.
 
 ### Lectures d'écran (CQRS léger)
 
@@ -217,7 +251,7 @@ Les écritures passent par le domaine ; les lectures d'écran passent par des
 ports de requête taillés pour l'écran, paginés par curseur
 (`FolderTreeQuery`, `ConversationQuery`, `MessageListQuery`, `SearchIndex`,
 `ContactQuery`, `ContactDirectory`, `CalendarSearchIndex`) ou par
-période (`CalendarQuery`),
+période (`CalendarQuery`, `TaskQuery::tasks_due`),
 implémentés en SQL dans `crates/adapters/sqlite/src/`.
 Bancs : `crates/adapters/sqlite/benches/` (voir [tests](tests.md)).
 

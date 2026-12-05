@@ -21,7 +21,12 @@
 //! validateurs, causes d'échec, événements du flux), et d'un agenda en
 //! ligne CalDAV (adresses des agendas et des objets, ETag, `getctag`,
 //! jetons de synchronisation, `UID`, noms d'agenda, boîte de réception
-//! d'agenda, `calendar-user-address-set`, agenda partagé accepté). Elles doivent être
+//! d'agenda, `calendar-user-address-set`, agenda partagé accepté) ; enfin
+//! des tâches : fichier de tâches importé (`UID`, titres, notes, parente,
+//! propriétés `X-`, rappels, nom de liste) jusqu'aux rappels, au plan des
+//! sous-tâches, à l'export et à la suppression, tâche créée depuis un mail,
+//! et listes de tâches d'un agenda en ligne (adresses, ETag, `getctag`,
+//! jetons, `UID`, noms de liste, tâches). Elles doivent être
 //! stockées comme de
 //! simples données : schéma inchangé, base intègre, aucune autre ligne touchée, valeurs relues à
 //! l'identique (une fois assainies pour l'affichage).
@@ -2903,7 +2908,7 @@ async fn trapped_online_calendar_cannot_alter_the_database()
             at(0),
         )
         .await?;
-    let DiscoveryStep::Calendars(proposed) = step else {
+    let DiscoveryStep::Calendars(proposed, _) = step else {
         return Err(format!("agendas attendus : {step:?}").into());
     };
     assert_eq!(proposed.len(), 2, "{proposed:?}");
@@ -3113,6 +3118,991 @@ async fn trapped_online_calendar_cannot_alter_the_database()
         "témoin modifié"
     );
     assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    Ok(())
+}
+
+/// `UID` piégé de la tâche `n` d'un fichier de tâches.
+fn task_uid(n: usize) -> String {
+    format!(
+        "tache-{n}{}@example.com",
+        ITIP_PAYLOADS[n % ITIP_PAYLOADS.len()]
+    )
+}
+
+/// Fichier de tâches (VTODO) : chaque tâche porte une charge en `UID`,
+/// titre, notes, propriété `X-` et texte de son rappel (`VALARM`), et
+/// toutes sauf la première sont des sous-tâches de celle-ci
+/// (`RELATED-TO` piégé).
+fn trapped_tasks_ics() -> String {
+    let mut ics = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Piege//FR\r\n");
+    for (n, payload) in attachment_payloads().iter().enumerate() {
+        let text = ics_text(payload);
+        let parent = if n == 0 {
+            String::new()
+        } else {
+            format!("RELATED-TO;RELTYPE=PARENT:{}\r\n", ics_text(&task_uid(0)))
+        };
+        ics.push_str(&format!(
+            "BEGIN:VTODO\r\n\
+             UID:{}\r\n\
+             DTSTAMP:20261101T090000Z\r\n\
+             DUE:202611{:02}T100000Z\r\n\
+             SUMMARY:{text}\r\n\
+             DESCRIPTION:{text}\r\n\
+             {parent}\
+             X-PIEGE:{text}\r\n\
+             BEGIN:VALARM\r\n\
+             ACTION:DISPLAY\r\n\
+             TRIGGER;RELATED=END:-PT15M\r\n\
+             DESCRIPTION:{text}\r\n\
+             END:VALARM\r\n\
+             END:VTODO\r\n",
+            ics_text(&task_uid(n)),
+            20 + n,
+        ));
+    }
+    ics.push_str("END:VCALENDAR\r\n");
+    ics
+}
+
+/// Fichier de tâches piégé → aperçu → import dans une liste au nom piégé
+/// (depuis un fichier, puis de nouveau comme pièce jointe d'un mail) →
+/// plan (sous-tâches), rappels dus, reportés et acquittés, export puis
+/// relecture, tâche cochée avec ses sous-tâches puis supprimée avec
+/// elles : `UID`, titres, notes, parente, propriétés `X-` et rappels
+/// passent par `task_lists`, `tasks`, `task_reminders` et les requêtes
+/// qui lient des identifiants par `json_each` ; ils y restent de simples
+/// données.
+#[tokio::test]
+async fn trapped_task_import_cannot_alter_the_database() -> Result<(), Box<dyn std::error::Error>> {
+    use norelly_application::calendar::import::CalendarImportOrigin;
+    use norelly_application::calendar::reminders::Reminders;
+    use norelly_application::tasks::export::ExportTaskList;
+    use norelly_application::tasks::import::{ApplyTaskImport, PreviewTaskImport};
+    use norelly_application::tasks::{EditTasks, ManageTaskLists, ReadTasks};
+    use norelly_calendar::{CalcardExpander, ICalendarCodec, JiffTimeZones};
+    use norelly_domain::calendar::import::CalendarImportCounts;
+    use norelly_domain::calendar::time::{Instant, TimeZoneId};
+    use norelly_domain::ports::{CalendarCodec, ReminderStore, TaskQuery, TaskStore};
+    use norelly_domain::tasks::edit::TaskDraft;
+    use norelly_domain::tasks::list::{TaskList, TaskListName};
+    use norelly_domain::tasks::page::{TaskFilter, TaskOrder, TaskPageSize};
+    use norelly_sqlite::calendar::SqliteCalendarStore;
+    use norelly_sqlite::reminders::SqliteReminderStore;
+    use norelly_sqlite::tasks::SqliteTaskStore;
+    use norelly_test_support::tasks_contracts::view;
+
+    let pwned = std::path::Path::new("/tmp/pwn.db");
+    let l = local("sql-injection-tasks").await;
+    let schema_before = l.db.schema().await?;
+    let accounts = SqliteAccountRepository::new(l.db.clone());
+    let accounts_before = accounts.list().await?;
+    let payloads = attachment_payloads();
+    let store = SqliteTaskStore::new(l.db.clone(), JiffTimeZones);
+    let edit = EditTasks {
+        store: &store,
+        zones: &JiffTimeZones,
+    };
+
+    // Liste par défaut avec une tâche témoin qui ne doit pas bouger ;
+    // liste créée puis renommée avec des noms piégés.
+    let mine = store
+        .create_task_list(
+            &TaskList {
+                name: TaskListName::new("Mes tâches")?,
+            },
+            true,
+        )
+        .await?
+        .id;
+    let witness = edit
+        .create(mine, "temoin@norelly", TaskDraft::new("Témoin"))
+        .await?;
+    let lists = ManageTaskLists { store: &store };
+    let list = lists.create(TaskListName::new(PAYLOADS[3])?).await?.id;
+    lists.rename(list, TaskListName::new(PAYLOADS[0])?).await?;
+
+    // Fichier lu par le vrai décodeur, aperçu, import depuis un fichier,
+    // puis de nouveau comme pièce jointe (rien ne change).
+    let decoded = ICalendarCodec.decode(trapped_tasks_ics().as_bytes())?.tasks;
+    assert_eq!(decoded.tasks.len(), payloads.len());
+    assert_eq!(decoded.skipped, 0);
+    let all = |added, ignored| CalendarImportCounts {
+        added,
+        updated: 0,
+        ignored,
+    };
+    let preview = PreviewTaskImport { query: &store }
+        .execute(CalendarImportOrigin::File, &decoded)
+        .await?;
+    assert_eq!(preview.lists.len(), 2);
+    assert!(
+        preview
+            .lists
+            .iter()
+            .all(|target| target.counts == all(payloads.len(), 0)),
+        "{preview:?}"
+    );
+    let apply = ApplyTaskImport { store: &store };
+    assert_eq!(
+        apply
+            .execute(CalendarImportOrigin::File, &decoded, list)
+            .await?,
+        all(payloads.len(), 0)
+    );
+    assert_eq!(
+        apply
+            .execute(CalendarImportOrigin::MailAttachment, &decoded, list)
+            .await?,
+        all(0, payloads.len()),
+        "réimporté"
+    );
+
+    // Tâches relues à l'identique : `UID`, titre, notes, parente,
+    // propriété inconnue, rappel.
+    let uids: Vec<String> = (0..payloads.len()).map(task_uid).collect();
+    let stored = store.tasks_with_uids(&uids).await?;
+    assert_eq!(stored.len(), payloads.len());
+    for (n, payload) in payloads.iter().enumerate() {
+        let found = stored
+            .iter()
+            .find(|s| s.task.uid() == task_uid(n))
+            .ok_or_else(|| format!("tâche {n} absente"))?;
+        assert_eq!(found.list, list);
+        let task = found.task.input();
+        assert_eq!(task.title, *payload);
+        assert_eq!(task.notes, *payload);
+        assert_eq!(task.reminders.len(), 1, "rappel de la tâche {n}");
+        assert_eq!(task.parent, (n > 0).then(|| task_uid(0)));
+        let unfolded = task.extra.as_str().replace("\r\n ", "");
+        assert!(unfolded.contains(&ics_text(payload)), "{:?}", task.extra);
+    }
+    let root = stored
+        .iter()
+        .find(|s| s.task.uid() == task_uid(0))
+        .ok_or("tâche parente absente")?
+        .id;
+
+    // Plan : une tâche du premier niveau et ses sous-tâches, lues par
+    // `json_each`.
+    let outline = ReadTasks { query: &store }
+        .outline(
+            list,
+            view(TaskFilter::All, TaskOrder::Added),
+            None,
+            TaskPageSize::new(50),
+        )
+        .await?;
+    assert_eq!(outline.entries.len(), 1);
+    assert_eq!(outline.entries[0].stored.id, root);
+    assert_eq!(outline.entries[0].subtasks.len(), payloads.len() - 1);
+
+    // Rappels dus : l'`UID` piégé de chaque tâche entre dans la clé de
+    // `task_reminders` ; un rappel reporté, un autre acquitté.
+    let zone = TimeZoneId::new("Europe/Paris")?;
+    let reminders = Reminders {
+        query: SqliteCalendarStore::new(l.db.clone()),
+        expander: CalcardExpander,
+        store: SqliteReminderStore::new(l.db.clone()),
+        tasks: store.clone(),
+        zones: JiffTimeZones,
+    };
+    // Le 19 novembre 2026 à 0 h UTC, puis le 24 à midi : les rappels des
+    // tâches dues du 20 au 23 sonnent entre les deux.
+    let before = Instant::saturating_from_unix_seconds(1_795_046_400);
+    let after = Instant::saturating_from_unix_seconds(1_795_046_400 + 5 * 86_400 + 12 * 3_600);
+    assert!(reminders.tick(before, &zone).await?.is_empty());
+    let fired = reminders.tick(after, &zone).await?;
+    assert_eq!(fired.len(), payloads.len(), "{fired:?}");
+    let pending = reminders.store.pending_reminders().await?;
+    for uid in &uids {
+        assert!(
+            pending.iter().any(|p| p.key.uid == *uid),
+            "rappel de {uid:?} absent : {pending:?}"
+        );
+    }
+    assert!(
+        reminders
+            .store
+            .snooze_reminder(&pending[0].key, after)
+            .await?
+    );
+    assert!(reminders.dismiss(&pending[1].key).await?);
+    assert_eq!(
+        reminders.store.pending_reminders().await?.len(),
+        payloads.len() - 1
+    );
+
+    // Export de la liste au nom piégé, puis relecture.
+    let file = ExportTaskList {
+        query: &store,
+        codec: &ICalendarCodec,
+    }
+    .execute(list, after)
+    .await?;
+    assert_eq!(file.tasks, payloads.len());
+    let reread = ICalendarCodec.decode(&file.bytes)?.tasks;
+    for (n, payload) in payloads.iter().enumerate() {
+        let task = reread
+            .tasks
+            .iter()
+            .find(|t| t.uid() == task_uid(n))
+            .ok_or_else(|| format!("tâche {n} absente de l'export"))?;
+        assert_eq!(task.input().title, *payload);
+    }
+
+    // Cochée avec ses sous-tâches, puis supprimée avec elles (identifiants
+    // liés par `json_each`).
+    let checked = norelly_application::tasks::CompleteTask {
+        store: &store,
+        zones: &JiffTimeZones,
+        expander: &CalcardExpander,
+    }
+    .with_subtasks(root, after, "fait@norelly.test", &zone)
+    .await?;
+    assert_eq!(checked.subtasks, payloads.len() - 1);
+    assert!(
+        store
+            .tasks_with_uids(&uids)
+            .await?
+            .iter()
+            .all(|s| s.task.is_done())
+    );
+    assert!(edit.delete(root).await?);
+    assert!(store.tasks_with_uids(&uids).await?.is_empty());
+    assert!(reminders.store.pending_reminders().await?.is_empty());
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert!(!pwned.exists(), "ATTACH exécuté");
+    let names: Vec<String> = store
+        .task_lists()
+        .await?
+        .into_iter()
+        .map(|s| s.stored.list.name.as_str().to_owned())
+        .collect();
+    assert_eq!(names, ["Mes tâches", PAYLOADS[0]]);
+    assert_eq!(
+        store.task(witness.id).await?,
+        Some(witness),
+        "témoin modifié"
+    );
+    Ok(())
+}
+
+/// Titre de la tâche `n` dans la version `sequence` du fichier de tâches
+/// répétées.
+fn revised_task_title(n: usize, sequence: u32) -> String {
+    format!("{} v{sequence}", attachment_payloads()[n])
+}
+
+/// Fichier de tâches (VTODO) en version `sequence` : les tâches de
+/// [`trapped_tasks_ics`] (mêmes `UID` piégés, sous-tâches de la
+/// première), la première répétée chaque jour, titres et propriété `X-`
+/// propres à la version.
+fn revised_trapped_tasks_ics(sequence: u32) -> String {
+    let mut ics = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Piege//FR\r\n");
+    for (n, payload) in attachment_payloads().iter().enumerate() {
+        let title = ics_text(&revised_task_title(n, sequence));
+        let related = if n == 0 {
+            "RRULE:FREQ=DAILY;COUNT=3\r\n".to_owned()
+        } else {
+            format!("RELATED-TO;RELTYPE=PARENT:{}\r\n", ics_text(&task_uid(0)))
+        };
+        ics.push_str(&format!(
+            "BEGIN:VTODO\r\n\
+             UID:{}\r\n\
+             DTSTAMP:20261101T090000Z\r\n\
+             SEQUENCE:{sequence}\r\n\
+             DUE:202611{:02}T100000Z\r\n\
+             SUMMARY:{title}\r\n\
+             DESCRIPTION:{}\r\n\
+             {related}\
+             X-PIEGE:{title}\r\n\
+             END:VTODO\r\n",
+            ics_text(&task_uid(n)),
+            20 + n,
+            ics_text(payload),
+        ));
+    }
+    ics.push_str("END:VCALENDAR\r\n");
+    ics
+}
+
+/// Chemins d'écriture et de lecture des tâches que l'import ne parcourt
+/// pas, sur des tâches piégées : réimport d'un fichier choisi en version
+/// plus récente (mise à jour des tâches de même `UID`), lecture de
+/// l'agenda (tâches à échéance, faites ou non), priorité, tâche en cours,
+/// tâche répétée cochée avec ses sous-tâches remises à faire (tâche
+/// avancée, occurrence faite à l'`UID` piégé ajoutée, en une fois).
+/// `UID`, titres, notes, parente et propriétés `X-` y restent de simples
+/// données.
+#[tokio::test]
+async fn trapped_task_updates_cannot_alter_the_database() -> Result<(), Box<dyn std::error::Error>>
+{
+    use norelly_application::calendar::import::CalendarImportOrigin;
+    use norelly_application::tasks::agenda::ReadAgendaTasks;
+    use norelly_application::tasks::import::ApplyTaskImport;
+    use norelly_application::tasks::{CompleteTask, EditTasks, ManageTaskLists};
+    use norelly_calendar::{CalcardExpander, ICalendarCodec, JiffTimeZones};
+    use norelly_domain::calendar::expansion::ExpansionRange;
+    use norelly_domain::calendar::import::CalendarImportCounts;
+    use norelly_domain::calendar::time::{Instant, TimeZoneId};
+    use norelly_domain::ports::{CalendarCodec, TaskQuery, TaskStore, TaskSyncStore};
+    use norelly_domain::tasks::edit::TaskDraft;
+    use norelly_domain::tasks::list::{TaskList, TaskListName};
+    use norelly_domain::tasks::priority::PriorityLevel;
+    use norelly_sqlite::tasks::SqliteTaskStore;
+
+    let pwned = std::path::Path::new("/tmp/pwn.db");
+    let l = local("sql-injection-task-updates").await;
+    let schema_before = l.db.schema().await?;
+    let accounts = SqliteAccountRepository::new(l.db.clone());
+    let accounts_before = accounts.list().await?;
+    let payloads = attachment_payloads();
+    let uids: Vec<String> = (0..payloads.len()).map(task_uid).collect();
+    let store = SqliteTaskStore::new(l.db.clone(), JiffTimeZones);
+    let edit = EditTasks {
+        store: &store,
+        zones: &JiffTimeZones,
+    };
+
+    // Liste par défaut avec une tâche témoin qui ne doit pas bouger ;
+    // liste au nom piégé.
+    let mine = store
+        .create_task_list(
+            &TaskList {
+                name: TaskListName::new("Mes tâches")?,
+            },
+            true,
+        )
+        .await?
+        .id;
+    let witness = edit
+        .create(mine, "temoin@norelly", TaskDraft::new("Témoin"))
+        .await?;
+    let list = ManageTaskLists { store: &store }
+        .create(TaskListName::new(PAYLOADS[1])?)
+        .await?
+        .id;
+
+    // Import d'un fichier choisi, puis réimport d'une version plus
+    // récente : chaque tâche de même `UID` est mise à jour.
+    let apply = ApplyTaskImport { store: &store };
+    let counts = |added, updated| CalendarImportCounts {
+        added,
+        updated,
+        ignored: 0,
+    };
+    for (sequence, expected) in [
+        (0, counts(payloads.len(), 0)),
+        (1, counts(0, payloads.len())),
+    ] {
+        let decoded = ICalendarCodec
+            .decode(revised_trapped_tasks_ics(sequence).as_bytes())?
+            .tasks;
+        assert_eq!(decoded.tasks.len(), payloads.len());
+        assert_eq!(
+            apply
+                .execute(CalendarImportOrigin::File, &decoded, list)
+                .await?,
+            expected,
+            "version {sequence}"
+        );
+    }
+    let stored = store.tasks_with_uids(&uids).await?;
+    assert_eq!(stored.len(), payloads.len());
+    let id_of = |n: usize| {
+        stored
+            .iter()
+            .find(|s| s.task.uid() == task_uid(n))
+            .map(|s| s.id)
+            .ok_or_else(|| format!("tâche {n} absente"))
+    };
+    for (n, payload) in payloads.iter().enumerate() {
+        let found = store.task(id_of(n)?).await?.ok_or("tâche perdue")?;
+        assert_eq!(found.list, list);
+        let task = found.task.input();
+        assert_eq!(task.title, revised_task_title(n, 1), "tâche {n}");
+        assert_eq!(task.notes, *payload);
+        assert_eq!(task.parent, (n > 0).then(|| task_uid(0)));
+        assert_eq!(task.rule.is_some(), n == 0);
+        let unfolded = task.extra.as_str().replace("\r\n ", "");
+        assert!(
+            unfolded.contains(&ics_text(&revised_task_title(n, 1))),
+            "{:?}",
+            task.extra
+        );
+    }
+    let root = id_of(0)?;
+
+    // Priorité de la tâche répétée, sous-tâches cochée et en cours.
+    let prioritized = edit.set_priority(root, Some(PriorityLevel::High)).await?;
+    assert_eq!(prioritized.task.priority_level(), Some(PriorityLevel::High));
+    let zone = TimeZoneId::new("Europe/Paris")?;
+    let after = Instant::saturating_from_unix_seconds(1_795_046_400 + 5 * 86_400);
+    edit.set_done(id_of(1)?, true, after).await?;
+    let busy = edit.set_in_process(id_of(2)?, true).await?;
+    assert!(busy.task.is_in_process());
+    for (n, priority, done, in_process) in [
+        (0, Some(PriorityLevel::High), false, false),
+        (1, None, true, false),
+        (2, None, false, true),
+    ] {
+        let task = store.task(id_of(n)?).await?.ok_or("tâche perdue")?.task;
+        assert_eq!(task.priority_level(), priority, "tâche {n}");
+        assert_eq!(task.is_done(), done, "tâche {n}");
+        assert_eq!(task.is_in_process(), in_process, "tâche {n}");
+        assert_eq!(task.input().title, revised_task_title(n, 1));
+    }
+
+    // Lecture de l'agenda de novembre 2026 : toutes les tâches à échéance,
+    // faites ou non.
+    let november = ExpansionRange::new(
+        Instant::saturating_from_unix_seconds(1_793_491_200),
+        Instant::saturating_from_unix_seconds(1_793_491_200 + 30 * 86_400),
+    )?;
+    let agenda = ReadAgendaTasks {
+        query: &store,
+        zones: &JiffTimeZones,
+    };
+    let due = agenda.execute(november, &zone).await?;
+    let mut seen: Vec<String> = due.iter().map(|t| t.stored.task.uid().to_owned()).collect();
+    seen.sort();
+    let mut expected = uids.clone();
+    expected.sort();
+    assert_eq!(seen, expected);
+
+    // Tâche répétée cochée : avancée à l'échéance suivante, sous-tâches
+    // remises à faire, occurrence faite ajoutée sous un `UID` piégé.
+    let done_uid = format!("faite{}@norelly.test", PAYLOADS[0]);
+    let checked = CompleteTask {
+        store: &store,
+        zones: &JiffTimeZones,
+        expander: &CalcardExpander,
+    }
+    .execute(root, after, &done_uid, &zone)
+    .await?;
+    assert_eq!(checked.subtasks, 2, "{checked:?}");
+    let occurrence = checked.done.ok_or("occurrence faite absente")?;
+    assert_eq!(occurrence.task.uid(), done_uid);
+    assert_eq!(occurrence.list, list);
+    assert!(occurrence.task.is_done());
+    let advanced = store.task(root).await?.ok_or("tâche avancée perdue")?;
+    assert!(!advanced.task.is_done());
+    assert_eq!(advanced.task.uid(), task_uid(0));
+    assert_eq!(advanced.task.input().title, revised_task_title(0, 1));
+    for n in 1..payloads.len() {
+        let task = store.task(id_of(n)?).await?.ok_or("tâche perdue")?.task;
+        assert!(!task.is_done() && !task.is_in_process(), "tâche {n}");
+        assert_eq!(task.input().parent.as_deref(), Some(task_uid(0).as_str()));
+    }
+    let due = agenda.execute(november, &zone).await?;
+    assert_eq!(due.len(), payloads.len() + 1, "{due:?}");
+    assert!(
+        due.iter()
+            .any(|t| t.stored.task.uid() == done_uid && t.stored.task.is_done())
+    );
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert!(!pwned.exists(), "ATTACH exécuté");
+    let names: Vec<String> = store
+        .task_lists()
+        .await?
+        .into_iter()
+        .map(|s| s.stored.list.name.as_str().to_owned())
+        .collect();
+    assert_eq!(names, ["Mes tâches", PAYLOADS[1]]);
+    assert_eq!(
+        store.local_tasks(list).await?.objects.len(),
+        payloads.len() + 1
+    );
+    assert_eq!(
+        store.task(witness.id).await?,
+        Some(witness),
+        "témoin modifié"
+    );
+    Ok(())
+}
+
+/// Tâche du serveur d'`UID` `uid`, titre, notes et propriété inconnue
+/// piégés par `payload`.
+fn trapped_todo(uid: &str, payload: &str) -> String {
+    let payload = ics_text(payload);
+    format!(
+        "BEGIN:VCALENDAR\r\n\
+         VERSION:2.0\r\n\
+         PRODID:-//Piege//FR\r\n\
+         BEGIN:VTODO\r\n\
+         UID:{uid}\r\n\
+         DTSTAMP:20261101T090000Z\r\n\
+         LAST-MODIFIED:20261101T090000Z\r\n\
+         SUMMARY:{payload}\r\n\
+         DESCRIPTION:{payload}\r\n\
+         X-PIEGE:{payload}\r\n\
+         END:VTODO\r\n\
+         END:VCALENDAR\r\n"
+    )
+}
+
+/// Listes de tâches d'un agenda en ligne (CalDAV) piégées : le faux
+/// client CalDAV de `test-support` rend des valeurs piégées dans les
+/// adresses des listes et des tâches, les ETag, `getctag` et jetons de
+/// synchronisation, les `UID`, titres, notes et propriétés inconnues des
+/// tâches et les noms des listes. Découverte, liaison, synchronisations
+/// (liste complète, changements par jeton, jeton refusé), envoi d'une
+/// tâche créée ici, suppression ici (identifiants liés par `json_each`),
+/// suppression refusée dans une liste en lecture seule et déliaison les
+/// rangent dans `task_lists`, `tasks`, `caldav_task_lists` et
+/// `caldav_task_resources` comme de simples données.
+#[tokio::test]
+async fn trapped_task_list_sync_cannot_alter_the_database() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use norelly_application::calendar::online::{
+        DiscoveryStep, OnlineAccount, OnlineCalendars, PasswordChoice,
+    };
+    use norelly_application::tasks::EditTasks;
+    use norelly_calendar::{ICalendarCodec, JiffTimeZones};
+    use norelly_domain::calendar::agenda::{Calendar, CalendarName, CalendarOwner};
+    use norelly_domain::calendar::remote::{DavUrl, DavUsername};
+    use norelly_domain::calendar::time::Instant;
+    use norelly_domain::credentials::Secret;
+    use norelly_domain::labels::LabelColor;
+    use norelly_domain::ports::{CalendarStore, TaskQuery, TaskStore, TaskSyncStore};
+    use norelly_domain::tasks::edit::TaskDraft;
+    use norelly_domain::tasks::list::{TaskList, TaskListName};
+    use norelly_sqlite::calendar::SqliteCalendarStore;
+    use norelly_sqlite::tasks::SqliteTaskStore;
+    use norelly_test_support::caldav_server::CalDavModel;
+    use norelly_test_support::calendar_sync_contracts::FakeCalDavClient;
+    use norelly_test_support::fakes::FakeSrvResolver;
+
+    const PASSWORD: &str = "secret-de-l-agenda";
+    let pwned = std::path::Path::new("/tmp/pwn.db");
+    let l = local("sql-injection-caldav-tasks").await;
+    let schema_before = l.db.schema().await?;
+    let accounts = SqliteAccountRepository::new(l.db.clone());
+    let accounts_before = accounts.list().await?;
+    let at = |s: i64| Instant::saturating_from_unix_seconds(NOW + s);
+    let model = Arc::new(Mutex::new(CalDavModel::new()));
+    let server = || model.lock().unwrap_or_else(PoisonError::into_inner);
+
+    // Agenda principal du compte ; liste par défaut avec une tâche témoin
+    // qui ne doit pas bouger.
+    let calendars = SqliteCalendarStore::new(l.db.clone());
+    calendars
+        .create_calendar(
+            &Calendar {
+                name: CalendarName::new("Compte")?,
+                color: LabelColor::new(0x33, 0x66, 0xcc),
+                visible: true,
+                owner: CalendarOwner::Account(l.account),
+            },
+            true,
+        )
+        .await?;
+    let tasks = SqliteTaskStore::new(l.db.clone(), JiffTimeZones);
+    let mine = tasks
+        .create_task_list(
+            &TaskList {
+                name: TaskListName::new("Mes tâches")?,
+            },
+            true,
+        )
+        .await?
+        .id;
+    let witness = EditTasks {
+        store: &tasks,
+        zones: &JiffTimeZones,
+    }
+    .create(mine, "temoin@norelly", TaskDraft::new("Témoin"))
+    .await?;
+
+    // Serveur : listes de tâches seules aux chemins et noms piégés, l'une
+    // en lecture seule ; tâches aux adresses, `UID` et textes piégés ;
+    // ETag, `getctag` et jetons piégés.
+    let writable = trapped_path("taches'); DROP TABLE caldav_task_lists; --/");
+    let read_only = trapped_path("lecture\" OR 1=1; DELETE FROM tasks; --/");
+    {
+        let mut m = server();
+        m.tag_prefix = TAG_PAYLOAD.to_owned();
+        m.add_calendar(&writable, PAYLOADS[1], false, true);
+        m.add_calendar(&read_only, PAYLOADS[4], false, false);
+        for (n, payload) in PAYLOADS.iter().take(3).enumerate() {
+            m.put(
+                &trapped_resource_path(&writable, n),
+                &trapped_todo(&server_uid(n), payload),
+            );
+        }
+        m.put(
+            &trapped_resource_path(&read_only, 9),
+            &trapped_todo(&server_uid(9), PAYLOADS[5]),
+        );
+    }
+
+    let online = OnlineCalendars::new(
+        FakeCalDavClient::new(Arc::clone(&model), OWN, PASSWORD),
+        SqliteCalendarStore::new(l.db.clone()),
+        FeedKeyring::default(),
+        FakeSrvResolver::default(),
+        ICalendarCodec,
+    )
+    .with_task_lists(tasks.clone());
+
+    // Découverte et liaison des deux listes proposées.
+    let step = online
+        .discover(
+            &OnlineAccount {
+                id: l.account,
+                address: EmailAddress::parse(OWN)?,
+                oauth: false,
+            },
+            &DavUrl::parse("https://dav.example.com/")?,
+            &DavUsername::parse(OWN)?,
+            PasswordChoice::Typed(Secret::new(PASSWORD.into())),
+            at(0),
+        )
+        .await?;
+    let DiscoveryStep::Calendars(_, proposed) = step else {
+        return Err(format!("listes attendues : {step:?}").into());
+    };
+    assert_eq!(proposed.len(), 2, "{proposed:?}");
+    let urls: Vec<String> = proposed.iter().map(|p| p.url.to_string()).collect();
+    online
+        .link_with_task_lists(
+            l.account,
+            &[],
+            &urls,
+            &CalendarName::new(PAYLOADS[2])?,
+            &TaskListName::new(PAYLOADS[3])?,
+            at(0),
+        )
+        .await?;
+    let links = tasks.remote_task_lists(l.account).await?;
+    assert_eq!(links.len(), 2, "{links:?}");
+    let link_of = |path: &str| {
+        links
+            .iter()
+            .find(|link| link.url.path() == path)
+            .cloned()
+            .ok_or_else(|| format!("lien {path} absent"))
+    };
+    let list = link_of(&writable)?.list;
+    let locked = link_of(&read_only)?.list;
+
+    // Une tâche créée ici, à l'`UID` piégé, à envoyer.
+    let pushed_uid = "envoyee'); DELETE FROM caldav_task_resources; --@piege";
+    EditTasks {
+        store: &tasks,
+        zones: &JiffTimeZones,
+    }
+    .create(list, pushed_uid, TaskDraft::new(PAYLOADS[6]))
+    .await?;
+
+    // Première synchronisation (liste complète), puis par changements,
+    // puis jeton refusé : liste complète de nouveau.
+    let first = online
+        .sync(l.account, at(0))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(first.pulled >= 4 && first.pushed >= 1, "{first:?}");
+    {
+        let mut m = server();
+        m.put(
+            &trapped_resource_path(&writable, 0),
+            &trapped_todo(&server_uid(0), PAYLOADS[7]),
+        );
+        m.remove(&trapped_resource_path(&writable, 1));
+        m.put(
+            &trapped_resource_path(&writable, 3),
+            &trapped_todo(&server_uid(3), PAYLOADS[3]),
+        );
+    }
+    online
+        .sync(l.account, at(60))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    server().expire_tokens();
+    online
+        .sync(l.account, at(120))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+
+    // Suppression ici : refusée dans la liste en lecture seule, faite et
+    // envoyée dans l'autre (identifiants liés par `json_each`).
+    let edit = EditTasks {
+        store: &tasks,
+        zones: &JiffTimeZones,
+    };
+    let task_id = |uid: String| {
+        let tasks = &tasks;
+        async move {
+            tasks
+                .tasks_with_uids(std::slice::from_ref(&uid))
+                .await?
+                .into_iter()
+                .next()
+                .map(|s| s.id)
+                .ok_or_else(|| -> Box<dyn std::error::Error> { format!("{uid} absente").into() })
+        }
+    };
+    assert!(edit.delete(task_id(server_uid(9)).await?).await.is_err());
+    assert!(edit.delete(task_id(server_uid(2)).await?).await?);
+    online
+        .sync(l.account, at(180))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(
+        server()
+            .object(&trapped_resource_path(&writable, 2))
+            .is_none(),
+        "suppression non envoyée"
+    );
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert!(!pwned.exists(), "ATTACH exécuté");
+    assert_eq!(
+        tasks.task(witness.id).await?,
+        Some(witness.clone()),
+        "témoin modifié"
+    );
+    // Listes : la liste par défaut, puis les deux listes reliées, nommées
+    // d'après le serveur (dans l'ordre de leurs adresses).
+    let names: Vec<String> = tasks
+        .task_lists()
+        .await?
+        .into_iter()
+        .map(|s| s.stored.list.name.as_str().to_owned())
+        .collect();
+    assert_eq!(names, ["Mes tâches", PAYLOADS[4], PAYLOADS[1]]);
+
+    // Liens relus à l'identique : adresses, droits, état piégé.
+    let links = tasks.remote_task_lists(l.account).await?;
+    assert_eq!(links.len(), 2, "{links:?}");
+    assert!(link_of(&writable)?.writable);
+    assert!(!link_of(&read_only)?.writable);
+    for link in &links {
+        let token = link.state.sync_token.as_ref().ok_or("jeton absent")?;
+        assert!(token.as_str().contains(TAG_PAYLOAD), "{token:?}");
+        let ctag = link.state.ctag.as_ref().ok_or("getctag absent")?;
+        assert!(ctag.as_str().contains(TAG_PAYLOAD), "{ctag:?}");
+    }
+
+    // Ressources : adresses, ETag et `UID` piégés relus tels quels.
+    let resources = tasks.task_resources(list).await?;
+    for n in [0, 3] {
+        let href = trapped_resource_path(&writable, n);
+        let resource = resources
+            .iter()
+            .find(|r| r.href.as_str() == href)
+            .ok_or_else(|| format!("ressource {href} absente : {resources:?}"))?;
+        assert!(resource.etag.as_str().contains(TAG_PAYLOAD));
+        assert_eq!(resource.uid.as_deref(), Some(server_uid(n).as_str()));
+    }
+    for gone in [1, 2] {
+        assert!(
+            resources
+                .iter()
+                .all(|r| r.href.as_str() != trapped_resource_path(&writable, gone)),
+            "ressource supprimée encore connue"
+        );
+    }
+    assert!(
+        resources
+            .iter()
+            .any(|r| r.uid.as_deref() == Some(pushed_uid)),
+        "tâche envoyée non suivie"
+    );
+    // Tâches relues telles que le serveur les donne : titre, notes,
+    // propriété inconnue.
+    for (in_list, uid, payload) in [
+        (list, server_uid(0), PAYLOADS[7]),
+        (list, server_uid(3), PAYLOADS[3]),
+        (locked, server_uid(9), PAYLOADS[5]),
+    ] {
+        let found = tasks
+            .tasks_with_uids(std::slice::from_ref(&uid))
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("tâche {uid} absente"))?;
+        assert_eq!(found.list, in_list);
+        let task = found.task.input();
+        assert_eq!(task.title, payload);
+        assert_eq!(task.notes, payload);
+        assert!(task.extra.as_str().contains("X-PIEGE"), "{:?}", task.extra);
+    }
+    for gone in [server_uid(1), server_uid(2)] {
+        assert!(tasks.tasks_with_uids(&[gone]).await?.is_empty());
+    }
+
+    // Déliaison : les liens partent, les listes et leurs tâches restent.
+    online.unlink(l.account).await?;
+    assert!(tasks.remote_task_lists(l.account).await?.is_empty());
+    assert_eq!(tasks.task_lists().await?.len(), 3);
+    assert_eq!(tasks.local_tasks(list).await?.objects.len(), 3);
+    assert_eq!(
+        tasks.task(witness.id).await?,
+        Some(witness),
+        "témoin modifié"
+    );
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    Ok(())
+}
+
+/// Message piégé → préremplissage d'une tâche → création → plan de la
+/// liste : sujet, corps et Message-ID arrivent dans le JSON des tâches ;
+/// ils y restent de simples données, et le lien vers le mail retrouve
+/// son message, et lui seul.
+#[tokio::test]
+async fn trapped_message_to_task_cannot_alter_the_database()
+-> Result<(), Box<dyn std::error::Error>> {
+    use norelly_application::tasks::from_mail::PrepareTaskFromMail;
+    use norelly_application::tasks::{EditTasks, ReadTasks};
+    use norelly_calendar::JiffTimeZones;
+    use norelly_domain::ports::{MessageLocator, TaskQuery, TaskStore};
+    use norelly_domain::tasks::edit::TaskDraft;
+    use norelly_domain::tasks::list::{TaskList, TaskListName};
+    use norelly_domain::tasks::page::{TaskFilter, TaskOrder, TaskPageSize};
+    use norelly_sqlite::tasks::SqliteTaskStore;
+    use norelly_test_support::tasks_contracts::view;
+
+    let l = local("sql-injection-task-from-mail").await;
+    let schema_before = l.db.schema().await?;
+
+    // Messages piégés synchronisés depuis le serveur.
+    let imap = FakeImap::new();
+    for n in 0..FTS_PAYLOADS.len() {
+        imap.append(
+            "INBOX",
+            &trapped_event_message(n),
+            Flags::default(),
+            1_700_000_000,
+        );
+    }
+    let sync = SyncAccount {
+        account: l.account,
+        store: &*l.store,
+        blobs: &*l.blobs,
+        policy: FetchPolicy::default(),
+        text: std::sync::Arc::new(norelly_render::search_text::MimeTextExtractor),
+        invitations: None,
+    };
+    let mut session = imap.session()?;
+    let ext = session.enable_sync_extensions().await?;
+    sync.sync_all(&mut session, ext, |_, _| {}).await?;
+    let inbox = l
+        .store
+        .tree(l.account)
+        .await?
+        .into_iter()
+        .find(|n| n.name.is_inbox())
+        .ok_or("INBOX absente")?;
+    let page = l.store.page(inbox.id, None, 50).await?;
+    assert_eq!(page.items.len(), FTS_PAYLOADS.len());
+
+    // Deux listes, et une tâche témoin qui ne doit pas bouger.
+    let tasks = SqliteTaskStore::new(l.db.clone(), JiffTimeZones);
+    let mut ids = Vec::new();
+    for (name, default) in [("Mes tâches", true), ("Travail", false)] {
+        let list = TaskList {
+            name: TaskListName::new(name)?,
+        };
+        ids.push(tasks.create_task_list(&list, default).await?.id);
+    }
+    let edit = EditTasks {
+        store: &tasks,
+        zones: &JiffTimeZones,
+    };
+    let witness = edit
+        .create(ids[1], "temoin@norelly", TaskDraft::new("Témoin"))
+        .await?;
+
+    // Préremplissage depuis chaque message piégé, puis création.
+    let prepare = PrepareTaskFromMail {
+        locator: &*l.store,
+        blobs: &*l.blobs,
+        composer: &MimeComposer,
+    };
+    let mut created = Vec::new();
+    for item in &page.items {
+        let prefill = prepare
+            .execute(item.id, "De '); DROP TABLE tasks; -- \"NEAR(x) :")
+            .await?;
+        assert!(prefill.link.is_some(), "Message-ID piégé mais valide");
+        let n = FTS_PAYLOADS
+            .iter()
+            .position(|p| *p == prefill.title)
+            .ok_or("sujet piégé non relu à l'identique")?;
+        let mut draft = TaskDraft::new(prefill.title.clone());
+        draft.notes = prefill.notes.clone();
+        draft.mail = prefill.link.clone();
+        let uid = format!("piege-{n}'\";--@norelly");
+        let stored = edit.create(ids[0], &uid, draft).await?;
+        created.push((n, prefill, stored, item.id));
+    }
+    created.sort_by_key(|(n, ..)| *n);
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(tasks.task_lists().await?.len(), 2, "listes modifiées");
+    assert_eq!(
+        tasks.task(witness.id).await?,
+        Some(witness),
+        "témoin modifié"
+    );
+
+    // Valeurs relues à l'identique depuis le JSON stocké, dans le plan de
+    // la liste (identifiants liés par `json_each`).
+    let outline = ReadTasks { query: &tasks }
+        .outline(
+            ids[0],
+            view(TaskFilter::All, TaskOrder::Added),
+            None,
+            TaskPageSize::new(50),
+        )
+        .await?;
+    assert_eq!(outline.entries.len(), created.len());
+    for (_, prefill, stored, _) in &created {
+        let entry = outline
+            .entries
+            .iter()
+            .find(|e| e.stored.id == stored.id)
+            .ok_or("tâche perdue")?;
+        assert_eq!(&entry.stored, stored);
+        let task = entry.stored.task.input();
+        assert_eq!(task.title, prefill.title);
+        assert_eq!(task.notes, prefill.notes);
+        assert_eq!(task.mail_link, prefill.link);
+    }
+
+    // Lien vers le mail d'origine : le Message-ID piégé, relu du JSON de
+    // la tâche, repasse par `find_message` (paramètre lié) et retrouve
+    // son message, et lui seul.
+    for (n, _, stored, message) in &created {
+        let reread = tasks.task(stored.id).await?.ok_or("tâche perdue")?;
+        let link = reread.task.input().mail_link.clone().ok_or("sans lien")?;
+        assert!(link.message_id().contains("DROP-TABLE"), "{link:?}");
+        let hit = MessageLocator::find_message(&*l.store, l.account, link.message_id())
+            .await?
+            .ok_or_else(|| format!("message piégé {n} introuvable par son Message-ID"))?;
+        assert_eq!(hit.id, *message, "message piégé {n}");
+    }
     assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
     assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
     Ok(())

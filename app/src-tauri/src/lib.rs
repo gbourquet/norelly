@@ -27,6 +27,8 @@ pub mod search;
 pub mod settings;
 pub mod single_instance;
 pub mod state;
+pub mod task_from_mail;
+pub mod tasks;
 #[cfg(test)]
 mod test_app;
 pub mod updates;
@@ -130,6 +132,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::list_calendars,
             calendar::ensure_primary_calendars,
             calendar::read_calendar_period,
+            calendar::agenda_tasks::read_calendar_tasks,
             calendar::availability::calendar_availability,
             calendar::create_calendar,
             calendar::rename_calendar,
@@ -151,6 +154,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::scheduling::invitation_route,
             calendar::from_mail::prepare_event_from_message,
             calendar::from_mail::find_linked_mail,
+            task_from_mail::prepare_task_from_message,
             calendar::invitations::message_invitation,
             calendar::attachment::calendar_attachment,
             calendar::attachment::preview_calendar_attachment_import,
@@ -186,6 +190,23 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             calendar::sharing::unshare_calendar,
             calendar::sharing::calendar_share_invitations,
             calendar::sharing::reply_calendar_share,
+            tasks::list_task_lists,
+            tasks::ensure_default_task_list,
+            tasks::create_task_list,
+            tasks::rename_task_list,
+            tasks::delete_task_list,
+            tasks::export::export_task_list,
+            tasks::list_tasks,
+            tasks::get_task,
+            tasks::create_task,
+            tasks::update_task,
+            tasks::set_task_done,
+            tasks::set_task_priority,
+            tasks::set_task_in_process,
+            tasks::view_tasks,
+            tasks::delete_task,
+            tasks::create_subtask,
+            tasks::complete_task_with_subtasks,
             updates::update_status,
             updates::install_update,
         ])

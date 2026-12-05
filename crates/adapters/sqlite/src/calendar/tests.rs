@@ -259,6 +259,75 @@ async fn a_corrupted_object_is_skipped() -> Result<(), CalendarStoreError> {
     Ok(())
 }
 
+/// Objets d'un agenda pour la synchronisation : colonnes bornées ; un
+/// objet illisible (JSON abîmé, colonne trop grosse, objet sans
+/// événement) est rendu à part, par son `UID` s'il se lit, jamais omis en
+/// silence.
+#[tokio::test]
+async fn unreadable_objects_are_reported_apart_to_the_sync() -> Result<(), CalendarStoreError> {
+    use norelly_domain::calendar::event::{MAX_EVENT_UID_CHARS, MAX_OPAQUE_PROPERTIES_BYTES};
+    use norelly_domain::ports::CalendarSyncStore;
+
+    let db = database().await?;
+    let store = SqliteCalendarStore::new(db.clone());
+    let local = store
+        .create_calendar(&calendar("Local", CalendarOwner::ThisComputer), true)
+        .await?;
+    for (i, uid) in ["json@", "extra@", "gros@", "vide@", "uid@", "sain@"]
+        .into_iter()
+        .enumerate()
+    {
+        let d = u8::try_from(9 + i).unwrap_or(9);
+        store
+            .create_object(local.id, &single_event(uid, paris(day(2025, 6, d), 10, 0)))
+            .await?;
+    }
+    pad_event_data(&db, "gros@", record::MAX_EVENT_DATA_BYTES + 1).await?;
+    let big_extra = i64::try_from(MAX_OPAQUE_PROPERTIES_BYTES + 1).unwrap_or(i64::MAX);
+    let big_uid = i64::try_from(4 * MAX_EVENT_UID_CHARS + 1).unwrap_or(i64::MAX);
+    db.run(move |c| {
+        let of = "(SELECT id FROM calendar_objects WHERE uid = ?1)";
+        c.execute(
+            &format!("UPDATE calendar_events SET data = '{{' WHERE object_id = {of}"),
+            ["json@"],
+        )
+        .map_err(crate::store_error)?;
+        c.execute(
+            &format!(
+                "UPDATE calendar_events SET extra = printf('%.*c', ?2, 'x') \
+                 WHERE object_id = {of}"
+            ),
+            params!["extra@", big_extra],
+        )
+        .map_err(crate::store_error)?;
+        c.execute(
+            &format!("DELETE FROM calendar_events WHERE object_id = {of}"),
+            ["vide@"],
+        )
+        .map_err(crate::store_error)?;
+        c.execute(
+            "UPDATE calendar_objects SET uid = printf('%.*c', ?2, 'x') WHERE uid = ?1",
+            params!["uid@", big_uid],
+        )
+        .map_err(crate::store_error)?;
+        Ok(())
+    })
+    .await?;
+
+    let found = store.local_objects(local.id).await?;
+    assert_eq!(
+        found
+            .objects
+            .iter()
+            .map(|l| l.object.uid())
+            .collect::<Vec<_>>(),
+        ["sain@"]
+    );
+    assert_eq!(found.unreadable, ["json@", "extra@", "gros@", "vide@"]);
+    assert!(found.unnamed, "UID trop gros : objet sans nom");
+    Ok(())
+}
+
 /// Colonne `data` de l'objet `uid` complétée d'espaces (permis en fin de
 /// JSON) jusqu'à `bytes` octets (`length` compte des caractères pour un
 /// texte, des octets pour un BLOB).

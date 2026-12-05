@@ -16,6 +16,7 @@
   import CalendarMonth from "./CalendarMonth.svelte";
   import CalendarPlanning from "./CalendarPlanning.svelte";
   import CalendarSearchResults from "./CalendarSearchResults.svelte";
+  import CalendarTask from "./CalendarTask.svelte";
   import { CalendarSearchState } from "../lib/calendar-search.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import type { CommandRegistry } from "../lib/commands/registry";
@@ -23,13 +24,13 @@
   import { describeCommand } from "../lib/commands/describe";
   import { calendarToolbar } from "../lib/visible-actions";
   import type { CalendarState } from "../lib/calendar.svelte";
-  import type { CalendarOccurrence } from "../lib/ipc/api";
+  import type { CalendarOccurrence, CalendarTaskDto } from "../lib/ipc/api";
   import {
     MIN_EVENT_MINUTES,
     bandRows,
     bandSpan,
     inBand,
-    layoutColumns,
+    layoutDay,
     timedSegments,
     type Segment,
   } from "../lib/calendar-layout";
@@ -50,6 +51,8 @@
     onAllDaySlot?: (day: string) => void;
     /** Clic sur un événement. */
     onOpen?: (occurrence: CalendarOccurrence) => void;
+    /** Clic sur une tâche à échéance. */
+    onOpenTask?: (task: CalendarTaskDto) => void;
     /** Rappels en attente, affichés sur le bouton « Rappels ». */
     reminderCount?: number;
     /** Déplacer et redimensionner un événement à la souris. */
@@ -64,6 +67,7 @@
     onSlot,
     onAllDaySlot,
     onOpen,
+    onOpenTask,
     reminderCount = 0,
     drag,
   }: Props = $props();
@@ -114,6 +118,7 @@
 
   const bar = $derived(calendarToolbar(calendar.view));
   const searchAction = $derived(describe(bar.search.command, bar.search.label?.()));
+  const tasksAction = $derived(describe(bar.tasks.command, bar.tasks.label?.()));
   const locale = $derived(calendar.locale);
   const days = $derived(calendar.days);
   const title = $derived.by(() => {
@@ -148,6 +153,24 @@
   );
   const bandHeight = $derived(band.reduce((n, b) => Math.max(n, b.row + 1), 0));
 
+  /** Tâches à échéance sans heure : sous les barres du bandeau, une ligne
+   * par tâche dans son jour. */
+  const bandTasks = $derived(
+    days.flatMap((day, column) =>
+      calendar
+        .tasksOn(day)
+        .filter((t) => t.all_day)
+        .map((task, i) => ({ task, column, row: bandHeight + i })),
+    ),
+  );
+  const bandTaskRows = $derived(
+    days.reduce((n, day) => Math.max(n, calendar.tasksOn(day).filter((t) => t.all_day).length), 0),
+  );
+
+  /** Minutes depuis minuit de l'échéance murale `due`. */
+  const dueMinutes = (due: string): number =>
+    Number(due.slice(11, 13)) * 60 + Number(due.slice(14, 16));
+
   /** Morceaux des autres événements, placés jour par jour. */
   const columns = $derived.by(() => {
     const perDay = new Map<
@@ -162,14 +185,20 @@
     });
     return days.map((day) => {
       const items = perDay.get(day) ?? [];
+      const tasks = calendar
+        .tasksOn(day)
+        .filter((t) => !t.all_day)
+        .map((task) => ({ key: `task:${task.id}`, task, due: dueMinutes(task.due) }));
       const placed = new Map(
-        layoutColumns(
+        layoutDay(
           items.map((x) => ({ key: x.key, start: x.segment.start, end: x.segment.end })),
+          tasks.map((t) => ({ key: t.key, due: t.due })),
         ).map((p) => [p.key, p]),
       );
       return {
         day,
         events: items.map((x) => ({ ...x, place: placed.get(x.key) })),
+        tasks: tasks.map((t) => ({ ...t, place: placed.get(t.key) })),
       };
     });
   });
@@ -442,6 +471,17 @@
         </button>
       {/if}
     </div>
+    <button
+      class="btn"
+      class:pressed={calendar.showTasks}
+      type="button"
+      title={tasksAction?.tooltip}
+      aria-pressed={calendar.showTasks}
+      onclick={() => void registry.execute(bar.tasks.command, context)}
+    >
+      <bar.tasks.icon size={16} aria-hidden="true" />
+      <span>{tasksAction?.label}</span>
+    </button>
     {#if bar.reminders}
       {@const d = describe(bar.reminders.command, bar.reminders.label?.())}
       <button
@@ -477,9 +517,9 @@
   {#if search.active}
     <CalendarSearchResults {calendar} {search} onPick={pick} onClose={closeSearch} />
   {:else if calendar.view === "month"}
-    <CalendarMonth {calendar} onOpen={open} />
+    <CalendarMonth {calendar} onOpen={open} {onOpenTask} />
   {:else if calendar.view === "agenda"}
-    <CalendarPlanning {calendar} onOpen={open} />
+    <CalendarPlanning {calendar} onOpen={open} {onOpenTask} />
   {:else}
     <div class="scroll" class:dragging={drag?.dragging === true} bind:this={scroller}>
       <p class="visually-hidden" role="status">
@@ -507,7 +547,7 @@
             class="band"
             bind:this={bandEl}
             aria-label={m.calendar_all_day_band()}
-            style:--band-rows={Math.max(bandHeight, 1)}
+            style:--band-rows={Math.max(bandHeight + bandTaskRows, 1)}
           >
             {#if onAllDaySlot}
               {#each days as day, i (day)}
@@ -558,6 +598,20 @@
                 >
                   <span class="event-title">{titleOf(bar.occurrence)}</span>
                 </button>
+              </li>
+            {/each}
+            {#each bandTasks as item (item.task.id)}
+              <li
+                class="band-task"
+                style:grid-column={item.column + 1}
+                style:grid-row={item.row + 1}
+              >
+                <CalendarTask
+                  task={item.task}
+                  {locale}
+                  onToggle={(t) => void calendar.toggleTask(t)}
+                  onOpen={(t) => onOpenTask?.(t)}
+                />
               </li>
             {/each}
             {#if ghost?.band != null && drag?.occurrence != null}
@@ -671,6 +725,23 @@
                 {/if}
               </li>
             {/each}
+            {#each column.tasks as item (item.key)}
+              {@const place = item.place}
+              <li
+                class="timed-task"
+                style:top={pct(item.due)}
+                style:left="{((place?.column ?? 0) / (place?.columns ?? 1)) * 100}%"
+                style:width="{((place?.span ?? 1) / (place?.columns ?? 1)) * 100}%"
+              >
+                <CalendarTask
+                  task={item.task}
+                  {locale}
+                  showTime={(place?.span ?? 1) === (place?.columns ?? 1)}
+                  onToggle={(t) => void calendar.toggleTask(t)}
+                  onOpen={(t) => onOpenTask?.(t)}
+                />
+              </li>
+            {/each}
             {#each ghost?.timed.filter((g) => g.day === column.day) ?? [] as segment (segment.day)}
               <li
                 class="drag-ghost"
@@ -759,6 +830,10 @@
   .view.pressed {
     background: var(--color-selected);
     font-weight: var(--font-weight-bold);
+  }
+
+  .btn.pressed {
+    background: var(--color-selected);
   }
 
   .search-box {
@@ -1020,6 +1095,23 @@
 
   .day-column.today {
     background-color: var(--color-surface);
+  }
+
+  .band-task {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    min-width: 0;
+    margin: 1px 2px;
+  }
+
+  /* Tâche à l'heure de son échéance : une ligne fine au-dessus des
+     événements, du côté droit de la colonne. */
+  .timed-task {
+    position: absolute;
+    z-index: 2;
+    display: flex;
+    height: var(--space-5);
   }
 
   .event {

@@ -349,6 +349,17 @@ pub enum ErrorCodeDto {
     CalendarShareCertificate,
     /// Partage : réponse du serveur en erreur ou illisible.
     CalendarShareServerError,
+    /// Une liste de tâches porte déjà ce nom.
+    TaskListExists,
+    /// La liste de tâches par défaut ne se supprime pas.
+    TaskListDefault,
+    /// Aucune tâche à exporter dans cette liste.
+    TaskListExportEmpty,
+    /// Liste trop grosse pour un fichier qui se réimporte.
+    TaskListExportTooLarge,
+    /// Liste de tâches reliée à une liste du serveur en lecture seule :
+    /// ses tâches ne s'écrivent pas ici.
+    TaskListReadOnly,
     /// Erreur interne (journalisée).
     Internal,
 }
@@ -455,6 +466,22 @@ pub enum FieldDto {
     Reminder,
     /// Commentaire d'une réponse à une invitation.
     InvitationComment,
+    /// Liste de tâches (identifiant).
+    TaskList,
+    /// Nom d'une liste de tâches.
+    TaskListName,
+    /// Tâche (identifiant).
+    Task,
+    /// Titre d'une tâche.
+    TaskTitle,
+    /// Notes d'une tâche.
+    TaskNotes,
+    /// Échéance d'une tâche.
+    TaskDue,
+    /// Rappels d'une tâche.
+    TaskReminders,
+    /// Répétition d'une tâche.
+    TaskRepeat,
 }
 
 /// Erreur renvoyée à l'interface : un code, le champ concerné, et un détail
@@ -2970,6 +2997,9 @@ pub struct OnlineCalendarSearchDto {
     /// refusée sans effet.
     pub confirm_step: Option<String>,
     pub calendars: Vec<OnlineCalendarChoiceDto>,
+    /// Listes de tâches proposées (collections qui acceptent les tâches ;
+    /// une collection mixte figure aussi dans `calendars`).
+    pub task_lists: Vec<OnlineCalendarChoiceDto>,
 }
 
 /// Bilan d'une synchronisation de l'agenda en ligne.
@@ -3015,6 +3045,10 @@ pub struct OnlineCalendarLinkDto {
     pub calendars: Vec<u32>,
     /// Parmi eux, ceux en lecture seule.
     pub read_only: Vec<u32>,
+    /// Listes de tâches reliées (identifiants des listes de Norelly).
+    pub task_lists: Vec<u32>,
+    /// Parmi elles, celles en lecture seule.
+    pub read_only_task_lists: Vec<u32>,
 }
 
 /// État de l'agenda en ligne d'un compte.
@@ -3071,6 +3105,30 @@ pub struct CalendarImportPreviewDto {
     pub new_calendar: CalendarImportCountsDto,
     /// Bilan dans chaque agenda existant, dans l'ordre de la liste.
     pub calendars: Vec<CalendarImportTargetDto>,
+    /// Tâches du fichier ; absent s'il n'en porte aucune.
+    pub tasks: Option<TaskImportPreviewDto>,
+}
+
+/// Bilan d'un import de tâches dans une liste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskImportTargetDto {
+    pub list: u32,
+    /// Nom de la liste (texte brut, affiché échappé).
+    pub name: String,
+    /// Liste par défaut (« Mes tâches »), proposée d'office.
+    pub is_default: bool,
+    pub counts: CalendarImportCountsDto,
+}
+
+/// Tâches d'un fichier importé : à confirmer avec ses événements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskImportPreviewDto {
+    /// Tâches lues.
+    pub tasks: u32,
+    /// Tâches illisibles écartées à la lecture.
+    pub invalid: u32,
+    /// Bilan dans chaque liste, la liste par défaut d'abord.
+    pub lists: Vec<TaskImportTargetDto>,
 }
 
 /// Agenda où importer ; revalidé par le domaine.
@@ -3090,9 +3148,23 @@ pub enum CalendarImportDestinationDto {
 /// Bilan d'un import d'agenda écrit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 pub struct CalendarImportOutcomeDto {
-    /// Agenda de destination (créé s'il était nouveau).
-    pub calendar: u32,
+    /// Agenda de destination (créé s'il était nouveau) ; absent pour un
+    /// fichier sans événement.
+    pub calendar: Option<u32>,
     pub counts: CalendarImportCountsDto,
+    /// Liste de destination des tâches et leur bilan ; absents pour un
+    /// fichier sans tâche.
+    pub task_list: Option<u32>,
+    pub tasks: Option<CalendarImportCountsDto>,
+}
+
+/// Liste de tâches exportée.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskListExportOutcomeDto {
+    /// Tâches écrites.
+    pub tasks: u32,
+    /// Nom du fichier écrit.
+    pub file_name: String,
 }
 
 /// Noms des agendas principaux, dans la langue de l'utilisateur
@@ -3161,6 +3233,21 @@ pub struct CalendarObjectRefDto {
     pub calendar: u32,
     pub uid: String,
     pub title: String,
+}
+
+/// Tâche à échéance placée dans l'agenda (jamais copiée en événement) :
+/// la tâche et sa liste, son titre (texte brut, affiché échappé), son
+/// échéance en heure murale du fuseau de l'utilisateur
+/// (`AAAA-MM-JJTHH:MM:SS`, minuit pour une échéance en date seule, qui
+/// paraît sur la journée) et si elle est faite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CalendarTaskDto {
+    pub id: u32,
+    pub list: u32,
+    pub title: String,
+    pub due: String,
+    pub all_day: bool,
+    pub done: bool,
 }
 
 /// Méthode iTIP d'une invitation reçue.
@@ -3475,7 +3562,7 @@ pub struct CalendarPlanningDto {
 }
 
 /// Heure murale saisie (sans fuseau), revalidée par le domaine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct CivilDateTimeDto {
     pub date: CivilDateDto,
     pub hour: u8,
@@ -3571,6 +3658,17 @@ pub struct EventFromMailDto {
     pub title: String,
     /// Début du texte cité, précédé de l'attribution reçue.
     pub description: String,
+    /// Absent si le mail n'a pas de `Message-ID`.
+    pub mail: Option<MailLinkDto>,
+}
+
+/// Préremplissage de la fiche d'une tâche créée depuis un mail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskFromMailDto {
+    /// Sujet sans ses préfixes de réponse ou de transfert.
+    pub title: String,
+    /// Attribution reçue (expéditeur, date), suivie du début du texte cité.
+    pub notes: String,
     /// Absent si le mail n'a pas de `Message-ID`.
     pub mail: Option<MailLinkDto>,
 }
@@ -3784,10 +3882,15 @@ pub enum ReminderDto {
 }
 
 /// Un rappel dû, à présenter : l'occurrence (agenda, `UID`, début) et
-/// le titre de son événement (texte brut, affiché échappé).
+/// le titre de son événement (texte brut, affiché échappé) ; ou, pour une
+/// tâche, la tâche (`task`, `calendar` valant alors 0), son `UID`, son
+/// échéance et son titre. Un identifiant vaut 0 quand il ne s'applique
+/// pas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct ReminderAlertDto {
     pub calendar: u32,
+    /// Tâche dont l'échéance porte le rappel ; 0 pour un événement.
+    pub task: u32,
     pub uid: String,
     /// Début de l'occurrence, heure UTC `AAAA-MM-JJTHH:MM:SS` : la clé du
     /// rappel, rendue telle quelle pour le reporter ou l'ignorer.
@@ -3876,4 +3979,146 @@ pub struct AvailabilityDto {
     pub source: AvailabilitySourceDto,
     pub free: Vec<TimeSlotDto>,
     pub suggestions: Vec<TimeSlotDto>,
+}
+
+/// Liste de tâches, avec ses nombres de tâches à faire et faites.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskListDto {
+    pub id: u32,
+    /// Texte brut, affiché échappé.
+    pub name: String,
+    /// « Mes tâches » : renommable, jamais supprimée.
+    pub default: bool,
+    pub open: u32,
+    pub done: u32,
+    /// Reliée à une liste du serveur en lecture seule : ses tâches se
+    /// lisent sans se créer, se modifier, se cocher ni se supprimer ici.
+    pub read_only: bool,
+}
+
+/// Échéance d'une tâche : un jour, ou un jour et une heure murale du
+/// fuseau de l'utilisateur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TaskDueDto {
+    Day { date: CivilDateDto },
+    At { at: CivilDateTimeDto },
+}
+
+/// Une tâche. Textes bruts, affichés échappés.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskDto {
+    pub id: u32,
+    pub list: u32,
+    pub title: String,
+    /// Notes complètes pour une tâche lue seule (`get_task`, ou rendue
+    /// par une écriture) ; dans une page (`list_tasks`, `view_tasks`),
+    /// leur début seulement.
+    pub notes: String,
+    /// Les notes sont plus longues que `notes` (page) : la fiche les
+    /// relit par `get_task` avant de les montrer ou de les enregistrer.
+    pub notes_truncated: bool,
+    pub due: Option<TaskDueDto>,
+    pub done: bool,
+    /// Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »).
+    pub mail: Option<MailLinkDto>,
+    /// Rappels : décalage de l'échéance (`from_end`) ou instant fixé.
+    pub reminders: Vec<ReminderDto>,
+    /// Répétition, appliquée à l'échéance : une tâche cochée avance à
+    /// l'échéance suivante.
+    pub repeat: RepeatDto,
+    /// Niveau de priorité ; absent : aucune priorité.
+    pub priority: Option<TaskPriorityDto>,
+    /// « En cours ».
+    pub in_process: bool,
+}
+
+/// Niveau de priorité d'une tâche (la valeur reçue d'un serveur est
+/// gardée tant que le niveau ne change pas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPriorityDto {
+    High,
+    Normal,
+    Low,
+}
+
+/// Filtre de la vue Tâches : à faire, aujourd'hui, en retard, terminées,
+/// toutes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskFilterDto {
+    Open,
+    Today,
+    Overdue,
+    Done,
+    All,
+}
+
+/// Tri de la vue Tâches : ordre d'ajout, échéance, priorité.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskOrderDto {
+    Added,
+    Due,
+    Priority,
+}
+
+/// Page de tâches du premier niveau filtrée et triée ; `next` : curseur
+/// opaque à repasser comme `after` pour la page suivante, absent à la
+/// fin. `subtasks` : les sous-tâches de celles qui en ont, comme
+/// [`TaskPageDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskViewPageDto {
+    pub tasks: Vec<TaskDto>,
+    pub next: Option<String>,
+    pub subtasks: Vec<SubtaskGroupDto>,
+}
+
+/// Saisie d'une tâche, revalidée par le domaine. `reminders` absent : la
+/// saisie ne les propose pas, ceux de la tâche modifiée restent ; un
+/// décalage se rapporte à l'échéance.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct TaskDraftDto {
+    pub title: String,
+    pub notes: String,
+    pub due: Option<TaskDueDto>,
+    /// Mail d'où la tâche est créée ; lu à la création seulement.
+    pub mail: Option<MailLinkDto>,
+    /// Rappels saisis ; absent : ceux de la tâche sont gardés, liste vide :
+    /// retirés.
+    pub reminders: Option<Vec<ReminderDto>>,
+    /// Répétition saisie ; `Keep` garde celle de la tâche modifiée.
+    pub repeat: RepeatInputDto,
+}
+
+/// Page de tâches du premier niveau ; `next` : identifiant à repasser
+/// comme `after` pour la page suivante, absent à la fin. `subtasks` : les
+/// sous-tâches de celles qui en ont, à plat (un seul niveau affiché).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct TaskPageDto {
+    pub tasks: Vec<TaskDto>,
+    pub next: Option<u32>,
+    pub subtasks: Vec<SubtaskGroupDto>,
+}
+
+/// Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
+/// avancement : `done` faites sur `total` (« 2 sur 5 »), sur toutes.
+/// `items` n'en porte que les premières (borne du domaine) ; `hidden` :
+/// nombre des autres, non envoyées (« + 3 autres »).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SubtaskGroupDto {
+    pub parent: u32,
+    pub done: u32,
+    pub total: u32,
+    pub items: Vec<SubtaskDto>,
+    pub hidden: u32,
+}
+
+/// Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+/// supprimée (niveaux plus profonds reçus, affichés à plat).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SubtaskDto {
+    pub task: TaskDto,
+    pub below: u32,
 }

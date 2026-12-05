@@ -317,7 +317,7 @@ fn parse_period(raw: &str) -> Option<(Instant, Instant)> {
 }
 
 /// Heure UTC `AAAAMMJJTHHMMSSZ`.
-fn parse_utc(raw: &str) -> Option<Instant> {
+pub(crate) fn parse_utc(raw: &str) -> Option<Instant> {
     let raw = raw.strip_suffix(['Z', 'z'])?;
     let (date, time) = raw.split_once(['T', 't'])?;
     if date.len() != 8

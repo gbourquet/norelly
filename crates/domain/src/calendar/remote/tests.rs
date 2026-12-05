@@ -59,6 +59,7 @@ fn fetched(
         entry: resource(path, tag),
         object: Some(object(uid, title)),
         last_modified: modified,
+        foreign_part: false,
     }
 }
 
@@ -419,6 +420,7 @@ fn remote_calendar(path: &str, name: &str, events: bool) -> RemoteCalendar {
         name: name.into(),
         color: None,
         events,
+        tasks: false,
         writable: true,
         supports_sync: true,
     }
@@ -577,6 +579,7 @@ fn resource_is_taken_only_if_it_holds_one_plain_object() {
         data: "BEGIN:VEVENT\nLAST-MODIFIED:20260101T000000Z\nEND:VEVENT".into(),
     };
     let one = DecodedCalendar {
+        tasks: Default::default(),
         method: None,
         objects: vec![object("a", "A")],
         skipped: 0,
@@ -585,16 +588,19 @@ fn resource_is_taken_only_if_it_holds_one_plain_object() {
     assert_eq!(read.object, Some(object("a", "A")));
     assert_eq!(read.last_modified, parse_rev("20260101T000000Z"));
     let two = DecodedCalendar {
+        tasks: Default::default(),
         objects: vec![object("a", "A"), object("b", "B")],
         ..one.clone()
     };
     assert_eq!(read_resource(&data, Some(two)).object, None);
     let skipped = DecodedCalendar {
+        tasks: Default::default(),
         skipped: 1,
         ..one.clone()
     };
     assert_eq!(read_resource(&data, Some(skipped)).object, None);
     let itip = DecodedCalendar {
+        tasks: Default::default(),
         method: Some(crate::calendar::itip::Method::Request),
         ..one.clone()
     };
@@ -605,6 +611,46 @@ fn resource_is_taken_only_if_it_holds_one_plain_object() {
         ..data
     };
     assert_eq!(read_resource(&huge, Some(one)).object, None);
+}
+
+#[test]
+fn resource_that_also_holds_tasks_is_left_aside() {
+    // Ressource non conforme (un événement et une tâche) : la reprendre
+    // comme événement la ferait réécrire sans sa tâche.
+    let data = RemoteObjectData {
+        href: href("/cal/home/a.ics"),
+        etag: etag("\"1\""),
+        data: "BEGIN:VEVENT\nEND:VEVENT\nBEGIN:VTODO\nEND:VTODO".into(),
+    };
+    let mut input = crate::tasks::task::TaskInput::new("t");
+    input.title = "Pain".into();
+    let task = crate::tasks::task::Task::from_stored(input).unwrap_or_else(|e| panic!("{e}"));
+    let with_task = DecodedCalendar {
+        tasks: crate::calendar::codec::DecodedTasks {
+            tasks: vec![task],
+            skipped: 0,
+        },
+        method: None,
+        objects: vec![object("a", "A")],
+        skipped: 0,
+    };
+    let read = read_resource(&data, Some(with_task));
+    assert_eq!(read.object, None);
+    assert!(read.foreign_part);
+    let with_skipped_task = DecodedCalendar {
+        tasks: crate::calendar::codec::DecodedTasks {
+            tasks: Vec::new(),
+            skipped: 1,
+        },
+        method: None,
+        objects: vec![object("a", "A")],
+        skipped: 0,
+    };
+    let read = read_resource(&data, Some(with_skipped_task));
+    assert_eq!(read.object, None);
+    assert!(read.foreign_part);
+    // Illisible, ou plusieurs événements : rien d'autre que des événements.
+    assert!(!read_resource(&data, None).foreign_part);
 }
 
 #[test]
@@ -653,9 +699,204 @@ fn fetch_only_new_or_changed() {
         resource("/cal/home/b.ics", "\"1\""),
         resource("/cal/home/b.ics", "\"1\""),
     ];
+    let locals = vec![local("a", "A", 1, 100)];
     assert_eq!(
-        hrefs_to_fetch(&links, &remote),
+        hrefs_to_fetch(
+            &links,
+            &LocalObjects::readable(locals.clone()),
+            &remote,
+            true
+        ),
         vec![href("/cal/home/b.ics")]
+    );
+}
+
+#[test]
+fn resources_about_to_be_written_over_are_read_first() {
+    let links = vec![
+        link(
+            "/cal/home/clean.ics",
+            "\"1\"",
+            "clean",
+            ResourceState::Linked,
+            1,
+        ),
+        link(
+            "/cal/home/edited.ics",
+            "\"1\"",
+            "edited",
+            ResourceState::Linked,
+            1,
+        ),
+        link(
+            "/cal/home/gone.ics",
+            "\"1\"",
+            "gone",
+            ResourceState::Linked,
+            1,
+        ),
+        link(
+            "/cal/home/deleted.ics",
+            "\"1\"",
+            "deleted",
+            ResourceState::Deleted { at: 100 },
+            1,
+        ),
+        link(
+            "/cal/home/aside.ics",
+            "\"1\"",
+            "aside",
+            ResourceState::Ignored,
+            0,
+        ),
+    ];
+    let locals = vec![local("clean", "A", 1, 100), local("edited", "B", 2, 100)];
+    let remote = vec![
+        resource("/cal/home/clean.ics", "\"1\""),
+        resource("/cal/home/edited.ics", "\"1\""),
+        resource("/cal/home/gone.ics", "\"1\""),
+        resource("/cal/home/deleted.ics", "\"1\""),
+        resource("/cal/home/aside.ics", "\"1\""),
+    ];
+    // Réécrite ou supprimée sur le serveur au passage : relue d'abord (une
+    // ressource reliée avant qu'une tâche y soit vue peut en porter une).
+    assert_eq!(
+        hrefs_to_fetch(
+            &links,
+            &LocalObjects::readable(locals.clone()),
+            &remote,
+            true
+        ),
+        vec![
+            href("/cal/home/edited.ics"),
+            href("/cal/home/gone.ics"),
+            href("/cal/home/deleted.ics"),
+        ]
+    );
+    // Agenda en lecture seule : rien n'y est écrit, rien à relire.
+    assert!(
+        hrefs_to_fetch(
+            &links,
+            &LocalObjects::readable(locals.clone()),
+            &remote,
+            false
+        )
+        .is_empty()
+    );
+    // Objet relié illisible ici : pas absent d'ici, rien ne sera écrit sur
+    // sa ressource, rien à relire.
+    let unreadable = LocalObjects {
+        objects: locals.clone(),
+        unreadable: vec!["gone".into()],
+        unnamed: false,
+    };
+    assert_eq!(
+        hrefs_to_fetch(&links, &unreadable, &remote, true),
+        vec![href("/cal/home/edited.ics"), href("/cal/home/deleted.ics")]
+    );
+}
+
+#[test]
+fn an_unchanged_resource_read_again_with_a_task_is_never_written() {
+    let remote = vec![resource("/cal/home/a.ics", "\"1\"")];
+    let mixed = vec![FetchedResource {
+        entry: resource("/cal/home/a.ics", "\"1\""),
+        object: None,
+        last_modified: Some(50),
+        foreign_part: true,
+    }];
+    let linked = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Linked,
+        5,
+    )];
+    // Modifié ici : ni réécrite, ni retenue ; l'objet local reste relié.
+    assert_eq!(
+        kinds(&plan_sync(
+            &linked,
+            &[local("a", "A", 6, 700)],
+            &remote,
+            &mixed,
+            &[],
+            NOW
+        )),
+        ["defer"]
+    );
+    // Supprimé ici : la ressource du serveur n'est pas supprimée.
+    assert_eq!(
+        kinds(&plan_sync(&linked, &[], &remote, &mixed, &[], NOW)),
+        ["ignore"]
+    );
+    let deleted = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Deleted { at: 700 },
+        5,
+    )];
+    assert_eq!(
+        kinds(&plan_sync(&deleted, &[], &remote, &mixed, &[], NOW)),
+        ["ignore"]
+    );
+}
+
+#[test]
+fn an_unchanged_resource_read_again_without_a_task_is_written() {
+    let remote = vec![resource("/cal/home/a.ics", "\"1\"")];
+    let plain = vec![fetched("/cal/home/a.ics", "\"1\"", "a", "A", Some(50))];
+    let linked = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Linked,
+        5,
+    )];
+    let plan = plan_sync(
+        &linked,
+        &[local("a", "B", 6, 700)],
+        &remote,
+        &plain,
+        &[],
+        NOW,
+    );
+    assert!(matches!(
+        plan.as_slice(),
+        [CalendarSyncAction::PushUpdate { href: h, etag: e, .. }]
+            if *h == href("/cal/home/a.ics") && *e == etag("\"1\"")
+    ));
+    assert_eq!(
+        kinds(&plan_sync(&linked, &[], &remote, &plain, &[], NOW)),
+        ["delete-remote"]
+    );
+}
+
+#[test]
+fn an_unchanged_resource_not_read_again_waits() {
+    let remote = vec![resource("/cal/home/a.ics", "\"1\"")];
+    let linked = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Linked,
+        5,
+    )];
+    let postponed = [href("/cal/home/a.ics")];
+    assert_eq!(
+        kinds(&plan_sync(
+            &linked,
+            &[local("a", "A", 6, 700)],
+            &remote,
+            &[],
+            &postponed,
+            NOW
+        )),
+        ["defer"]
+    );
+    assert_eq!(
+        kinds(&plan_sync(&linked, &[], &remote, &[], &postponed, NOW)),
+        ["defer"]
     );
 }
 
@@ -946,6 +1187,93 @@ fn deletion_there_of_an_object_changed_here_recreates_it() {
     assert_eq!(kinds(&plan), ["forget", "push-create"]);
 }
 
+/// Un objet relié que la base n'a pas pu relire n'est pas supprimé ici :
+/// sa ressource n'est ni supprimée ni réécrite sur le serveur, ni reprise
+/// ni oubliée ; un objet lisible suit son cours.
+#[test]
+fn linked_object_unreadable_here_is_never_deleted_there() {
+    let links = vec![
+        link("/cal/home/a.ics", "\"1\"", "a", ResourceState::Linked, 5),
+        link("/cal/home/b.ics", "\"1\"", "b", ResourceState::Linked, 5),
+        link("/cal/home/c.ics", "\"1\"", "c", ResourceState::Linked, 5),
+        link("/cal/home/ok.ics", "\"1\"", "ok", ResourceState::Linked, 5),
+        link(
+            "/cal/home/gone.ics",
+            "\"1\"",
+            "gone",
+            ResourceState::Deleted { at: 10 },
+            5,
+        ),
+    ];
+    // a : inchangé sur le serveur ; b : changé sur le serveur ; c : disparu
+    // du serveur ; e : nouveau sur le serveur, même `UID` qu'un objet
+    // illisible ; ok : lisible, modifié ici ; gone : supprimé ici.
+    let remote = vec![
+        resource("/cal/home/a.ics", "\"1\""),
+        resource("/cal/home/b.ics", "\"2\""),
+        resource("/cal/home/e.ics", "\"1\""),
+        resource("/cal/home/ok.ics", "\"1\""),
+        resource("/cal/home/gone.ics", "\"1\""),
+    ];
+    let fetched = vec![
+        fetched("/cal/home/b.ics", "\"2\"", "b", "B", Some(90)),
+        fetched("/cal/home/e.ics", "\"1\"", "e", "E", Some(90)),
+    ];
+    let local = LocalObjects {
+        objects: vec![local("ok", "Changé", 6, 100)],
+        unreadable: vec!["a".into(), "b".into(), "c".into(), "e".into()],
+        unnamed: false,
+    };
+    let plan = plan_sync(&links, &local.objects, &remote, &fetched, &[], NOW);
+    let held = hold_unreadable(plan, &links, &local);
+    let mut got: Vec<(&str, &str)> = held
+        .iter()
+        .map(|a| (a.kind(), a.href().map_or("", Href::as_str)))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            ("defer", "/cal/home/a.ics"),
+            ("defer", "/cal/home/b.ics"),
+            ("defer", "/cal/home/c.ics"),
+            ("defer", "/cal/home/e.ics"),
+            ("delete-remote", "/cal/home/gone.ics"),
+            ("push-update", "/cal/home/ok.ics"),
+        ]
+    );
+}
+
+/// Un objet illisible dont l'`UID` ne se lit pas : toute ressource reliée
+/// à un objet absent ici est retenue, faute de savoir si c'est lui.
+#[test]
+fn unnamed_unreadable_object_holds_every_linked_resource_missing_here() {
+    let links = vec![
+        link("/cal/home/a.ics", "\"1\"", "a", ResourceState::Linked, 5),
+        link("/cal/home/ok.ics", "\"1\"", "ok", ResourceState::Linked, 5),
+    ];
+    let remote = vec![
+        resource("/cal/home/a.ics", "\"1\""),
+        resource("/cal/home/ok.ics", "\"1\""),
+    ];
+    let local = LocalObjects {
+        objects: vec![local("ok", "Changé", 6, 100)],
+        unreadable: Vec::new(),
+        unnamed: true,
+    };
+    let plan = plan_sync(&links, &local.objects, &remote, &[], &[], NOW);
+    assert_eq!(kinds(&plan), ["delete-remote", "push-update"]);
+    let held = hold_unreadable(plan, &links, &local);
+    assert_eq!(kinds(&held), ["defer", "push-update"]);
+    // Tous lisibles : rien n'est retenu.
+    let plan = plan_sync(&links, &local.objects, &remote, &[], &[], NOW);
+    let readable = LocalObjects::readable(local.objects.clone());
+    assert_eq!(
+        kinds(&hold_unreadable(plan, &links, &readable)),
+        ["delete-remote", "push-update"]
+    );
+}
+
 #[test]
 fn unreadable_objects_are_left_aside() {
     let remote = vec![resource("/cal/home/todo.ics", "\"1\"")];
@@ -953,6 +1281,7 @@ fn unreadable_objects_are_left_aside() {
         entry: resource("/cal/home/todo.ics", "\"1\""),
         object: None,
         last_modified: None,
+        foreign_part: false,
     }];
     assert_eq!(
         kinds(&plan_sync(&[], &[], &remote, &unreadable, &[], NOW)),
@@ -966,9 +1295,16 @@ fn unreadable_objects_are_left_aside() {
         state: ResourceState::Ignored,
         synced_revision: 0,
     }];
-    assert!(plan_sync(&links, &[], &remote, &[], &[], NOW).is_empty());
+    assert!(plan_sync::<CalendarObject>(&links, &[], &remote, &[], &[], NOW).is_empty());
     assert_eq!(
-        kinds(&plan_sync(&links, &[], &[], &[], &[], NOW)),
+        kinds(&plan_sync::<CalendarObject>(
+            &links,
+            &[],
+            &[],
+            &[],
+            &[],
+            NOW
+        )),
         ["forget"]
     );
 }
@@ -987,6 +1323,7 @@ fn unreadable_version_of_a_linked_object() {
         entry: resource("/cal/home/a.ics", "\"2\""),
         object: None,
         last_modified: Some(600),
+        foreign_part: false,
     }];
     let unchanged = vec![local("a", "A", 5, 100)];
     assert_eq!(
@@ -1023,6 +1360,45 @@ fn unreadable_version_of_a_linked_object() {
             NOW
         )),
         ["push-update"]
+    );
+}
+
+#[test]
+fn linked_object_whose_server_version_also_holds_a_task_is_never_written() {
+    let links = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Linked,
+        5,
+    )];
+    let remote = vec![resource("/cal/home/a.ics", "\"2\"")];
+    let mixed = vec![FetchedResource {
+        entry: resource("/cal/home/a.ics", "\"2\""),
+        object: None,
+        last_modified: Some(600),
+        foreign_part: true,
+    }];
+    let plan =
+        |locals: &[LocalObject]| kinds(&plan_sync(&links, locals, &remote, &mixed, &[], NOW));
+    // Ni réécrite (même modifiée ici plus récemment), ni retenue comme
+    // version connue (une modification locale ensuite la réécrirait) :
+    // revue à chaque passage, l'objet local reste relié.
+    assert_eq!(plan(&[local("a", "A", 5, 100)]), ["defer"]);
+    assert_eq!(plan(&[local("a", "A", 6, 100)]), ["defer"]);
+    assert_eq!(plan(&[local("a", "A", 6, 700)]), ["defer"]);
+    // Supprimé ici : la ressource du serveur n'est pas supprimée.
+    assert_eq!(plan(&[]), ["ignore"]);
+    let deleted = vec![link(
+        "/cal/home/a.ics",
+        "\"1\"",
+        "a",
+        ResourceState::Deleted { at: 700 },
+        5,
+    )];
+    assert_eq!(
+        kinds(&plan_sync(&deleted, &[], &remote, &mixed, &[], NOW)),
+        ["ignore"]
     );
 }
 
@@ -1184,10 +1560,10 @@ fn report_counts_each_side() {
     report.count(&CalendarSyncAction::PushCreate {
         local: local("a", "A", 1, 0),
     });
-    report.count(&CalendarSyncAction::Defer {
+    report.count(&CalendarSyncAction::<CalendarObject>::Defer {
         href: href("/cal/home/a.ics"),
     });
-    report.count(&CalendarSyncAction::Forget {
+    report.count(&CalendarSyncAction::<CalendarObject>::Forget {
         href: href("/cal/home/a.ics"),
     });
     report.add(CalendarSyncReport {

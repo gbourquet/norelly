@@ -8,8 +8,8 @@ consultez, les modifiez et les supprimez.
 
 ## Ouvrir l'agenda
 
-En haut du panneau de gauche, deux boutons côte à côte : **Courrier** et
-**Agenda**. Cliquez sur **Agenda** : la semaine en cours s'affiche, sur
+En haut du panneau de gauche, trois boutons côte à côte : **Courrier**,
+**Agenda** et **Tâches**. Cliquez sur **Agenda** : la semaine en cours s'affiche, sur
 toute la largeur de la fenêtre. Cliquez sur **Courrier** pour revenir à
 vos messages.
 
@@ -60,6 +60,16 @@ Cliquez sur **Planning** : vos prochains rendez-vous s'affichent en
 liste, jour par jour, à partir d'aujourd'hui. Faites défiler la liste
 pour voir la suite, ou cliquez sur **Afficher la suite** en bas. Cliquez
 sur un rendez-vous pour ouvrir sa fiche.
+
+## Vos tâches dans l'agenda
+
+Vos [tâches](tasks.md) qui ont une échéance s'affichent dans l'agenda, à
+leur jour et à leur heure, avec une bordure en pointillés et une case à
+cocher. Cochez la case quand c'est fait ; cliquez sur le titre pour
+ouvrir la tâche. Le bouton **Tâches**, en haut de l'agenda, les masque
+ou les réaffiche.
+
+![L'agenda de la semaine avec des tâches](captures/calendar-tasks.png)
 
 ![Le planning de l'agenda](captures/calendar-agenda.png)
 ## Ajouter un rendez-vous
@@ -346,7 +356,8 @@ chaque rappel :
 - **Reporter** : choisissez dans la liste quand être prévenu à nouveau
   (dans 5, 10 ou 15 minutes, dans une heure ou demain) ;
 - **Ignorer** : le rappel disparaît ;
-- un clic sur le titre ouvre le rendez-vous.
+- un clic sur le titre ouvre le rendez-vous (ou la tâche, pour le rappel
+  d'une tâche).
 
 **Tout ignorer** les fait tous disparaître. Le bouton **Rappels**, en haut
 de l'agenda, rouvre cette fenêtre à tout moment.
@@ -451,6 +462,11 @@ votre agenda depuis ce logiciel (un fichier `.ics`), puis :
 Vous pouvez importer le même fichier plusieurs fois : les rendez-vous déjà
 présents ne sont pas ajoutés en double, et une version plus récente
 remplace l'ancienne.
+
+Si le fichier contient aussi des tâches, la même fenêtre les propose :
+choisissez dans **Mettre les tâches dans** la liste qui les recevra
+(**Mes tâches** est proposée d'abord). Un fichier qui ne contient que des
+tâches s'importe de la même façon, sans agenda à choisir.
 
 ### Ajouter un billet ou un programme reçu par mail
 
@@ -558,7 +574,8 @@ l'agenda de votre compte, dans les deux sens.
    connecte par votre fournisseur (Google, Microsoft…), cette case
    n'apparaît pas : saisissez un mot de passe d'application.
 3. Cliquez sur **Rechercher les agendas** : vos agendas en ligne
-   s'affichent, tous cochés. Décochez ceux que vous ne voulez pas.
+   s'affichent, tous cochés, et dessous vos listes de tâches en ligne,
+   cochées aussi. Décochez ceux que vous ne voulez pas.
 4. Cliquez sur **Relier**.
 
 Avant d'envoyer votre mot de passe à un serveur qui n'est pas un serveur
@@ -576,7 +593,9 @@ L'agenda principal du serveur devient l'agenda du compte ; les autres
 apparaissent sous le compte. Ceux marqués **lecture seule** ne se
 modifient que sur le serveur : un cadenas les signale dans la liste, leurs
 rendez-vous s'ouvrent en consultation, et ils ne sont pas proposés pour
-un nouveau rendez-vous ni pour un import.
+un nouveau rendez-vous ni pour un import. Chaque liste de tâches cochée
+devient une nouvelle liste dans **Tâches** (voir [Noter vos
+tâches](tasks.md)).
 
 Norelly synchronise ensuite tout seul : au lancement, toutes les quinze
 minutes et quelques secondes après chaque modification. Pour le faire
@@ -586,8 +605,8 @@ la plus récente l'emporte. Sans connexion, vos modifications attendent la
 prochaine synchronisation.
 
 Pour arrêter, rouvrez **Agenda en ligne…** et cliquez sur **Délier** :
-vos rendez-vous restent dans Norelly, rien n'est supprimé sur le serveur
-et le mot de passe est oublié.
+vos rendez-vous et vos tâches restent dans Norelly, rien n'est supprimé
+sur le serveur et le mot de passe est oublié.
 
 ### Partager un agenda
 

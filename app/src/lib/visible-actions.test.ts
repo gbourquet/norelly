@@ -45,6 +45,7 @@ describe("actions visibles", () => {
       "action.label",
       "action.move",
       "calendar.from-message",
+      "tasks.from-message",
       "reading.plain-text",
       "reading.print",
       "conversation.previous",
@@ -56,7 +57,7 @@ describe("actions visibles", () => {
 
   it("menu « Plus… » en groupes : état, affichage, navigation", () => {
     const sections = readerActions(null).more.map((a) => a.section);
-    expect(sections).toEqual([2, 2, 2, 2, 2, 3, 3, 4, 4]);
+    expect(sections).toEqual([2, 2, 2, 2, 2, 2, 3, 3, 4, 4]);
     // Les actions principales repliées dans « Plus… » forment le premier groupe.
     expect(readerActions(null).primary.every((a) => (a.section ?? 0) === 0)).toBe(true);
   });
@@ -113,6 +114,7 @@ describe("actions visibles", () => {
       "compose.reply-all",
       "compose.forward",
       "calendar.from-message",
+      "tasks.from-message",
       "action.archive",
       "action.delete",
       "action.mark-read",
@@ -120,7 +122,7 @@ describe("actions visibles", () => {
       "action.label",
       "action.move",
     ]);
-    expect(actions.map((a) => a.section ?? 0)).toEqual([0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 3]);
+    expect(actions.map((a) => a.section ?? 0)).toEqual([0, 1, 1, 1, 1, 1, 2, 2, 3, 3, 3, 3]);
     expect(actions.find((a) => a.command === "action.flag")?.label?.()).toBe("Ne plus suivre");
   });
 
@@ -386,17 +388,18 @@ describe("agenda", () => {
     expect(action.label?.()).toBe("Nouvel événement");
   });
 
-  it("bascule Courrier / Agenda en haut du panneau de navigation", () => {
-    expect(ids(viewSwitchActions())).toEqual(["mail.open", "calendar.open"]);
+  it("bascule Courrier / Agenda / Tâches en haut du panneau de navigation", () => {
+    expect(ids(viewSwitchActions())).toEqual(["mail.open", "calendar.open", "tasks.open"]);
   });
 
   it("bascule : seul le bouton de la vue affichée est pressé, aucun en vue Contacts", () => {
-    const pressed = (view: "mail" | "contacts" | "calendar") =>
+    const pressed = (view: "mail" | "contacts" | "calendar" | "tasks") =>
       viewSwitchActions()
         .filter((a) => viewSwitchPressed(a.command, view))
         .map((a) => a.command);
     expect(pressed("mail")).toEqual(["mail.open"]);
     expect(pressed("calendar")).toEqual(["calendar.open"]);
+    expect(pressed("tasks")).toEqual(["tasks.open"]);
     expect(pressed("contacts")).toEqual([]);
   });
 

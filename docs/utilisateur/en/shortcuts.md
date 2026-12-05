@@ -135,12 +135,24 @@ section (or to the list whose menu is open with a right-click).
 | New event | `Shift+C` |
 | Create event | palette |
 | Show reminders | palette |
+| Show or hide tasks in the calendar | palette |
 
 `Alt+←` and `Alt+→` go back or forward one week in the **Week** and
 **Schedule** views, one day in the **Day** view, one month in the
 **Month** view. `1`, `2`, `3` and `4` also open the calendar if it is not
 shown; `Ctrl+1` goes back to your mail. In the calendar, `/` puts the
 cursor in the **Search the calendar** box; `Esc` closes the search.
+
+## Tasks
+
+| Action | Shortcut |
+|---|---|
+| Open tasks | `Ctrl+3` |
+| New task list | palette |
+| Create task | palette |
+
+In tasks, the **Add a task** box adds the typed task to the chosen list
+with `Enter`. See [Tasks](tasks.md).
 
 ## Invitations
 

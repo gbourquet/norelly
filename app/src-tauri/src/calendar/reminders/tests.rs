@@ -1,3 +1,4 @@
+use norelly_calendar::JiffTimeZones;
 use norelly_domain::ports::ReminderStore as _;
 
 use super::*;
@@ -110,7 +111,7 @@ fn rappels_traduits_et_revalides() {
 
 fn view(title: &str, minutes: i64) -> ReminderView {
     let key = ReminderKey {
-        calendar: CalendarId::new(1).unwrap_or_else(|| panic!("agenda")),
+        source: ReminderSource::Calendar(CalendarId::new(1).unwrap_or_else(|| panic!("agenda"))),
         uid: format!("{title}@norelly"),
         occurrence_start: Instant::saturating_from_unix_seconds(1_780_000_000 + minutes * 60),
     };
@@ -199,6 +200,7 @@ async fn rappels_manques_presentes_au_demarrage_puis_reportes_ou_ignores() {
     assert_eq!(list.omitted, 0);
     let first = list.reminders[0].clone();
     assert_eq!(first.calendar, calendar);
+    assert_eq!(first.task, 0);
     assert!(!first.all_day);
     // Heure UTC demandée : début et clé identiques.
     assert_eq!(first.start, first.occurrence);
@@ -207,6 +209,7 @@ async fn rappels_manques_presentes_au_demarrage_puis_reportes_ou_ignores() {
     snooze_reminder(
         t.state(),
         first.calendar,
+        first.task,
         first.uid.clone(),
         first.occurrence.clone(),
         10,
@@ -238,6 +241,7 @@ async fn rappels_manques_presentes_au_demarrage_puis_reportes_ou_ignores() {
     dismiss_reminder(
         t.state(),
         first.calendar,
+        first.task,
         first.uid.clone(),
         first.occurrence.clone(),
     )
@@ -245,7 +249,7 @@ async fn rappels_manques_presentes_au_demarrage_puis_reportes_ou_ignores() {
     .unwrap_or_else(|e| panic!("{e:?}"));
     // Déjà ignoré : le reporter n'a plus de sens.
     assert_eq!(
-        code(snooze_reminder(t.state(), first.calendar, first.uid, first.occurrence, 5).await),
+        code(snooze_reminder(t.state(), first.calendar, 0, first.uid, first.occurrence, 5).await),
         (ErrorCodeDto::NotFound, Some(FieldDto::Reminder))
     );
     // Second démarrage (rechargement de l'interface) : seulement le fuseau.
@@ -280,13 +284,22 @@ async fn entrees_revalidees() {
         (calendar, "x@norelly", occurrence.clone(), 7 * 24 * 60 + 1),
     ] {
         assert_eq!(
-            code(snooze_reminder(t.state(), calendar, uid.into(), occurrence, minutes).await),
+            code(snooze_reminder(t.state(), calendar, 0, uid.into(), occurrence, minutes).await),
             (ErrorCodeDto::InvalidInput, Some(FieldDto::Reminder)),
             "{uid} {minutes}"
         );
     }
     assert_eq!(
-        code(dismiss_reminder(t.state(), calendar, "x@norelly".into(), "2026-12-02".into()).await),
+        code(
+            dismiss_reminder(
+                t.state(),
+                calendar,
+                0,
+                "x@norelly".into(),
+                "2026-12-02".into()
+            )
+            .await
+        ),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Reminder))
     );
     // Rappels d'un brouillon : bornés et revalidés.
@@ -313,5 +326,102 @@ async fn entrees_revalidees() {
             .await
         ),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::EventReminders))
+    );
+}
+
+#[tokio::test]
+async fn rappel_d_une_tache_presente_reporte_et_ignore() {
+    use norelly_domain::calendar::event::EventTime;
+    use norelly_domain::tasks::task::{Task, TaskInput};
+
+    let t = test_app().await;
+    let services = &t.state().reminders;
+    services
+        .reminders
+        .store
+        .record_due_reminders(
+            &[],
+            Instant::saturating_from_unix_seconds(system_now().unix_seconds() - 3600),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Échéance dans neuf minutes, rappel dix minutes avant : passé.
+    let due = Instant::saturating_from_unix_seconds(system_now().unix_seconds() + 9 * 60);
+    let mut input = TaskInput::new("rapport@norelly");
+    input.title = "Rendre le rapport".into();
+    input.due = Some(EventTime::Utc(due.to_utc()));
+    input.reminders = vec![
+        reminder_of(&before(10))
+            .map(|r| match r.trigger() {
+                ReminderTrigger::Relative { offset_seconds, .. } => {
+                    Reminder::new(ReminderTrigger::Relative {
+                        anchor: ReminderAnchor::End,
+                        offset_seconds,
+                    })
+                    .unwrap_or_else(|e| panic!("{e}"))
+                }
+                ReminderTrigger::Absolute(_) => r,
+            })
+            .unwrap_or_else(|e| panic!("{e:?}")),
+    ];
+    let task = Task::new(input, &JiffTimeZones).unwrap_or_else(|e| panic!("{e}"));
+    let stored = crate::calendar::agenda_tasks::tests::add_task(&t, task).await;
+    let id = id32(stored.id.get()).unwrap_or_else(|e| panic!("{e:?}"));
+
+    let list = start_with(&t.state(), "UTC", |_| {})
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let [alert] = list.reminders.as_slice() else {
+        panic!("un rappel : {list:?}");
+    };
+    assert_eq!(alert.task, id);
+    assert_eq!(alert.calendar, 0);
+    assert_eq!(alert.title, "Rendre le rapport");
+    assert!(!alert.all_day);
+
+    snooze_reminder(
+        t.state(),
+        0,
+        alert.task,
+        alert.uid.clone(),
+        alert.occurrence.clone(),
+        10,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        list_reminders(t.state(), "UTC".into())
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .reminders
+            .is_empty()
+    );
+    dismiss_reminder(
+        t.state(),
+        0,
+        alert.task,
+        alert.uid.clone(),
+        alert.occurrence.clone(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        code(
+            snooze_reminder(
+                t.state(),
+                0,
+                alert.task,
+                alert.uid.clone(),
+                alert.occurrence.clone(),
+                5
+            )
+            .await
+        ),
+        (ErrorCodeDto::NotFound, Some(FieldDto::Reminder))
+    );
+    // Ni tâche ni agenda : refusé.
+    assert_eq!(
+        code(dismiss_reminder(t.state(), 0, 0, alert.uid.clone(), alert.occurrence.clone()).await),
+        (ErrorCodeDto::InvalidInput, Some(FieldDto::Reminder))
     );
 }

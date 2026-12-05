@@ -38,6 +38,7 @@ import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import GlobeIcon from "@lucide/svelte/icons/globe";
 import InboxIcon from "@lucide/svelte/icons/inbox";
 import CalendarIcon from "@lucide/svelte/icons/calendar";
+import ListTodoIcon from "@lucide/svelte/icons/list-todo";
 import CalendarCheckIcon from "@lucide/svelte/icons/calendar-check";
 import CalendarDayIcon from "@lucide/svelte/icons/calendar-1";
 import CalendarRangeIcon from "@lucide/svelte/icons/calendar-range";
@@ -87,6 +88,8 @@ const move: VisibleAction = { command: "action.move", icon: FolderInputIcon };
 const label: VisibleAction = { command: "action.label", icon: TagIcon };
 /** Créer un événement de l'agenda depuis le mail (dialogue prérempli). */
 const createEvent: VisibleAction = { command: "calendar.from-message", icon: CalendarPlusIcon };
+/** Créer une tâche depuis le mail (fiche préremplie). */
+const createTask: VisibleAction = { command: "tasks.from-message", icon: ListTodoIcon };
 
 /** Bascule lu / non lu : propose l'état inverse de la conversation. */
 function readToggle(subject: ActionSubject | null): VisibleAction {
@@ -171,6 +174,7 @@ export function readerActions(
       { ...label, section: 2 },
       { ...move, section: 2 },
       { ...createEvent, section: 2 },
+      { ...createTask, section: 2 },
       { command: "reading.plain-text", icon: FileTextIcon, section: 3 },
       { command: "reading.print", icon: PrinterIcon, section: 3 },
       { command: "conversation.previous", icon: ChevronUpIcon, section: 4 },
@@ -206,7 +210,8 @@ export function subjectOf(targets: ActionSubject[]): ActionSubject | null {
 }
 
 /** Menu contextuel d'une ligne : ouvrir, puis les actions de la barre du
- * mail ouvert (créer un événement avec répondre et transférer), en
+ * mail ouvert (créer un événement ou une tâche avec répondre et
+ * transférer), en
  * groupes, puis le dernier expéditeur (`person`). */
 export function menuActions(
   subject: ActionSubject | null,
@@ -218,6 +223,7 @@ export function menuActions(
     { command: "compose.reply-all", icon: ReplyAllIcon, section: 1 },
     { command: "compose.forward", icon: ForwardIcon, section: 1 },
     { ...createEvent, section: 1 },
+    { ...createTask, section: 1 },
     { ...archive, section: 2 },
     { ...remove, section: 2 },
     { ...readToggle(subject), section: 3 },
@@ -425,25 +431,27 @@ export function contactsHeaderActions(): { primary: VisibleAction[]; more: Visib
 }
 
 /** Bascule en haut du panneau de navigation (ADR-018) : le courrier,
- * puis l'agenda. Les tâches s'y ajouteront. */
+ * l'agenda, puis les tâches. */
 export function viewSwitchActions(): VisibleAction[] {
   return [
     { command: "mail.open", icon: InboxIcon, label: m.sidebar_mail },
     { command: "calendar.open", icon: CalendarIcon, label: m.sidebar_calendar },
+    { command: "tasks.open", icon: ListTodoIcon, label: m.sidebar_tasks },
   ];
 }
 
 /** Vue ouverte par chaque bouton de la bascule. */
-const SWITCH_VIEWS: Record<string, "mail" | "calendar"> = {
+const SWITCH_VIEWS: Record<string, "mail" | "calendar" | "tasks"> = {
   "mail.open": "mail",
   "calendar.open": "calendar",
+  "tasks.open": "tasks",
 };
 
 /** Le bouton de la bascule est pressé quand il ouvre la vue affichée : en
  * vue Contacts (qui a sa propre entrée), aucun ne l'est. */
 export function viewSwitchPressed(
   command: string,
-  view: "mail" | "contacts" | "calendar",
+  view: "mail" | "contacts" | "calendar" | "tasks",
 ): boolean {
   return SWITCH_VIEWS[command] === view;
 }
@@ -465,6 +473,8 @@ export function calendarToolbar(view: CalendarViewName): {
   navigation: VisibleAction[];
   views: VisibleAction[];
   search: VisibleAction;
+  /** Afficher ou masquer les tâches à échéance (bouton enfoncé). */
+  tasks: VisibleAction;
   reminders: VisibleAction;
 } {
   const step = CALENDAR_STEPS[view];
@@ -481,6 +491,7 @@ export function calendarToolbar(view: CalendarViewName): {
       { command: "calendar.agenda", icon: ListIcon, label: m.calendar_view_agenda },
     ],
     search: { command: "search.open", icon: SearchIcon, label: m.calendar_search },
+    tasks: { command: "calendar.toggle-tasks", icon: ListTodoIcon, label: m.calendar_tasks_button },
     reminders: { command: "calendar.reminders", icon: BellIcon, label: m.reminders_button },
   };
 }

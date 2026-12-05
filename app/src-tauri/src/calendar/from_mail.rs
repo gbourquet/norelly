@@ -116,4 +116,4 @@ pub async fn find_linked_mail(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

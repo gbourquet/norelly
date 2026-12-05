@@ -38,6 +38,7 @@ use crate::carddav::CardDavServices;
 use crate::contact_import::PendingImport;
 use crate::mail::MailServices;
 use crate::remote_images::RemoteImageProxy;
+use crate::tasks::TaskServices;
 
 /// Ouverture du trousseau du système, rejouée tant qu'il manque.
 type KeyringOpener<S> = Arc<dyn Fn() -> Result<S, SecretStoreError> + Send + Sync>;
@@ -498,6 +499,8 @@ pub struct AppState {
 
     /// Partage des agendas en ligne.
     pub sharing: SharingServices,
+    /// Tâches et leurs listes.
+    pub tasks: TaskServices,
     pub local_data: FsAccountDataStore,
     pub test: AppTestConnection,
     pub discover: AppDiscoverSettings,
@@ -678,6 +681,10 @@ impl AppState {
             reminders: ReminderServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
                 norelly_sqlite::reminders::SqliteReminderStore::new(db.clone()),
+                norelly_sqlite::tasks::SqliteTaskStore::new(
+                    db.clone(),
+                    norelly_calendar::JiffTimeZones,
+                ),
             ),
             subscriptions: SubscriptionServices::new(
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
@@ -691,11 +698,21 @@ impl AppState {
             online: OnlineCalendarServices::new(
                 caldav.clone(),
                 norelly_sqlite::calendar::SqliteCalendarStore::new(db.clone()),
+                norelly_sqlite::tasks::SqliteTaskStore::new(
+                    db.clone(),
+                    norelly_calendar::JiffTimeZones,
+                ),
                 Arc::clone(&secrets),
                 online_srv,
                 SqliteAccountRepository::new(db.clone()),
             ),
             sharing: SharingServices::new(caldav),
+            tasks: TaskServices {
+                store: norelly_sqlite::tasks::SqliteTaskStore::new(
+                    db.clone(),
+                    norelly_calendar::JiffTimeZones,
+                ),
+            },
             contacts: SqliteContactBook::new(db.clone()),
             contact_photos: FsContactPhotoStore::new(data_dir.join("contact-photos")),
             imports: ContactImports::default(),
@@ -721,6 +738,18 @@ impl AppState {
         self.reminders.changed();
         for calendar in calendars {
             self.online.local_change(*calendar);
+        }
+    }
+
+    /// Des tâches des listes `lists` ont été écrites ici (ajoutées,
+    /// modifiées, cochées, supprimées, importées) : les rappels sont
+    /// recalculés, et le compte de chacune de ces listes, si elle est
+    /// reliée à une liste en ligne, est synchronisé peu après (les autres
+    /// comptes ne le sont pas).
+    pub fn task_list_changed(&self, lists: &[norelly_domain::tasks::list::TaskListId]) {
+        self.reminders.changed();
+        for list in lists {
+            self.online.local_task_change(*list);
         }
     }
 

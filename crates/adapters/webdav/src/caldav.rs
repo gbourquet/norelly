@@ -11,6 +11,7 @@
 //!   `If-None-Match: *`).
 
 use norelly_domain::calendar::remote::scheduling::{SchedulingProperties, ServerScheduling};
+use norelly_domain::calendar::remote::tasks::accepts_tasks;
 use norelly_domain::calendar::remote::{
     CTag, CalDavService, CollectionState, DavCredentials, DavUrl, ETag, Href,
     MAX_DISCOVERY_RESPONSE_BYTES, MAX_LISTING_BYTES, MAX_MULTIGET_BYTES, MAX_MULTIGET_HREFS,
@@ -87,6 +88,7 @@ fn calendar_of(
             .as_deref()
             .and_then(parse_calendar_color),
         events: accepts_events(response.components.as_deref()),
+        tasks: accepts_tasks(response.components.as_deref()),
         writable: writable(response.privileges.as_deref()),
         supports_sync: response.reports.iter().any(|r| r == "sync-collection"),
     })

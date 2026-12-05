@@ -6,9 +6,12 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use norelly_domain::calendar::agenda::CalendarId;
-use norelly_domain::calendar::reminder::{DueReminder, PendingReminder, ReminderKey};
+use norelly_domain::calendar::reminder::{
+    DueReminder, PendingReminder, ReminderKey, ReminderSource,
+};
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::ports::{ReminderStore, StoreError};
+use norelly_domain::tasks::page::TaskId;
 
 // ---------------------------------------------------------------------
 // Faux en mémoire
@@ -105,7 +108,7 @@ fn at(seconds: i64) -> Instant {
 
 fn key(calendar: CalendarId, uid: &str, start: i64) -> ReminderKey {
     ReminderKey {
-        calendar,
+        source: ReminderSource::Calendar(calendar),
         uid: uid.to_owned(),
         occurrence_start: at(start),
     }
@@ -125,11 +128,12 @@ async fn sorted<S: ReminderStore>(store: &S) -> Result<Vec<PendingReminder>, Sto
 }
 
 /// Contrat de l'état des rappels, pour deux agendas existants `a` et `b`
-/// d'un stockage vide.
+/// et une tâche existante `task` d'un stockage vide.
 pub async fn reminder_store_contract<S: ReminderStore>(
     store: &S,
     a: CalendarId,
     b: CalendarId,
+    task: TaskId,
 ) -> Result<(), StoreError> {
     assert_eq!(store.reminder_watermark().await?, None);
     assert_eq!(store.pending_reminders().await?, vec![]);
@@ -188,17 +192,58 @@ pub async fn reminder_store_contract<S: ReminderStore>(
     );
     assert_eq!(store.pending_reminders().await?.len(), 3);
 
+    // Rappel d'une tâche, à son échéance : mêmes règles.
+    let todo = ReminderKey {
+        source: ReminderSource::Task(task),
+        uid: "un@norelly".to_owned(),
+        occurrence_start: at(3600),
+    };
+    assert_eq!(
+        store
+            .record_due_reminders(&[due(&todo, 5)], at(3000))
+            .await?,
+        vec![due(&todo, 5)]
+    );
+    assert_eq!(
+        store
+            .record_due_reminders(&[due(&todo, 5)], at(3000))
+            .await?,
+        vec![],
+        "même rappel ignoré"
+    );
+    assert!(store.snooze_reminder(&todo, at(4000)).await?);
+    assert!(
+        store
+            .pending_reminders()
+            .await?
+            .contains(&pending(&todo, 5, Some(4000)))
+    );
+    assert!(store.dismiss_reminder(&todo).await?);
+    assert!(!store.dismiss_reminder(&todo).await?);
+    assert!(!store.snooze_reminder(&todo, at(4000)).await?);
+    assert_eq!(
+        store
+            .record_due_reminders(&[due(&todo, 30)], at(3000))
+            .await?,
+        vec![due(&todo, 30)]
+    );
+    assert_eq!(store.pending_reminders().await?.len(), 4);
+
     // Acquittement.
     assert!(store.dismiss_reminder(&first).await?);
     assert!(!store.dismiss_reminder(&first).await?);
     assert_eq!(
         sorted(store).await?,
-        vec![pending(&second, 60, None), pending(&other, 10, None)]
+        vec![
+            pending(&second, 60, None),
+            pending(&other, 10, None),
+            pending(&todo, 30, None)
+        ]
     );
 
-    // Oubli des plus anciens, reportés compris.
+    // Oubli des plus anciens, reportés compris, tâches comprises.
     assert!(store.snooze_reminder(&other, at(5000)).await?);
-    assert_eq!(store.forget_reminders_before(at(60)).await?, 1);
+    assert_eq!(store.forget_reminders_before(at(60)).await?, 2);
     assert_eq!(sorted(store).await?, vec![pending(&second, 60, None)]);
     assert_eq!(store.forget_reminders_before(at(60)).await?, 0);
 
@@ -215,6 +260,13 @@ mod tests {
     #[tokio::test]
     async fn faux_respecte_le_contrat() -> Result<(), StoreError> {
         let calendar = |id| CalendarId::new(id).unwrap_or_else(|| panic!("agenda"));
-        reminder_store_contract(&InMemoryReminderStore::default(), calendar(1), calendar(2)).await
+        let task = TaskId::new(1).unwrap_or_else(|| panic!("tâche"));
+        reminder_store_contract(
+            &InMemoryReminderStore::default(),
+            calendar(1),
+            calendar(2),
+            task,
+        )
+        .await
     }
 }

@@ -80,6 +80,7 @@ fn single(input: EventInput) -> CalendarObject {
 
 fn itip(method: Method, object: CalendarObject) -> ItipMessage {
     ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(method),
         objects: vec![object],
         skipped: 0,

@@ -1,7 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CalendarDto, CalendarOccurrence, CalendarPeriod, CivilDateDto } from "./ipc/api";
+import type {
+  CalendarDto,
+  CalendarOccurrence,
+  CalendarPeriod,
+  CalendarTaskDto,
+  CivilDateDto,
+} from "./ipc/api";
 import { IpcFailure } from "./errors";
-import { CALENDAR_VIEWS, CalendarState, type CalendarApi } from "./calendar.svelte";
+import {
+  CALENDAR_TASKS_KEY,
+  CALENDAR_VIEWS,
+  CalendarState,
+  type CalendarApi,
+  type CalendarTasksApi,
+  type ViewStorage,
+} from "./calendar.svelte";
 import {
   formatDay,
   formatDayHeading,
@@ -54,7 +67,11 @@ function fakeApi(period: Partial<CalendarPeriod> = {}) {
         ...period,
       }),
     ),
-    readCalendarPlanning: vi.fn(async () => ({ occurrences: [], failed: [], next: null })),
+    readCalendarPlanning: vi.fn(async (): ReturnType<CalendarApi["readCalendarPlanning"]> => ({
+      occurrences: [],
+      failed: [],
+      next: null,
+    })),
   } satisfies CalendarApi;
   return api;
 }
@@ -310,5 +327,152 @@ describe("textes de l'agenda selon la langue", () => {
     expect(formatDayHeading("2027-01-01", "2026-12-01", "fr")).toBe("vendredi 1er janvier 2027");
     expect(formatDayHeading("2027-01-01", "2026-12-01", "en")).toBe("Friday, January 1, 2027");
     expect(formatDayHeading("2025-12-31", "2026-12-01", "fr")).toBe("mercredi 31 décembre 2025");
+  });
+});
+
+describe("tâches dans l'agenda", () => {
+  const task = (
+    id: number,
+    due: string,
+    extra: Partial<CalendarTaskDto> = {},
+  ): CalendarTaskDto => ({
+    id,
+    list: 1,
+    title: `Tâche ${id}`,
+    due,
+    all_day: due.endsWith("T00:00:00"),
+    done: false,
+    ...extra,
+  });
+
+  function tasksApi(found: CalendarTaskDto[]) {
+    return {
+      readCalendarTasks: vi.fn(
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        async (first: CivilDateDto, end: CivilDateDto, zone: string) => found,
+      ),
+      setTaskDone: vi.fn(async (id: number, done: boolean, zone: string) => {
+        void zone;
+        const t = found.find((f) => f.id === id);
+        if (t === undefined) throw new IpcFailure("not_found", "task", null);
+        return {
+          id,
+          list: t.list,
+          title: t.title,
+          notes: "",
+          notes_truncated: false,
+          due: null,
+          done,
+          mail: null,
+          reminders: [],
+          repeat: { kind: "never" as const },
+          priority: null,
+          in_process: false,
+        };
+      }),
+    } satisfies CalendarTasksApi;
+  }
+
+  function memory(): ViewStorage & { saved: Map<string, string> } {
+    const saved = new Map<string, string>();
+    return {
+      saved,
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => void saved.set(key, value),
+    };
+  }
+
+  function withTasks(found: CalendarTaskDto[], store: ViewStorage = memory()) {
+    const tasks = tasksApi(found);
+    const s = new CalendarState(fakeApi(), {
+      clock,
+      zone: () => "Europe/Paris",
+      locale: () => "fr",
+      storage: store,
+      tasks,
+    });
+    return { s, tasks };
+  }
+
+  it("la période affichée est complétée par ses tâches, lues dans le même fuseau", async () => {
+    const found = [task(1, "2026-12-02T00:00:00"), task(2, "2026-12-03T18:30:00")];
+    const { s, tasks } = withTasks(found);
+    await s.open();
+    const call = tasks.readCalendarTasks.mock.calls.at(-1);
+    expect(call && [iso(call[0]), iso(call[1]), call[2]]).toEqual([
+      "2026-11-30",
+      "2026-12-07",
+      "Europe/Paris",
+    ]);
+    expect(s.tasks).toEqual(found);
+    expect(s.tasksOn("2026-12-03")).toEqual([found[1]]);
+    expect(s.tasksOn("2026-12-04")).toEqual([]);
+  });
+
+  it("masquer les tâches : retenu, plus rien de lu ni d'affiché", async () => {
+    const store = memory();
+    const { s, tasks } = withTasks([task(1, "2026-12-02T00:00:00")], store);
+    await s.open();
+    expect(s.showTasks).toBe(true);
+    await s.setShowTasks(false);
+    expect(s.tasks).toEqual([]);
+    expect(store.saved.get(CALENDAR_TASKS_KEY)).toBe("hidden");
+    const reads = tasks.readCalendarTasks.mock.calls.length;
+    await s.next();
+    expect(tasks.readCalendarTasks.mock.calls.length).toBe(reads);
+
+    // Au lancement suivant, le choix est repris.
+    const again = withTasks([task(1, "2026-12-02T00:00:00")], store);
+    expect(again.s.showTasks).toBe(false);
+    await again.s.setShowTasks(true);
+    expect(store.saved.get(CALENDAR_TASKS_KEY)).toBe("shown");
+    expect(again.s.tasks).toHaveLength(1);
+  });
+
+  it("une tâche se coche et se décoche depuis l'agenda", async () => {
+    const { s, tasks } = withTasks([task(1, "2026-12-02T00:00:00")]);
+    await s.open();
+    const first = s.tasks[0];
+    if (first === undefined) throw new Error("tâche attendue");
+    await s.toggleTask(first);
+    expect(tasks.setTaskDone).toHaveBeenCalledWith(1, true, "Europe/Paris");
+    expect(s.tasks[0]?.done).toBe(true);
+    const done = s.tasks[0];
+    if (done === undefined) throw new Error("tâche attendue");
+    await s.toggleTask(done);
+    expect(s.tasks[0]?.done).toBe(false);
+  });
+
+  it("un refus en cochant s'affiche", async () => {
+    const { s } = withTasks([]);
+    await s.open();
+    await s.toggleTask(task(9, "2026-12-02T00:00:00"));
+    expect(s.error).not.toBeNull();
+  });
+
+  it("planning : tâches jusqu'au dernier jour lu, toutes à la fin", async () => {
+    const api = fakeApi();
+    api.readCalendarPlanning.mockResolvedValueOnce({
+      occurrences: [occurrence("a", "2026-12-03T10:00:00", "2026-12-03T11:00:00")],
+      failed: [],
+      next: "suite",
+    });
+    const found = [task(1, "2026-12-02T09:00:00"), task(2, "2026-12-20T00:00:00")];
+    const tasks = tasksApi(found);
+    const s = new CalendarState(api, {
+      clock,
+      zone: () => "Europe/Paris",
+      locale: () => "fr",
+      storage: memory(),
+      tasks,
+    });
+    await s.open();
+    await s.setView("agenda");
+    const call = tasks.readCalendarTasks.mock.calls.at(-1);
+    expect(call && [iso(call[0]), iso(call[1])]).toEqual(["2026-12-01", "2027-12-01"]);
+    expect(s.planningTasks).toEqual([found[0]]);
+    await s.loadMore();
+    expect(s.planningEnded).toBe(true);
+    expect(s.planningTasks).toEqual(found);
   });
 });

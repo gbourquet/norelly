@@ -3,7 +3,10 @@
 //! liaison ([`OnlineCalendars::link`]) et déliaison
 //! ([`OnlineCalendars::unlink`]), synchronisation dans les deux sens
 //! ([`OnlineCalendars::sync`]) et son planificateur
-//! ([`run_calendar_sync_scheduler`]).
+//! ([`run_calendar_sync_scheduler`]). Les collections qui acceptent les
+//! tâches sont proposées comme listes de tâches, reliées à de nouvelles
+//! listes locales et synchronisées par le même moteur (complément du
+//! 2026-12-04).
 //!
 //! Les décisions (adresses à essayer, agendas proposés, liens, que tirer,
 //! que pousser, qui gagne un conflit, échéances) sont celles du domaine
@@ -37,16 +40,20 @@ use norelly_domain::calendar::codec::DecodedCalendar;
 use norelly_domain::calendar::remote::scheduling::{
     SeenInboxMessages, ServerScheduling, schedule_agent_for,
 };
+use norelly_domain::calendar::remote::tasks::{
+    RemoteTaskListLink, chosen_collections, plan_task_list_links, proposed_task_lists, pulled_task,
+    read_task_resource,
+};
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncAction, CalendarSyncReport, CollectionState, DavCredentials, DavUrl,
     DavUsername, DiscoveryCandidate, ETag, FetchedResource, Href, LinkChoiceError, LocalObject,
-    MAX_MULTIGET_HREFS, MAX_READ_TIMEOUTS_PER_SYNC, MAX_SYNC_FETCH_BYTES, ProposedCalendar,
-    RemoteCalendarLink, RemoteCalendarSettings, RemoteObjectData, RemoteResource, RemoteService,
-    ResourceLink, ResourceState, ScheduleAgent, SecretOrigin, SyncFailure, chosen_calendars,
-    confirmation_host, discovery_candidates, discovery_expired, guard_actions, hrefs_to_fetch,
-    new_resource_href, next_sync_at, plan_links, plan_sync, proposed_calendars, pulled_object,
-    push_agent, read_resource, requires_host_confirmation, server_copy, srv_lookup_wanted,
-    srv_server, unchanged_view, view_after_changes,
+    LocalObjects, MAX_MULTIGET_HREFS, MAX_READ_TIMEOUTS_PER_SYNC, MAX_SYNC_FETCH_BYTES,
+    ProposedCalendar, RemoteCalendar, RemoteCalendarLink, RemoteCalendarSettings, RemoteObjectData,
+    RemoteResource, RemoteService, ResourceLink, ResourceState, ScheduleAgent, SecretOrigin,
+    SyncFailure, confirmation_host, discovery_candidates, discovery_expired, guard_actions,
+    hold_unreadable, hrefs_to_fetch, new_resource_href, next_sync_at, plan_links, plan_sync,
+    proposed_calendars, pulled_object, push_agent, read_resource, requires_host_confirmation,
+    server_copy, srv_lookup_wanted, srv_server, unchanged_view, view_after_changes,
 };
 use norelly_domain::calendar::time::Instant;
 use norelly_domain::credentials::Secret;
@@ -56,8 +63,13 @@ use norelly_domain::endpoint::Protocol;
 use norelly_domain::ports::{
     CalDavClient, CalDavError, CalendarCodec, CalendarQuery, CalendarStore, CalendarSyncRecord,
     CalendarSyncStore, CalendarSyncStoreError, SecretKey, SecretStore, SecretStoreError,
-    ServerSchedulingStore, SrvResolver, StoreError,
+    ServerSchedulingStore, SrvResolver, StoreError, TaskListSummary, TaskQuery, TaskSyncStore,
 };
+use norelly_domain::tasks::list::{TaskListId, TaskListName};
+use norelly_domain::tasks::page::{
+    StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView,
+};
+use norelly_domain::tasks::task::Task;
 
 use super::invitations::INVITATION_READ_TIMEOUT;
 use super::scheduling::{ProcessServerInbox, RefreshServerScheduling};
@@ -68,6 +80,9 @@ use super::availability::RemoteAccess;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod task_tests;
 
 /// ETag retenue quand le serveur n'en rend pas après une écriture : elle
 /// ne correspond à aucune version, l'objet sera relu à la synchronisation
@@ -85,6 +100,10 @@ pub const OBJECT_READ_TIMEOUT: Duration = INVITATION_READ_TIMEOUT;
 /// Dernière modification faite ici (secondes Unix) de chaque agenda
 /// modifié depuis le démarrage.
 pub type LocalChanges = HashMap<CalendarId, i64>;
+
+/// Dernière modification faite ici (secondes Unix) de chaque liste de
+/// tâches modifiée depuis le démarrage.
+pub type LocalTaskChanges = HashMap<TaskListId, i64>;
 
 /// Mot de passe de l'agenda en ligne.
 #[derive(Debug, Clone)]
@@ -121,8 +140,8 @@ impl OnlineAccount {
 /// Étape de la découverte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiscoveryStep {
-    /// Agendas trouvés, à choisir.
-    Calendars(Vec<ProposedCalendar>),
+    /// Agendas et listes de tâches trouvés, à choisir.
+    Calendars(Vec<ProposedCalendar>, Vec<RemoteCalendar>),
     /// L'hôte `host` demande le mot de passe ; il ne l'a pas reçu et ne
     /// le recevra qu'une fois confirmé par l'utilisateur
     /// ([`OnlineCalendars::confirm_host`]). `step` identifie cette étape :
@@ -212,10 +231,11 @@ enum DiscoveryState {
     /// Hôte à confirmer : la première des adresses restantes ; `step`
     /// identifie cette étape ([`DiscoveryStep::ConfirmHost`]).
     Pending { exploration: Exploration, step: u64 },
-    /// Agendas trouvés, en attente de liaison.
+    /// Agendas et listes de tâches trouvés, en attente de liaison.
     Found {
         settings: RemoteCalendarSettings,
         proposed: Vec<ProposedCalendar>,
+        task_lists: Vec<RemoteCalendar>,
     },
 }
 
@@ -296,7 +316,7 @@ enum Step {
 
 /// Ordre d'application : suppressions ici d'abord, puis reprises, puis
 /// écritures sur le serveur.
-fn rank(action: &CalendarSyncAction) -> u8 {
+fn rank<O>(action: &CalendarSyncAction<O>) -> u8 {
     match action {
         CalendarSyncAction::DeleteLocal { .. } => 0,
         CalendarSyncAction::PullUpdate { .. } => 1,
@@ -349,12 +369,151 @@ pub(crate) fn allowed(
     allowed
 }
 
+/// Collection du serveur suivie : adresse, `sync-collection` annoncé,
+/// état à la dernière synchronisation (agenda ou liste de tâches).
+#[derive(Debug, Clone, Copy)]
+struct CollectionLink<'a> {
+    url: &'a DavUrl,
+    supports_sync: bool,
+    state: &'a CollectionState,
+}
+
+/// Aucune liste de tâches : ni proposée à la liaison (une liste choisie
+/// est refusée), ni synchronisée.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoTaskSync;
+
+impl TaskQuery for NoTaskSync {
+    async fn task_lists(&self) -> Result<Vec<TaskListSummary>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn tasks(
+        &self,
+        _list: TaskListId,
+        _view: &TaskView,
+        _after: Option<TaskCursor>,
+        size: TaskPageSize,
+    ) -> Result<TaskPage, StoreError> {
+        Ok(TaskPage::from_fetched(Vec::new(), size))
+    }
+
+    async fn task(&self, _id: TaskId) -> Result<Option<StoredTask>, StoreError> {
+        Ok(None)
+    }
+
+    async fn tasks_with_uids(&self, _uids: &[String]) -> Result<Vec<StoredTask>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn task_links(
+        &self,
+        _list: TaskListId,
+    ) -> Result<Vec<norelly_domain::tasks::subtasks::TaskLink>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn tasks_by_id(&self, _ids: &[TaskId]) -> Result<Vec<StoredTask>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn tasks_due(
+        &self,
+        _days: norelly_domain::tasks::agenda::DueDays,
+        _scope: norelly_domain::tasks::agenda::DueScope,
+        _after: Option<norelly_domain::tasks::agenda::DueCursor>,
+    ) -> Result<norelly_domain::tasks::agenda::DueTasks, StoreError> {
+        Ok(norelly_domain::tasks::agenda::DueTasks::default())
+    }
+}
+
+impl TaskSyncStore for NoTaskSync {
+    async fn link_task_lists(
+        &self,
+        _account: AccountId,
+        links: &[norelly_domain::calendar::remote::tasks::PlannedTaskListLink],
+    ) -> Result<Vec<RemoteTaskListLink>, CalendarSyncStoreError> {
+        if links.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Err(CalendarSyncStoreError::NotLinked)
+        }
+    }
+
+    async fn unlink_task_lists(&self, _account: AccountId) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    async fn remote_task_lists(
+        &self,
+        _account: AccountId,
+    ) -> Result<Vec<RemoteTaskListLink>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn save_task_list_state(
+        &self,
+        _list: TaskListId,
+        _state: &CollectionState,
+    ) -> Result<(), CalendarSyncStoreError> {
+        Err(CalendarSyncStoreError::NotLinked)
+    }
+
+    async fn task_resources(&self, _list: TaskListId) -> Result<Vec<ResourceLink>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn local_tasks(&self, _list: TaskListId) -> Result<LocalObjects<Task>, StoreError> {
+        Ok(LocalObjects::readable(Vec::new()))
+    }
+
+    async fn pull_task(
+        &self,
+        _list: TaskListId,
+        _task: &Task,
+        _expected: Option<i64>,
+        _resource: &RemoteResource,
+    ) -> Result<bool, CalendarSyncStoreError> {
+        Err(CalendarSyncStoreError::NotLinked)
+    }
+
+    async fn remove_pulled_task(
+        &self,
+        _list: TaskListId,
+        _uid: &str,
+        _expected: i64,
+        _href: &Href,
+    ) -> Result<bool, CalendarSyncStoreError> {
+        Err(CalendarSyncStoreError::NotLinked)
+    }
+
+    async fn save_task_resource(
+        &self,
+        _list: TaskListId,
+        _link: &ResourceLink,
+    ) -> Result<(), CalendarSyncStoreError> {
+        Err(CalendarSyncStoreError::NotLinked)
+    }
+
+    async fn forget_task_resource(
+        &self,
+        _list: TaskListId,
+        _href: &Href,
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
 /// Agenda en ligne des comptes : client CalDAV, stockage de l'agenda et
-/// du suivi, trousseau, résolveur SRV, traducteur iCalendar.
+/// du suivi, trousseau, résolveur SRV, traducteur iCalendar, stockage des
+/// listes de tâches et de leur suivi ([`NoTaskSync`] : aucune liste de
+/// tâches n'est reliée).
 #[derive(Debug)]
-pub struct OnlineCalendars<C, S, K, R, X> {
+pub struct OnlineCalendars<C, S, K, R, X, T = NoTaskSync> {
     pub client: C,
     pub store: S,
+    /// Listes de tâches et leur suivi.
+    pub tasks: T,
     pub secrets: K,
     pub srv: R,
     /// Traducteur iCalendar, partagé avec les lectures faites hors du
@@ -398,11 +557,13 @@ impl fmt::Debug for ServerSchedulingSupport {
 }
 
 impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
+    /// Agenda en ligne sans listes de tâches ([`Self::with_task_lists`]).
     #[must_use]
     pub fn new(client: C, store: S, secrets: K, srv: R, codec: X) -> Self {
         Self {
             client,
             store,
+            tasks: NoTaskSync,
             secrets,
             srv,
             codec: Arc::new(codec),
@@ -413,6 +574,29 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
             inbox_seen: StdMutex::new(HashMap::new()),
             read_timeout: OBJECT_READ_TIMEOUT,
             outbox_missing: StdMutex::new(HashSet::new()),
+        }
+    }
+}
+
+impl<C, S, K, R, X, T> OnlineCalendars<C, S, K, R, X, T> {
+    /// Les collections qui acceptent les tâches sont aussi proposées comme
+    /// listes de tâches, reliées et synchronisées dans `tasks`.
+    #[must_use]
+    pub fn with_task_lists<U>(self, tasks: U) -> OnlineCalendars<C, S, K, R, X, U> {
+        OnlineCalendars {
+            client: self.client,
+            store: self.store,
+            tasks,
+            secrets: self.secrets,
+            srv: self.srv,
+            codec: self.codec,
+            scheduling: self.scheduling,
+            discoveries: self.discoveries,
+            next_generation: self.next_generation,
+            running: self.running,
+            inbox_seen: self.inbox_seen,
+            read_timeout: self.read_timeout,
+            outbox_missing: self.outbox_missing,
         }
     }
 
@@ -469,13 +653,14 @@ impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X> {
     }
 }
 
-impl<C, S, K, R, X> OnlineCalendars<C, S, K, R, X>
+impl<C, S, K, R, X, T> OnlineCalendars<C, S, K, R, X, T>
 where
     C: CalDavClient,
     S: CalendarSyncStore + CalendarStore + CalendarQuery + ServerSchedulingStore,
     K: SecretStore,
     R: SrvResolver,
     X: CalendarCodec + 'static,
+    T: TaskSyncStore + TaskQuery,
 {
     /// Agendas proposés par le serveur `server` (adresse saisie ou déduite
     /// du compte) pour l'identifiant `username`, à l'heure `now`. Depuis
@@ -749,6 +934,7 @@ where
             }
             Ok(Explored::Found(start, service)) => {
                 let proposed = proposed_calendars(&service);
+                let task_lists = proposed_task_lists(&service);
                 let settings = RemoteCalendarSettings::new(
                     RemoteService::CalDav,
                     start,
@@ -758,8 +944,9 @@ where
                     DiscoveryState::Found {
                         settings,
                         proposed: proposed.clone(),
+                        task_lists: task_lists.clone(),
                     },
-                    DiscoveryStep::Calendars(proposed),
+                    DiscoveryStep::Calendars(proposed, task_lists),
                 )
             }
             Ok(Explored::Confirm(exploration)) => {
@@ -840,20 +1027,51 @@ where
     /// Relie les agendas `chosen` (adresses parmi celles de la dernière
     /// découverte du compte, encore valable à `now`) : l'agenda par défaut
     /// à l'agenda principal du compte, les autres à de nouveaux agendas
-    /// (nom du serveur, ou `fallback`). Sous le verrou de synchronisation
-    /// du compte (qui sérialise liaisons, déliaisons et synchronisations),
-    /// un compte déjà relié est refusé (`AlreadyLinked`) avant tout accès
-    /// au trousseau : le secret en service n'est jamais remplacé par celui
-    /// d'une autre découverte. Sinon le mot de passe est rangé au trousseau
-    /// d'abord ; la liaison refusée, il en est effacé, sauf si le compte se
-    /// trouve relié avec exactement les réglages de cette liaison
-    /// (enregistrée avant l'erreur) : l'erreur est rendue, le mot de passe
-    /// reste et la découverte reliée est oubliée.
+    /// (nom du serveur, ou `fallback`). Aucune liste de tâches n'est
+    /// reliée ([`Self::link_with_task_lists`]).
     pub async fn link(
         &self,
         account: AccountId,
         chosen: &[String],
         fallback: &CalendarName,
+        now: Instant,
+    ) -> Result<Vec<RemoteCalendarLink>, OnlineCalendarError> {
+        self.link_collections(account, chosen, &[], fallback, None, now)
+            .await
+    }
+
+    /// Relie les agendas `chosen` comme [`Self::link`], et les listes de
+    /// tâches `chosen_lists` (adresses parmi celles de la même découverte ;
+    /// des listes seulement est admis), chacune à une nouvelle liste de
+    /// tâches (nom du serveur, ou `list_fallback`). Si les listes ne
+    /// peuvent pas être reliées, la liaison entière est défaite.
+    pub async fn link_with_task_lists(
+        &self,
+        account: AccountId,
+        chosen: &[String],
+        chosen_lists: &[String],
+        fallback: &CalendarName,
+        list_fallback: &TaskListName,
+        now: Instant,
+    ) -> Result<Vec<RemoteCalendarLink>, OnlineCalendarError> {
+        self.link_collections(
+            account,
+            chosen,
+            chosen_lists,
+            fallback,
+            Some(list_fallback),
+            now,
+        )
+        .await
+    }
+
+    async fn link_collections(
+        &self,
+        account: AccountId,
+        chosen: &[String],
+        chosen_lists: &[String],
+        fallback: &CalendarName,
+        list_fallback: Option<&TaskListName>,
         now: Instant,
     ) -> Result<Vec<RemoteCalendarLink>, OnlineCalendarError> {
         let guard = self.guard(account);
@@ -864,7 +1082,12 @@ where
             let Some(Discovery {
                 generation,
                 password,
-                state: DiscoveryState::Found { settings, proposed },
+                state:
+                    DiscoveryState::Found {
+                        settings,
+                        proposed,
+                        task_lists,
+                    },
                 ..
             }) = discoveries.get(&account)
             else {
@@ -874,7 +1097,7 @@ where
                 *generation,
                 settings.clone(),
                 password.clone(),
-                chosen_calendars(proposed, chosen)?,
+                chosen_collections(proposed, task_lists, chosen, chosen_lists)?,
             )
         };
         if self.store.settings(account).await?.is_some() {
@@ -887,11 +1110,36 @@ where
             .into_iter()
             .map(|summary| summary.stored)
             .collect();
-        let planned = plan_links(account, &chosen, &existing, fallback);
+        let planned = plan_links(account, &chosen.calendars, &existing, fallback);
+        let planned_lists = match list_fallback {
+            Some(list_fallback) if !chosen.task_lists.is_empty() => {
+                let existing_lists: Vec<_> = self
+                    .tasks
+                    .task_lists()
+                    .await?
+                    .into_iter()
+                    .map(|summary| summary.stored)
+                    .collect();
+                plan_task_list_links(&chosen.task_lists, &existing_lists, list_fallback)
+            }
+            _ => Vec::new(),
+        };
         let key = SecretKey::for_caldav(account);
         self.secrets.set(&key, &password).await?;
         match self.store.link(account, &settings, &planned).await {
             Ok(links) => {
+                if !planned_lists.is_empty()
+                    && let Err(e) = self.tasks.link_task_lists(account, &planned_lists).await
+                {
+                    // Listes non reliées : la liaison entière est défaite,
+                    // pour être reprise telle que l'utilisateur l'a voulue.
+                    if let Err(undo) = self.store.unlink(account).await {
+                        tracing::warn!(error = %undo, "agenda en ligne : liaison non défaite");
+                    } else if let Err(forget) = self.secrets.delete(&key).await {
+                        tracing::warn!(error = %forget, "agenda en ligne : mot de passe non effacé");
+                    }
+                    return Err(e.into());
+                }
                 self.forget_linked_discovery(account, generation);
                 Ok(links)
             }
@@ -931,6 +1179,7 @@ where
         let guard = self.guard(account);
         let _running = guard.lock().await;
         self.secrets.delete(&SecretKey::for_caldav(account)).await?;
+        self.tasks.unlink_task_lists(account).await?;
         self.store.unlink(account).await?;
         self.inbox_seen
             .lock()
@@ -944,7 +1193,19 @@ where
     /// dont l'échéance ([`next_sync_at`]) est passée, compte tenu des
     /// modifications locales `changes` de leurs seuls agendas reliés.
     pub async fn due_accounts(&self, now: Instant, changes: &LocalChanges) -> Vec<AccountId> {
-        self.next_wakes(changes)
+        self.due_accounts_with(now, changes, &LocalTaskChanges::new())
+            .await
+    }
+
+    /// Comme [`Self::due_accounts`], compte tenu aussi des modifications
+    /// locales `task_changes` des seules listes de tâches reliées.
+    pub async fn due_accounts_with(
+        &self,
+        now: Instant,
+        changes: &LocalChanges,
+        task_changes: &LocalTaskChanges,
+    ) -> Vec<AccountId> {
+        self.next_wakes(changes, task_changes)
             .await
             .into_iter()
             .filter(|(_, at)| *at <= now.unix_seconds())
@@ -953,8 +1214,12 @@ where
     }
 
     /// Échéance de chaque compte relié : une modification locale ne rend
-    /// dû que le compte de l'agenda modifié.
-    async fn next_wakes(&self, changes: &LocalChanges) -> Vec<(AccountId, i64)> {
+    /// dû que le compte de l'agenda ou de la liste de tâches modifié.
+    async fn next_wakes(
+        &self,
+        changes: &LocalChanges,
+        task_changes: &LocalTaskChanges,
+    ) -> Vec<(AccountId, i64)> {
         let Ok(accounts) = self.store.linked_accounts().await else {
             return Vec::new();
         };
@@ -978,6 +1243,18 @@ where
                     .filter_map(|link| changes.get(&link.calendar).copied())
                     .max()
             };
+            let task_change = if task_changes.is_empty() {
+                None
+            } else {
+                self.tasks
+                    .remote_task_lists(account)
+                    .await
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|link| task_changes.get(&link.list).copied())
+                    .max()
+            };
+            let local_change = local_change.max(task_change);
             out.push((account, next_sync_at(last, local_change)));
         }
         out
@@ -1105,6 +1382,22 @@ where
                     .await?,
             );
         }
+        let task_links = self
+            .tasks
+            .remote_task_lists(account)
+            .await
+            .map_err(storage)?;
+        for link in &task_links {
+            // Relue en base : revalidée avant d'y présenter le secret.
+            if !allowed(&origin, &link.url, account, "liste de tâches reliée") {
+                report.skipped += 1;
+                continue;
+            }
+            report.add(
+                self.sync_task_list(link, &credentials, now, &mut timeouts)
+                    .await?,
+            );
+        }
         if let Some(support) = &self.scheduling
             && !own.is_empty()
         {
@@ -1170,20 +1463,21 @@ where
         }
     }
 
-    /// Vue du serveur pour l'agenda `link` : ressources, liste sûre pour
-    /// des suppressions, état à retenir après la synchronisation.
+    /// Vue du serveur pour la collection `link` (agenda ou liste de
+    /// tâches) : ressources, liste sûre pour des suppressions, état à
+    /// retenir après la synchronisation.
     async fn remote_view(
         &self,
-        link: &RemoteCalendarLink,
+        link: CollectionLink<'_>,
         credentials: &DavCredentials,
         known: &[ResourceLink],
     ) -> Result<(Vec<RemoteResource>, bool, CollectionState), SyncFailure> {
         let state = self
             .client
-            .collection_state(&link.url, credentials)
+            .collection_state(link.url, credentials)
             .await
             .map_err(|e| failure_of(&e))?;
-        let synced = link.state != CollectionState::default();
+        let synced = *link.state != CollectionState::default();
         // Étiquette inchangée : le serveur n'a rien changé.
         if synced && state.ctag.is_some() && state.ctag == link.state.ctag {
             return Ok((unchanged_view(known), true, state));
@@ -1192,7 +1486,7 @@ where
             && link.supports_sync
             && let Some(token) = &link.state.sync_token
         {
-            match self.client.changes(&link.url, credentials, token).await {
+            match self.client.changes(link.url, credentials, token).await {
                 Ok(changes) => {
                     let view = view_after_changes(known, &changes);
                     let next = CollectionState {
@@ -1208,28 +1502,28 @@ where
         }
         let listing = self
             .client
-            .list(&link.url, credentials)
+            .list(link.url, credentials)
             .await
             .map_err(|e| failure_of(&e))?;
         let complete = listing.omitted == 0 && !listing.entries.is_empty();
         Ok((listing.entries, complete, state))
     }
 
-    /// Objets du serveur nouveaux ou changés, téléchargés et lus, dans la
-    /// limite de [`MAX_SYNC_FETCH_BYTES`] et des lectures trop longues
+    /// Objets du serveur `wanted` (nouveaux ou changés, ou sur le point
+    /// d'être réécrits ou supprimés : [`hrefs_to_fetch`]), téléchargés et
+    /// lus, dans la limite de [`MAX_SYNC_FETCH_BYTES`] et des lectures trop longues
     /// encore tolérées pendant ce passage (`timeouts`, compté sur toute la
     /// synchronisation du compte jusqu'à [`MAX_READ_TIMEOUTS_PER_SYNC`]) ;
     /// les autres sont remis à plus tard (renvoyés à part), jamais
     /// supprimés.
-    async fn fetch(
+    async fn fetch<O>(
         &self,
         calendar: &DavUrl,
         credentials: &DavCredentials,
-        known: &[ResourceLink],
-        remote: &[RemoteResource],
+        wanted: &[Href],
         timeouts: &mut usize,
-    ) -> Result<(Vec<FetchedResource>, Vec<Href>), SyncFailure> {
-        let wanted = hrefs_to_fetch(known, remote);
+        read: fn(&RemoteObjectData, Option<DecodedCalendar>) -> FetchedResource<O>,
+    ) -> Result<(Vec<FetchedResource<O>>, Vec<Href>), SyncFailure> {
         let mut fetched = Vec::with_capacity(wanted.len());
         let mut postponed = Vec::new();
         let mut total = 0usize;
@@ -1253,7 +1547,7 @@ where
                     *timeouts += 1;
                     None
                 });
-                fetched.push(read_resource(&data, decoded));
+                fetched.push(read(&data, decoded));
             }
         }
         Ok((fetched, postponed))
@@ -1286,18 +1580,35 @@ where
         let calendar = link.calendar;
         let known = self.store.resources(calendar).await.map_err(storage)?;
         let local = self.store.local_objects(calendar).await.map_err(storage)?;
-        let (remote, complete, next) = self.remote_view(link, credentials, &known).await?;
+        let (remote, complete, next) = self
+            .remote_view(
+                CollectionLink {
+                    url: &link.url,
+                    supports_sync: link.supports_sync,
+                    state: &link.state,
+                },
+                credentials,
+                &known,
+            )
+            .await?;
         let (fetched, postponed) = self
-            .fetch(&link.url, credentials, &known, &remote, timeouts)
+            .fetch(
+                &link.url,
+                credentials,
+                &hrefs_to_fetch(&known, &local, &remote, link.writable),
+                timeouts,
+                read_resource,
+            )
             .await?;
         let plan = plan_sync(
             &known,
-            &local,
+            &local.objects,
             &remote,
             &fetched,
             &postponed,
             now.unix_seconds(),
         );
+        let plan = hold_unreadable(plan, &known, &local);
         let mut plan = guard_actions(plan, &known, &link.url, complete, link.writable);
         plan.sort_by_key(rank);
         let mut report = CalendarSyncReport::default();
@@ -1323,6 +1634,237 @@ where
                 .map_err(storage)?;
         }
         Ok(report)
+    }
+
+    /// Synchronise la liste de tâches `link` : même suivi, même plan et
+    /// mêmes garde-fous qu'un agenda ; seules les ressources qui portent
+    /// une seule tâche sont reprises ([`read_task_resource`]).
+    async fn sync_task_list(
+        &self,
+        link: &RemoteTaskListLink,
+        credentials: &DavCredentials,
+        now: Instant,
+        timeouts: &mut usize,
+    ) -> Result<CalendarSyncReport, SyncFailure> {
+        let list = link.list;
+        let known = self.tasks.task_resources(list).await.map_err(storage)?;
+        let local = self.tasks.local_tasks(list).await.map_err(storage)?;
+        let (remote, complete, next) = self
+            .remote_view(
+                CollectionLink {
+                    url: &link.url,
+                    supports_sync: link.supports_sync,
+                    state: &link.state,
+                },
+                credentials,
+                &known,
+            )
+            .await?;
+        let (fetched, postponed) = self
+            .fetch(
+                &link.url,
+                credentials,
+                &hrefs_to_fetch(&known, &local, &remote, link.writable),
+                timeouts,
+                read_task_resource,
+            )
+            .await?;
+        let plan = plan_sync(
+            &known,
+            &local.objects,
+            &remote,
+            &fetched,
+            &postponed,
+            now.unix_seconds(),
+        );
+        let plan = hold_unreadable(plan, &known, &local);
+        let mut plan = guard_actions(plan, &known, &link.url, complete, link.writable);
+        plan.sort_by_key(rank);
+        let mut report = CalendarSyncReport::default();
+        // L'état du serveur n'est retenu que si tout est réglé.
+        let mut settled = postponed.is_empty();
+        for action in &plan {
+            if matches!(action, CalendarSyncAction::Defer { .. }) {
+                settled = false;
+            }
+            match self.apply_task(link, credentials, action, now).await? {
+                Step::Done => report.count(action),
+                Step::Skipped => {
+                    settled = false;
+                    report.skipped += 1;
+                }
+            }
+        }
+        if settled {
+            self.tasks
+                .save_task_list_state(list, &next)
+                .await
+                .map_err(storage)?;
+        }
+        Ok(report)
+    }
+
+    async fn save_task(&self, list: TaskListId, link: ResourceLink) -> Result<Step, SyncFailure> {
+        self.tasks
+            .save_task_resource(list, &link)
+            .await
+            .map_err(storage)?;
+        Ok(Step::Done)
+    }
+
+    /// Ressource reliée à la tâche locale `local` telle qu'elle est.
+    async fn link_task_to(
+        &self,
+        list: TaskListId,
+        href: Href,
+        etag: ETag,
+        local: &LocalObject<Task>,
+    ) -> Result<Step, SyncFailure> {
+        self.save_task(
+            list,
+            ResourceLink {
+                href,
+                etag,
+                uid: Some(local.object.uid().to_owned()),
+                state: ResourceState::Linked,
+                synced_revision: local.revision,
+            },
+        )
+        .await
+    }
+
+    /// Texte iCalendar d'une tâche écrite sur le serveur.
+    fn encode_task(&self, local: &LocalObject<Task>, now: Instant) -> Result<String, SyncFailure> {
+        let bytes = self
+            .codec
+            .encode_task(&local.object.without_mail_link(), now)
+            .map_err(storage)?;
+        String::from_utf8(bytes).map_err(storage)
+    }
+
+    /// Écriture du plan d'une liste de tâches (voir [`Self::apply`]).
+    async fn apply_task(
+        &self,
+        link: &RemoteTaskListLink,
+        credentials: &DavCredentials,
+        action: &CalendarSyncAction<Task>,
+        now: Instant,
+    ) -> Result<Step, SyncFailure> {
+        let list = link.list;
+        let url = &link.url;
+        match action {
+            CalendarSyncAction::PullCreate { resource } => {
+                let Some(task) = &resource.object else {
+                    return Ok(Step::Skipped);
+                };
+                let task = pulled_task(task, None);
+                let written = self
+                    .tasks
+                    .pull_task(list, &task, None, &resource.entry)
+                    .await
+                    .map_err(storage)?;
+                Ok(if written { Step::Done } else { Step::Skipped })
+            }
+            CalendarSyncAction::PullUpdate { resource, local } => {
+                let Some(task) = &resource.object else {
+                    return Ok(Step::Skipped);
+                };
+                // Écrite seulement si la tâche n'a pas changé depuis sa
+                // lecture : une saisie faite pendant la synchronisation
+                // n'est jamais écrasée.
+                let task = pulled_task(task, Some(&local.object));
+                let written = self
+                    .tasks
+                    .pull_task(list, &task, Some(local.revision), &resource.entry)
+                    .await
+                    .map_err(storage)?;
+                Ok(if written { Step::Done } else { Step::Skipped })
+            }
+            CalendarSyncAction::Link { resource, local }
+            | CalendarSyncAction::Refresh { resource, local } => {
+                self.link_task_to(
+                    list,
+                    resource.entry.href.clone(),
+                    resource.entry.etag.clone(),
+                    local,
+                )
+                .await
+            }
+            CalendarSyncAction::Ignore { resource } => {
+                self.save_task(
+                    list,
+                    ResourceLink {
+                        href: resource.entry.href.clone(),
+                        etag: resource.entry.etag.clone(),
+                        uid: None,
+                        state: ResourceState::Ignored,
+                        synced_revision: 0,
+                    },
+                )
+                .await
+            }
+            CalendarSyncAction::Defer { .. } => Ok(Step::Done),
+            CalendarSyncAction::Forget { href } => {
+                self.tasks
+                    .forget_task_resource(list, href)
+                    .await
+                    .map_err(storage)?;
+                Ok(Step::Done)
+            }
+            CalendarSyncAction::DeleteLocal { href, local } => {
+                let removed = self
+                    .tasks
+                    .remove_pulled_task(list, local.object.uid(), local.revision, href)
+                    .await
+                    .map_err(storage)?;
+                Ok(if removed { Step::Done } else { Step::Skipped })
+            }
+            CalendarSyncAction::PushCreate { local } => {
+                let name = self.client.new_resource_name();
+                let Some(href) = new_resource_href(url, local.object.uid(), &name) else {
+                    return Ok(Step::Skipped);
+                };
+                let body = self.encode_task(local, now)?;
+                match self.client.create(url, credentials, &href, &body).await {
+                    Ok(etag) => {
+                        self.link_task_to(list, href, etag.unwrap_or_else(unknown_etag), local)
+                            .await
+                    }
+                    Err(e) => remote_step(e),
+                }
+            }
+            CalendarSyncAction::PushUpdate { href, etag, local } => {
+                let body = self.encode_task(local, now)?;
+                match self
+                    .client
+                    .update(url, credentials, href, etag, &body)
+                    .await
+                {
+                    Ok(etag) => {
+                        self.link_task_to(
+                            list,
+                            href.clone(),
+                            etag.unwrap_or_else(unknown_etag),
+                            local,
+                        )
+                        .await
+                    }
+                    Err(e) => remote_step(e),
+                }
+            }
+            CalendarSyncAction::DeleteRemote { href, etag } => {
+                match self.client.delete(url, credentials, href, etag).await {
+                    Ok(()) => {
+                        self.tasks
+                            .forget_task_resource(list, href)
+                            .await
+                            .map_err(storage)?;
+                        Ok(Step::Done)
+                    }
+                    Err(e) => remote_step(e),
+                }
+            }
+        }
     }
 
     async fn save(&self, calendar: CalendarId, link: ResourceLink) -> Result<Step, SyncFailure> {
@@ -1507,6 +2049,7 @@ pub const MAX_CALENDAR_SYNC_SLEEP: Duration = Duration::from_secs(300);
 pub struct CalendarSyncControl {
     changed: Notify,
     local_changes: StdMutex<LocalChanges>,
+    local_task_changes: StdMutex<LocalTaskChanges>,
 }
 
 impl CalendarSyncControl {
@@ -1519,6 +2062,26 @@ impl CalendarSyncControl {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(calendar, at);
         self.changed.notify_one();
+    }
+
+    /// La liste de tâches `list` a été modifiée ici à `at` (secondes
+    /// Unix) : une synchronisation de son compte suit quelques secondes
+    /// après, comme pour un agenda.
+    pub fn local_task_change(&self, list: TaskListId, at: i64) {
+        self.local_task_changes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(list, at);
+        self.changed.notify_one();
+    }
+
+    /// Dernière modification locale de chaque liste de tâches.
+    #[must_use]
+    pub fn local_task_changes(&self) -> LocalTaskChanges {
+        self.local_task_changes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Les comptes reliés ont changé : les échéances sont relues.
@@ -1542,8 +2105,8 @@ impl CalendarSyncControl {
 /// modification locale) ; le résultat est passé à `emit`. Attente par
 /// tranches d'au plus [`MAX_CALENDAR_SYNC_SLEEP`], interrompue par
 /// [`CalendarSyncControl`]. Un échec est journalisé par son seul code.
-pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
-    online: Arc<OnlineCalendars<C, S, K, R, X>>,
+pub async fn run_calendar_sync_scheduler<C, S, K, R, X, T>(
+    online: Arc<OnlineCalendars<C, S, K, R, X, T>>,
     control: Arc<CalendarSyncControl>,
     now: impl Fn() -> Instant + Send,
     mut emit: impl FnMut(AccountId, Result<CalendarSyncReport, CalendarSyncError>) + Send,
@@ -1553,12 +2116,19 @@ pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
     K: SecretStore + 'static,
     R: SrvResolver + 'static,
     X: CalendarCodec + 'static,
+    T: TaskSyncStore + TaskQuery + 'static,
 {
     let mut started: HashSet<AccountId> = HashSet::new();
     loop {
         let start = now();
         online.purge_expired_discoveries(start);
-        let mut due = online.due_accounts(start, &control.local_changes()).await;
+        let mut due = online
+            .due_accounts_with(
+                start,
+                &control.local_changes(),
+                &control.local_task_changes(),
+            )
+            .await;
         // Synchronisés au démarrage, même si la dernière est récente.
         if let Ok(accounts) = online.store.linked_accounts().await {
             for account in accounts {
@@ -1580,7 +2150,7 @@ pub async fn run_calendar_sync_scheduler<C, S, K, R, X>(
             emit(account, result);
         }
         let wake = online
-            .next_wakes(&control.local_changes())
+            .next_wakes(&control.local_changes(), &control.local_task_changes())
             .await
             .into_iter()
             .map(|(_, at)| at)

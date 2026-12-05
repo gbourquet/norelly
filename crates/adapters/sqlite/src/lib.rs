@@ -5,7 +5,8 @@
 //!   côté écriture, `FolderTreeQuery` et `MessageListQuery` côté lecture ;
 //! - carnet d'adresses ([`contacts`]) : `ContactBook` et `ContactDirectory` ;
 //! - agenda ([`calendar`]) : `CalendarStore` et `CalendarQuery` ; rappels
-//!   ([`reminders`]) : `ReminderStore`.
+//!   ([`reminders`]) : `ReminderStore` ;
+//! - tâches ([`tasks`]) : `TaskStore` et `TaskQuery`.
 //!
 //! Mode WAL : un seul rédacteur (connexion protégée par un verrou) et un
 //! pool de lecteurs en lecture seule, utilisés depuis `spawn_blocking`.
@@ -29,6 +30,7 @@ pub mod mail;
 pub mod preferences;
 pub mod reminders;
 pub mod search;
+pub mod tasks;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -113,6 +115,11 @@ fn migrations(normalizer: &Arc<dyn TextNormalizer>) -> Migrations<'static> {
         M::up(include_str!("../migrations/0037_agenda_en_ligne.sql")),
         M::up(include_str!("../migrations/0038_envoi_par_le_serveur.sql")),
         M::up(include_str!("../migrations/0039_date_de_liaison.sql")),
+        M::up(include_str!("../migrations/0040_taches.sql")),
+        M::up(include_str!("../migrations/0041_taches_filtres.sql")),
+        M::up(include_str!("../migrations/0042_taches_agenda_rappels.sql")),
+        M::up(include_str!("../migrations/0043_sous_taches.sql")),
+        M::up(include_str!("../migrations/0044_taches_en_ligne.sql")),
     ])
 }
 
@@ -854,7 +861,73 @@ mod tests {
         // v39 : l'agenda relié de la v37 (date de liaison inconnue, 0)
         // reçoit une date de liaison.
         "UPDATE caldav_calendars SET linked_at = 39 WHERE linked_at = 0 AND calendar_id = 1;",
+        // v40 : la liste par défaut, une tâche à faire et une tâche faite.
+        "INSERT INTO task_lists (name, is_default) VALUES ('Mes tâches', 1); \
+         INSERT INTO tasks (list_id, uid, done, data) VALUES (1, 'v40a@norelly', 0, \
+         '{\"title\":\"v40\",\"status\":\"NEEDS-ACTION\"}'); \
+         INSERT INTO tasks (list_id, uid, done, data) VALUES (1, 'v40b@norelly', 1, \
+         '{\"title\":\"v40 faite\",\"status\":\"COMPLETED\",\"completed\":40}');",
+        // v41 : une tâche prioritaire, en cours, à échéance en date seule.
+        "INSERT INTO tasks (list_id, uid, done, data, priority_rank, due_local) \
+         VALUES (1, 'v41@norelly', 0, \
+         '{\"title\":\"v41\",\"status\":\"IN-PROCESS\",\"priority\":1,\"percent\":40,\
+         \"due\":{\"d\":20000}}', 1, 1728086399);",
+        // v42 : une tâche à échéance et son rappel dû.
+        "INSERT INTO tasks (list_id, uid, done, data, due_day) VALUES (1, 'v42@norelly', 0, \
+         '{\"title\":\"v42\",\"due\":{\"d\":20000}}', 20000); \
+         INSERT INTO task_reminders (task_id, uid, due, fire_at) \
+         VALUES (4, 'v42@norelly', 1728000000, 1727990000);",
+        // v43 : une sous-tâche de la tâche à faire.
+        "INSERT INTO tasks (list_id, uid, done, data, parent_uid) VALUES (1, 'v43@norelly', 0, \
+         '{\"title\":\"v43\"}', 'v40a@norelly');",
+        // v44 : la liste de la v40 reliée à une liste de tâches du serveur
+        // de la v37, sa tâche à faire reliée à une ressource.
+        "INSERT INTO caldav_task_lists (list_id, account_id, url, writable, supports_sync) \
+         VALUES (1, 1, 'https://dav.example.com/cal/v44/', 1, 1); \
+         INSERT INTO caldav_task_resources (list_id, href, etag, uid, task_id, synced_revision) \
+         VALUES (1, '/cal/v44/v40a.ics', '\"44\"', 'v40a@norelly', 1, 1);",
     ];
+
+    /// Montée depuis la version 40 : le jour d'échéance des tâches déjà
+    /// présentes est tiré de leur JSON, quelle que soit sa forme ; sans
+    /// échéance ou JSON illisible, aucun.
+    #[test]
+    fn upgrading_from_v40_fills_task_due_days() -> Result<(), StoreError> {
+        let mut conn = Connection::open_in_memory().map_err(store_error)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(store_error)?;
+        let m = migrations(&nfc());
+        for (version, fixture) in FIXTURES.iter().enumerate().take(40) {
+            m.to_version(&mut conn, version + 1)
+                .map_err(|e| StoreError(e.to_string()))?;
+            conn.execute_batch(fixture).map_err(store_error)?;
+        }
+        // 20 000 jours : le 4 octobre 2024 ; 1 728 000 000 s : le même jour.
+        conn.execute_batch(
+            "INSERT INTO tasks (list_id, uid, done, data) VALUES \
+             (1, 'd', 0, '{\"due\":{\"d\":20000}}'), \
+             (1, 'f', 0, '{\"due\":{\"f\":1728000000}}'), \
+             (1, 'u', 0, '{\"due\":{\"u\":1728086399}}'), \
+             (1, 'z', 0, '{\"due\":{\"z\":[1728000000,\"Europe/Paris\"]}}'), \
+             (1, 'sans', 0, '{\"title\":\"x\"}'), \
+             (1, 'illisible', 0, '{');",
+        )
+        .map_err(store_error)?;
+        m.to_latest(&mut conn)
+            .map_err(|e| StoreError(e.to_string()))?;
+        let day = |uid: &str| -> Result<Option<i64>, StoreError> {
+            conn.query_row("SELECT due_day FROM tasks WHERE uid = ?1", [uid], |r| {
+                r.get(0)
+            })
+            .map_err(store_error)
+        };
+        for uid in ["d", "f", "u", "z"] {
+            assert_eq!(day(uid)?, Some(20_000), "{uid}");
+        }
+        assert_eq!(day("sans")?, None);
+        assert_eq!(day("illisible")?, None);
+        Ok(())
+    }
 
     /// Montée vers la version 37 : les objets déjà présents valent 0
     /// (révision et date) ; chaque écriture d'un objet augmente sa
@@ -901,6 +974,63 @@ mod tests {
             )
             .map_err(store_error)?;
         assert_eq!(object, None);
+        assert!(deleted.is_some_and(|at| at > 1_700_000_000));
+        Ok(())
+    }
+
+    /// Montée vers la version des listes de tâches en ligne (44) : les
+    /// tâches déjà présentes valent 0 (révision et date) ; chaque écriture
+    /// d'une tâche augmente sa révision et la date ; supprimer une tâche
+    /// reliée date sa ressource.
+    #[test]
+    fn upgrading_to_v44_tracks_task_writes() -> Result<(), StoreError> {
+        let mut conn = Connection::open_in_memory().map_err(store_error)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(store_error)?;
+        let m = migrations(&nfc());
+        for (version, fixture) in FIXTURES.iter().enumerate().take(40) {
+            m.to_version(&mut conn, version + 1)
+                .map_err(|e| StoreError(e.to_string()))?;
+            conn.execute_batch(fixture).map_err(store_error)?;
+        }
+        m.to_latest(&mut conn)
+            .map_err(|e| StoreError(e.to_string()))?;
+        let state = |c: &Connection, id: i64| -> Result<(i64, i64), StoreError> {
+            c.query_row(
+                "SELECT revision, modified_at FROM tasks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(store_error)
+        };
+        assert_eq!(state(&conn, 1)?, (0, 0));
+        conn.execute("UPDATE tasks SET data = data, done = 1 WHERE id = 1", [])
+            .map_err(store_error)?;
+        let (revision, modified) = state(&conn, 1)?;
+        assert_eq!(revision, 1);
+        assert!(modified > 1_700_000_000, "{modified}");
+        conn.execute(
+            "INSERT INTO caldav_task_lists (list_id, account_id, url, writable, supports_sync) \
+             VALUES (1, 1, 'https://dav.example.com/cal/t/', 1, 1)",
+            [],
+        )
+        .map_err(store_error)?;
+        conn.execute(
+            "INSERT INTO caldav_task_resources (list_id, href, etag, uid, task_id) \
+             VALUES (1, '/cal/t/a.ics', '\"1\"', 'v40a@norelly', 1)",
+            [],
+        )
+        .map_err(store_error)?;
+        conn.execute("DELETE FROM tasks WHERE id = 1", [])
+            .map_err(store_error)?;
+        let (task, deleted): (Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT task_id, deleted_at FROM caldav_task_resources WHERE href = '/cal/t/a.ics'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(store_error)?;
+        assert_eq!(task, None);
         assert!(deleted.is_some_and(|at| at > 1_700_000_000));
         Ok(())
     }

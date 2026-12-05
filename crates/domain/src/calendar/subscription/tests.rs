@@ -316,6 +316,7 @@ fn object(uid: &str, title: &str) -> CalendarObject {
 #[test]
 fn un_objet_par_uid_dans_un_flux() {
     let decoded = DecodedCalendar {
+        tasks: Default::default(),
         method: None,
         objects: vec![
             object("a", "premier"),
@@ -390,6 +391,7 @@ fn les_rappels_d_un_flux_ne_sont_jamais_repris() {
     )
     .unwrap();
     let decoded = DecodedCalendar {
+        tasks: Default::default(),
         method: None,
         objects: vec![series],
         skipped: 0,

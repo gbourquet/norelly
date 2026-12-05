@@ -283,6 +283,11 @@ describe("traduction des erreurs IPC", () => {
       calendar_share_unreachable: true,
       calendar_share_certificate: true,
       calendar_share_server_error: true,
+      task_list_exists: true,
+      task_list_default: true,
+      task_list_export_empty: true,
+      task_list_export_too_large: true,
+      task_list_read_only: true,
       internal: true,
     } satisfies Record<ErrorCodeDto, true>;
     const fields = {
@@ -346,6 +351,14 @@ describe("traduction des erreurs IPC", () => {
       invitation_comment: true,
       online_calendar_server: true,
       online_calendar_choice: true,
+      task_list: true,
+      task_list_name: true,
+      task: true,
+      task_title: true,
+      task_notes: true,
+      task_due: true,
+      task_reminders: true,
+      task_repeat: true,
     } satisfies Record<FieldDto, true>;
     const kinds = {
       network: true,

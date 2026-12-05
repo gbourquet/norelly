@@ -293,6 +293,7 @@ fn decline(input: EventInput) -> ItipMessage {
     let mut input = input;
     input.attendees = vec![attendee("bob@example.org", PartStat::Tentative)];
     ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::DeclineCounter),
         objects: vec![CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap()],
         skipped: 0,
@@ -402,6 +403,7 @@ fn autre_methode_ignoree() {
     let mut input = meeting();
     input.attendees = vec![attendee("bob@example.org", PartStat::Tentative)];
     let reply = ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::Request),
         objects: vec![CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap()],
         skipped: 0,
@@ -456,6 +458,7 @@ fn horaire_propose_invalide_refuse() {
 
 fn request(input: EventInput) -> ItipMessage {
     ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(Method::Request),
         objects: vec![CalendarObject::single(Event::new(input, &ZoneTable).unwrap()).unwrap()],
         skipped: 0,

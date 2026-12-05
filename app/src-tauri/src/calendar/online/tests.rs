@@ -68,7 +68,8 @@ fn the_host_to_confirm_carries_its_step() {
     assert_eq!(dto.confirm_host.as_deref(), Some("dav.example.net"));
     assert_eq!(dto.confirm_step.as_deref(), Some("7"));
     assert!(dto.calendars.is_empty());
-    let found = search_dto(&DiscoveryStep::Calendars(Vec::new()));
+    assert!(dto.task_lists.is_empty());
+    let found = search_dto(&DiscoveryStep::Calendars(Vec::new(), Vec::new()));
     assert_eq!(found.confirm_step, None);
     // Identifiant rendu tel quel ; illisible : refusé sans effet.
     assert_eq!(step_of("7").ok(), Some(7));
@@ -120,4 +121,25 @@ fn sync_outcomes_become_codes_and_reports() {
         outcome: Err(SyncFailure::Keyring),
     });
     assert_eq!(failed.failure, Some(OnlineCalendarFailureDto::Keyring));
+}
+
+#[test]
+fn found_task_lists_are_offered_beside_the_calendars() {
+    let url =
+        DavUrl::parse("https://dav.example.com/cal/taches/").unwrap_or_else(|e| panic!("{e}"));
+    let list = RemoteCalendar {
+        url: url.clone(),
+        name: "Courses".into(),
+        color: None,
+        events: false,
+        tasks: true,
+        writable: false,
+        supports_sync: true,
+    };
+    let dto = search_dto(&DiscoveryStep::Calendars(Vec::new(), vec![list]));
+    assert!(dto.calendars.is_empty());
+    assert_eq!(dto.task_lists.len(), 1);
+    assert_eq!(dto.task_lists[0].url, url.to_string());
+    assert_eq!(dto.task_lists[0].name, "Courses");
+    assert!(!dto.task_lists[0].writable && !dto.task_lists[0].default);
 }

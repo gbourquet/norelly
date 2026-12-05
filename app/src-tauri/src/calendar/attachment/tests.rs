@@ -242,11 +242,12 @@ async fn a_ticket_is_added_to_the_calendar_through_the_import() {
     let outcome = apply_calendar_import(
         t.state(),
         preview.token,
-        CalendarImportDestinationDto::New {
+        Some(CalendarImportDestinationDto::New {
             owner: CalendarOwnerDto::ThisComputer,
             name: "Voyages".into(),
             color: "#138d90".into(),
-        },
+        }),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -259,7 +260,7 @@ async fn a_ticket_is_added_to_the_calendar_through_the_import() {
     let counts = again
         .calendars
         .iter()
-        .find(|c| c.calendar == outcome.calendar)
+        .find(|c| Some(c.calendar) == outcome.calendar)
         .map(|c| (c.counts.added, c.counts.ignored));
     assert_eq!(counts, Some((0, 1)));
 }
@@ -346,9 +347,10 @@ async fn attachment_leaves_meeting_intact(organizer: &str) {
     let outcome = apply_calendar_import(
         t.state(),
         preview.token,
-        CalendarImportDestinationDto::Existing {
+        Some(CalendarImportDestinationDto::Existing {
             calendar: target.calendar,
-        },
+        }),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("{e:?}"));

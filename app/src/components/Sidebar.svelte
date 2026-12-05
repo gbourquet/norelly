@@ -3,11 +3,12 @@
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import { m } from "../lib/paraglide/messages.js";
   import { folderLabel, folderServerName } from "../lib/folder-label";
-  // Panneau de navigation : bascule Courrier / Agenda, « Nouveau
+  // Panneau de navigation : bascule Courrier / Agenda / Tâches, « Nouveau
   // message », boîte de réception unifiée, comptes et leurs dossiers
   // (chacun avec son menu d'actions), puis carnet, ajout de compte,
   // paramètres et menu « Aide » en bas. Dans l'agenda, le panneau de
-  // l'agenda (`calendarPane`) remplace le courrier.
+  // l'agenda (`calendarPane`) remplace le courrier ; dans les tâches,
+  // leurs listes (`tasksPane`).
   import InboxIcon from "@lucide/svelte/icons/inbox";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import SendIcon from "@lucide/svelte/icons/send";
@@ -76,6 +77,9 @@
     /** L'agenda est affiché : `calendarPane` remplace le courrier. */
     calendarActive?: boolean;
     calendarPane?: Snippet;
+    /** Les tâches sont affichées : `tasksPane` remplace le courrier. */
+    tasksActive?: boolean;
+    tasksPane?: Snippet;
   }
 
   let {
@@ -97,6 +101,8 @@
     contactsActive = false,
     calendarActive = false,
     calendarPane,
+    tasksActive = false,
+    tasksPane,
   }: Props = $props();
 
   /** Bouton de la souris enfoncé (ou doigt posé) sur un dossier : début
@@ -128,7 +134,9 @@
   const settings = $derived(describe("settings.open", m.sidebar_settings()));
   const contacts = $derived(describe("contacts.open", m.sidebar_contacts()));
   const switches = viewSwitchActions();
-  const shownView = $derived(calendarActive ? "calendar" : contactsActive ? "contacts" : "mail");
+  const shownView = $derived(
+    calendarActive ? "calendar" : tasksActive ? "tasks" : contactsActive ? "contacts" : "mail",
+  );
 
   /** Menu d'un compte : actions qui visent le compte sélectionné. */
   const accountActions: VisibleAction[] = [
@@ -225,6 +233,8 @@
       <span>{newEvent?.label}</span>
     </button>
     {@render calendarPane()}
+  {:else if tasksActive && tasksPane}
+    {@render tasksPane()}
   {:else}
     <button
       class="btn btn-primary write"
@@ -485,6 +495,7 @@
 
 <style>
   .sidebar {
+    container: sidebar / inline-size;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -497,13 +508,19 @@
     margin: 0 var(--space-2);
   }
 
+  /* Trois vues côte à côte : l'icône au-dessus d'un libellé court, pour
+     que « Courrier », « Agenda », « Tâches » (et leurs équivalents
+     anglais) se lisent en entier à la largeur par défaut du panneau. */
   .switch-button {
     flex: 1 1 0;
+    flex-direction: column;
     justify-content: center;
-    gap: var(--space-1);
+    gap: 0;
     min-width: 0;
-    padding: var(--space-1) var(--space-2);
+    padding: var(--space-1);
     border-radius: 0;
+    font-size: var(--font-size-xs);
+    line-height: 1.2;
   }
 
   /* L'icône garde sa taille quand le libellé, en gras une fois choisi,
@@ -512,18 +529,52 @@
     flex: none;
   }
 
+  .switch-button + .switch-button {
+    margin-left: calc(-1 * var(--border-width));
+  }
+
   .switch-button:first-child {
     border-radius: var(--radius) 0 0 var(--radius);
   }
 
   .switch-button:last-child {
-    margin-left: calc(-1 * var(--border-width));
     border-radius: 0 var(--radius) var(--radius) 0;
   }
 
   .switch-button.pressed {
     background: var(--color-selected);
     font-weight: var(--font-weight-bold);
+  }
+
+  /* Panneau rétréci : les trois vues s'empilent, une par ligne, icône et
+     libellé côte à côte comme les dossiers, pour rester lisibles. */
+  @container sidebar (width < 210px) {
+    .switch {
+      flex-direction: column;
+    }
+
+    .switch-button {
+      flex: none;
+      flex-direction: row;
+      justify-content: flex-start;
+      gap: var(--space-2);
+      padding: var(--space-1) var(--space-2);
+      font-size: inherit;
+      line-height: inherit;
+    }
+
+    .switch-button + .switch-button {
+      margin-left: 0;
+      margin-top: calc(-1 * var(--border-width));
+    }
+
+    .switch-button:first-child {
+      border-radius: var(--radius) var(--radius) 0 0;
+    }
+
+    .switch-button:last-child {
+      border-radius: 0 0 var(--radius) var(--radius);
+    }
   }
 
   .write {

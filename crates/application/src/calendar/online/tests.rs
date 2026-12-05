@@ -159,6 +159,7 @@ fn fake_codec() -> FakeCalendarCodec {
     FakeCalendarCodec::new(
         Vec::new(),
         DecodedCalendar {
+            tasks: Default::default(),
             method: None,
             objects: Vec::new(),
             skipped: 0,
@@ -235,7 +236,7 @@ fn mail_account<X>(w: &World<X>) -> OnlineAccount {
 
 fn calendars(step: Result<DiscoveryStep, OnlineCalendarError>) -> Vec<ProposedCalendar> {
     match step {
-        Ok(DiscoveryStep::Calendars(proposed)) => proposed,
+        Ok(DiscoveryStep::Calendars(proposed, _)) => proposed,
         other => panic!("agendas attendus : {other:?}"),
     }
 }
@@ -475,7 +476,7 @@ async fn the_mail_password_of_an_oauth_account_is_refused() {
         )
         .await;
     assert!(
-        matches!(typed, Ok(DiscoveryStep::Calendars(_))),
+        matches!(typed, Ok(DiscoveryStep::Calendars(..))),
         "{typed:?}"
     );
 }
@@ -685,6 +686,43 @@ async fn changes_and_deletions_follow_in_both_directions() {
         .await
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert!(remote_paths(&w, HOME).is_empty());
+}
+
+/// Un objet relié que la base ne peut plus relire n'est pas un objet
+/// supprimé ici : sa ressource reste sur le serveur, inchangée ou
+/// modifiée là-bas.
+#[tokio::test]
+async fn a_linked_object_unreadable_here_stays_on_the_server() {
+    let w = world().await;
+    linked(&w).await;
+    let a = format!("{HOME}a.ics");
+    put_remote(&w, &a, "a@example.com", 2);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    w.online
+        .store
+        .make_unreadable(w.primary.id, "a@example.com");
+
+    // Inchangé sur le serveur.
+    let report = w
+        .online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(report.pushed, 0);
+    assert_eq!(remote_paths(&w, HOME), std::slice::from_ref(&a));
+
+    // Modifié sur le serveur.
+    put_remote(&w, &a, "a@example.com", 4);
+    let report = w
+        .online
+        .sync(w.account, at(120))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((report.pulled, report.pushed), (0, 0));
+    assert_eq!(remote_paths(&w, HOME), [a]);
 }
 
 #[tokio::test]
@@ -1088,6 +1126,23 @@ impl CalendarCodec for SlowCodec {
         agent: ScheduleAgent,
     ) -> Result<Vec<u8>, CalendarCodecError> {
         self.inner.encode_resource(object, stamp, agent)
+    }
+
+    fn encode_task(
+        &self,
+        task: &norelly_domain::tasks::task::Task,
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_task(task, stamp)
+    }
+
+    fn encode_task_list(
+        &self,
+        name: &norelly_domain::tasks::list::TaskListName,
+        tasks: &[norelly_domain::tasks::task::Task],
+        stamp: Instant,
+    ) -> Result<Vec<u8>, norelly_domain::calendar::codec::CalendarCodecError> {
+        self.inner.encode_task_list(name, tasks, stamp)
     }
 }
 
@@ -2067,4 +2122,204 @@ async fn a_sync_stops_reading_after_too_many_slow_objects() {
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(ignored(&w).await, budget + 2);
     assert_eq!(remote_paths(&w, HOME).len(), budget + 2);
+}
+
+/// Ressource non conforme (RFC 4791 § 4.1) portant un événement et une
+/// tâche, modifiée sur le serveur avant tout changement fait ici.
+const MIXED: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:mixte@example.com\r\nLAST-MODIFIED:20200101T000000Z\r\nEND:VEVENT\r\n\
+    BEGIN:VTODO\r\nUID:tache@example.com\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+
+/// Monde dont le traducteur lit [`MIXED`] comme l'événement `event_uid`
+/// accompagné d'une tâche.
+async fn mixed_world(event_uid: &str) -> World {
+    let mut input = norelly_domain::tasks::task::TaskInput::new("tache@example.com");
+    input.title = "Pain".into();
+    let task = norelly_domain::tasks::task::Task::new(
+        input,
+        &norelly_test_support::calendar_contracts::FakeTimeZones,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    world_with(FakeCalendarCodec::new(
+        MIXED.as_bytes().to_vec(),
+        DecodedCalendar {
+            tasks: norelly_domain::calendar::codec::DecodedTasks {
+                tasks: vec![task],
+                skipped: 0,
+            },
+            method: None,
+            objects: vec![single_event(event_uid, paris(day(2), 9, 0))],
+            skipped: 0,
+        },
+    ))
+    .await
+}
+
+/// Ressource mixte : laissée de côté par l'agenda, jamais réécrite ni
+/// supprimée sur le serveur.
+#[tokio::test]
+async fn a_resource_that_also_holds_a_task_is_never_rewritten() {
+    let w = mixed_world("mixte@example.com").await;
+    linked(&w).await;
+    let path = format!("{HOME}mixte.ics");
+    model(&w.model).put(&path, MIXED);
+    let report = w
+        .online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(report.pulled, 0);
+    let states: Vec<ResourceState> = w
+        .online
+        .store
+        .resources(w.primary.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .iter()
+        .map(|r| r.state)
+        .collect();
+    assert_eq!(states, [ResourceState::Ignored]);
+    // Un changement local, puis une nouvelle synchronisation : la ressource
+    // du serveur reste telle quelle, rien n'est supprimé.
+    w.online
+        .store
+        .create_object(
+            w.primary.id,
+            &single_event("ici@example.com", paris(day(3), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .sync(w.account, at(60))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let server = model(&w.model).object(&path).map(|o| o.data.clone());
+    assert_eq!(server.as_deref(), Some(MIXED));
+    assert_eq!(remote_paths(&w, HOME).len(), 2);
+}
+
+/// Événement relié dont la version du serveur porte désormais aussi une
+/// tâche : ni réécrite (même modifié ici depuis), ni supprimée (même
+/// supprimé ici) ; l'événement d'ici est gardé.
+#[tokio::test]
+async fn a_linked_event_whose_server_version_gains_a_task_is_never_written() {
+    let w = mixed_world("a@example.com").await;
+    linked(&w).await;
+    let path = format!("{HOME}a.ics");
+    put_remote(&w, &path, "a@example.com", 2);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
+    model(&w.model).put(&path, MIXED);
+    w.online
+        .store
+        .replace_object(
+            w.primary.id,
+            &single_event("a@example.com", paris(day(5), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let server = || model(&w.model).object(&path).map(|o| o.data.clone());
+    for now in [60, 120] {
+        w.online
+            .sync(w.account, at(now))
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(server().as_deref(), Some(MIXED));
+        assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
+    }
+    w.online
+        .store
+        .delete_object(w.primary.id, "a@example.com")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.online
+        .sync(w.account, at(180))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(server().as_deref(), Some(MIXED));
+    assert_eq!(remote_paths(&w, HOME), [path]);
+}
+
+/// Monde où l'événement `a@example.com` du serveur a été relié par une
+/// version qui ne voyait pas la tâche de [`MIXED`] : le lien porte l'ETag
+/// de la ressource mixte, jamais retéléchargée depuis. Rend son chemin.
+async fn anterior_mixed_link(w: &World) -> String {
+    linked(w).await;
+    let path = format!("{HOME}a.ics");
+    put_remote(w, &path, "a@example.com", 2);
+    w.online
+        .sync(w.account, at(0))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(local_uids(w, w.primary.id).await, ["a@example.com"]);
+    let etag = model(&w.model)
+        .put(&path, MIXED)
+        .and_then(|e| ETag::parse(&e))
+        .unwrap_or_else(|| panic!("ETag"));
+    let mut link = w
+        .online
+        .store
+        .resources(w.primary.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("aucun lien"));
+    link.etag = etag;
+    w.online
+        .store
+        .save_resource(w.primary.id, &link)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    path
+}
+
+/// Lien antérieur sur une ressource mixte, événement modifié ici : la
+/// ressource est relue avant d'être réécrite, et laissée telle quelle.
+#[tokio::test]
+async fn an_anterior_link_to_a_mixed_resource_is_not_rewritten() {
+    let w = mixed_world("a@example.com").await;
+    let path = anterior_mixed_link(&w).await;
+    w.online
+        .store
+        .replace_object(
+            w.primary.id,
+            &single_event("a@example.com", paris(day(5), 9, 0)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    for now in [60, 120] {
+        w.online
+            .sync(w.account, at(now))
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let server = model(&w.model).object(&path).map(|o| o.data.clone());
+        assert_eq!(server.as_deref(), Some(MIXED));
+        assert_eq!(local_uids(&w, w.primary.id).await, ["a@example.com"]);
+        assert_eq!(remote_paths(&w, HOME), std::slice::from_ref(&path));
+    }
+}
+
+/// Lien antérieur sur une ressource mixte, événement supprimé ici : la
+/// ressource (et sa tâche) reste sur le serveur.
+#[tokio::test]
+async fn an_anterior_link_to_a_mixed_resource_is_not_deleted() {
+    let w = mixed_world("a@example.com").await;
+    let path = anterior_mixed_link(&w).await;
+    w.online
+        .store
+        .delete_object(w.primary.id, "a@example.com")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    for now in [60, 120] {
+        w.online
+            .sync(w.account, at(now))
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let server = model(&w.model).object(&path).map(|o| o.data.clone());
+        assert_eq!(server.as_deref(), Some(MIXED));
+        assert_eq!(remote_paths(&w, HOME), std::slice::from_ref(&path));
+    }
 }

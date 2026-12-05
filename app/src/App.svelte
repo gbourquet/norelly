@@ -3,6 +3,7 @@
   import { m } from "./lib/paraglide/messages.js";
   import { folderLabel } from "./lib/folder-label";
   import { errorText } from "./lib/errors";
+  import { exportTaskList, importNotice } from "./lib/task-files";
   import { onMount, untrack } from "svelte";
   import InboxIcon from "@lucide/svelte/icons/inbox";
   import ThreePaneLayout from "./components/ThreePaneLayout.svelte";
@@ -58,6 +59,11 @@
   import CalendarDialog from "./components/CalendarDialog.svelte";
   import CalendarImportDialog from "./components/CalendarImportDialog.svelte";
   import DeleteCalendarDialog from "./components/DeleteCalendarDialog.svelte";
+  import TasksView from "./components/TasksView.svelte";
+  import TaskLists from "./components/TaskLists.svelte";
+  import TaskDialog from "./components/TaskDialog.svelte";
+  import TaskListDialog from "./components/TaskListDialog.svelte";
+  import DeleteTaskListDialog from "./components/DeleteTaskListDialog.svelte";
   import CalendarShareDialog from "./components/CalendarShareDialog.svelte";
   import EventQuickDialog from "./components/EventQuickDialog.svelte";
   import EventDialog from "./components/EventDialog.svelte";
@@ -77,6 +83,7 @@
     calendarImport,
     calendarManager,
     calendarSearch,
+    tasks,
     calendarSharing,
     eventEditor,
     meetingAvailability,
@@ -513,12 +520,19 @@
     onSlot={(day, minutes) => eventEditor.quickCreate(day, minutes)}
     onAllDaySlot={(day) => eventEditor.quickCreateAllDay(day)}
     onOpen={(o) => void eventEditor.show(o.calendar, o.uid, o.recurrence_id)}
+    onOpenTask={(task) => void app.openTaskById(task.id)}
     reminderCount={reminders.alerts.length}
     drag={eventDrag}
   />
 {/snippet}
 
-<ThreePaneLayout wide={app.view === "calendar" ? calendarMain : undefined}>
+{#snippet tasksMain()}
+  <TasksView {tasks} onOpen={(task) => void app.openTask(task)} />
+{/snippet}
+
+<ThreePaneLayout
+  wide={app.view === "calendar" ? calendarMain : app.view === "tasks" ? tasksMain : undefined}
+>
   {#snippet sidebar()}
     <Sidebar
       accounts={app.accounts}
@@ -540,6 +554,7 @@
       {drag}
       contactsActive={app.view === "contacts"}
       calendarActive={app.view === "calendar"}
+      tasksActive={app.view === "tasks"}
       onFolder={(account, folder, target) => {
         if (!target) {
           return { ...app.context(), selectedAccount: app.accountById(account), folder };
@@ -560,6 +575,19 @@
           context={app.context()}
           onEdit={(target) => app.openCalendarForm(target)}
           onDelete={(target) => app.openCalendarDeletion(target)}
+        />
+      {/snippet}
+      {#snippet tasksPane()}
+        <TaskLists
+          {tasks}
+          {registry}
+          context={app.context()}
+          onRename={(list) => app.openTaskList("task-list-rename", list)}
+          onDelete={(list) => app.openTaskList("task-list-delete", list)}
+          onExport={(list) =>
+            void exportTaskList(api, list).then((text) => {
+              if (text !== null) mail.notice = { text, undoable: false };
+            })}
         />
       {/snippet}
     </Sidebar>
@@ -1067,20 +1095,39 @@
   onClose={() => app.close()}
   onImported={(outcome) => {
     app.close();
-    mail.notice = {
-      text: m.calendar_import_notice({
-        added: outcome.counts.added,
-        updated: outcome.counts.updated,
-      }),
-      undoable: false,
-    };
-    void calendar.loadCalendars().then(() => calendar.load());
+    mail.notice = { text: importNotice(outcome), undoable: false };
+    if (outcome.calendar !== null) void calendar.loadCalendars().then(() => calendar.load());
+    if (outcome.tasks !== null) void tasks.show(m.tasks_default_list());
   }}
 />
 <CalendarShareDialog sharing={calendarSharing} />
 <DeleteCalendarDialog
   open={app.dialog === "calendar-delete"}
   manager={calendarManager}
+  onClose={() => app.close()}
+/>
+<TaskDialog
+  open={app.dialog === "task-edit"}
+  task={app.taskToEdit}
+  prefill={app.taskFromMail}
+  mailMissing={app.taskMailMissing}
+  onOpenMail={() => void app.openTaskMail()}
+  {tasks}
+  onClose={() => app.close()}
+  onSaved={() => {
+    if (app.view === "calendar") void calendar.load();
+  }}
+/>
+<TaskListDialog
+  open={app.dialog === "task-list-new" || app.dialog === "task-list-rename"}
+  list={app.dialog === "task-list-rename" ? app.taskListTarget : null}
+  {tasks}
+  onClose={() => app.close()}
+/>
+<DeleteTaskListDialog
+  open={app.dialog === "task-list-delete"}
+  list={app.taskListTarget}
+  {tasks}
   onClose={() => app.close()}
 />
 <DeleteContactListDialog
@@ -1118,7 +1165,9 @@
   locale={calendar.locale}
   onOpenEvent={(alert) => {
     reminders.close();
-    void eventEditor.show(alert.calendar, alert.uid);
+    // Le rappel d'une tâche ouvre la tâche, pas l'éditeur d'événement.
+    if (alert.task !== 0) void app.openTaskById(alert.task);
+    else void eventEditor.show(alert.calendar, alert.uid);
   }}
 />
 <ChangePasswordDialog

@@ -85,6 +85,7 @@ fn remote_calendar(path: &str, writable: bool) -> RemoteCalendar {
         name: String::new(),
         color: None,
         events: true,
+        tasks: false,
         writable,
         supports_sync: false,
     }

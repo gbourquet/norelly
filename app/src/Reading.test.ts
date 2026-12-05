@@ -910,6 +910,7 @@ describe("lecture", () => {
       "Répondre à tous A",
       "Transférer F",
       "Créer un événement",
+      "Créer une tâche",
       "Archiver E",
       "Supprimer #",
       "Marquer comme non lu Maj+U",

@@ -124,12 +124,7 @@ impl CalendarImportPlan {
 /// Le fichier `decoded` peut-il s'importer : au moins un objet, au plus
 /// [`MAX_ICALENDAR_EVENTS`] événements, pas un message d'invitation.
 pub fn check_importable(decoded: &DecodedCalendar) -> Result<(), CalendarImportError> {
-    if !matches!(
-        decoded.method,
-        None | Some(Method::Publish | Method::Request | Method::Add)
-    ) {
-        return Err(CalendarImportError::NotAnAgenda);
-    }
+    check_method(decoded)?;
     if decoded.objects.is_empty() {
         return Err(CalendarImportError::NoEvents);
     }
@@ -138,6 +133,29 @@ pub fn check_importable(decoded: &DecodedCalendar) -> Result<(), CalendarImportE
         return Err(CalendarImportError::TooManyEvents);
     }
     Ok(())
+}
+
+/// Un message d'invitation (méthode autre que `PUBLISH`, `REQUEST` ou
+/// `ADD`) n'est pas un agenda.
+fn check_method(decoded: &DecodedCalendar) -> Result<(), CalendarImportError> {
+    if matches!(
+        decoded.method,
+        None | Some(Method::Publish | Method::Request | Method::Add)
+    ) {
+        Ok(())
+    } else {
+        Err(CalendarImportError::NotAnAgenda)
+    }
+}
+
+/// Le fichier `decoded` peut-il s'importer, ses tâches comprises : comme
+/// [`check_importable`], mais un fichier qui ne porte que des tâches
+/// s'importe aussi.
+pub fn check_file_importable(decoded: &DecodedCalendar) -> Result<(), CalendarImportError> {
+    if decoded.objects.is_empty() && !decoded.tasks.tasks.is_empty() {
+        return check_method(decoded);
+    }
+    check_importable(decoded)
 }
 
 /// Événements d'un objet : le principal et les occurrences modifiées.
@@ -426,7 +444,7 @@ fn comparable(event: &Event) -> super::event::EventInput {
 /// Les propriétés inconnues sans leurs horodatages ([`REVISION_STAMPS`],
 /// nom suivi de `:` ou `;`, casse indifférente), lignes repliées
 /// comprises ; les sous-composants (rappels) sont gardés tels quels.
-fn without_revision_stamps(extra: &OpaqueProperties) -> OpaqueProperties {
+pub(crate) fn without_revision_stamps(extra: &OpaqueProperties) -> OpaqueProperties {
     let is_stamp = |line: &str| {
         REVISION_STAMPS.iter().any(|name| {
             line.get(..name.len())

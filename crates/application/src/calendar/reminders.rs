@@ -1,7 +1,9 @@
 //! Rappels de l'agenda (ADR-018) : passage du planificateur (rappels dus
 //! depuis le dernier passage, reports échus), prochain réveil, rappels
 //! présentés, report et acquittement ; planificateur tokio
-//! ([`run_scheduler`]).
+//! ([`run_scheduler`]). Les rappels des tâches à échéance passent par le
+//! même mécanisme : cherchés avec ceux des événements, présentés, reportés
+//! et ignorés de même.
 //!
 //! Les règles (échéances, rattrapage borné, présentation plafonnée, durée
 //! d'un report) sont dans `norelly_domain::calendar::reminder`. Les
@@ -13,16 +15,22 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use norelly_domain::calendar::cost::{ExpansionBudget, expansion_cost};
+use norelly_domain::calendar::event::EventTime;
 use norelly_domain::calendar::expansion::{Expansion, ExpansionRange, OccurrenceLimit};
 use norelly_domain::calendar::reminder::{
-    DueReminder, PendingReminder, REMINDER_LOOKAHEAD_SECONDS, ReminderKey, SnoozeDelay,
-    catch_up_from, due_reminders, next_reminder, next_wake, oldest_presented, presented,
-    reminder_scan_range,
+    DueReminder, PendingReminder, REMINDER_LOOKAHEAD_SECONDS, ReminderKey, ReminderSource,
+    SnoozeDelay, catch_up_from, due_reminders, next_reminder, next_wake, oldest_presented,
+    presented, reminder_scan_range,
 };
 use norelly_domain::calendar::time::{Instant, TimeZoneId};
 use norelly_domain::ports::{
-    CalendarEntry, CalendarQuery, RecurrenceExpander, ReminderStore, StoreError,
+    CalendarEntry, CalendarQuery, RecurrenceExpander, ReminderStore, StoreError, TaskQuery,
+    TimeZones,
 };
+use norelly_domain::tasks::agenda::{
+    DueDays, DueScope, due_instant, rings, task_due_reminder, task_next_reminder,
+};
+use norelly_domain::tasks::page::{StoredTask, TaskId};
 use tokio::sync::Notify;
 
 use super::off_runtime;
@@ -50,17 +58,24 @@ pub struct ReminderList {
     pub omitted: usize,
 }
 
-/// Rappels de l'agenda : lecture des événements, calcul des occurrences,
-/// état des rappels.
+/// Rappels de l'agenda et des tâches : lecture des événements, calcul des
+/// occurrences, lecture des tâches à échéance, état des rappels.
 #[derive(Debug)]
-pub struct Reminders<Q, X, R> {
+pub struct Reminders<Q, X, R, T, Z> {
     pub query: Q,
     pub expander: X,
     pub store: R,
+    pub tasks: T,
+    pub zones: Z,
 }
 
-impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, R: ReminderStore>
-    Reminders<Q, X, R>
+impl<
+    Q: CalendarQuery,
+    X: RecurrenceExpander + Clone + 'static,
+    R: ReminderStore,
+    T: TaskQuery,
+    Z: TimeZones,
+> Reminders<Q, X, R, T, Z>
 {
     /// Objets des agendas affichés qui recoupent `range`, avec leurs
     /// occurrences : un passage, dans son budget, hors du runtime async.
@@ -94,7 +109,36 @@ impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, R: ReminderStore
         .await
     }
 
-    /// Rappels des agendas affichés dus dans `]after, until]`, un par
+    /// Applique `visit` à chaque tâche dont l'échéance peut porter un
+    /// rappel dû dans `range` (élargie des quatre semaines d'un décalage),
+    /// avec l'instant de son échéance (dates seules et heures flottantes
+    /// lues dans `zone`) ; seules celles qui sonnent encore et ont un
+    /// rappel sont lues. La période est lue en entier, page par page
+    /// ([`norelly_domain::tasks::agenda::MAX_AGENDA_TASKS`] tâches au plus en mémoire) : aucune tâche, si
+    /// nombreuses soient les autres, n'est laissée de côté.
+    async fn for_each_due_task(
+        &self,
+        range: ExpansionRange,
+        zone: &TimeZoneId,
+        mut visit: impl FnMut(&StoredTask, Instant) + Send,
+    ) -> Result<(), StoreError> {
+        let days = DueDays::around(range);
+        let mut after = None;
+        loop {
+            let page = self.tasks.tasks_due(days, DueScope::Ringing, after).await?;
+            for stored in &page.tasks {
+                if let Some(due) = due_instant(&stored.task, zone, &self.zones) {
+                    visit(stored, due);
+                }
+            }
+            match page.next {
+                Some(next) if after != Some(next) => after = Some(next),
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    /// Rappels des agendas affichés et des tâches dus dans `]after, until]`, un par
     /// occurrence ; dates seules et heures flottantes lues dans `zone`.
     async fn due_between(
         &self,
@@ -118,6 +162,10 @@ impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, R: ReminderStore
                 until,
             ));
         }
+        self.for_each_due_task(range, zone, |stored, at| {
+            due.extend(task_due_reminder(stored.id, &stored.task, at, after, until));
+        })
+        .await?;
         Ok(due)
     }
 
@@ -141,6 +189,12 @@ impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, R: ReminderStore
                 next = Some(next.map_or(at, |n| n.min(at)));
             }
         }
+        self.for_each_due_task(range, zone, |stored, due| {
+            if let Some(at) = task_next_reminder(&stored.task, due, now) {
+                next = Some(next.map_or(at, |n| n.min(at)));
+            }
+        })
+        .await?;
         Ok(next)
     }
 
@@ -151,7 +205,11 @@ impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, R: ReminderStore
         key: ReminderKey,
         fire_at: Instant,
     ) -> Result<Option<ReminderView>, StoreError> {
-        let Some(object) = self.query.object(key.calendar, &key.uid).await? else {
+        let calendar = match key.source {
+            ReminderSource::Calendar(calendar) => calendar,
+            ReminderSource::Task(id) => return self.task_view(id, key, fire_at).await,
+        };
+        let Some(object) = self.query.object(calendar, &key.uid).await? else {
             self.store.dismiss_reminder(&key).await?;
             return Ok(None);
         };
@@ -162,6 +220,28 @@ impl<Q: CalendarQuery, X: RecurrenceExpander + Clone + 'static, R: ReminderStore
         Ok(Some(ReminderView {
             title: input.title.clone(),
             all_day: event.is_all_day(),
+            key,
+            fire_at,
+        }))
+    }
+
+    /// Rappel présenté de la tâche `id` ; `None` si elle n'existe plus ou
+    /// ne sonne plus (faite, annulée) : le rappel est alors acquitté.
+    async fn task_view(
+        &self,
+        id: TaskId,
+        key: ReminderKey,
+        fire_at: Instant,
+    ) -> Result<Option<ReminderView>, StoreError> {
+        let stored = self.tasks.task(id).await?;
+        let Some(stored) = stored.filter(|stored| rings(&stored.task)) else {
+            self.store.dismiss_reminder(&key).await?;
+            return Ok(None);
+        };
+        let input = stored.task.input();
+        Ok(Some(ReminderView {
+            title: input.title.clone(),
+            all_day: matches!(input.due, Some(EventTime::Date(_))),
             key,
             fire_at,
         }))
@@ -304,8 +384,8 @@ impl ReminderControl {
 /// par tranches d'au plus [`MAX_SCHEDULER_SLEEP`], interrompue quand
 /// les événements changent ([`ReminderControl::changed`]). Une erreur
 /// de lecture est journalisée et le passage refait après la même attente.
-pub async fn run_scheduler<Q, X, R>(
-    reminders: Arc<Reminders<Q, X, R>>,
+pub async fn run_scheduler<Q, X, R, T, Z>(
+    reminders: Arc<Reminders<Q, X, R, T, Z>>,
     control: Arc<ReminderControl>,
     now: impl Fn() -> Instant + Send,
     mut emit: impl FnMut(Vec<ReminderView>) + Send,
@@ -313,6 +393,8 @@ pub async fn run_scheduler<Q, X, R>(
     Q: CalendarQuery,
     X: RecurrenceExpander + Clone + 'static,
     R: ReminderStore,
+    T: TaskQuery,
+    Z: TimeZones,
 {
     loop {
         let zone = control.zone();

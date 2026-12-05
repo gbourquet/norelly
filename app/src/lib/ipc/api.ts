@@ -74,12 +74,27 @@ import {
   type CalendarDto,
   type CalendarImportCountsDto,
   type CalendarImportDestinationDto,
-  type CalendarImportOutcomeDto,
-  type CalendarImportPreviewDto,
+  type CalendarImportOutcomeDto_Serialize,
+  type CalendarImportPreviewDto_Serialize,
   type CalendarOwnerDto,
   type CalendarPeriodDto_Serialize,
   type CalendarPlanningDto_Serialize,
   type CivilDateDto,
+  type CivilDateTimeDto,
+  type TaskListDto,
+  type TaskImportPreviewDto,
+  type TaskImportTargetDto,
+  type TaskListExportOutcomeDto,
+  type TaskDto_Serialize,
+  type TaskDueDto,
+  type TaskDraftDto_Deserialize,
+  type TaskPageDto_Serialize,
+  type SubtaskDto_Serialize,
+  type SubtaskGroupDto_Serialize,
+  type TaskFilterDto,
+  type TaskOrderDto,
+  type TaskPriorityDto,
+  type TaskViewPageDto_Serialize,
   type PrimaryCalendarNamesDto,
   type CalendarEventDto_Serialize,
   type CalendarEventRefDto,
@@ -89,6 +104,7 @@ import {
   type AttendeeDto,
   type AttendeeResponseDto,
   type EventFromMailDto,
+  type TaskFromMailDto,
   type InvitationDto_Serialize,
   type InvitationReplyDto,
   type InvitationResponseDto,
@@ -106,6 +122,7 @@ import {
   type WeekdayDto,
   type ReminderDto,
   type ReminderAlertDto,
+  type CalendarTaskDto,
   type ReminderListDto,
   type ReminderEventDto,
   type ReminderNotificationDto,
@@ -244,13 +261,15 @@ export type {
   CalendarDto,
   CalendarImportCountsDto,
   CalendarImportDestinationDto,
-  CalendarImportOutcomeDto,
-  CalendarImportPreviewDto,
   CalendarOwnerDto,
   CivilDateDto,
   PrimaryCalendarNamesDto,
 };
 export type { CalendarExportOutcomeDto };
+/** Aperçu d'un import : événements, et tâches si le fichier en porte. */
+export type CalendarImportPreviewDto = CalendarImportPreviewDto_Serialize;
+/** Bilan d'un import écrit : agenda et liste de tâches, s'il y a lieu. */
+export type CalendarImportOutcomeDto = CalendarImportOutcomeDto_Serialize;
 export type { CalendarSharingDto, CalendarSharingStateDto, ShareAccessDto, ShareStatusDto };
 /** Personnes qui ont accès à un agenda (textes bruts, affichés
  * échappés). */
@@ -263,7 +282,7 @@ export type ShareReplyDto = ShareReplyDto_Serialize;
 export type CalendarPeriod = CalendarPeriodDto_Serialize;
 export type CalendarOccurrence = CalendarPeriod["occurrences"][number];
 export type CalendarPlanning = CalendarPlanningDto_Serialize;
-export type { EventFromMailDto, MailLinkDto };
+export type { EventFromMailDto, MailLinkDto, TaskFromMailDto };
 export type { CalendarAttachmentDto };
 /** Carte d'une invitation reçue (textes bruts, affichés échappés). */
 export type Invitation = InvitationDto_Serialize;
@@ -284,6 +303,7 @@ export type {
   WeekdayDto,
 };
 export type {
+  CalendarTaskDto,
   ReminderDto,
   ReminderAlertDto,
   ReminderListDto,
@@ -308,6 +328,24 @@ export type { AvailabilitySourceDto, TimeSlotDto };
 export type AvailabilityDto = AvailabilityDto_Serialize;
 /** Disponibilités demandées (revalidées par Rust). */
 export type AvailabilityRequestDto = AvailabilityRequestDto_Deserialize;
+
+export type { CivilDateTimeDto, TaskListDto, TaskDueDto };
+export type { TaskImportPreviewDto, TaskImportTargetDto, TaskListExportOutcomeDto };
+/** Une tâche (textes bruts, affichés échappés). */
+export type TaskDto = TaskDto_Serialize;
+/** Saisie d'une tâche (revalidée par Rust). */
+export type TaskDraftDto = TaskDraftDto_Deserialize;
+/** Page de tâches ; `next` : identifiant à repasser pour la suite. */
+export type TaskPageDto = TaskPageDto_Serialize;
+/** Sous-tâches d'une tâche de la page et son avancement. */
+export type SubtaskGroupDto = SubtaskGroupDto_Serialize;
+/** Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+ * supprimée. */
+export type SubtaskDto = SubtaskDto_Serialize;
+export type { TaskFilterDto, TaskOrderDto, TaskPriorityDto };
+/** Page filtrée et triée ; `next` : curseur opaque à repasser pour la
+ * suite. */
+export type TaskViewPageDto = TaskViewPageDto_Serialize;
 
 export { IpcFailure } from "../errors";
 
@@ -703,6 +741,14 @@ export const api = {
     zone: string,
   ): Promise<CalendarPeriod> => unwrap(commands.readCalendarPeriod(first, end, zone)),
 
+  /** Tâches à échéance du jour `first` au jour `end` (exclu), faites ou
+   * non, échéances dans le fuseau IANA `zone` de l'utilisateur. */
+  readCalendarTasks: (
+    first: CivilDateDto,
+    end: CivilDateDto,
+    zone: string,
+  ): Promise<CalendarTaskDto[]> => unwrap(commands.readCalendarTasks(first, end, zone)),
+
   /** Nouvel agenda de `owner`, affiché ; nom et couleur `#rrggbb`
    * revalidés par Rust (nom libre chez ce propriétaire). */
   createCalendar: (owner: CalendarOwnerDto, name: string, color: string): Promise<CalendarDto> =>
@@ -800,12 +846,26 @@ export const api = {
     unwrap(commands.forgetOnlineCalendarSearch(account)),
 
   /** Relie les agendas choisis parmi ceux de la dernière recherche. */
+  /** Relie les agendas `calendars` et les listes de tâches `taskLists`
+   * (adresses de la dernière recherche) ; `taskListFallbackName` nomme une
+   * liste que le serveur ne nomme pas (lu seulement si des listes sont
+   * choisies). */
   linkOnlineCalendars: (
     account: number,
     calendars: string[],
     fallbackName: string,
+    taskLists: string[] = [],
+    taskListFallbackName = "",
   ): Promise<OnlineCalendarStatus> =>
-    unwrap(commands.linkOnlineCalendars(account, calendars, fallbackName)),
+    unwrap(
+      commands.linkOnlineCalendars(
+        account,
+        calendars,
+        fallbackName,
+        taskLists,
+        taskListFallbackName,
+      ),
+    ),
 
   onlineCalendarStatus: (account: number): Promise<OnlineCalendarStatus> =>
     unwrap(commands.onlineCalendarStatus(account)),
@@ -878,12 +938,15 @@ export const api = {
     part: string,
   ): Promise<CalendarImportPreviewDto | null> =>
     unwrap(commands.previewCalendarAttachmentImport(message, part)),
-  /** Importe l'aperçu `token` dans `destination` (agenda existant ou
-   * nouvel agenda), en une transaction. */
+  /** Importe l'aperçu `token` : ses événements dans `destination` (agenda
+   * existant ou nouvel agenda), ses tâches dans la liste `taskList`, en une
+   * transaction chacun ; `null` pour la partie que le fichier n'a pas. */
   applyCalendarImport: (
     token: number,
-    destination: CalendarImportDestinationDto,
-  ): Promise<CalendarImportOutcomeDto> => unwrap(commands.applyCalendarImport(token, destination)),
+    destination: CalendarImportDestinationDto | null,
+    taskList: number | null,
+  ): Promise<CalendarImportOutcomeDto> =>
+    unwrap(commands.applyCalendarImport(token, destination, taskList)),
   /** Oublie l'aperçu `token` (fenêtre fermée sans importer). */
   discardCalendarImport: (token: number): Promise<void> =>
     unwrap(commands.discardCalendarImport(token)).then(() => undefined),
@@ -947,6 +1010,12 @@ export const api = {
    * l'interface) et lien vers le mail. */
   prepareEventFromMessage: (message: number, attribution: string): Promise<EventFromMailDto> =>
     unwrap(commands.prepareEventFromMessage(message, attribution)),
+
+  /** Préremplissage d'une tâche créée depuis le message `message` : titre,
+   * notes (`attribution`, dans la langue de l'interface, puis citation) et
+   * lien vers le mail, rouvert par `findLinkedMail`. */
+  prepareTaskFromMessage: (message: number, attribution: string): Promise<TaskFromMailDto> =>
+    unwrap(commands.prepareTaskFromMessage(message, attribution)),
 
   /** Conversation du mail d'origine d'un événement ; `null` s'il n'est
    * plus là. */
@@ -1035,15 +1104,16 @@ export const api = {
   /** Rappels à présenter, heures dans le fuseau IANA `zone`. */
   listReminders: (zone: string): Promise<ReminderListDto> => unwrap(commands.listReminders(zone)),
 
-  /** Reporte de `minutes` minutes le rappel d'une occurrence. */
+  /** Reporte de `minutes` minutes le rappel d'une occurrence ou d'une
+   * tâche. */
   snoozeReminder: (alert: ReminderAlertDto, minutes: number): Promise<void> =>
-    unwrap(commands.snoozeReminder(alert.calendar, alert.uid, alert.occurrence, minutes)).then(
-      () => undefined,
-    ),
+    unwrap(
+      commands.snoozeReminder(alert.calendar, alert.task, alert.uid, alert.occurrence, minutes),
+    ).then(() => undefined),
 
-  /** Ignore le rappel d'une occurrence. */
+  /** Ignore le rappel d'une occurrence ou d'une tâche. */
   dismissReminder: (alert: ReminderAlertDto): Promise<void> =>
-    unwrap(commands.dismissReminder(alert.calendar, alert.uid, alert.occurrence)).then(
+    unwrap(commands.dismissReminder(alert.calendar, alert.task, alert.uid, alert.occurrence)).then(
       () => undefined,
     ),
 
@@ -1077,6 +1147,65 @@ export const api = {
 
   /** Mises à jour : canal pris en charge, version annoncée (signature vérifiée au téléchargement). */
   updateStatus: (): Promise<UpdateStatusDto_Serialize> => commands.updateStatus(),
+
+  /** Listes de tâches, la liste par défaut d'abord. */
+  listTaskLists: (): Promise<TaskListDto[]> => unwrap(commands.listTaskLists()),
+  /** Crée « Mes tâches » (nom traduit) si elle manque. */
+  ensureDefaultTaskList: (name: string): Promise<boolean> =>
+    unwrap(commands.ensureDefaultTaskList(name)),
+  createTaskList: (name: string): Promise<TaskListDto> => unwrap(commands.createTaskList(name)),
+  renameTaskList: (list: number, name: string): Promise<void> =>
+    unwrap(commands.renameTaskList(list, name)).then(() => undefined),
+  /** Supprime la liste et ses tâches ; renvoie leur nombre. */
+  deleteTaskList: (list: number): Promise<number> => unwrap(commands.deleteTaskList(list)),
+  /** Exporte la liste `id` entière dans un fichier .ics choisi dans le
+   * sélecteur d'enregistrement (titre `title`, filtre `filter`) ; `null`
+   * si l'utilisateur annule. */
+  exportTaskList: (
+    id: number,
+    title: string,
+    filter: string,
+  ): Promise<TaskListExportOutcomeDto | null> => unwrap(commands.exportTaskList(id, title, filter)),
+  /** Page des tâches à faire (`done` faux) ou faites, dans l'ordre d'ajout. */
+  listTasks: (
+    list: number,
+    done: boolean,
+    after: number | null,
+    limit: number,
+    zone: string,
+  ): Promise<TaskPageDto> => unwrap(commands.listTasks(list, done, after, limit, zone)),
+  getTask: (task: number, zone: string): Promise<TaskDto> => unwrap(commands.getTask(task, zone)),
+  createTask: (list: number, draft: TaskDraftDto, zone: string): Promise<TaskDto> =>
+    unwrap(commands.createTask(list, draft, zone)),
+  updateTask: (task: number, draft: TaskDraftDto, zone: string): Promise<TaskDto> =>
+    unwrap(commands.updateTask(task, draft, zone)),
+  setTaskDone: (task: number, done: boolean, zone: string): Promise<TaskDto> =>
+    unwrap(commands.setTaskDone(task, done, zone)),
+  /** Règle le niveau de priorité (`null` : aucune). */
+  setTaskPriority: (
+    task: number,
+    priority: TaskPriorityDto | null,
+    zone: string,
+  ): Promise<TaskDto> => unwrap(commands.setTaskPriority(task, priority, zone)),
+  /** Marque la tâche en cours (`on`) ou la remet à faire. */
+  setTaskInProcess: (task: number, on: boolean, zone: string): Promise<TaskDto> =>
+    unwrap(commands.setTaskInProcess(task, on, zone)),
+  /** Page filtrée et triée ; `after` : curseur opaque rendu par la page
+   * précédente. */
+  viewTasks: (
+    list: number,
+    filter: TaskFilterDto,
+    order: TaskOrderDto,
+    after: string | null,
+    limit: number,
+    zone: string,
+  ): Promise<TaskViewPageDto> =>
+    unwrap(commands.viewTasks(list, filter, order, after, limit, zone)),
+  deleteTask: (task: number): Promise<boolean> => unwrap(commands.deleteTask(task)),
+  createSubtask: (parent: number, draft: TaskDraftDto, zone: string): Promise<TaskDto> =>
+    unwrap(commands.createSubtask(parent, draft, zone)),
+  completeTaskWithSubtasks: (task: number, zone: string): Promise<number> =>
+    unwrap(commands.completeTaskWithSubtasks(task, zone)),
 
   /** Installe la mise à jour trouvée (l'installateur ferme l'application). */
   installUpdate: (): Promise<void> => unwrap(commands.installUpdate()).then(() => undefined),

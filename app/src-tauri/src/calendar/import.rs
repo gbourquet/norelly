@@ -1,7 +1,9 @@
 //! Commandes IPC de l'import d'un agenda (ADR-018, sur le modèle de
 //! l'import d'un carnet, ADR-012) : aperçu d'un fichier choisi dans le
 //! sélecteur du système, puis import confirmé dans un agenda existant ou
-//! un nouvel agenda.
+//! un nouvel agenda. Les tâches du fichier (VTODO) ont leur propre partie
+//! de l'aperçu et vont dans la liste choisie ; un fichier de tâches seules
+//! ne demande ni ne crée aucun agenda.
 //!
 //! Le fichier est choisi et lu en Rust (taille bornée avant lecture) ;
 //! l'interface ne reçoit qu'un aperçu chiffré (pour chaque agenda de
@@ -20,10 +22,14 @@ use norelly_application::calendar::import::{
     ApplyCalendarImport, CalendarImportFailure, CalendarImportOrigin, CalendarImportPreview,
     ImportDestination, PreviewCalendarImport,
 };
+use norelly_application::tasks::import::{ApplyTaskImport, PreviewTaskImport, TaskImportPreview};
 use norelly_domain::calendar::codec::{CalendarCodecError, DecodedCalendar, MAX_ICALENDAR_BYTES};
-use norelly_domain::calendar::import::{CalendarImportCounts, CalendarImportError};
+use norelly_domain::calendar::import::{
+    CalendarImportCounts, CalendarImportError, check_file_importable,
+};
 use norelly_domain::connection::server_text;
 use norelly_domain::ports::{CalendarCodec, CalendarStoreError};
+use norelly_domain::tasks::list::TaskListId;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -31,7 +37,8 @@ use super::{calendar_color, calendar_id, calendar_name, calendar_owner, change_e
 use crate::contact_import::{PendingImport, read_bounded_file};
 use crate::ipc::{
     CalendarImportCountsDto, CalendarImportDestinationDto, CalendarImportOutcomeDto,
-    CalendarImportPreviewDto, CalendarImportTargetDto, ErrorCodeDto, IpcError, id32,
+    CalendarImportPreviewDto, CalendarImportTargetDto, ErrorCodeDto, FieldDto, IpcError,
+    TaskImportPreviewDto, TaskImportTargetDto, id32,
 };
 use crate::state::{AppState, calendar_codec};
 
@@ -60,6 +67,7 @@ pub(crate) fn preview_dto(
     token: u32,
     file_name: &str,
     preview: &CalendarImportPreview,
+    tasks: Option<&TaskImportPreview>,
 ) -> Result<CalendarImportPreviewDto, IpcError> {
     Ok(CalendarImportPreviewDto {
         token,
@@ -79,6 +87,27 @@ pub(crate) fn preview_dto(
                         .iter()
                         .map(|title| server_text(title.as_bytes()))
                         .collect(),
+                })
+            })
+            .collect::<Result<_, IpcError>>()?,
+        tasks: tasks.map(task_preview_dto).transpose()?,
+    })
+}
+
+/// Partie tâches de l'aperçu.
+fn task_preview_dto(preview: &TaskImportPreview) -> Result<TaskImportPreviewDto, IpcError> {
+    Ok(TaskImportPreviewDto {
+        tasks: count(preview.tasks),
+        invalid: count(preview.invalid),
+        lists: preview
+            .lists
+            .iter()
+            .map(|target| {
+                Ok(TaskImportTargetDto {
+                    list: id32(target.list.get())?,
+                    name: target.name.as_str().to_owned(),
+                    is_default: target.default,
+                    counts: counts_dto(target.counts),
                 })
             })
             .collect::<Result<_, IpcError>>()?,
@@ -143,23 +172,42 @@ fn destination(dto: CalendarImportDestinationDto) -> Result<ImportDestination, I
 }
 
 /// Aperçu de l'import d'un contenu déjà lu, venu de `origin` (`file_name` :
-/// nom du fichier ou de la pièce jointe) : chiffré pour chaque agenda,
-/// gardé avec sa source en attente de confirmation (l'aperçu précédent est
-/// périmé).
+/// nom du fichier ou de la pièce jointe) : chiffré pour chaque agenda et,
+/// s'il porte des tâches, pour chaque liste de tâches ; gardé avec sa
+/// source en attente de confirmation (l'aperçu précédent est périmé). Un
+/// fichier qui ne porte que des tâches s'importe aussi
+/// ([`check_file_importable`]).
 pub(crate) async fn preview_decoded(
     state: &AppState,
     origin: CalendarImportOrigin,
     file_name: &str,
     decoded: DecodedCalendar,
 ) -> Result<CalendarImportPreviewDto, IpcError> {
-    let preview = PreviewCalendarImport {
-        query: &state.calendar.store,
-    }
-    .execute(origin, &decoded)
-    .await
-    .map_err(import_error)?;
+    check_file_importable(&decoded).map_err(|e| import_error(e.into()))?;
+    let preview = if decoded.objects.is_empty() {
+        CalendarImportPreview::default()
+    } else {
+        PreviewCalendarImport {
+            query: &state.calendar.store,
+        }
+        .execute(origin, &decoded)
+        .await
+        .map_err(import_error)?
+    };
+    let tasks = if decoded.tasks.tasks.is_empty() {
+        None
+    } else {
+        Some(
+            PreviewTaskImport {
+                query: &state.tasks.store,
+            }
+            .execute(origin, &decoded.tasks)
+            .await
+            .map_err(IpcError::storage)?,
+        )
+    };
     let token = state.calendar.imports.remember((decoded, origin));
-    preview_dto(token, file_name, &preview)
+    preview_dto(token, file_name, &preview, tasks.as_ref())
 }
 
 /// Ouvre le sélecteur du système (titre et nom du filtre localisés par
@@ -197,39 +245,85 @@ pub async fn preview_calendar_import(
         .map(Some)
 }
 
-/// Importe les objets de l'aperçu `token` dans `destination`, en une
-/// transaction ; le plan est recalculé contre l'agenda du moment.
+/// Importe l'aperçu `token` : ses événements dans `destination`, ses
+/// tâches dans la liste `task_list`, chacun en une transaction, le plan
+/// recalculé contre l'agenda et la liste du moment. Chacun n'est exigé
+/// que si le fichier en porte (aucun agenda créé pour un fichier sans
+/// événement) ; un refus rend l'aperçu, qui peut être confirmé de nouveau
+/// (ce qui est déjà importé est alors reconnu et ignoré).
 #[tauri::command]
 #[specta::specta]
 pub async fn apply_calendar_import(
     state: State<'_, AppState>,
     token: u32,
-    destination: CalendarImportDestinationDto,
+    destination: Option<CalendarImportDestinationDto>,
+    task_list: Option<u32>,
 ) -> Result<CalendarImportOutcomeDto, IpcError> {
-    let destination = self::destination(destination)?;
+    let destination = destination.map(self::destination).transpose()?;
+    let task_list = task_list.map(crate::tasks::list_id).transpose()?;
     let pending = &state.calendar.imports;
     let (decoded, origin) = pending
         .take(token)
         .ok_or_else(|| IpcError::new(ErrorCodeDto::CalendarImportExpired))?;
-    let outcome = ApplyCalendarImport {
-        accounts: &state.accounts,
-        store: &state.calendar.store,
+    let outcome = apply(&state, &decoded, origin, destination, task_list).await;
+    if outcome.is_err() {
+        pending.restore(token, (decoded, origin));
     }
-    .execute(origin, &decoded, destination)
-    .await;
-    match outcome {
-        Ok(outcome) => {
-            state.calendar_changed(&[outcome.calendar]);
-            Ok(CalendarImportOutcomeDto {
-                calendar: id32(outcome.calendar.get())?,
-                counts: counts_dto(outcome.counts),
-            })
+    outcome
+}
+
+/// Écrit les événements puis les tâches de `decoded` ([`apply_calendar_import`]).
+async fn apply(
+    state: &AppState,
+    decoded: &DecodedCalendar,
+    origin: CalendarImportOrigin,
+    destination: Option<ImportDestination>,
+    task_list: Option<TaskListId>,
+) -> Result<CalendarImportOutcomeDto, IpcError> {
+    let has_events = !decoded.objects.is_empty();
+    let has_tasks = !decoded.tasks.tasks.is_empty();
+    let destination = match (has_events, destination) {
+        (true, None) => return Err(IpcError::invalid(FieldDto::Calendar)),
+        (true, destination) => destination,
+        (false, _) => None,
+    };
+    let task_list = match (has_tasks, task_list) {
+        (true, None) => return Err(IpcError::invalid(FieldDto::TaskList)),
+        (true, list) => list,
+        (false, _) => None,
+    };
+    let mut result = CalendarImportOutcomeDto {
+        calendar: None,
+        counts: counts_dto(CalendarImportCounts::default()),
+        task_list: None,
+        tasks: None,
+    };
+    if let Some(destination) = destination {
+        let outcome = ApplyCalendarImport {
+            accounts: &state.accounts,
+            store: &state.calendar.store,
         }
-        Err(e) => {
-            pending.restore(token, (decoded, origin));
-            Err(import_error(e))
-        }
+        .execute(origin, decoded, destination)
+        .await
+        .map_err(import_error)?;
+        state.calendar_changed(&[outcome.calendar]);
+        result.calendar = Some(id32(outcome.calendar.get())?);
+        result.counts = counts_dto(outcome.counts);
     }
+    if let Some(list) = task_list {
+        let counts = ApplyTaskImport {
+            store: &state.tasks.store,
+        }
+        .execute(origin, &decoded.tasks, list)
+        .await
+        .map_err(crate::tasks::failure)?;
+        if counts.added + counts.updated > 0 {
+            state.task_list_changed(&[list]);
+        }
+        result.task_list = Some(id32(list.get())?);
+        result.tasks = Some(counts_dto(counts));
+    }
+    Ok(result)
 }
 
 /// Oublie l'aperçu `token` (fenêtre fermée sans importer) : ses objets

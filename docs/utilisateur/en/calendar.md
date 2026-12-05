@@ -8,8 +8,8 @@ look at them, change them and delete them.
 
 ## Opening the calendar
 
-At the top of the left-hand panel, there are two buttons side by side:
-**Mail** and **Calendar**. Click **Calendar**: the current week appears,
+At the top of the left-hand panel, there are three buttons side by side:
+**Mail**, **Calendar** and **Tasks**. Click **Calendar**: the current week appears,
 across the whole width of the window. Click **Mail** to go back to your
 messages.
 
@@ -57,6 +57,15 @@ the previous or next month.
 Click **Schedule**: your upcoming appointments are listed day by day,
 starting today. Scroll down the list to see more, or click **Show more**
 at the bottom. Click an appointment to open its details.
+
+## Your tasks in the calendar
+
+Your [tasks](tasks.md) with a due date appear in the calendar, on their
+day and at their time, with a dotted border and a box to tick. Tick the
+box when it is done; click the title to open the task. The **Tasks**
+button, at the top of the calendar, hides or shows them again.
+
+![The week in the calendar with tasks](captures/calendar-tasks.png)
 
 ![The schedule of the calendar](captures/calendar-agenda.png)
 ## Adding an appointment
@@ -328,7 +337,8 @@ For each reminder:
 - **Snooze**: choose from the list when to be reminded again (in 5, 10 or
   15 minutes, in an hour or tomorrow);
 - **Dismiss**: the reminder goes away;
-- clicking the title opens the appointment.
+- clicking the title opens the appointment (or the task, for a task's
+  reminder).
 
 **Dismiss all** clears them all. The **Reminders** button, at the top of
 the calendar, opens this window again at any time.
@@ -432,6 +442,11 @@ calendar from that program (an `.ics` file), then:
 You can import the same file several times: appointments already there
 are not added twice, and a newer version replaces the old one.
 
+If the file also contains tasks, the same window offers them: in **Put
+the tasks in**, choose the list that will receive them (**My tasks** comes
+first). A file that contains only tasks is imported the same way, with no
+calendar to choose.
+
 ### Adding a ticket or a programme received by email
 
 A train ticket, a booking or a programme often comes with an attached
@@ -529,7 +544,8 @@ calendar, both ways.
    If your account signs in through your provider (Google, Microsoft…),
    this box is not shown: type an app password.
 3. Click **Find calendars**: your online calendars are listed, all
-   checked. Uncheck the ones you do not want.
+   checked, with your online task lists below them, checked too.
+   Uncheck the ones you do not want.
 4. Click **Link**.
 
 Before sending your password to a server that is not one known for your
@@ -546,7 +562,8 @@ The server's main calendar becomes the account's calendar; the others
 appear under the account. Those marked **read-only** can only be changed
 on the server: a padlock marks them in the list, their appointments open
 for viewing only, and they are not offered for a new appointment or an
-import.
+import. Each checked task list becomes a new list in **Tasks** (see
+[Keeping track of your tasks](tasks.md)).
 
 Norelly then syncs on its own: at startup, every fifteen minutes and a
 few seconds after each change. To sync right away, click **More…**
@@ -555,8 +572,8 @@ sides, the most recent change wins. Without a connection, your changes
 wait for the next sync.
 
 To stop, open **Online calendar…** again and click **Unlink**: your
-appointments stay in Norelly, nothing is deleted on the server and the
-password is forgotten.
+appointments and tasks stay in Norelly, nothing is deleted on the
+server and the password is forgotten.
 
 ### Sharing a calendar
 

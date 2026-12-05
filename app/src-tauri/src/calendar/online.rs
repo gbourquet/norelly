@@ -1,5 +1,6 @@
 //! Agenda en ligne d'un compte mail (ADR-019) : proposer l'adresse du
-//! serveur, chercher les agendas, relier ceux choisis, voir l'état,
+//! serveur, chercher les agendas et les listes de tâches, relier ceux
+//! choisis, voir l'état,
 //! synchroniser maintenant, délier ; démarrage du planificateur de la
 //! synchronisation, qui émet [`OnlineCalendarEventDto`] après chaque
 //! synchronisation.
@@ -19,24 +20,27 @@ use norelly_application::calendar::online::{
     OnlineCalendarError, OnlineCalendars, PasswordChoice, ServerSchedulingSupport,
     run_calendar_sync_scheduler,
 };
-use norelly_calendar::ICalendarCodec;
+use norelly_calendar::{ICalendarCodec, JiffTimeZones};
 use norelly_domain::account::AccountId;
 use norelly_domain::calendar::agenda::CalendarName;
 use norelly_domain::calendar::freebusy::{FreeBusyAnswer, FreeBusyRequest};
 use norelly_domain::calendar::remote::scheduling::ServerScheduling;
 use norelly_domain::calendar::remote::{
     CalDavService, CalendarSyncReport, CollectionState, DavCredentials, DavUrl, DavUsername, ETag,
-    Href, ProposedCalendar, RemoteObjectData, ResourceChanges, ResourceListing, ResourceName,
-    SecretOrigin, SyncFailure, SyncToken, link_proposal,
+    Href, ProposedCalendar, RemoteCalendar, RemoteObjectData, ResourceChanges, ResourceListing,
+    ResourceName, SecretOrigin, SyncFailure, SyncToken, link_proposal,
 };
 use norelly_domain::carddav::validate_password;
 use norelly_domain::credentials::Secret;
+use norelly_domain::ports::TaskSyncStore;
 use norelly_domain::ports::{
     AccountRepository, CalDavClient, CalDavError, CalendarSyncRecord, CalendarSyncStore,
     CalendarSyncStoreError, FreeBusyClient, StoreError,
 };
+use norelly_domain::tasks::list::{TaskListId, TaskListName};
 use norelly_sqlite::SqliteAccountRepository;
 use norelly_sqlite::calendar::SqliteCalendarStore;
+use norelly_sqlite::tasks::SqliteTaskStore;
 use norelly_webdav::WebDavClient;
 use tauri::State;
 
@@ -184,13 +188,15 @@ impl FreeBusyClient for AppCalDavClient {
 }
 
 /// Agenda en ligne de l'application : client HTTPS, stockage SQLite,
-/// trousseau, résolveur SRV du système, traducteur iCalendar réel.
+/// trousseau, résolveur SRV du système, traducteur iCalendar réel,
+/// listes de tâches SQLite.
 pub type AppOnlineCalendars = OnlineCalendars<
     AppCalDavClient,
     SqliteCalendarStore,
     AppSecrets,
     AppSrvResolver,
     ICalendarCodec,
+    SqliteTaskStore<JiffTimeZones>,
 >;
 
 /// Agenda en ligne et pilotage de son planificateur.
@@ -206,6 +212,7 @@ impl OnlineCalendarServices {
     pub fn new(
         client: Result<WebDavClient, String>,
         store: SqliteCalendarStore,
+        tasks: SqliteTaskStore<JiffTimeZones>,
         secrets: AppSecrets,
         srv: AppSrvResolver,
         accounts: SqliteAccountRepository,
@@ -217,7 +224,8 @@ impl OnlineCalendarServices {
         Self {
             online: Arc::new(
                 OnlineCalendars::new(client, store, secrets, srv, ICalendarCodec)
-                    .with_server_scheduling(server_scheduling(accounts)),
+                    .with_server_scheduling(server_scheduling(accounts))
+                    .with_task_lists(tasks),
             ),
             control: Arc::new(CalendarSyncControl::default()),
             started: AtomicBool::new(false),
@@ -235,6 +243,13 @@ impl OnlineCalendarServices {
     pub fn local_change(&self, calendar: norelly_domain::calendar::agenda::CalendarId) {
         self.control
             .local_change(calendar, system_now().unix_seconds());
+    }
+
+    /// La liste de tâches `list` a été modifiée ici : synchronisation de
+    /// son compte quelques secondes après, si elle est reliée.
+    pub fn local_task_change(&self, list: TaskListId) {
+        self.control
+            .local_task_change(list, system_now().unix_seconds());
     }
 
     /// Lance le planificateur (une fois) ; chaque synchronisation passe
@@ -389,14 +404,22 @@ pub(crate) fn sync_dto(record: &CalendarSyncRecord) -> OnlineCalendarSyncDto {
 
 pub(crate) fn choice_dto(proposed: &ProposedCalendar) -> OnlineCalendarChoiceDto {
     OnlineCalendarChoiceDto {
-        url: proposed.remote.url.to_string(),
-        name: proposed.remote.name.clone(),
-        color: proposed.remote.color.map(|c| LabelColorDto {
+        default: proposed.default,
+        ..list_choice_dto(&proposed.remote)
+    }
+}
+
+/// Liste de tâches proposée par le serveur (jamais « par défaut »).
+pub(crate) fn list_choice_dto(remote: &RemoteCalendar) -> OnlineCalendarChoiceDto {
+    OnlineCalendarChoiceDto {
+        url: remote.url.to_string(),
+        name: remote.name.clone(),
+        color: remote.color.map(|c| LabelColorDto {
             background: c.to_hex(),
             text: c.text().color().to_hex(),
         }),
-        writable: proposed.remote.writable,
-        default: proposed.default,
+        writable: remote.writable,
+        default: false,
     }
 }
 
@@ -431,11 +454,25 @@ async fn status(state: &AppState, account: AccountId) -> Result<OnlineCalendarSt
                     .filter_map(|l| id32(l.calendar.get()).ok())
                     .collect()
             };
+            let lists = online
+                .tasks
+                .remote_task_lists(account)
+                .await
+                .map_err(IpcError::storage)?;
+            let list_ids = |read_only: bool| {
+                lists
+                    .iter()
+                    .filter(|l| !read_only || !l.writable)
+                    .filter_map(|l| id32(l.list.get()).ok())
+                    .collect()
+            };
             Some(OnlineCalendarLinkDto {
                 server: settings.server().to_string(),
                 username: settings.username().as_str().to_owned(),
                 calendars: ids(false),
                 read_only: ids(true),
+                task_lists: list_ids(false),
+                read_only_task_lists: list_ids(true),
             })
         }
     };
@@ -472,15 +509,17 @@ pub async fn propose_online_calendar(
 
 fn search_dto(step: &DiscoveryStep) -> OnlineCalendarSearchDto {
     match step {
-        DiscoveryStep::Calendars(proposed) => OnlineCalendarSearchDto {
+        DiscoveryStep::Calendars(proposed, lists) => OnlineCalendarSearchDto {
             confirm_host: None,
             confirm_step: None,
             calendars: proposed.iter().map(choice_dto).collect(),
+            task_lists: lists.iter().map(list_choice_dto).collect(),
         },
         DiscoveryStep::ConfirmHost { host, step } => OnlineCalendarSearchDto {
             confirm_host: Some(host.clone()),
             confirm_step: Some(step.to_string()),
             calendars: Vec::new(),
+            task_lists: Vec::new(),
         },
     }
 }
@@ -599,9 +638,11 @@ pub async fn forget_online_calendar_search(
     Ok(())
 }
 
-/// Relie les agendas `calendars` (adresses proposées par la dernière
-/// recherche) ; `fallback_name` nomme un agenda que le serveur ne nomme
-/// pas. Une première synchronisation suit aussitôt.
+/// Relie les agendas `calendars` et les listes de tâches `task_lists`
+/// (adresses proposées par la dernière recherche ; des listes seulement
+/// est admis) ; `fallback_name` nomme un agenda que le serveur ne nomme
+/// pas, `task_list_fallback_name` une liste (lu seulement si des listes
+/// sont choisies). Une première synchronisation suit aussitôt.
 #[tauri::command]
 #[specta::specta]
 pub async fn link_online_calendars(
@@ -609,16 +650,33 @@ pub async fn link_online_calendars(
     account: u32,
     calendars: Vec<String>,
     fallback_name: String,
+    task_lists: Vec<String>,
+    task_list_fallback_name: String,
 ) -> Result<OnlineCalendarStatusDto, IpcError> {
     let account = existing_account(&state, account).await?.id();
     let fallback = CalendarName::new(fallback_name.trim())
         .map_err(|_| IpcError::invalid(FieldDto::CalendarName))?;
-    state
-        .online
-        .online
-        .link(account, &calendars, &fallback, system_now())
-        .await
-        .map_err(online_error)?;
+    let online = &state.online.online;
+    if task_lists.is_empty() {
+        online
+            .link(account, &calendars, &fallback, system_now())
+            .await
+            .map_err(online_error)?;
+    } else {
+        let list_fallback = TaskListName::new(&task_list_fallback_name)
+            .map_err(|_| IpcError::invalid(FieldDto::OnlineCalendarChoice))?;
+        online
+            .link_with_task_lists(
+                account,
+                &calendars,
+                &task_lists,
+                &fallback,
+                &list_fallback,
+                system_now(),
+            )
+            .await
+            .map_err(online_error)?;
+    }
     state.online.control.changed();
     status(&state, account).await
 }

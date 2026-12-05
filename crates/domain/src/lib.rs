@@ -32,6 +32,7 @@
 //! - [`sender`] : nom affiché d'un correspondant (carnet, en-tête) ;
 //! - [`site`] : pages du site de Norelly ouvertes depuis l'application ;
 //! - [`sender_auth`] : authentification de l'expéditeur (`Authentication-Results`) ;
+//! - [`tasks`] : tâches (listes, tâche validée, saisie, pages) ;
 //! - [`ports`] : traits implémentés par les adaptateurs.
 
 pub mod account;
@@ -71,3 +72,4 @@ pub mod settings;
 pub mod site;
 pub mod suggestions;
 pub mod sync;
+pub mod tasks;

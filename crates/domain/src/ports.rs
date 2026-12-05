@@ -60,6 +60,11 @@ use crate::sync::{
     FlagUpdate, LocalMailbox, MailboxSyncState, SelectRequest, SelectedMailbox, ServerQuery,
     SyncExtensions,
 };
+use crate::tasks::agenda::{DueCursor, DueDays, DueScope, DueTasks};
+use crate::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
+use crate::tasks::page::{StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView};
+use crate::tasks::subtasks::TaskLink;
+use crate::tasks::task::Task;
 
 // ---------------------------------------------------------------------------
 // Authentification
@@ -1938,9 +1943,13 @@ pub trait RecurrenceExpander: Send + Sync {
 /// invitations, CalDAV (ADR-018). Calcul pur, synchrone.
 pub trait CalendarCodec: Send + Sync {
     /// Objets d'agenda d'un fichier iCalendar : les VEVENT regroupés par
-    /// `UID`, les propriétés inconnues gardées en données opaques ; les
-    /// autres composants (tâches, journaux) ignorés ; un événement que le
-    /// domaine refuse est écarté et compté. Fichier de plus de
+    /// `UID`, les propriétés inconnues gardées en données opaques ; un
+    /// événement que le domaine refuse est écarté et compté. Les tâches
+    /// (VTODO) sont lues à part ([`DecodedCalendar::tasks`]) : une par
+    /// `UID`, propriétés et sous-composants inconnus gardés en données
+    /// opaques, au plus [`crate::calendar::codec::MAX_ICALENDAR_TASKS`] ;
+    /// une tâche refusée, en double ou de trop est écartée et comptée. Les
+    /// autres composants (journaux) sont ignorés. Fichier de plus de
     /// [`crate::calendar::codec::MAX_ICALENDAR_BYTES`] octets : `TooLarge`,
     /// avant toute analyse ; plus de
     /// [`crate::calendar::codec::MAX_ICALENDAR_EVENTS`] événements :
@@ -1998,6 +2007,29 @@ pub trait CalendarCodec: Send + Sync {
         object: &CalendarObject,
         stamp: Instant,
         agent: crate::calendar::remote::ScheduleAgent,
+    ) -> Result<Vec<u8>, CalendarCodecError>;
+
+    /// Ressource d'une tâche (agenda en ligne, fichier d'une tâche) : un
+    /// VCALENDAR sans méthode portant un VTODO, horodaté et daté de
+    /// modification `stamp` (`DTSTAMP`, `LAST-MODIFIED`, à la place de
+    /// ceux qu'il portait), avec la description du fuseau de son échéance.
+    /// Propriétés et sous-composants inconnus réécrits ; relu par
+    /// [`Self::decode`], il rend la même tâche (à l'horodatage près, gardé
+    /// parmi les propriétés inconnues).
+    fn encode_task(&self, task: &Task, stamp: Instant) -> Result<Vec<u8>, CalendarCodecError>;
+
+    /// Export d'une liste de tâches : un fichier iCalendar (sans méthode)
+    /// nommé `name` (`X-WR-CALNAME`), portant un VTODO par tâche de
+    /// `tasks` et la description de chaque fuseau utilisé ; une tâche sans
+    /// horodatage (`DTSTAMP`, obligatoire) reçoit `stamp`. Relu par
+    /// [`Self::decode`], il rend les mêmes tâches (à l'horodatage près).
+    /// Plus de [`crate::calendar::codec::MAX_ICALENDAR_TASKS`] tâches :
+    /// `TooManyEvents`.
+    fn encode_task_list(
+        &self,
+        name: &TaskListName,
+        tasks: &[Task],
+        stamp: Instant,
     ) -> Result<Vec<u8>, CalendarCodecError>;
 }
 
@@ -3566,11 +3598,14 @@ pub trait CalendarSyncStore: Send + Sync {
         calendar: CalendarId,
     ) -> impl Future<Output = Result<Vec<crate::calendar::remote::ResourceLink>, StoreError>> + Send;
 
-    /// Objets de l'agenda, avec leur révision et leur date de modification.
+    /// Objets de l'agenda, avec leur révision et leur date de modification ;
+    /// un objet que la base ne peut pas relire (ligne trop grosse ou
+    /// abîmée) est rendu à part, par son `UID` s'il se lit
+    /// ([`crate::calendar::remote::LocalObjects`]).
     fn local_objects(
         &self,
         calendar: CalendarId,
-    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::LocalObject>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<crate::calendar::remote::LocalObjects, StoreError>> + Send;
 
     /// Enregistre l'objet du serveur `object`, lu à la ressource
     /// `resource`, d'un seul tenant avec son lien (relié, à la révision
@@ -3624,6 +3659,108 @@ pub trait CalendarSyncStore: Send + Sync {
         &self,
         account: AccountId,
     ) -> impl Future<Output = Result<Option<CalendarSyncRecord>, StoreError>> + Send;
+}
+
+/// Suivi des listes de tâches d'un agenda en ligne (ADR-019, complément du
+/// 2026-12-04 ; adaptateur `sqlite`) : listes reliées, ressources connues,
+/// révision et date de modification de chaque tâche, posées à chaque
+/// écriture quel que soit le chemin. Une tâche reliée supprimée ici passe
+/// sa ressource à [`crate::calendar::remote::ResourceState::Deleted`],
+/// datée. Supprimer une liste oublie son lien ; délier le compte oublie
+/// ses liens, les listes et leurs tâches restent ici.
+pub trait TaskSyncStore: Send + Sync {
+    /// Relie les listes du serveur `links` au compte `account` (relié à un
+    /// agenda en ligne : `NotLinked` sinon), chacune à une nouvelle liste
+    /// de tâches créée ici, d'un seul tenant.
+    fn link_task_lists(
+        &self,
+        account: AccountId,
+        links: &[crate::calendar::remote::tasks::PlannedTaskListLink],
+    ) -> impl Future<
+        Output = Result<
+            Vec<crate::calendar::remote::tasks::RemoteTaskListLink>,
+            CalendarSyncStoreError,
+        >,
+    > + Send;
+
+    /// Oublie les listes reliées du compte et leurs ressources ; les
+    /// listes et leurs tâches restent, redevenues locales.
+    fn unlink_task_lists(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Listes reliées du compte.
+    fn remote_task_lists(
+        &self,
+        account: AccountId,
+    ) -> impl Future<
+        Output = Result<Vec<crate::calendar::remote::tasks::RemoteTaskListLink>, StoreError>,
+    > + Send;
+
+    /// État de la liste du serveur à la fin d'une synchronisation réussie
+    /// (`NotLinked` si la liste n'est pas reliée).
+    fn save_task_list_state(
+        &self,
+        list: TaskListId,
+        state: &crate::calendar::remote::CollectionState,
+    ) -> impl Future<Output = Result<(), CalendarSyncStoreError>> + Send;
+
+    /// Ressources connues de la liste.
+    fn task_resources(
+        &self,
+        list: TaskListId,
+    ) -> impl Future<Output = Result<Vec<crate::calendar::remote::ResourceLink>, StoreError>> + Send;
+
+    /// Tâches de la liste, avec leur révision et leur date de
+    /// modification ; une tâche que la base ne peut pas relire (ligne trop
+    /// grosse ou abîmée) est rendue à part, par son `UID` s'il se lit
+    /// ([`crate::calendar::remote::LocalObjects`]).
+    fn local_tasks(
+        &self,
+        list: TaskListId,
+    ) -> impl Future<Output = Result<crate::calendar::remote::LocalObjects<Task>, StoreError>> + Send;
+
+    /// Enregistre la tâche du serveur `task`, lue à la ressource
+    /// `resource`, d'un seul tenant avec son lien (reliée, à la révision
+    /// écrite) : à la place de la tâche de même `UID` si elle est toujours
+    /// à la révision `expected`, ou comme nouvelle tâche si `expected` est
+    /// `None` et qu'il n'y en a pas. `Ok(false)` sinon (modifiée ou créée
+    /// ici entre-temps) : rien n'est écrit. `NotLinked` si la liste n'est
+    /// pas reliée.
+    fn pull_task(
+        &self,
+        list: TaskListId,
+        task: &Task,
+        expected: Option<i64>,
+        resource: &crate::calendar::remote::RemoteResource,
+    ) -> impl Future<Output = Result<bool, CalendarSyncStoreError>> + Send;
+
+    /// Supprime la tâche `uid`, si elle est toujours à la révision
+    /// `expected`, et oublie la ressource `href`, d'un seul tenant ;
+    /// `Ok(false)` si elle a changé entre-temps (rien n'est écrit).
+    fn remove_pulled_task(
+        &self,
+        list: TaskListId,
+        uid: &str,
+        expected: i64,
+        href: &crate::calendar::remote::Href,
+    ) -> impl Future<Output = Result<bool, CalendarSyncStoreError>> + Send;
+
+    /// Enregistre ou remplace une ressource connue ; reliée à une tâche
+    /// absente, elle n'est reliée à rien (laissée de côté).
+    fn save_task_resource(
+        &self,
+        list: TaskListId,
+        link: &crate::calendar::remote::ResourceLink,
+    ) -> impl Future<Output = Result<(), CalendarSyncStoreError>> + Send;
+
+    /// Oublie une ressource (sans effet si inconnue).
+    fn forget_task_resource(
+        &self,
+        list: TaskListId,
+        href: &crate::calendar::remote::Href,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
 // ---------------------------------------------------------------------------
@@ -3753,6 +3890,214 @@ pub trait FreeBusyClient: Send + Sync {
         credentials: &crate::calendar::remote::DavCredentials,
         request: &crate::calendar::freebusy::FreeBusyRequest,
     ) -> impl Future<Output = Result<Vec<crate::calendar::freebusy::FreeBusyAnswer>, CalDavError>> + Send;
+}
+
+// ---------------------------------------------------------------------------
+// Tâches (VTODO)
+// ---------------------------------------------------------------------------
+
+/// Écriture de tâches refusée, sans effet.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TaskStoreError {
+    #[error("liste de tâches inconnue")]
+    UnknownList,
+    #[error("tâche inconnue")]
+    UnknownTask,
+    /// Il y a déjà une liste par défaut.
+    #[error("liste par défaut déjà présente")]
+    DuplicateDefault,
+    /// La liste par défaut ne se supprime pas
+    /// ([`crate::tasks::list::StoredTaskList::can_be_deleted`]).
+    #[error("liste par défaut non supprimable")]
+    DefaultList,
+    /// Une tâche de même `UID` est déjà dans la liste.
+    #[error("UID déjà présent dans la liste")]
+    DuplicateUid,
+    /// Liste reliée à une liste du serveur sans droit d'écriture : ses
+    /// tâches ne s'écrivent que par la synchronisation
+    /// ([`crate::calendar::remote::tasks::is_task_list_read_only`]).
+    #[error("liste de tâches en lecture seule")]
+    ReadOnlyList,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Écritures des listes de tâches et de leurs tâches. Une tâche est
+/// désignée par son identifiant ([`TaskId`], croissant dans l'ordre
+/// d'ajout) ; son `UID` est unique dans sa liste. Cocher ou décocher une
+/// tâche, c'est la remplacer par la tâche cochée ou décochée du domaine
+/// ([`Task::completed_at`], [`Task::reopened`]). Supprimer une liste
+/// supprime ses tâches.
+pub trait TaskStore: Send + Sync {
+    /// Enregistre une liste, par défaut si `default` (`DuplicateDefault`
+    /// s'il y en a déjà une).
+    fn create_task_list(
+        &self,
+        list: &TaskList,
+        default: bool,
+    ) -> impl Future<Output = Result<StoredTaskList, TaskStoreError>> + Send;
+
+    /// Renomme la liste `id` (`UnknownList`).
+    fn rename_task_list(
+        &self,
+        id: TaskListId,
+        name: &TaskListName,
+    ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
+
+    /// Supprime la liste et ses tâches ; renvoie le nombre de tâches
+    /// supprimées. `UnknownList` ; liste par défaut : `DefaultList`.
+    fn delete_task_list(
+        &self,
+        id: TaskListId,
+    ) -> impl Future<Output = Result<usize, TaskStoreError>> + Send;
+
+    /// Enregistre une nouvelle tâche dans la liste `list`, après toutes
+    /// les autres (`UnknownList` ; `DuplicateUid` si son `UID` y est
+    /// déjà).
+    fn create_task(
+        &self,
+        list: TaskListId,
+        task: &Task,
+    ) -> impl Future<Output = Result<StoredTask, TaskStoreError>> + Send;
+
+    /// Remplace la tâche `id` par `task` (propriétés inconnues comprises),
+    /// à sa place et dans sa liste (`UnknownTask` ; `DuplicateUid` si
+    /// `task` prend l'`UID` d'une autre tâche de la liste).
+    fn replace_task(
+        &self,
+        id: TaskId,
+        task: &Task,
+    ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
+
+    /// Supprime la tâche `id` ; `false` si elle n'existait pas.
+    fn delete_task(&self, id: TaskId) -> impl Future<Output = Result<bool, TaskStoreError>> + Send;
+
+    /// Import dans la liste `list`, d'un seul tenant
+    /// ([`crate::tasks::import::plan_task_import`]) : chaque tâche de
+    /// `replace` remplace la tâche de même `UID` de la liste, à sa place
+    /// (`UnknownTask` si elle n'y est plus) ; chaque tâche de `create` est
+    /// ajoutée après les autres, dans l'ordre (`DuplicateUid` si son `UID`
+    /// y est déjà). `UnknownList`. Un refus n'écrit rien.
+    fn import_tasks(
+        &self,
+        list: TaskListId,
+        create: &[Task],
+        replace: &[Task],
+    ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
+
+    /// Supprime d'un coup les tâches `ids` (une tâche et ses sous-tâches) ;
+    /// rend le nombre de tâches supprimées, celles qui n'existaient plus
+    /// ignorées.
+    fn delete_tasks(
+        &self,
+        ids: &[TaskId],
+    ) -> impl Future<Output = Result<usize, TaskStoreError>> + Send;
+
+    /// Tâche répétée cochée ([`crate::tasks::repeat::complete_task`]), en
+    /// une fois : remplace la tâche `id` par `next` (à sa place) et ajoute
+    /// `done` à sa liste, après toutes les autres ; chaque tâche de
+    /// `subtasks` (ses sous-tâches remises à faire,
+    /// [`crate::tasks::repeat::subtasks_on_completion`]) remplace la tâche
+    /// de même identifiant, à sa place ; rend la tâche ajoutée.
+    /// `UnknownTask` si la tâche `id` ou l'une de `subtasks` n'est pas dans
+    /// la liste ; `DuplicateUid` si `next`, `done` ou l'une de `subtasks`
+    /// prend l'`UID` d'une autre tâche de la liste, ou si `next` et `done`
+    /// ont le même ; sans effet en cas de refus.
+    fn advance_task(
+        &self,
+        id: TaskId,
+        next: &Task,
+        done: &Task,
+        subtasks: &[StoredTask],
+    ) -> impl Future<Output = Result<StoredTask, TaskStoreError>> + Send;
+
+    /// Tâche qui n'avance pas cochée avec ses sous-tâches
+    /// ([`crate::tasks::repeat::subtasks_on_completion`]), en une fois :
+    /// remplace la tâche `id` par `done` et chaque tâche de `subtasks` la
+    /// tâche de même identifiant, chacune à sa place. `UnknownTask` si la
+    /// tâche `id` ou l'une de `subtasks` n'est pas dans la liste ;
+    /// `ReadOnlyList` ; `DuplicateUid` si `done` ou l'une de `subtasks`
+    /// prend l'`UID` d'une autre tâche de la liste ; sans effet en cas de
+    /// refus.
+    fn complete_tasks(
+        &self,
+        id: TaskId,
+        done: &Task,
+        subtasks: &[StoredTask],
+    ) -> impl Future<Output = Result<(), TaskStoreError>> + Send;
+}
+
+/// Ligne de la liste des listes de tâches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskListSummary {
+    pub stored: StoredTaskList,
+    /// Tâches à faire.
+    pub open: usize,
+    /// Tâches faites.
+    pub done: usize,
+    /// Reliée à une liste du serveur sans droit d'écriture.
+    pub read_only: bool,
+}
+
+/// Lectures d'écran des tâches (CQRS léger). Une liste ou une tâche
+/// illisible (base modifiée à la main) est écartée.
+pub trait TaskQuery: Send + Sync {
+    /// Listes : la liste par défaut d'abord, puis par ordre de création.
+    fn task_lists(&self) -> impl Future<Output = Result<Vec<TaskListSummary>, StoreError>> + Send;
+
+    /// Page des tâches de la liste `list` que lit `view` : la même que
+    /// [`TaskView::page_of`] sur toutes ses tâches (filtre, ordre, curseur
+    /// `after`), l'échéance de chacune résolue par les fuseaux du stockage
+    /// ([`crate::tasks::page::TaskDueKey::of`]) ; page vide pour une liste
+    /// inconnue.
+    fn tasks(
+        &self,
+        list: TaskListId,
+        view: &TaskView,
+        after: Option<TaskCursor>,
+        size: TaskPageSize,
+    ) -> impl Future<Output = Result<TaskPage, StoreError>> + Send;
+
+    /// Tâche `id`, si elle existe.
+    fn task(
+        &self,
+        id: TaskId,
+    ) -> impl Future<Output = Result<Option<StoredTask>, StoreError>> + Send;
+
+    /// Tâches de toutes les listes dont l'`UID` est parmi `uids`, par
+    /// ordre d'ajout : celles qu'un import compare au fichier.
+    fn tasks_with_uids(
+        &self,
+        uids: &[String],
+    ) -> impl Future<Output = Result<Vec<StoredTask>, StoreError>> + Send;
+
+    /// Liens des tâches de la liste `list` vers leur parente ([`crate::tasks::subtasks::TaskOutline`]), par ordre
+    /// d'ajout ; vide pour une liste inconnue.
+    fn task_links(
+        &self,
+        list: TaskListId,
+    ) -> impl Future<Output = Result<Vec<TaskLink>, StoreError>> + Send;
+
+    /// Tâches `ids` qui existent, par ordre d'ajout.
+    fn tasks_by_id(
+        &self,
+        ids: &[TaskId],
+    ) -> impl Future<Output = Result<Vec<StoredTask>, StoreError>> + Send;
+
+    /// Tâches de toutes les listes dont le jour d'échéance tel qu'écrit
+    /// ([`crate::tasks::agenda::due_day`]) est dans `days`, faites ou non
+    /// selon `scope` ([`DueScope::keeps`]), par jour d'échéance puis
+    /// identifiant croissant, après le curseur `after` s'il est donné ; au
+    /// plus [`crate::tasks::agenda::MAX_AGENDA_TASKS`] (les premières),
+    /// avec le curseur de la suite s'il y en a davantage
+    /// ([`DueTasks::next`]). Le curseur suit les lignes lues, lisibles ou
+    /// non.
+    fn tasks_due(
+        &self,
+        days: DueDays,
+        scope: DueScope,
+        after: Option<DueCursor>,
+    ) -> impl Future<Output = Result<DueTasks, StoreError>> + Send;
 }
 
 #[cfg(test)]

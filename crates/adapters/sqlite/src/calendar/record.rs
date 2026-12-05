@@ -81,7 +81,7 @@ pub(super) const MAX_EVENT_DATA_BYTES: usize = 2 * WORST_EVENT_BYTES;
 
 /// Défaut d'un événement en base, sans rien de son contenu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Defect {
+pub(crate) enum Defect {
     TooLarge,
     Json,
     Time,
@@ -107,7 +107,7 @@ impl fmt::Display for Defect {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-enum TimeRecord {
+pub(crate) enum TimeRecord {
     #[serde(rename = "d")]
     Date(i64),
     #[serde(rename = "f")]
@@ -119,7 +119,7 @@ enum TimeRecord {
 }
 
 impl TimeRecord {
-    fn of(time: &EventTime) -> Self {
+    pub(crate) fn of(time: &EventTime) -> Self {
         match time {
             EventTime::Date(date) => Self::Date(date.days_since_epoch()),
             EventTime::Floating(local) => Self::Floating(local.seconds_since_epoch()),
@@ -130,7 +130,7 @@ impl TimeRecord {
         }
     }
 
-    fn into_time(self) -> Result<EventTime, Defect> {
+    pub(crate) fn into_time(self) -> Result<EventTime, Defect> {
         let wall = |seconds| DateTime::from_seconds_since_epoch(seconds).ok_or(Defect::Time);
         Ok(match self {
             Self::Date(days) => {
@@ -225,7 +225,7 @@ fn weekday(index: u8) -> Result<Weekday, Defect> {
 
 /// Règle : les parties vides ne sont pas écrites.
 #[derive(Debug, Serialize, Deserialize)]
-struct RuleRecord {
+pub(crate) struct RuleRecord {
     freq: FrequencyRecord,
     interval: u32,
     end: RuleEndRecord,
@@ -252,7 +252,7 @@ struct RuleRecord {
 }
 
 impl RuleRecord {
-    fn of(rule: &RecurrenceRule) -> Self {
+    pub(crate) fn of(rule: &RecurrenceRule) -> Self {
         let parts = rule.parts();
         Self {
             freq: FrequencyRecord::of(parts.frequency),
@@ -279,7 +279,7 @@ impl RuleRecord {
         }
     }
 
-    fn into_rule(self) -> Result<RecurrenceRule, Defect> {
+    pub(crate) fn into_rule(self) -> Result<RecurrenceRule, Defect> {
         let mut input = RecurrenceRuleInput::new(self.freq.frequency());
         input.interval = self.interval;
         input.end = match self.end {
@@ -488,7 +488,7 @@ impl ParticipantRecord {
 /// Déclencheur d'un rappel affiché : décalage en secondes du début ou de
 /// la fin, ou instant fixé (secondes Unix).
 #[derive(Debug, Serialize, Deserialize)]
-enum ReminderRecord {
+pub(crate) enum ReminderRecord {
     #[serde(rename = "start")]
     Start(i64),
     #[serde(rename = "end")]
@@ -498,7 +498,7 @@ enum ReminderRecord {
 }
 
 impl ReminderRecord {
-    const fn of(reminder: &Reminder) -> Self {
+    pub(crate) const fn of(reminder: &Reminder) -> Self {
         match reminder.trigger() {
             ReminderTrigger::Relative {
                 anchor: ReminderAnchor::Start,
@@ -512,7 +512,7 @@ impl ReminderRecord {
         }
     }
 
-    fn into_reminder(self) -> Result<Reminder, Defect> {
+    pub(crate) fn into_reminder(self) -> Result<Reminder, Defect> {
         let trigger = match self {
             Self::Start(offset_seconds) => ReminderTrigger::Relative {
                 anchor: ReminderAnchor::Start,

@@ -56,6 +56,8 @@ mod tests;
 
 pub mod sharing;
 
+pub mod tasks;
+
 /// Objets d'agenda au plus par agenda distant.
 pub const MAX_REMOTE_OBJECTS: usize = 25_000;
 /// Agendas au plus par compte.
@@ -491,6 +493,9 @@ pub struct RemoteCalendar {
     /// Accepte les événements (`supported-calendar-component-set`,
     /// [`accepts_events`]).
     pub events: bool,
+    /// Accepte les tâches (`supported-calendar-component-set` qui cite
+    /// `VTODO`, [`tasks::accepts_tasks`]) : proposé comme liste de tâches.
+    pub tasks: bool,
     /// Droit d'écriture (`write-content` ou `write`).
     pub writable: bool,
     /// Le serveur annonce `sync-collection` (RFC 6578).
@@ -849,35 +854,93 @@ pub struct ResourceLink {
     pub synced_revision: i64,
 }
 
-/// Objet de l'agenda local.
+/// Objet synchronisé avec le serveur : un objet d'agenda (événement seul,
+/// ou série et ses occurrences modifiées) ou une tâche
+/// ([`tasks`]). Le plan ([`plan_sync`]) ne connaît d'eux que leur `UID`
+/// et l'égalité de leur contenu.
+pub trait SyncObject: Clone + PartialEq + Eq + std::fmt::Debug {
+    /// `UID` de l'objet.
+    fn sync_uid(&self) -> &str;
+
+    /// Même contenu, horodatages et marques propres au poste mis à part.
+    fn same_content(&self, other: &Self) -> bool;
+}
+
+impl SyncObject for CalendarObject {
+    fn sync_uid(&self) -> &str {
+        self.uid()
+    }
+
+    fn same_content(&self, other: &Self) -> bool {
+        same_object(self, other)
+    }
+}
+
+/// Objet de l'agenda (ou de la liste de tâches) local.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalObject {
-    pub object: CalendarObject,
+pub struct LocalObject<O = CalendarObject> {
+    pub object: O,
     /// Révision, augmentée par la base à chaque écriture.
     pub revision: i64,
     /// Date de la dernière écriture ici (secondes Unix ; 0 : inconnue).
     pub modified_at: i64,
 }
 
+/// Objets de l'agenda (ou de la liste de tâches) local, tels que la base
+/// les rend : les objets lisibles, et la trace de ceux qu'elle n'a pas
+/// pu relire (ligne trop grosse ou abîmée), écartés sans être perdus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalObjects<O = CalendarObject> {
+    /// Objets relus.
+    pub objects: Vec<LocalObject<O>>,
+    /// `UID` des objets illisibles.
+    pub unreadable: Vec<String>,
+    /// Un objet illisible dont même l'`UID` ne se lit pas.
+    pub unnamed: bool,
+}
+
+impl<O> LocalObjects<O> {
+    /// Objets tous lisibles.
+    #[must_use]
+    pub const fn readable(objects: Vec<LocalObject<O>>) -> Self {
+        Self {
+            objects,
+            unreadable: Vec::new(),
+            unnamed: false,
+        }
+    }
+}
+
 /// Objet du serveur téléchargé et lu.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FetchedResource {
+pub struct FetchedResource<O = CalendarObject> {
     pub entry: RemoteResource,
     /// Objet repris ; `None` : objet que l'agenda ne peut pas reprendre.
-    pub object: Option<CalendarObject>,
+    pub object: Option<O>,
     /// Date de sa dernière modification ([`last_modified`]).
     pub last_modified: Option<i64>,
+    /// La ressource porte aussi la part de l'autre lien (une tâche pour un
+    /// agenda, un événement pour une liste de tâches ; RFC 4791 § 4.1
+    /// l'interdit) : elle est laissée de côté et n'est jamais réécrite ni
+    /// supprimée sur le serveur, même reliée.
+    pub foreign_part: bool,
 }
 
 /// Objet téléchargé `data`, lu par le décodeur (`decoded`, `None` s'il a
 /// refusé le texte) : repris seulement s'il porte un seul objet d'agenda,
-/// sans méthode iTIP ni événement écarté, et tient sous
-/// [`MAX_OBJECT_BYTES`].
+/// sans méthode iTIP, événement écarté ni tâche, et tient sous
+/// [`MAX_OBJECT_BYTES`]. Une tâche, lue ou écartée, la marque
+/// ([`FetchedResource::foreign_part`]) : la reprendre la ferait réécrire
+/// sans sa tâche.
 #[must_use]
 pub fn read_resource(data: &RemoteObjectData, decoded: Option<DecodedCalendar>) -> FetchedResource {
+    let foreign_part = decoded
+        .as_ref()
+        .is_some_and(|d| !d.tasks.tasks.is_empty() || d.tasks.skipped > 0);
     let object = decoded
         .filter(|d| {
             data.data.len() <= MAX_OBJECT_BYTES
+                && !foreign_part
                 && d.method.is_none()
                 && d.skipped == 0
                 && d.objects.len() == 1
@@ -890,11 +953,13 @@ pub fn read_resource(data: &RemoteObjectData, decoded: Option<DecodedCalendar>) 
         },
         object,
         last_modified: last_modified(&data.data),
+        foreign_part,
     }
 }
 
 /// Date de dernière modification d'un objet iCalendar : la plus récente des
-/// `LAST-MODIFIED` de ses événements (`VEVENT`, hors sous-composants), en
+/// `LAST-MODIFIED` de ses événements et tâches (`VEVENT`, `VTODO`, hors
+/// sous-composants), en
 /// secondes Unix ; `None` s'il n'y en a aucune de lisible.
 #[must_use]
 pub fn last_modified(raw: &str) -> Option<i64> {
@@ -921,7 +986,7 @@ pub fn last_modified(raw: &str) -> Option<i64> {
         } else if name.eq_ignore_ascii_case("END") {
             stack.pop();
         } else if name.eq_ignore_ascii_case("LAST-MODIFIED")
-            && stack.last().is_some_and(|c| c == "VEVENT")
+            && stack.last().is_some_and(|c| c == "VEVENT" || c == "VTODO")
             && let Some(at) = parse_rev(value)
         {
             latest = Some(latest.map_or(at, |l| l.max(at)));
@@ -965,16 +1030,54 @@ pub fn unchanged_view(links: &[ResourceLink]) -> Vec<RemoteResource> {
     view_after_changes(links, &ResourceChanges::default())
 }
 
-/// Ressources à télécharger : nouvelles, ou dont l'ETag a changé.
+/// Ressources à télécharger : nouvelles, dont l'ETag a changé, ou, dans
+/// une collection modifiable (`writable`), inchangées mais sur le point
+/// d'être réécrites ou supprimées par le passage (objet `local` relié
+/// modifié ou supprimé ici) : relues d'abord, pour ne jamais écraser une
+/// ressource qui porte aussi la part de l'autre lien
+/// ([`FetchedResource::foreign_part`]), même reliée par une version qui ne
+/// la voyait pas. Une ressource reliée à un objet illisible ici n'est pas
+/// relue : rien n'y sera écrit ([`hold_unreadable`]).
 #[must_use]
-pub fn hrefs_to_fetch(links: &[ResourceLink], remote: &[RemoteResource]) -> Vec<Href> {
-    let known: HashMap<&Href, &ETag> = links.iter().map(|l| (&l.href, &l.etag)).collect();
+pub fn hrefs_to_fetch<O: SyncObject>(
+    links: &[ResourceLink],
+    local: &LocalObjects<O>,
+    remote: &[RemoteResource],
+    writable: bool,
+) -> Vec<Href> {
+    let known: HashMap<&Href, &ResourceLink> = links.iter().map(|l| (&l.href, l)).collect();
+    let held = held_by_unreadable(links, local);
+    let local: HashMap<&str, &LocalObject<O>> = local
+        .objects
+        .iter()
+        .map(|l| (l.object.sync_uid(), l))
+        .collect();
     let mut seen = HashSet::new();
     remote
         .iter()
-        .filter(|e| seen.insert(&e.href) && known.get(&e.href) != Some(&&e.etag))
+        .filter(|e| {
+            seen.insert(&e.href)
+                && !held.contains(&e.href)
+                && known.get(&e.href).is_none_or(|link| {
+                    link.etag != e.etag || (writable && writes_over(link, &local))
+                })
+        })
         .map(|e| e.href.clone())
         .collect()
+}
+
+/// Le passage réécrit ou supprime la ressource inchangée `link` : objet
+/// relié modifié ici depuis, absent d'ici, ou supprimé ici.
+fn writes_over<O>(link: &ResourceLink, local: &HashMap<&str, &LocalObject<O>>) -> bool {
+    match link.state {
+        ResourceState::Linked => link
+            .uid
+            .as_deref()
+            .and_then(|uid| local.get(uid))
+            .is_none_or(|l| l.revision != link.synced_revision),
+        ResourceState::Deleted { .. } => true,
+        ResourceState::Ignored => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1089,39 +1192,39 @@ pub fn new_resource_href(calendar: &DavUrl, uid: &str, random: &ResourceName) ->
 // Valeurs passagères d'un plan, presque toutes porteuses d'un objet.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CalendarSyncAction {
+pub enum CalendarSyncAction<O = CalendarObject> {
     /// Nouvel objet du serveur : créé ici.
-    PullCreate { resource: FetchedResource },
+    PullCreate { resource: FetchedResource<O> },
     /// Objet du serveur plus récent : remplace `local` ici, s'il n'a pas
     /// changé depuis sa lecture.
     PullUpdate {
-        resource: FetchedResource,
-        local: LocalObject,
+        resource: FetchedResource<O>,
+        local: LocalObject<O>,
     },
     /// Même objet des deux côtés : reliés sans rien écrire.
     Link {
-        resource: FetchedResource,
-        local: LocalObject,
+        resource: FetchedResource<O>,
+        local: LocalObject<O>,
     },
     /// Objet du serveur changé que l'agenda ne peut pas reprendre : l'objet
     /// local reste tel quel, la version du serveur est retenue.
     Refresh {
-        resource: FetchedResource,
-        local: LocalObject,
+        resource: FetchedResource<O>,
+        local: LocalObject<O>,
     },
     /// Objet du serveur que l'agenda ne peut pas reprendre.
-    Ignore { resource: FetchedResource },
+    Ignore { resource: FetchedResource<O> },
     /// Objet supprimé sur le serveur : supprimé ici, s'il n'a pas changé
     /// depuis sa lecture.
-    DeleteLocal { href: Href, local: LocalObject },
+    DeleteLocal { href: Href, local: LocalObject<O> },
     /// Nouvel objet ici : créé sur le serveur.
-    PushCreate { local: LocalObject },
+    PushCreate { local: LocalObject<O> },
     /// Objet plus récent ici : écrit sur le serveur, si la ressource est
     /// toujours à la version `etag`.
     PushUpdate {
         href: Href,
         etag: ETag,
-        local: LocalObject,
+        local: LocalObject<O>,
     },
     /// Objet supprimé ici : supprimé sur le serveur, s'il est toujours à
     /// la version `etag`.
@@ -1132,7 +1235,7 @@ pub enum CalendarSyncAction {
     Defer { href: Href },
 }
 
-impl CalendarSyncAction {
+impl<O> CalendarSyncAction<O> {
     /// Nom court (tests, journaux).
     #[must_use]
     pub const fn kind(&self) -> &'static str {
@@ -1196,20 +1299,26 @@ impl CalendarSyncAction {
 ///   relié : reliés (rien n'est écrit s'ils sont égaux, sinon le plus
 ///   récent gagne) ; `UID` déjà relié : laissé de côté.
 /// - Objet que l'agenda ne peut pas reprendre : laissé de côté, revu
-///   quand il change, jamais supprimé du serveur.
+///   quand il change, jamais supprimé du serveur. S'il porte aussi la
+///   part de l'autre lien ([`FetchedResource::foreign_part`]), il n'est
+///   jamais réécrit non plus, même relié et modifié ici depuis.
+/// - Ressource inchangée à réécrire ou supprimer : relue d'abord
+///   ([`hrefs_to_fetch`]) ; si elle porte la part de l'autre lien (liée
+///   par une version qui ne la voyait pas), elle n'est jamais écrite ; si
+///   sa lecture est remise à plus tard, l'écriture attend.
 /// - Ressource changée que le serveur n'a pas renvoyée : reliée, elle est
 ///   remise à plus tard ; nouvelle, laissée de côté.
 /// - Objet déplacé sur le serveur (ancienne ressource disparue, nouvelle
 ///   de même `UID`) : reste relié à son objet local.
 #[must_use]
-pub fn plan_sync(
+pub fn plan_sync<O: SyncObject>(
     links: &[ResourceLink],
-    local: &[LocalObject],
+    local: &[LocalObject<O>],
     remote: &[RemoteResource],
-    fetched: &[FetchedResource],
+    fetched: &[FetchedResource<O>],
     postponed: &[Href],
     now: i64,
-) -> Vec<CalendarSyncAction> {
+) -> Vec<CalendarSyncAction<O>> {
     let mut planner = Planner::new(links, local, fetched, now);
     planner.postponed = postponed.iter().collect();
     let present: HashSet<&Href> = remote.iter().map(|e| &e.href).collect();
@@ -1226,11 +1335,11 @@ pub fn plan_sync(
 }
 
 /// État du calcul de [`plan_sync`].
-struct Planner<'a> {
+struct Planner<'a, O> {
     links: HashMap<&'a Href, &'a ResourceLink>,
-    local: HashMap<&'a str, &'a LocalObject>,
-    local_order: &'a [LocalObject],
-    fetched: HashMap<&'a Href, &'a FetchedResource>,
+    local: HashMap<&'a str, &'a LocalObject<O>>,
+    local_order: &'a [LocalObject<O>],
+    fetched: HashMap<&'a Href, &'a FetchedResource<O>>,
     now: i64,
     /// `UID` des objets locaux reliés ou rapprochés : pas de création sur
     /// le serveur.
@@ -1242,18 +1351,18 @@ struct Planner<'a> {
     gone_by_uid: HashMap<&'a str, &'a ResourceLink>,
     /// Ressources disparues remplacées par une nouvelle.
     moved: HashSet<&'a Href>,
-    actions: Vec<CalendarSyncAction>,
+    actions: Vec<CalendarSyncAction<O>>,
 }
 
-impl<'a> Planner<'a> {
+impl<'a, O: SyncObject> Planner<'a, O> {
     fn new(
         links: &'a [ResourceLink],
-        local: &'a [LocalObject],
-        fetched: &'a [FetchedResource],
+        local: &'a [LocalObject<O>],
+        fetched: &'a [FetchedResource<O>],
         now: i64,
     ) -> Self {
-        let local_map: HashMap<&str, &LocalObject> =
-            local.iter().map(|l| (l.object.uid(), l)).collect();
+        let local_map: HashMap<&str, &LocalObject<O>> =
+            local.iter().map(|l| (l.object.sync_uid(), l)).collect();
         let taken: HashSet<&str> = links
             .iter()
             .filter(|l| l.state == ResourceState::Linked)
@@ -1275,7 +1384,7 @@ impl<'a> Planner<'a> {
         }
     }
 
-    fn run(mut self, remote: &[RemoteResource]) -> Vec<CalendarSyncAction> {
+    fn run(mut self, remote: &[RemoteResource]) -> Vec<CalendarSyncAction<O>> {
         let mut seen = HashSet::new();
         for entry in remote {
             if seen.insert(&entry.href) {
@@ -1293,7 +1402,7 @@ impl<'a> Planner<'a> {
             self.gone(link);
         }
         for local in self.local_order {
-            if !self.taken.contains(local.object.uid()) {
+            if !self.taken.contains(local.object.sync_uid()) {
                 self.actions.push(CalendarSyncAction::PushCreate {
                     local: local.clone(),
                 });
@@ -1303,7 +1412,7 @@ impl<'a> Planner<'a> {
     }
 
     /// Objet local relié à la ressource `link`.
-    fn linked_local(&self, link: &ResourceLink) -> Option<&'a LocalObject> {
+    fn linked_local(&self, link: &ResourceLink) -> Option<&'a LocalObject<O>> {
         if link.state != ResourceState::Linked {
             return None;
         }
@@ -1327,20 +1436,47 @@ impl<'a> Planner<'a> {
             }
             return;
         }
+        self.changed(link, entry);
+    }
+
+    /// Ressource connue `link` inchangée sur le serveur. Relue avant
+    /// d'être réécrite ou supprimée ([`hrefs_to_fetch`]) : si elle porte
+    /// la part de l'autre lien, elle est traitée comme changée (jamais
+    /// écrite) ; si sa lecture est remise à plus tard, elle attend.
+    fn unchanged(&mut self, link: &'a ResourceLink) {
+        match self.fetched.get(&link.href).copied() {
+            Some(resource) if resource.foreign_part => {
+                self.changed_linked(link, resource);
+            }
+            _ if self.postponed.contains(&link.href) => {
+                self.actions.push(CalendarSyncAction::Defer {
+                    href: link.href.clone(),
+                });
+            }
+            _ => self.write_unchanged(link),
+        }
+    }
+
+    fn changed(&mut self, link: Option<&'a ResourceLink>, entry: &RemoteResource) {
         let Some(resource) = self.fetched.get(&entry.href).copied() else {
             self.not_returned(link, entry);
             return;
         };
         match link {
-            Some(link) => match link.state {
-                ResourceState::Linked => match self.linked_local(link) {
-                    Some(local) => self.both(link, local, resource),
-                    None => self.deleted_changed(resource, self.now),
-                },
-                ResourceState::Deleted { at } => self.deleted_changed(resource, at),
-                ResourceState::Ignored => self.new_remote(resource),
-            },
+            Some(link) => self.changed_linked(link, resource),
             None => self.new_remote(resource),
+        }
+    }
+
+    /// Ressource connue `link`, lue à nouveau (`resource`).
+    fn changed_linked(&mut self, link: &'a ResourceLink, resource: &'a FetchedResource<O>) {
+        match link.state {
+            ResourceState::Linked => match self.linked_local(link) {
+                Some(local) => self.both(link, local, resource),
+                None => self.deleted_changed(resource, self.now),
+            },
+            ResourceState::Deleted { at } => self.deleted_changed(resource, at),
+            ResourceState::Ignored => self.new_remote(resource),
         }
     }
 
@@ -1356,13 +1492,16 @@ impl<'a> Planner<'a> {
                     entry: entry.clone(),
                     object: None,
                     last_modified: None,
+                    foreign_part: false,
                 },
             },
         };
         self.actions.push(action);
     }
 
-    fn unchanged(&mut self, link: &ResourceLink) {
+    /// Écriture sur le serveur de ce qui a changé ici pour la ressource
+    /// inchangée `link`, sur sa version connue.
+    fn write_unchanged(&mut self, link: &ResourceLink) {
         let delete = CalendarSyncAction::DeleteRemote {
             href: link.href.clone(),
             etag: link.etag.clone(),
@@ -1385,11 +1524,22 @@ impl<'a> Planner<'a> {
     }
 
     /// Objet changé sur le serveur, relié à un objet local.
-    fn both(&mut self, link: &ResourceLink, local: &LocalObject, resource: &'a FetchedResource) {
+    fn both(
+        &mut self,
+        link: &ResourceLink,
+        local: &LocalObject<O>,
+        resource: &'a FetchedResource<O>,
+    ) {
         let local_changed = local.revision != link.synced_revision;
         let remote_newer =
             newest_side(local.modified_at, resource.last_modified, self.now) == Side::Remote;
         let action = match &resource.object {
+            // Ressource qui porte aussi la part de l'autre lien : jamais
+            // réécrite, et sa version jamais retenue (une modification
+            // locale ensuite la réécrirait) ; revue à chaque passage.
+            None if resource.foreign_part => CalendarSyncAction::Defer {
+                href: resource.entry.href.clone(),
+            },
             None if local_changed && remote_newer => CalendarSyncAction::Defer {
                 href: resource.entry.href.clone(),
             },
@@ -1400,9 +1550,9 @@ impl<'a> Planner<'a> {
             },
             // Un `UID` changé sur le serveur : l'objet local n'est plus le
             // sien ; il sera recréé, l'objet du serveur repris à part.
-            Some(object) if object.uid() != local.object.uid() => {
-                self.taken.remove(local.object.uid());
-                self.claimed.remove(local.object.uid());
+            Some(object) if object.sync_uid() != local.object.sync_uid() => {
+                self.taken.remove(local.object.sync_uid());
+                self.claimed.remove(local.object.sync_uid());
                 self.new_remote(resource);
                 return;
             }
@@ -1413,8 +1563,10 @@ impl<'a> Planner<'a> {
     }
 
     /// Objet changé sur le serveur, supprimé ici à la date `at`.
-    fn deleted_changed(&mut self, resource: &'a FetchedResource, at: i64) {
-        if newest_side(at, resource.last_modified, self.now) == Side::Local {
+    fn deleted_changed(&mut self, resource: &'a FetchedResource<O>, at: i64) {
+        if !resource.foreign_part
+            && newest_side(at, resource.last_modified, self.now) == Side::Local
+        {
             self.actions.push(CalendarSyncAction::DeleteRemote {
                 href: resource.entry.href.clone(),
                 etag: resource.entry.etag.clone(),
@@ -1425,14 +1577,14 @@ impl<'a> Planner<'a> {
     }
 
     /// Objet du serveur qu'aucun objet local ne reflète encore.
-    fn new_remote(&mut self, resource: &'a FetchedResource) {
+    fn new_remote(&mut self, resource: &'a FetchedResource<O>) {
         let Some(object) = &resource.object else {
             self.actions.push(CalendarSyncAction::Ignore {
                 resource: resource.clone(),
             });
             return;
         };
-        let uid = object.uid();
+        let uid = object.sync_uid();
         // Objet déplacé sur le serveur : il reprend le lien de l'ancienne
         // ressource, disparue.
         if let Some(old) = self.gone_by_uid.get(uid).copied()
@@ -1457,8 +1609,8 @@ impl<'a> Planner<'a> {
             });
             return;
         };
-        self.taken.insert(local.object.uid());
-        let same = same_object(object, &local.object);
+        self.taken.insert(local.object.sync_uid());
+        let same = object.same_content(&local.object);
         let action = if same
             || newest_side(local.modified_at, resource.last_modified, self.now) == Side::Remote
         {
@@ -1485,7 +1637,7 @@ impl<'a> Planner<'a> {
             }
             (ResourceState::Linked, Some(local)) => {
                 // Modifié ici depuis : recréé sur le serveur.
-                self.taken.remove(local.object.uid());
+                self.taken.remove(local.object.sync_uid());
                 self.actions.push(CalendarSyncAction::Forget { href });
             }
             _ => self.actions.push(CalendarSyncAction::Forget { href }),
@@ -1494,11 +1646,14 @@ impl<'a> Planner<'a> {
 }
 
 /// Reprise ici de l'objet du serveur (rien à écrire s'ils sont égaux).
-fn pull(resource: &FetchedResource, local: &LocalObject) -> CalendarSyncAction {
+fn pull<O: SyncObject>(
+    resource: &FetchedResource<O>,
+    local: &LocalObject<O>,
+) -> CalendarSyncAction<O> {
     let same = resource
         .object
         .as_ref()
-        .is_some_and(|o| same_object(o, &local.object));
+        .is_some_and(|o| o.same_content(&local.object));
     if same {
         CalendarSyncAction::Link {
             resource: resource.clone(),
@@ -1513,7 +1668,10 @@ fn pull(resource: &FetchedResource, local: &LocalObject) -> CalendarSyncAction {
 }
 
 /// Écriture de l'objet local sur la version du serveur `resource`.
-fn push_over(resource: &FetchedResource, local: &LocalObject) -> CalendarSyncAction {
+fn push_over<O: Clone>(
+    resource: &FetchedResource<O>,
+    local: &LocalObject<O>,
+) -> CalendarSyncAction<O> {
     CalendarSyncAction::PushUpdate {
         href: resource.entry.href.clone(),
         etag: resource.entry.etag.clone(),
@@ -1534,13 +1692,13 @@ fn push_over(resource: &FetchedResource, local: &LocalObject) -> CalendarSyncAct
 ///
 /// Une écriture retenue devient [`CalendarSyncAction::Defer`].
 #[must_use]
-pub fn guard_actions(
-    actions: Vec<CalendarSyncAction>,
+pub fn guard_actions<O>(
+    actions: Vec<CalendarSyncAction<O>>,
     links: &[ResourceLink],
     calendar: &DavUrl,
     listing_complete: bool,
     writable: bool,
-) -> Vec<CalendarSyncAction> {
+) -> Vec<CalendarSyncAction<O>> {
     let linked = links
         .iter()
         .filter(|l| l.state == ResourceState::Linked)
@@ -1569,6 +1727,68 @@ pub fn guard_actions(
         .collect()
 }
 
+/// Ressources reliées à un objet illisible ici ([`LocalObjects`]) : son
+/// `UID` est parmi les illisibles, ou, si un illisible n'a pas d'`UID`
+/// lisible, tout objet relié absent des objets lus.
+fn held_by_unreadable<'a, O: SyncObject>(
+    links: &'a [ResourceLink],
+    local: &LocalObjects<O>,
+) -> HashSet<&'a Href> {
+    if local.unreadable.is_empty() && !local.unnamed {
+        return HashSet::new();
+    }
+    let readable: HashSet<&str> = local.objects.iter().map(|l| l.object.sync_uid()).collect();
+    let unreadable: HashSet<&str> = local.unreadable.iter().map(String::as_str).collect();
+    links
+        .iter()
+        .filter(|l| l.state == ResourceState::Linked)
+        .filter(|l| match l.uid.as_deref() {
+            Some(uid) if readable.contains(uid) => false,
+            Some(uid) => local.unnamed || unreadable.contains(uid),
+            None => local.unnamed,
+        })
+        .map(|l| &l.href)
+        .collect()
+}
+
+/// Garde-fou des objets illisibles ici (`local`, [`LocalObjects`]) : un
+/// objet relié que la base n'a pas pu relire n'est pas un objet supprimé
+/// ici. Toute action sur sa ressource (suppression ou réécriture sur le
+/// serveur, reprise, oubli du lien), et toute reprise d'un objet du
+/// serveur de même `UID`, devient [`CalendarSyncAction::Defer`] : rien
+/// n'est écrit d'aucun côté, l'objet est revu au prochain passage. Si
+/// l'`UID` d'un objet illisible ne se lit pas lui-même, toute ressource
+/// reliée à un objet absent ici est retenue.
+#[must_use]
+pub fn hold_unreadable<O: SyncObject>(
+    actions: Vec<CalendarSyncAction<O>>,
+    links: &[ResourceLink],
+    local: &LocalObjects<O>,
+) -> Vec<CalendarSyncAction<O>> {
+    if local.unreadable.is_empty() && !local.unnamed {
+        return actions;
+    }
+    let unreadable: HashSet<&str> = local.unreadable.iter().map(String::as_str).collect();
+    let held = held_by_unreadable(links, local);
+    actions
+        .into_iter()
+        .map(|action| {
+            let pulled_uid = match &action {
+                CalendarSyncAction::PullCreate { resource } => {
+                    resource.object.as_ref().map(SyncObject::sync_uid)
+                }
+                _ => None,
+            };
+            let hold = action.href().is_some_and(|h| held.contains(h))
+                || pulled_uid.is_some_and(|uid| unreadable.contains(uid));
+            match action.href() {
+                Some(href) if hold => CalendarSyncAction::Defer { href: href.clone() },
+                _ => action,
+            }
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Bilan et échéances
 // ---------------------------------------------------------------------------
@@ -1587,7 +1807,7 @@ pub struct CalendarSyncReport {
 
 impl CalendarSyncReport {
     /// Compte une écriture réussie.
-    pub fn count(&mut self, action: &CalendarSyncAction) {
+    pub fn count<O>(&mut self, action: &CalendarSyncAction<O>) {
         match action {
             CalendarSyncAction::PullCreate { .. }
             | CalendarSyncAction::PullUpdate { .. }

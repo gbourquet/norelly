@@ -398,6 +398,13 @@ export const commands = {
 	 */
 	readCalendarPeriod: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarPeriodDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("read_calendar_period", { first, end, zone })),
 	/**
+	 *  Tâches, faites ou non, dont l'échéance tombe du jour `first` (compris)
+	 *  au jour `end` (exclu), de minuit à minuit dans le fuseau IANA `zone` de
+	 *  l'utilisateur ; échéances rendues dans ce fuseau, dans l'ordre de
+	 *  l'agenda (par échéance, les journées entières d'abord).
+	 */
+	readCalendarTasks: (first: CivilDateDto, end: CivilDateDto, zone: string) => typedError<CalendarTaskDto[], IpcError_Serialize>(__TAURI_INVOKE("read_calendar_tasks", { first, end, zone })),
+	/**
 	 *  Disponibilités d'une réunion : celles de l'utilisateur, celles des
 	 *  participants si le serveur du compte qui organise les donne, moments
 	 *  libres pour tous et créneaux proposés.
@@ -454,12 +461,16 @@ export const commands = {
 	 *  l'interface), lit le fichier choisi et en chiffre l'import ; `None` si
 	 *  l'utilisateur annule.
 	 */
-	previewCalendarImport: (title: string, filter: string) => typedError<CalendarImportPreviewDto | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_import", { title, filter })),
+	previewCalendarImport: (title: string, filter: string) => typedError<CalendarImportPreviewDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_import", { title, filter })),
 	/**
-	 *  Importe les objets de l'aperçu `token` dans `destination`, en une
-	 *  transaction ; le plan est recalculé contre l'agenda du moment.
+	 *  Importe l'aperçu `token` : ses événements dans `destination`, ses
+	 *  tâches dans la liste `task_list`, chacun en une transaction, le plan
+	 *  recalculé contre l'agenda et la liste du moment. Chacun n'est exigé
+	 *  que si le fichier en porte (aucun agenda créé pour un fichier sans
+	 *  événement) ; un refus rend l'aperçu, qui peut être confirmé de nouveau
+	 *  (ce qui est déjà importé est alors reconnu et ignoré).
 	 */
-	applyCalendarImport: (token: number, destination: CalendarImportDestinationDto) => typedError<CalendarImportOutcomeDto, IpcError_Serialize>(__TAURI_INVOKE("apply_calendar_import", { token, destination })),
+	applyCalendarImport: (token: number, destination: CalendarImportDestinationDto | null, taskList: number | null) => typedError<CalendarImportOutcomeDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("apply_calendar_import", { token, destination, taskList })),
 	/**
 	 *  Oublie l'aperçu `token` (fenêtre fermée sans importer) : ses objets
 	 *  sont libérés. Sans effet pour un jeton périmé ou inconnu.
@@ -518,6 +529,12 @@ export const commands = {
 	 */
 	findLinkedMail: (link: MailLinkDto) => typedError<ConversationDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("find_linked_mail", { link })),
 	/**
+	 *  Préremplit la fiche d'une nouvelle tâche d'après le message `message` :
+	 *  titre (sujet sans préfixes), notes (`attribution`, puis début du texte
+	 *  cité), lien vers le mail.
+	 */
+	prepareTaskFromMessage: (message: number, attribution: string) => typedError<TaskFromMailDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("prepare_task_from_message", { message, attribution })),
+	/**
 	 *  Carte de l'invitation portée par le message `message`, heures dans le
 	 *  fuseau `zone` de l'utilisateur ; `None` s'il n'en porte pas.
 	 */
@@ -533,7 +550,7 @@ export const commands = {
 	 *  `message`, comme celui d'un fichier choisi (même jeton, confirmé par
 	 *  `apply_calendar_import`) ; `None` s'il ne propose rien.
 	 */
-	previewCalendarAttachmentImport: (message: number, part: string) => typedError<CalendarImportPreviewDto | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_attachment_import", { message, part })),
+	previewCalendarAttachmentImport: (message: number, part: string) => typedError<CalendarImportPreviewDto_Serialize | null, IpcError_Serialize>(__TAURI_INVOKE("preview_calendar_attachment_import", { message, part })),
 	/**
 	 *  Ajoute à l'agenda principal du compte l'événement de l'invitation du
 	 *  message `message`, quand sa carte le propose ; renvoie l'agenda où il
@@ -602,15 +619,16 @@ export const commands = {
 	 */
 	listReminders: (zone: string) => typedError<ReminderListDto, IpcError_Serialize>(__TAURI_INVOKE("list_reminders", { zone })),
 	/**
-	 *  Reporte de `minutes` minutes le rappel de l'occurrence désignée ;
-	 *  rappel inconnu (déjà ignoré) : `not_found`.
+	 *  Reporte de `minutes` minutes le rappel de l'occurrence désignée (ou de
+	 *  l'échéance de la tâche `task`, 0 pour un événement) ; rappel inconnu (déjà ignoré) :
+	 *  `not_found`.
 	 */
-	snoozeReminder: (calendar: number, uid: string, occurrence: string, minutes: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("snooze_reminder", { calendar, uid, occurrence, minutes })),
+	snoozeReminder: (calendar: number, task: number, uid: string, occurrence: string, minutes: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("snooze_reminder", { calendar, task, uid, occurrence, minutes })),
 	/**
-	 *  Ignore (acquitte) le rappel de l'occurrence désignée ; sans effet s'il
-	 *  l'est déjà.
+	 *  Ignore (acquitte) le rappel de l'occurrence désignée (ou de l'échéance
+	 *  de la tâche `task`, 0 pour un événement) ; sans effet s'il l'est déjà.
 	 */
-	dismissReminder: (calendar: number, uid: string, occurrence: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("dismiss_reminder", { calendar, uid, occurrence })),
+	dismissReminder: (calendar: number, task: number, uid: string, occurrence: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("dismiss_reminder", { calendar, task, uid, occurrence })),
 	/**
 	 *  Ignore tous les rappels présentés (pas ceux reportés) ; renvoie leur
 	 *  nombre.
@@ -673,11 +691,13 @@ export const commands = {
 	 */
 	forgetOnlineCalendarSearch: (account: number) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("forget_online_calendar_search", { account })),
 	/**
-	 *  Relie les agendas `calendars` (adresses proposées par la dernière
-	 *  recherche) ; `fallback_name` nomme un agenda que le serveur ne nomme
-	 *  pas. Une première synchronisation suit aussitôt.
+	 *  Relie les agendas `calendars` et les listes de tâches `task_lists`
+	 *  (adresses proposées par la dernière recherche ; des listes seulement
+	 *  est admis) ; `fallback_name` nomme un agenda que le serveur ne nomme
+	 *  pas, `task_list_fallback_name` une liste (lu seulement si des listes
+	 *  sont choisies). Une première synchronisation suit aussitôt.
 	 */
-	linkOnlineCalendars: (account: number, calendars: string[], fallbackName: string) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("link_online_calendars", { account, calendars, fallbackName })),
+	linkOnlineCalendars: (account: number, calendars: string[], fallbackName: string, taskLists: string[], taskListFallbackName: string) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("link_online_calendars", { account, calendars, fallbackName, taskLists, taskListFallbackName })),
 	/**  État de l'agenda en ligne du compte. */
 	onlineCalendarStatus: (account: number) => typedError<OnlineCalendarStatusDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("online_calendar_status", { account })),
 	/**
@@ -715,6 +735,92 @@ export const commands = {
 	 *  l'invitant si ni le serveur ni l'invitation ne le nomment).
 	 */
 	replyCalendarShare: (accountId: number, uid: string, accept: boolean) => typedError<ShareReplyDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("reply_calendar_share", { accountId, uid, accept })),
+	/**
+	 *  Listes de tâches, la liste par défaut d'abord, avec leurs nombres de
+	 *  tâches à faire et faites.
+	 */
+	listTaskLists: () => typedError<TaskListDto[], IpcError_Serialize>(__TAURI_INVOKE("list_task_lists")),
+	/**
+	 *  Crée la liste par défaut nommée `name` (« Mes tâches », dans la langue
+	 *  de l'utilisateur) si elle manque ; `true` si elle a été créée. Appelé
+	 *  au démarrage.
+	 */
+	ensureDefaultTaskList: (name: string) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("ensure_default_task_list", { name })),
+	/**  Nouvelle liste nommée `name`, reliée à rien : rien à synchroniser. */
+	createTaskList: (name: string) => typedError<TaskListDto, IpcError_Serialize>(__TAURI_INVOKE("create_task_list", { name })),
+	renameTaskList: (list: number, name: string) => typedError<null, IpcError_Serialize>(__TAURI_INVOKE("rename_task_list", { list, name })),
+	/**
+	 *  Supprime la liste et ses tâches ; renvoie leur nombre. Rien à
+	 *  synchroniser : son lien avec une liste en ligne est oublié avec elle,
+	 *  la liste du serveur reste.
+	 */
+	deleteTaskList: (list: number) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("delete_task_list", { list })),
+	/**
+	 *  Exporte la liste de tâches `id` entière (faites comprises) : prépare le
+	 *  fichier, ouvre le sélecteur d'enregistrement du système (titre et nom
+	 *  du filtre localisés par l'interface, nom proposé d'après le nom de la
+	 *  liste) et l'écrit à l'emplacement choisi ; `None` si l'utilisateur
+	 *  annule.
+	 */
+	exportTaskList: (id: number, title: string, filter: string) => typedError<TaskListExportOutcomeDto | null, IpcError_Serialize>(__TAURI_INVOKE("export_task_list", { id, title, filter })),
+	/**
+	 *  Page des tâches du premier niveau de la liste `list`, à faire (`done`
+	 *  faux) ou faites, par ordre d'ajout, après la tâche `after` ; au plus
+	 *  `limit` (borné par le domaine). Chacune avec ses sous-tâches à plat
+	 *  et son avancement (plan du domaine : un seul niveau, boucles rompues,
+	 *  parente absente au premier niveau). Échéances rendues dans le fuseau
+	 *  IANA `zone`.
+	 */
+	listTasks: (list: number, done: boolean, after: number | null, limit: number, zone: string) => typedError<TaskPageDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("list_tasks", { list, done, after, limit, zone })),
+	/**
+	 *  Tâche `task` avec ses notes complètes, échéance rendue dans le
+	 *  fuseau IANA `zone`.
+	 */
+	getTask: (task: number, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("get_task", { task, zone })),
+	/**
+	 *  Ajoute une tâche à faire en fin de la liste `list` ; une échéance avec
+	 *  heure est une heure murale du fuseau IANA `zone`.
+	 */
+	createTask: (list: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("create_task", { list, draft, zone })),
+	/**  Modifie le titre, les notes et l'échéance de la tâche `task`. */
+	updateTask: (task: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("update_task", { task, draft, zone })),
+	/**
+	 *  Coche (`done`) ou décoche la tâche `task`. Une tâche répétée cochée
+	 *  avance à son échéance suivante (calculée dans le fuseau IANA `zone`)
+	 *  et rendue telle, à faire ; l'occurrence faite est ajoutée à la liste.
+	 */
+	setTaskDone: (task: number, done: boolean, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_done", { task, done, zone })),
+	/**  Règle le niveau de priorité de la tâche `task` (`None` : aucune). */
+	setTaskPriority: (task: number, priority: TaskPriorityDto | null, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_priority", { task, priority, zone })),
+	/**  Marque la tâche `task` en cours (`on`) ou la remet à faire. */
+	setTaskInProcess: (task: number, on: boolean, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("set_task_in_process", { task, on, zone })),
+	/**
+	 *  Page des tâches de la liste `list` retenues par `filter` (aujourd'hui
+	 *  et en retard jugés dans le fuseau IANA `zone`), rangées par `order`,
+	 *  après le curseur `after` rendu par la page précédente ; au plus `limit`
+	 *  (borné par le domaine).
+	 */
+	viewTasks: (list: number, filter: TaskFilterDto, order: TaskOrderDto, after: string | null, limit: number, zone: string) => typedError<TaskViewPageDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("view_tasks", { list, filter, order, after, limit, zone })),
+	/**
+	 *  Supprime la tâche `task` et ses sous-tâches ; `false` si elle
+	 *  n'existait plus.
+	 */
+	deleteTask: (task: number) => typedError<boolean, IpcError_Serialize>(__TAURI_INVOKE("delete_task", { task })),
+	/**
+	 *  Ajoute une sous-tâche à faire à la tâche `parent`, dans sa liste ;
+	 *  ajoutée à une sous-tâche, elle rejoint la tâche du premier niveau (un
+	 *  seul niveau affiché). Échéance avec heure : heure murale du fuseau
+	 *  IANA `zone`.
+	 */
+	createSubtask: (parent: number, draft: TaskDraftDto_Deserialize, zone: string) => typedError<TaskDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("create_subtask", { parent, draft, zone })),
+	/**
+	 *  Coche la tâche `task` et ses sous-tâches encore à faire, à tous les
+	 *  niveaux ; rend le nombre de sous-tâches cochées. Une tâche répétée
+	 *  avance à son échéance suivante (calculée dans le fuseau IANA `zone`)
+	 *  comme par [`set_task_done`] : ses sous-tâches sont remises à faire, et
+	 *  le nombre rendu est celui des sous-tâches remises à faire.
+	 */
+	completeTaskWithSubtasks: (task: number, zone: string) => typedError<number, IpcError_Serialize>(__TAURI_INVOKE("complete_task_with_subtasks", { task, zone })),
 	/**  État de la recherche de mises à jour. */
 	updateStatus: () => __TAURI_INVOKE<UpdateStatusDto_Serialize>("update_status"),
 	/**
@@ -1322,17 +1428,51 @@ export type CalendarImportDestinationDto =
 { kind: "new"; owner: CalendarOwnerDto; name: string; color: string };
 
 /**  Bilan d'un import d'agenda écrit. */
-export type CalendarImportOutcomeDto = {
-	/**  Agenda de destination (créé s'il était nouveau). */
-	calendar: number,
+export type CalendarImportOutcomeDto = CalendarImportOutcomeDto_Serialize | CalendarImportOutcomeDto_Deserialize;
+
+/**  Bilan d'un import d'agenda écrit. */
+export type CalendarImportOutcomeDto_Deserialize = {
+	/**
+	 *  Agenda de destination (créé s'il était nouveau) ; absent pour un
+	 *  fichier sans événement.
+	 */
+	calendar?: number | null,
 	counts: CalendarImportCountsDto,
+	/**
+	 *  Liste de destination des tâches et leur bilan ; absents pour un
+	 *  fichier sans tâche.
+	 */
+	task_list?: number | null,
+	tasks?: CalendarImportCountsDto | null,
+};
+
+/**  Bilan d'un import d'agenda écrit. */
+export type CalendarImportOutcomeDto_Serialize = {
+	/**
+	 *  Agenda de destination (créé s'il était nouveau) ; absent pour un
+	 *  fichier sans événement.
+	 */
+	calendar: number | null,
+	counts: CalendarImportCountsDto,
+	/**
+	 *  Liste de destination des tâches et leur bilan ; absents pour un
+	 *  fichier sans tâche.
+	 */
+	task_list: number | null,
+	tasks: CalendarImportCountsDto | null,
 };
 
 /**
  *  Aperçu d'un import d'agenda : à confirmer par
  *  `apply_calendar_import(token, …)`.
  */
-export type CalendarImportPreviewDto = {
+export type CalendarImportPreviewDto = CalendarImportPreviewDto_Serialize | CalendarImportPreviewDto_Deserialize;
+
+/**
+ *  Aperçu d'un import d'agenda : à confirmer par
+ *  `apply_calendar_import(token, …)`.
+ */
+export type CalendarImportPreviewDto_Deserialize = {
 	token: number,
 	/**  Nom du fichier (ou de la pièce jointe) importé. */
 	file_name: string,
@@ -1344,6 +1484,28 @@ export type CalendarImportPreviewDto = {
 	new_calendar: CalendarImportCountsDto,
 	/**  Bilan dans chaque agenda existant, dans l'ordre de la liste. */
 	calendars: CalendarImportTargetDto[],
+	/**  Tâches du fichier ; absent s'il n'en porte aucune. */
+	tasks?: TaskImportPreviewDto | null,
+};
+
+/**
+ *  Aperçu d'un import d'agenda : à confirmer par
+ *  `apply_calendar_import(token, …)`.
+ */
+export type CalendarImportPreviewDto_Serialize = {
+	token: number,
+	/**  Nom du fichier (ou de la pièce jointe) importé. */
+	file_name: string,
+	/**  Objets lus (événements et séries). */
+	events: number,
+	/**  Événements illisibles écartés à la lecture. */
+	invalid: number,
+	/**  Bilan dans un nouvel agenda. */
+	new_calendar: CalendarImportCountsDto,
+	/**  Bilan dans chaque agenda existant, dans l'ordre de la liste. */
+	calendars: CalendarImportTargetDto[],
+	/**  Tâches du fichier ; absent s'il n'en porte aucune. */
+	tasks: TaskImportPreviewDto | null,
 };
 
 /**  Bilan d'un import dans un agenda existant. */
@@ -1570,6 +1732,22 @@ export type CalendarSubscriptionDto_Serialize = {
  */
 export type CalendarSubscriptionEventDto = {
 	calendars: number[],
+};
+
+/**
+ *  Tâche à échéance placée dans l'agenda (jamais copiée en événement) :
+ *  la tâche et sa liste, son titre (texte brut, affiché échappé), son
+ *  échéance en heure murale du fuseau de l'utilisateur
+ *  (`AAAA-MM-JJTHH:MM:SS`, minuit pour une échéance en date seule, qui
+ *  paraît sur la journée) et si elle est faite.
+ */
+export type CalendarTaskDto = {
+	id: number,
+	list: number,
+	title: string,
+	due: string,
+	all_day: boolean,
+	done: boolean,
 };
 
 /**  Compte CardDAV relié (sans mot de passe). */
@@ -2857,6 +3035,19 @@ export type ErrorCodeDto =
 "calendar_share_certificate" | 
 /**  Partage : réponse du serveur en erreur ou illisible. */
 "calendar_share_server_error" | 
+/**  Une liste de tâches porte déjà ce nom. */
+"task_list_exists" | 
+/**  La liste de tâches par défaut ne se supprime pas. */
+"task_list_default" | 
+/**  Aucune tâche à exporter dans cette liste. */
+"task_list_export_empty" | 
+/**  Liste trop grosse pour un fichier qui se réimporte. */
+"task_list_export_too_large" | 
+/**
+ *  Liste de tâches reliée à une liste du serveur en lecture seule :
+ *  ses tâches ne s'écrivent pas ici.
+ */
+"task_list_read_only" | 
 /**  Erreur interne (journalisée). */
 "internal";
 
@@ -3109,7 +3300,23 @@ export type FieldDto = "address" | "display_name" | "host" | "port" | "username"
 /**  Rappel dû désigné (occurrence, durée du report). */
 "reminder" | 
 /**  Commentaire d'une réponse à une invitation. */
-"invitation_comment";
+"invitation_comment" | 
+/**  Liste de tâches (identifiant). */
+"task_list" | 
+/**  Nom d'une liste de tâches. */
+"task_list_name" | 
+/**  Tâche (identifiant). */
+"task" | 
+/**  Titre d'une tâche. */
+"task_title" | 
+/**  Notes d'une tâche. */
+"task_notes" | 
+/**  Échéance d'une tâche. */
+"task_due" | 
+/**  Rappels d'une tâche. */
+"task_reminders" | 
+/**  Répétition d'une tâche. */
+"task_repeat";
 
 /**  Dossier d'un compte. */
 export type FolderDto = {
@@ -3719,6 +3926,10 @@ export type OnlineCalendarLinkDto = {
 	calendars: number[],
 	/**  Parmi eux, ceux en lecture seule. */
 	read_only: number[],
+	/**  Listes de tâches reliées (identifiants des listes de Norelly). */
+	task_lists: number[],
+	/**  Parmi elles, celles en lecture seule. */
+	read_only_task_lists: number[],
 };
 
 /**
@@ -3771,6 +3982,11 @@ export type OnlineCalendarSearchDto_Deserialize = {
 	 */
 	confirm_step?: string | null,
 	calendars: OnlineCalendarChoiceDto_Deserialize[],
+	/**
+	 *  Listes de tâches proposées (collections qui acceptent les tâches ;
+	 *  une collection mixte figure aussi dans `calendars`).
+	 */
+	task_lists: OnlineCalendarChoiceDto_Deserialize[],
 };
 
 /**
@@ -3792,6 +4008,11 @@ export type OnlineCalendarSearchDto_Serialize = {
 	 */
 	confirm_step: string | null,
 	calendars: OnlineCalendarChoiceDto_Serialize[],
+	/**
+	 *  Listes de tâches proposées (collections qui acceptent les tâches ;
+	 *  une collection mixte figure aussi dans `calendars`).
+	 */
+	task_lists: OnlineCalendarChoiceDto_Serialize[],
 };
 
 /**  État de l'agenda en ligne d'un compte. */
@@ -3940,10 +4161,15 @@ export type RecipientSuggestionDto_Serialize = {
 
 /**
  *  Un rappel dû, à présenter : l'occurrence (agenda, `UID`, début) et
- *  le titre de son événement (texte brut, affiché échappé).
+ *  le titre de son événement (texte brut, affiché échappé) ; ou, pour une
+ *  tâche, la tâche (`task`, `calendar` valant alors 0), son `UID`, son
+ *  échéance et son titre. Un identifiant vaut 0 quand il ne s'applique
+ *  pas.
  */
 export type ReminderAlertDto = {
 	calendar: number,
+	/**  Tâche dont l'échéance porte le rappel ; 0 pour un événement. */
+	task: number,
 	uid: string,
 	/**
 	 *  Début de l'occurrence, heure UTC `AAAA-MM-JJTHH:MM:SS` : la clé du
@@ -4368,6 +4594,66 @@ export type SiteLanguageDto = "fr" | "en";
  */
 export type SitePageDto = "home" | "guide";
 
+/**
+ *  Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+ *  supprimée (niveaux plus profonds reçus, affichés à plat).
+ */
+export type SubtaskDto = SubtaskDto_Serialize | SubtaskDto_Deserialize;
+
+/**
+ *  Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+ *  supprimée (niveaux plus profonds reçus, affichés à plat).
+ */
+export type SubtaskDto_Deserialize = {
+	task: TaskDto_Deserialize,
+	below: number,
+};
+
+/**
+ *  Une sous-tâche ; `below` : sous-tâches qu'elle emporte si elle est
+ *  supprimée (niveaux plus profonds reçus, affichés à plat).
+ */
+export type SubtaskDto_Serialize = {
+	task: TaskDto_Serialize,
+	below: number,
+};
+
+/**
+ *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »), sur toutes.
+ *  `items` n'en porte que les premières (borne du domaine) ; `hidden` :
+ *  nombre des autres, non envoyées (« + 3 autres »).
+ */
+export type SubtaskGroupDto = SubtaskGroupDto_Serialize | SubtaskGroupDto_Deserialize;
+
+/**
+ *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »), sur toutes.
+ *  `items` n'en porte que les premières (borne du domaine) ; `hidden` :
+ *  nombre des autres, non envoyées (« + 3 autres »).
+ */
+export type SubtaskGroupDto_Deserialize = {
+	parent: number,
+	done: number,
+	total: number,
+	items: SubtaskDto_Deserialize[],
+	hidden: number,
+};
+
+/**
+ *  Sous-tâches d'une tâche de la page, par ordre d'ajout, et son
+ *  avancement : `done` faites sur `total` (« 2 sur 5 »), sur toutes.
+ *  `items` n'en porte que les premières (borne du domaine) ; `hidden` :
+ *  nombre des autres, non envoyées (« + 3 autres »).
+ */
+export type SubtaskGroupDto_Serialize = {
+	parent: number,
+	done: number,
+	total: number,
+	items: SubtaskDto_Serialize[],
+	hidden: number,
+};
+
 /**  Événement de synchronisation relayé à l'interface. */
 export type SyncEventDto = SyncEventDto_Serialize | SyncEventDto_Deserialize;
 
@@ -4412,6 +4698,271 @@ export type SyncEventDto_Serialize = { kind: "folder_changed"; account: number; 
  *  de l'agenda se relit.
  */
 { kind: "calendar_changed"; account: number };
+
+/**
+ *  Saisie d'une tâche, revalidée par le domaine. `reminders` absent : la
+ *  saisie ne les propose pas, ceux de la tâche modifiée restent ; un
+ *  décalage se rapporte à l'échéance.
+ */
+export type TaskDraftDto = TaskDraftDto_Serialize | TaskDraftDto_Deserialize;
+
+/**
+ *  Saisie d'une tâche, revalidée par le domaine. `reminders` absent : la
+ *  saisie ne les propose pas, ceux de la tâche modifiée restent ; un
+ *  décalage se rapporte à l'échéance.
+ */
+export type TaskDraftDto_Deserialize = {
+	title: string,
+	notes: string,
+	due?: TaskDueDto | null,
+	/**  Mail d'où la tâche est créée ; lu à la création seulement. */
+	mail?: MailLinkDto | null,
+	/**
+	 *  Rappels saisis ; absent : ceux de la tâche sont gardés, liste vide :
+	 *  retirés.
+	 */
+	reminders?: ReminderDto[] | null,
+	/**  Répétition saisie ; `Keep` garde celle de la tâche modifiée. */
+	repeat: RepeatInputDto,
+};
+
+/**
+ *  Saisie d'une tâche, revalidée par le domaine. `reminders` absent : la
+ *  saisie ne les propose pas, ceux de la tâche modifiée restent ; un
+ *  décalage se rapporte à l'échéance.
+ */
+export type TaskDraftDto_Serialize = {
+	title: string,
+	notes: string,
+	due: TaskDueDto | null,
+	/**  Mail d'où la tâche est créée ; lu à la création seulement. */
+	mail: MailLinkDto | null,
+	/**
+	 *  Rappels saisis ; absent : ceux de la tâche sont gardés, liste vide :
+	 *  retirés.
+	 */
+	reminders: ReminderDto[] | null,
+	/**  Répétition saisie ; `Keep` garde celle de la tâche modifiée. */
+	repeat: RepeatInputDto,
+};
+
+/**  Une tâche. Textes bruts, affichés échappés. */
+export type TaskDto = TaskDto_Serialize | TaskDto_Deserialize;
+
+/**  Une tâche. Textes bruts, affichés échappés. */
+export type TaskDto_Deserialize = {
+	id: number,
+	list: number,
+	title: string,
+	/**
+	 *  Notes complètes pour une tâche lue seule (`get_task`, ou rendue
+	 *  par une écriture) ; dans une page (`list_tasks`, `view_tasks`),
+	 *  leur début seulement.
+	 */
+	notes: string,
+	/**
+	 *  Les notes sont plus longues que `notes` (page) : la fiche les
+	 *  relit par `get_task` avant de les montrer ou de les enregistrer.
+	 */
+	notes_truncated: boolean,
+	due?: TaskDueDto | null,
+	done: boolean,
+	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
+	mail?: MailLinkDto | null,
+	/**  Rappels : décalage de l'échéance (`from_end`) ou instant fixé. */
+	reminders: ReminderDto[],
+	/**
+	 *  Répétition, appliquée à l'échéance : une tâche cochée avance à
+	 *  l'échéance suivante.
+	 */
+	repeat: RepeatDto_Deserialize,
+	/**  Niveau de priorité ; absent : aucune priorité. */
+	priority?: TaskPriorityDto | null,
+	/**  « En cours ». */
+	in_process: boolean,
+};
+
+/**  Une tâche. Textes bruts, affichés échappés. */
+export type TaskDto_Serialize = {
+	id: number,
+	list: number,
+	title: string,
+	/**
+	 *  Notes complètes pour une tâche lue seule (`get_task`, ou rendue
+	 *  par une écriture) ; dans une page (`list_tasks`, `view_tasks`),
+	 *  leur début seulement.
+	 */
+	notes: string,
+	/**
+	 *  Les notes sont plus longues que `notes` (page) : la fiche les
+	 *  relit par `get_task` avant de les montrer ou de les enregistrer.
+	 */
+	notes_truncated: boolean,
+	due: TaskDueDto | null,
+	done: boolean,
+	/**  Mail d'où la tâche a été créée (lien « Ouvrir le mail d'origine »). */
+	mail: MailLinkDto | null,
+	/**  Rappels : décalage de l'échéance (`from_end`) ou instant fixé. */
+	reminders: ReminderDto[],
+	/**
+	 *  Répétition, appliquée à l'échéance : une tâche cochée avance à
+	 *  l'échéance suivante.
+	 */
+	repeat: RepeatDto_Serialize,
+	/**  Niveau de priorité ; absent : aucune priorité. */
+	priority: TaskPriorityDto | null,
+	/**  « En cours ». */
+	in_process: boolean,
+};
+
+/**
+ *  Échéance d'une tâche : un jour, ou un jour et une heure murale du
+ *  fuseau de l'utilisateur.
+ */
+export type TaskDueDto = { kind: "day"; date: CivilDateDto } | { kind: "at"; at: CivilDateTimeDto };
+
+/**
+ *  Filtre de la vue Tâches : à faire, aujourd'hui, en retard, terminées,
+ *  toutes.
+ */
+export type TaskFilterDto = "open" | "today" | "overdue" | "done" | "all";
+
+/**  Préremplissage de la fiche d'une tâche créée depuis un mail. */
+export type TaskFromMailDto = TaskFromMailDto_Serialize | TaskFromMailDto_Deserialize;
+
+/**  Préremplissage de la fiche d'une tâche créée depuis un mail. */
+export type TaskFromMailDto_Deserialize = {
+	/**  Sujet sans ses préfixes de réponse ou de transfert. */
+	title: string,
+	/**  Attribution reçue (expéditeur, date), suivie du début du texte cité. */
+	notes: string,
+	/**  Absent si le mail n'a pas de `Message-ID`. */
+	mail?: MailLinkDto | null,
+};
+
+/**  Préremplissage de la fiche d'une tâche créée depuis un mail. */
+export type TaskFromMailDto_Serialize = {
+	/**  Sujet sans ses préfixes de réponse ou de transfert. */
+	title: string,
+	/**  Attribution reçue (expéditeur, date), suivie du début du texte cité. */
+	notes: string,
+	/**  Absent si le mail n'a pas de `Message-ID`. */
+	mail: MailLinkDto | null,
+};
+
+/**  Tâches d'un fichier importé : à confirmer avec ses événements. */
+export type TaskImportPreviewDto = {
+	/**  Tâches lues. */
+	tasks: number,
+	/**  Tâches illisibles écartées à la lecture. */
+	invalid: number,
+	/**  Bilan dans chaque liste, la liste par défaut d'abord. */
+	lists: TaskImportTargetDto[],
+};
+
+/**  Bilan d'un import de tâches dans une liste. */
+export type TaskImportTargetDto = {
+	list: number,
+	/**  Nom de la liste (texte brut, affiché échappé). */
+	name: string,
+	/**  Liste par défaut (« Mes tâches »), proposée d'office. */
+	is_default: boolean,
+	counts: CalendarImportCountsDto,
+};
+
+/**  Liste de tâches, avec ses nombres de tâches à faire et faites. */
+export type TaskListDto = {
+	id: number,
+	/**  Texte brut, affiché échappé. */
+	name: string,
+	/**  « Mes tâches » : renommable, jamais supprimée. */
+	default: boolean,
+	open: number,
+	done: number,
+	/**
+	 *  Reliée à une liste du serveur en lecture seule : ses tâches se
+	 *  lisent sans se créer, se modifier, se cocher ni se supprimer ici.
+	 */
+	read_only: boolean,
+};
+
+/**  Liste de tâches exportée. */
+export type TaskListExportOutcomeDto = {
+	/**  Tâches écrites. */
+	tasks: number,
+	/**  Nom du fichier écrit. */
+	file_name: string,
+};
+
+/**  Tri de la vue Tâches : ordre d'ajout, échéance, priorité. */
+export type TaskOrderDto = "added" | "due" | "priority";
+
+/**
+ *  Page de tâches du premier niveau ; `next` : identifiant à repasser
+ *  comme `after` pour la page suivante, absent à la fin. `subtasks` : les
+ *  sous-tâches de celles qui en ont, à plat (un seul niveau affiché).
+ */
+export type TaskPageDto = TaskPageDto_Serialize | TaskPageDto_Deserialize;
+
+/**
+ *  Page de tâches du premier niveau ; `next` : identifiant à repasser
+ *  comme `after` pour la page suivante, absent à la fin. `subtasks` : les
+ *  sous-tâches de celles qui en ont, à plat (un seul niveau affiché).
+ */
+export type TaskPageDto_Deserialize = {
+	tasks: TaskDto_Deserialize[],
+	next?: number | null,
+	subtasks: SubtaskGroupDto_Deserialize[],
+};
+
+/**
+ *  Page de tâches du premier niveau ; `next` : identifiant à repasser
+ *  comme `after` pour la page suivante, absent à la fin. `subtasks` : les
+ *  sous-tâches de celles qui en ont, à plat (un seul niveau affiché).
+ */
+export type TaskPageDto_Serialize = {
+	tasks: TaskDto_Serialize[],
+	next: number | null,
+	subtasks: SubtaskGroupDto_Serialize[],
+};
+
+/**
+ *  Niveau de priorité d'une tâche (la valeur reçue d'un serveur est
+ *  gardée tant que le niveau ne change pas).
+ */
+export type TaskPriorityDto = "high" | "normal" | "low";
+
+/**
+ *  Page de tâches du premier niveau filtrée et triée ; `next` : curseur
+ *  opaque à repasser comme `after` pour la page suivante, absent à la
+ *  fin. `subtasks` : les sous-tâches de celles qui en ont, comme
+ *  [`TaskPageDto`].
+ */
+export type TaskViewPageDto = TaskViewPageDto_Serialize | TaskViewPageDto_Deserialize;
+
+/**
+ *  Page de tâches du premier niveau filtrée et triée ; `next` : curseur
+ *  opaque à repasser comme `after` pour la page suivante, absent à la
+ *  fin. `subtasks` : les sous-tâches de celles qui en ont, comme
+ *  [`TaskPageDto`].
+ */
+export type TaskViewPageDto_Deserialize = {
+	tasks: TaskDto_Deserialize[],
+	next?: string | null,
+	subtasks: SubtaskGroupDto_Deserialize[],
+};
+
+/**
+ *  Page de tâches du premier niveau filtrée et triée ; `next` : curseur
+ *  opaque à repasser comme `after` pour la page suivante, absent à la
+ *  fin. `subtasks` : les sous-tâches de celles qui en ont, comme
+ *  [`TaskPageDto`].
+ */
+export type TaskViewPageDto_Serialize = {
+	tasks: TaskDto_Serialize[],
+	next: string | null,
+	subtasks: SubtaskGroupDto_Serialize[],
+};
 
 /**  Période, en heures locales (`AAAA-MM-JJTHH:MM:SS`) du fuseau demandé. */
 export type TimeSlotDto = {

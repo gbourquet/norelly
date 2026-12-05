@@ -12,6 +12,7 @@ import { IpcFailure } from "../lib/errors";
 
 const alert: ReminderAlertDto = {
   calendar: 1,
+  task: 0,
   uid: "a@norelly",
   occurrence: "2026-12-02T09:00:00",
   start: "2026-12-02T10:00:00",

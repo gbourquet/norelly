@@ -51,6 +51,7 @@ fn proposal() -> EventInput {
 
 fn message(method: Method, input: EventInput) -> ItipMessage {
     ItipMessage::new(DecodedCalendar {
+        tasks: Default::default(),
         method: Some(method),
         objects: vec![object(input)],
         skipped: 0,

@@ -19,6 +19,7 @@ import {
   addTestAccount,
   barAction,
   openContextMenu,
+  markContact,
   openMenu,
   pickFile,
   removeTestAccount,
@@ -164,6 +165,7 @@ describe("import du carnet", () => {
   });
 
   it("supprime les contacts importés", async () => {
+    let marked = 0;
     for (const name of [
       "Élodie Cézanne",
       "Marc Durand",
@@ -171,7 +173,7 @@ describe("import du carnet", () => {
       "Alice Martin",
       "support@evil.example",
     ]) {
-      await row(name).$('input[type="checkbox"]').click();
+      await markContact(name, true, ++marked);
     }
     // Trop étroite, la barre range la suppression dans « Plus… ».
     await openMenu(

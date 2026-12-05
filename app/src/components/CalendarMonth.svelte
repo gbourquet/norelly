@@ -3,11 +3,13 @@
   // événements en barres, les autres dans leur jour, « +N autres » quand
   // un jour ne peut pas tout montrer. Un clic sur un numéro de jour ou
   // sur « +N autres » ouvre ce jour dans la vue jour ; un clic sur un
-  // événement l'ouvre (`onOpen`). Tout le texte d'un événement est affiché
-  // échappé.
+  // événement l'ouvre (`onOpen`). Les tâches à échéance paraissent dans
+  // leur jour, à cocher ou à ouvrir (`onOpenTask`). Tout le texte d'un
+  // événement est affiché échappé.
   import { m } from "../lib/paraglide/messages.js";
   import type { CalendarState } from "../lib/calendar.svelte";
-  import type { CalendarOccurrence } from "../lib/ipc/api";
+  import type { CalendarOccurrence, CalendarTaskDto } from "../lib/ipc/api";
+  import CalendarTask from "./CalendarTask.svelte";
   import { monthWeekLayout } from "../lib/calendar-month";
   import { addDays, startOfMonth } from "../lib/calendar-dates";
   import { formatDay, formatTime } from "../lib/calendar-format";
@@ -16,9 +18,11 @@
     calendar: CalendarState;
     /** Clic sur un événement. */
     onOpen?: (occurrence: CalendarOccurrence) => void;
+    /** Clic sur une tâche. */
+    onOpenTask?: (task: CalendarTaskDto) => void;
   }
 
-  let { calendar, onOpen }: Props = $props();
+  let { calendar, onOpen, onOpenTask }: Props = $props();
 
   const locale = $derived(calendar.locale);
   const weeks = $derived(calendar.gridWeeks);
@@ -41,15 +45,40 @@
 
   /** L'occurrence d'origine est gardée telle quelle : c'est elle qu'on
    * ouvre. */
-  const events = $derived(
-    calendar.occurrences.map((occurrence, i) => ({
+  type MonthEntry =
+    | {
+        key: string;
+        start: string;
+        end: string;
+        all_day: boolean;
+        occurrence: CalendarOccurrence;
+        task?: undefined;
+      }
+    | {
+        key: string;
+        start: string;
+        end: string;
+        all_day: boolean;
+        task: CalendarTaskDto;
+        occurrence?: undefined;
+      };
+  const events = $derived<MonthEntry[]>([
+    ...calendar.occurrences.map((occurrence, i) => ({
       key: String(i),
       start: occurrence.start,
       end: occurrence.end,
       all_day: occurrence.all_day,
       occurrence,
     })),
-  );
+    // Une tâche est une étiquette de son jour, jamais une barre.
+    ...calendar.tasks.map((task) => ({
+      key: `t${task.id}`,
+      start: task.due,
+      end: task.due,
+      all_day: false,
+      task,
+    })),
+  ]);
   const layouts = $derived(weeks.map((days) => monthWeekLayout(events, days, rows)));
 
   function colorOf(o: CalendarOccurrence): { background: string; text: string } | null {
@@ -122,33 +151,48 @@
         {/each}
         <ul class="events">
           {#each layout?.items.filter((i) => i.visible) ?? [] as item (item.key)}
-            {@const o = item.event.occurrence}
-            {@const color = colorOf(o)}
-            <li
-              class="item"
-              class:bar={item.bar}
-              class:starts-before={item.startsBefore}
-              class:ends-after={item.endsAfter}
-              style:grid-column="{item.first + 1} / {item.last + 2}"
-              style:grid-row={item.row + 1}
-              style:--event-bg={color?.background ?? "var(--color-accent)"}
-              style:--event-text={color?.text ?? "var(--color-text-on-accent)"}
-            >
-              <button
-                class="event-button"
-                class:pending={o.pending}
-                type="button"
-                title={label(o)}
-                aria-label={m.event_open({ event: label(o, true) })}
-                onclick={() => onOpen?.(o)}
+            {#if item.event.task !== undefined}
+              <li
+                class="item task-item"
+                style:grid-column="{item.first + 1} / {item.last + 2}"
+                style:grid-row={item.row + 1}
               >
-                {#if !item.bar}
-                  <span class="dot" aria-hidden="true"></span>
-                  <span class="time">{formatTime(o.start, locale)}</span>
-                {/if}
-                <span class="event-title">{titleOf(o)}</span>
-              </button>
-            </li>
+                <CalendarTask
+                  task={item.event.task}
+                  {locale}
+                  onToggle={(t) => void calendar.toggleTask(t)}
+                  onOpen={(t) => onOpenTask?.(t)}
+                />
+              </li>
+            {:else if item.event.occurrence !== undefined}
+              {@const o = item.event.occurrence}
+              {@const color = colorOf(o)}
+              <li
+                class="item"
+                class:bar={item.bar}
+                class:starts-before={item.startsBefore}
+                class:ends-after={item.endsAfter}
+                style:grid-column="{item.first + 1} / {item.last + 2}"
+                style:grid-row={item.row + 1}
+                style:--event-bg={color?.background ?? "var(--color-accent)"}
+                style:--event-text={color?.text ?? "var(--color-text-on-accent)"}
+              >
+                <button
+                  class="event-button"
+                  class:pending={o.pending}
+                  type="button"
+                  title={label(o)}
+                  aria-label={m.event_open({ event: label(o, true) })}
+                  onclick={() => onOpen?.(o)}
+                >
+                  {#if !item.bar}
+                    <span class="dot" aria-hidden="true"></span>
+                    <span class="time">{formatTime(o.start, locale)}</span>
+                  {/if}
+                  <span class="event-title">{titleOf(o)}</span>
+                </button>
+              </li>
+            {/if}
           {/each}
           {#each layout?.more ?? [] as count, d (d)}
             {#if count > 0}
@@ -285,6 +329,10 @@
 
   .item:hover {
     background: var(--color-hover);
+  }
+
+  .item.task-item:hover {
+    background: transparent;
   }
 
   .event-button {

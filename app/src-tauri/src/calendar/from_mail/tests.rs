@@ -17,14 +17,14 @@ Content-Type: text/plain; charset=utf-8\r\n\
 \r\n\
 On se voit jeudi ?\r\n";
 
-fn code<T: std::fmt::Debug>(r: Result<T, IpcError>) -> (ErrorCodeDto, Option<FieldDto>) {
+pub(crate) fn code<T: std::fmt::Debug>(r: Result<T, IpcError>) -> (ErrorCodeDto, Option<FieldDto>) {
     match r {
         Err(e) => (e.code, e.field),
         Ok(v) => panic!("erreur attendue : {v:?}"),
     }
 }
 
-fn link(t: &TestApp, message_id: &str) -> MailLinkDto {
+pub(crate) fn link(t: &TestApp, message_id: &str) -> MailLinkDto {
     MailLinkDto {
         account: id32(t.account.get()).unwrap_or_else(|e| panic!("{e:?}")),
         message_id: message_id.into(),
@@ -33,7 +33,7 @@ fn link(t: &TestApp, message_id: &str) -> MailLinkDto {
 
 /// Le premier message de la boîte de réception, avec son corps complet ;
 /// son identifiant local.
-async fn downloaded(t: &TestApp) -> u32 {
+pub(crate) async fn downloaded(t: &TestApp) -> u32 {
     let store = &t.state().mail.store;
     let found = store
         .find_message(t.account, "m1@example.com")

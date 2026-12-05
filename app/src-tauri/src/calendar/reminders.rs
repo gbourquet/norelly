@@ -6,7 +6,8 @@
 //! processus résident. Il émet [`ReminderEventDto`], dont les
 //! notifications sont décidées par le domaine (séparées ou regroupées) ;
 //! l'interface en compose le texte (titre et heure) et appelle
-//! `show_notification`, qui le revalide (ADR-015). Les clés reçues (agenda, `UID`, début de
+//! `show_notification`, qui le revalide (ADR-015). Un rappel de tâche
+//! (échéance d'une tâche) est désigné par la tâche au lieu de l'agenda. Les clés reçues (agenda, `UID`, début de
 //! l'occurrence), la durée d'un report et le fuseau sont revalidés par le
 //! domaine ; aucun texte destiné à l'utilisateur (ADR-011).
 
@@ -20,13 +21,15 @@ use norelly_calendar::{CalcardExpander, JiffTimeZones};
 use norelly_domain::calendar::agenda::CalendarId;
 use norelly_domain::calendar::event::check_uid;
 use norelly_domain::calendar::reminder::{
-    Reminder, ReminderAnchor, ReminderKey, ReminderNotification, ReminderTrigger, SnoozeDelay,
-    reminder_notifications,
+    Reminder, ReminderAnchor, ReminderKey, ReminderNotification, ReminderSource, ReminderTrigger,
+    SnoozeDelay, reminder_notifications,
 };
 use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId};
 use norelly_domain::ports::{StoreError, TimeZones};
+use norelly_domain::tasks::page::TaskId;
 use norelly_sqlite::calendar::SqliteCalendarStore;
 use norelly_sqlite::reminders::SqliteReminderStore;
+use norelly_sqlite::tasks::SqliteTaskStore;
 use tauri::State;
 
 use crate::ipc::{
@@ -36,8 +39,14 @@ use crate::ipc::{
 use crate::state::AppState;
 
 /// Rappels de l'application : stockage SQLite, développement réel des
-/// séries.
-pub type AppReminders = Reminders<SqliteCalendarStore, CalcardExpander, SqliteReminderStore>;
+/// séries, tâches à échéance, base des fuseaux.
+pub type AppReminders = Reminders<
+    SqliteCalendarStore,
+    CalcardExpander,
+    SqliteReminderStore,
+    SqliteTaskStore<JiffTimeZones>,
+    JiffTimeZones,
+>;
 
 /// Rappels et pilotage du planificateur.
 #[derive(Debug)]
@@ -49,19 +58,26 @@ pub struct ReminderServices {
 
 impl ReminderServices {
     #[must_use]
-    pub fn new(calendar: SqliteCalendarStore, store: SqliteReminderStore) -> Self {
+    pub fn new(
+        calendar: SqliteCalendarStore,
+        store: SqliteReminderStore,
+        tasks: SqliteTaskStore<JiffTimeZones>,
+    ) -> Self {
         Self {
             reminders: Arc::new(Reminders {
                 query: calendar,
                 expander: CalcardExpander,
                 store,
+                tasks,
+                zones: JiffTimeZones,
             }),
             control: Arc::new(ReminderControl::new(TimeZoneId::utc())),
             started: AtomicBool::new(false),
         }
     }
 
-    /// Les événements ont changé : le planificateur recalcule son réveil.
+    /// Les événements ou les tâches ont changé : le planificateur
+    /// recalcule son réveil.
     pub fn changed(&self) {
         self.control.changed();
     }
@@ -179,12 +195,18 @@ fn user_zone(raw: &str) -> Result<TimeZoneId, IpcError> {
     Ok(zone)
 }
 
-/// Clé d'un rappel reçue de l'interface, revalidée.
-fn key_of(calendar: u32, uid: &str, occurrence: &str) -> Result<ReminderKey, IpcError> {
+/// Clé d'un rappel reçue de l'interface, revalidée : la tâche `task` si
+/// elle n'est pas 0, l'agenda `calendar` sinon.
+fn key_of(calendar: u32, task: u32, uid: &str, occurrence: &str) -> Result<ReminderKey, IpcError> {
     let invalid = || IpcError::invalid(FieldDto::Reminder);
     check_uid(uid).map_err(|_| invalid())?;
+    let source = if task == 0 {
+        ReminderSource::Calendar(CalendarId::new(i64::from(calendar)).ok_or_else(invalid)?)
+    } else {
+        ReminderSource::Task(TaskId::new(i64::from(task)).ok_or_else(invalid)?)
+    };
     Ok(ReminderKey {
-        calendar: CalendarId::new(i64::from(calendar)).ok_or_else(invalid)?,
+        source,
         uid: uid.to_owned(),
         occurrence_start: parse_utc(occurrence).ok_or_else(invalid)?,
     })
@@ -199,8 +221,13 @@ pub(crate) fn alert_dto(
         .to_local(zone, view.key.occurrence_start)
         .map_err(|_| IpcError::invalid(FieldDto::TimeZone))?
         .local;
+    let (calendar, task) = match view.key.source {
+        ReminderSource::Calendar(id) => (id32(id.get())?, 0),
+        ReminderSource::Task(id) => (0, id32(id.get())?),
+    };
     Ok(ReminderAlertDto {
-        calendar: id32(view.key.calendar.get())?,
+        calendar,
+        task,
         uid: view.key.uid.clone(),
         occurrence: view.key.occurrence_start.to_utc().to_string(),
         start: start.to_string(),
@@ -301,18 +328,20 @@ pub async fn list_reminders(
     list_dto(&list, &zone)
 }
 
-/// Reporte de `minutes` minutes le rappel de l'occurrence désignée ;
-/// rappel inconnu (déjà ignoré) : `not_found`.
+/// Reporte de `minutes` minutes le rappel de l'occurrence désignée (ou de
+/// l'échéance de la tâche `task`, 0 pour un événement) ; rappel inconnu (déjà ignoré) :
+/// `not_found`.
 #[tauri::command]
 #[specta::specta]
 pub async fn snooze_reminder(
     state: State<'_, AppState>,
     calendar: u32,
+    task: u32,
     uid: String,
     occurrence: String,
     minutes: u32,
 ) -> Result<(), IpcError> {
-    let key = key_of(calendar, &uid, &occurrence)?;
+    let key = key_of(calendar, task, &uid, &occurrence)?;
     let delay = SnoozeDelay::minutes(minutes).map_err(|_| IpcError::invalid(FieldDto::Reminder))?;
     let services = &state.reminders;
     let found = services
@@ -327,17 +356,18 @@ pub async fn snooze_reminder(
     Ok(())
 }
 
-/// Ignore (acquitte) le rappel de l'occurrence désignée ; sans effet s'il
-/// l'est déjà.
+/// Ignore (acquitte) le rappel de l'occurrence désignée (ou de l'échéance
+/// de la tâche `task`, 0 pour un événement) ; sans effet s'il l'est déjà.
 #[tauri::command]
 #[specta::specta]
 pub async fn dismiss_reminder(
     state: State<'_, AppState>,
     calendar: u32,
+    task: u32,
     uid: String,
     occurrence: String,
 ) -> Result<(), IpcError> {
-    let key = key_of(calendar, &uid, &occurrence)?;
+    let key = key_of(calendar, task, &uid, &occurrence)?;
     state
         .reminders
         .reminders

@@ -8,7 +8,11 @@
   // dernière synchronisation, « Synchroniser maintenant » et « Délier ».
   import Modal from "./Modal.svelte";
   import type { OnlineCalendarState } from "../lib/online-calendar.svelte";
-  import type { OnlineCalendarFailureDto, OnlineCalendarReportDto } from "../lib/ipc/api";
+  import type {
+    OnlineCalendarChoiceDto,
+    OnlineCalendarFailureDto,
+    OnlineCalendarReportDto,
+  } from "../lib/ipc/api";
   import { longDate } from "../lib/format";
 
   interface Props {
@@ -44,7 +48,8 @@
   }
 
   async function link(): Promise<void> {
-    if (await form.link(m.online_calendar_fallback_name())) onSynced(null);
+    if (await form.link(m.online_calendar_fallback_name(), m.online_calendar_list_fallback_name()))
+      onSynced(null);
   }
 
   async function sync(): Promise<void> {
@@ -74,6 +79,16 @@
       {#if linkInfo.read_only.length > 0}
         <span class="skipped">
           {m.online_calendar_read_only_count({ count: linkInfo.read_only.length })}
+        </span>
+      {/if}
+      {#if linkInfo.task_lists.length > 0}
+        <span>{m.online_calendar_linked_lists({ count: linkInfo.task_lists.length })}</span>
+      {/if}
+      {#if linkInfo.read_only_task_lists.length > 0}
+        <span class="skipped">
+          {m.online_calendar_read_only_lists_count({
+            count: linkInfo.read_only_task_lists.length,
+          })}
         </span>
       {/if}
     </p>
@@ -191,35 +206,56 @@
           >
         </label>
       {/if}
-      {#if form.choices !== null}
+      {#snippet choiceRow(
+        choice: OnlineCalendarChoiceDto,
+        checked: boolean,
+        toggle: () => void,
+        unnamed: string,
+      )}
+        <label>
+          <input type="checkbox" {checked} onchange={toggle} disabled={form.busy} />
+          {#if choice.color !== null}
+            <span class="swatch" style:background={choice.color.background} aria-hidden="true"
+            ></span>
+          {/if}
+          <span class="text">
+            <span class="name">{choice.name || unnamed}</span>
+            {#if choice.default || !choice.writable}
+              <span class="hint">
+                {[
+                  choice.default ? m.online_calendar_default() : null,
+                  choice.writable ? null : m.online_calendar_read_only(),
+                ]
+                  .filter((t) => t !== null)
+                  .join(" · ")}
+              </span>
+            {/if}
+          </span>
+        </label>
+      {/snippet}
+      {#if form.choices !== null && form.choices.length > 0}
         <fieldset class="choices">
           <legend>{m.online_calendar_choices()}</legend>
           {#each form.choices as choice (choice.url)}
-            <label>
-              <input
-                type="checkbox"
-                checked={form.chosen.includes(choice.url)}
-                onchange={() => form.toggle(choice.url)}
-                disabled={form.busy}
-              />
-              {#if choice.color !== null}
-                <span class="swatch" style:background={choice.color.background} aria-hidden="true"
-                ></span>
-              {/if}
-              <span class="text">
-                <span class="name">{choice.name || m.online_calendar_unnamed()}</span>
-                {#if choice.default || !choice.writable}
-                  <span class="hint">
-                    {[
-                      choice.default ? m.online_calendar_default() : null,
-                      choice.writable ? null : m.online_calendar_read_only(),
-                    ]
-                      .filter((t) => t !== null)
-                      .join(" · ")}
-                  </span>
-                {/if}
-              </span>
-            </label>
+            {@render choiceRow(
+              choice,
+              form.chosen.includes(choice.url),
+              () => form.toggle(choice.url),
+              m.online_calendar_unnamed(),
+            )}
+          {/each}
+        </fieldset>
+      {/if}
+      {#if form.listChoices !== null && form.listChoices.length > 0}
+        <fieldset class="choices">
+          <legend>{m.online_calendar_list_choices()}</legend>
+          {#each form.listChoices as choice (choice.url)}
+            {@render choiceRow(
+              choice,
+              form.chosenLists.includes(choice.url),
+              () => form.toggleList(choice.url),
+              m.online_calendar_unnamed_list(),
+            )}
           {/each}
         </fieldset>
       {/if}

@@ -136,6 +136,7 @@ la section **Listes** (ou celle dont le menu est ouvert par un clic droit).
 | Nouvel événement | `Maj+C` |
 | Créer un événement | palette |
 | Afficher les rappels | palette |
+| Afficher ou masquer les tâches dans l'agenda | palette |
 
 `Alt+←` et `Alt+→` reculent ou avancent d'une semaine dans les vues
 **Semaine** et **Planning**, d'un jour dans la vue **Jour**, d'un mois
@@ -143,6 +144,17 @@ dans la vue **Mois**. `1`, `2`, `3` et `4` ouvrent aussi l'agenda s'il
 n'est pas affiché ; `Ctrl+1` revient au courrier. Dans l'agenda, `/` place
 le curseur dans le champ **Rechercher dans l'agenda** ; `Échap` ferme la
 recherche.
+
+## Tâches
+
+| Action | Raccourci |
+|---|---|
+| Ouvrir les tâches | `Ctrl+3` |
+| Nouvelle liste de tâches | palette |
+| Créer une tâche | palette |
+
+Dans les tâches, le champ **Ajouter une tâche** ajoute la tâche tapée à
+la liste choisie avec `Entrée`. Voir [Tâches](tasks.md).
 
 ## Invitations
 

@@ -27,6 +27,7 @@ fn codec() -> FakeCalendarCodec {
     FakeCalendarCodec::new(
         Vec::new(),
         DecodedCalendar {
+            tasks: Default::default(),
             method: None,
             objects: Vec::new(),
             skipped: 0,

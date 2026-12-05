@@ -131,6 +131,10 @@ Les tâches restent sur cet ordinateur.
   l'échéance en a une. Elle se distingue d'un événement : bordure en
   pointillés, icône de liste, case à cocher. Elle n'est jamais recopiée
   en événement.
+- Dans les affichages **Jour** et **Semaine**, une tâche à heure fixe et
+  un événement à la même heure se partagent la largeur du jour, côte à
+  côte, comme deux événements qui se chevauchent : aucun des deux titres
+  n'est masqué.
 - Sa case la coche ou la décoche depuis l'agenda ; une tâche faite y
   reste, barrée. Un clic sur son titre ouvre la fenêtre **Tâche**.
 - Le bouton **Tâches** de la barre de l'agenda masque ou affiche les

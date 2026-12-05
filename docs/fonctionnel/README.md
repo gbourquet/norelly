@@ -65,6 +65,10 @@ Norelly est un client de messagerie **IMAP/SMTP** de bureau, pour
   du réseau ;
 - recherche en plein texte dans tous les messages ;
 - notifie les nouveaux messages ;
+- tient un agenda : rendez-vous, invitations par mail, import et export,
+  abonnements, synchronisation avec l'agenda en ligne du compte et
+  partage ;
+- tient des listes de tâches, avec échéances, rappels et sous-tâches ;
 - en français et en anglais.
 
 ### Ce que Norelly ne fait pas (aujourd'hui)
@@ -79,9 +83,12 @@ Norelly est un client de messagerie **IMAP/SMTP** de bureau, pour
   des messages.
 - **Pas de chiffrement des données locales par Norelly** : elles sont
   protégées par le chiffrement du disque, s'il est activé sur l'ordinateur.
-- **Pas d'agenda ni de filtres** ; le carnet d'adresses se synchronise
-  avec un serveur de contacts (CardDAV), mais pas avec Google Contacts ni
-  iCloud.
+- **Pas de filtres** (tri automatique des messages reçus).
+- **Agenda en ligne de Google et de Microsoft pas encore pris en
+  charge** : l'agenda ne se synchronise pas avec Google Agenda, ni avec
+  celui d'Outlook.com ou de Microsoft 365.
+- Le carnet d'adresses se synchronise avec un serveur de contacts, mais
+  pas avec Google Contacts ni iCloud.
 - **Pas de macOS** ni de version mobile.
 - **Pas de télémétrie**, ni de rapport de plantage automatique.
 

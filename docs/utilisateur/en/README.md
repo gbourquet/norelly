@@ -54,11 +54,15 @@ mode in the Windows or Linux settings.
    write to them.
 5. [Viewing your calendar](calendar.md): the week, a day, adding,
    changing or deleting an appointment, going to a date.
-6. [Keeping track of your tasks](tasks.md): add, tick off, add notes or
+6. [Invitations and meetings](invitations.md): reply to an invitation,
+   invite people, find a free time.
+7. [Managing your calendars](calendars.md): show, create, import,
+   export, share a calendar, find it on your other devices.
+8. [Keeping track of your tasks](tasks.md): add, tick off, add notes or
    a due date, sort into lists.
-7. [What to do when an error message appears](errors.md)
-8. [Frequently asked questions](faq.md)
-9. [Keyboard shortcuts cheat sheet](shortcuts.md)
+9. [What to do when an error message appears](errors.md)
+10. [Frequently asked questions](faq.md)
+11. [Keyboard shortcuts cheat sheet](shortcuts.md)
 
 ## Three tips to get started
 

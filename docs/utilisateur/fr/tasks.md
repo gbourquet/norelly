@@ -166,7 +166,7 @@ Si votre fournisseur offre un agenda en ligne, ses listes de tâches
 (celles de votre téléphone) peuvent venir dans Norelly : ouvrez
 **Agenda en ligne…** dans le menu **⋯** de votre compte, cherchez les
 agendas, laissez cochées les listes de tâches voulues, puis cliquez sur
-**Relier** (voir [l'agenda](calendar.md)). Chaque liste devient une
+**Relier** (voir [Gérer vos agendas](calendars.md)). Chaque liste devient une
 liste ici ; vos ajouts, vos modifications et les tâches cochées partent
 sur le serveur quelques secondes après, et ce que vous faites sur votre
 téléphone arrive ici.

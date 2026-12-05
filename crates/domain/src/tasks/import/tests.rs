@@ -159,6 +159,33 @@ fn piece_jointe_ajoute_sans_rappels_et_ne_remplace_rien() {
     assert!(plan.create[0].input().extra.as_str().contains("VALARM"));
 }
 
+/// Les rappels lus dans le modèle (rapportés à l'échéance ou à un instant
+/// fixé) sont ceux de l'expéditeur : retirés d'une pièce jointe, gardés
+/// d'un fichier choisi.
+#[test]
+fn piece_jointe_retire_aussi_les_rappels_du_modele() {
+    use crate::calendar::reminder::{Reminder, ReminderAnchor, ReminderTrigger};
+    let mut input = task("a", "Rapport", 1, "20250601T100000Z").input().clone();
+    input.reminders = vec![
+        Reminder::new(ReminderTrigger::Relative {
+            anchor: ReminderAnchor::End,
+            offset_seconds: -900,
+        })
+        .unwrap(),
+        Reminder::new(ReminderTrigger::Absolute(
+            Instant::from_unix_seconds(1_749_492_000).unwrap(),
+        ))
+        .unwrap(),
+    ];
+    let incoming = [Task::from_stored(input).unwrap()];
+
+    let plan = plan_task_import(&incoming, &[], ImportSource::MailAttachment);
+    assert_eq!(plan.create[0].input().reminders, vec![]);
+
+    let plan = plan_task_import(&incoming, &[], ImportSource::File);
+    assert_eq!(plan.create[0].input().reminders.len(), 2);
+}
+
 #[test]
 fn uids_des_taches_une_fois_chacun() {
     let incoming = [

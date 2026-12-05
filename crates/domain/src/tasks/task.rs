@@ -265,11 +265,13 @@ impl Task {
         Self(input)
     }
 
-    /// La même tâche sans ses rappels (`VALARM`, gardés parmi ses
-    /// propriétés inconnues) : mêmes champs, propriétés plus courtes.
+    /// La même tâche sans aucun rappel, lu dans le modèle (échéance,
+    /// instant fixé) ou gardé parmi ses propriétés inconnues (`VALARM`) :
+    /// ceux d'une tâche reçue sont ceux de l'expéditeur.
     #[must_use]
-    pub fn without_alarms(&self) -> Self {
+    pub fn without_reminders(&self) -> Self {
         let mut input = self.0.clone();
+        input.reminders.clear();
         input.extra = input.extra.without_alarms();
         Self(input)
     }

@@ -204,7 +204,7 @@ fn adopt(task: &Task, known: Option<&Task>, source: ImportSource) -> Task {
     let task = task.with_mail_link(link);
     match source {
         ImportSource::File => task,
-        ImportSource::MailAttachment => task.without_alarms(),
+        ImportSource::MailAttachment => task.without_reminders(),
     }
 }
 

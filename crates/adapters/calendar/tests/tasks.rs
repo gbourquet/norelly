@@ -438,3 +438,52 @@ fn fichier_de_taches_des_scenarios_lu() {
     assert!(milk.is_done());
     assert_eq!(decoded.tasks.skipped, 0);
 }
+
+/// Une tâche reçue en pièce jointe est ajoutée sans aucun rappel de
+/// l'expéditeur, ni lu dans le modèle (échéance, instant fixé) ni gardé
+/// opaque ; importée d'un fichier choisi, elle les garde tous.
+#[test]
+fn piece_jointe_importee_sans_les_rappels_de_l_expediteur() {
+    use norelly_domain::calendar::import::ImportSource;
+    use norelly_domain::tasks::import::plan_task_import;
+    let decoded = ICalendarCodec
+        .decode(&calendar(
+            "BEGIN:VTODO\r\nUID:a@t\r\nSUMMARY:Rapport\r\nDUE:20250610T090000Z\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT15M\r\n\
+             DESCRIPTION:Texte de l'expéditeur\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20250609T180000Z\r\n\
+             DESCRIPTION:Texte de l'expéditeur\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\n\
+             DESCRIPTION:Texte de l'expéditeur\r\nEND:VALARM\r\n\
+             END:VTODO\r\n",
+        ))
+        .unwrap();
+    let incoming = &decoded.tasks.tasks;
+
+    let plan = plan_task_import(incoming, &[], ImportSource::MailAttachment);
+    let [task] = plan.create.as_slice() else {
+        panic!("une tâche ajoutée : {plan:?}");
+    };
+    assert_eq!(task.input().reminders, vec![]);
+    let written = String::from_utf8(
+        ICalendarCodec
+            .encode_task(task, Instant::from_unix_seconds(0).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!written.contains("VALARM"), "{written}");
+    assert!(!written.contains("expéditeur"), "{written}");
+
+    let plan = plan_task_import(incoming, &[], ImportSource::File);
+    let [task] = plan.create.as_slice() else {
+        panic!("une tâche ajoutée : {plan:?}");
+    };
+    assert_eq!(task.input().reminders.len(), 2);
+    let written = String::from_utf8(
+        ICalendarCodec
+            .encode_task(task, Instant::from_unix_seconds(0).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(written.matches("BEGIN:VALARM").count(), 3, "{written}");
+}

@@ -5,6 +5,7 @@ import {
   bandSpan,
   inBand,
   layoutColumns,
+  layoutDay,
   timedSegments,
 } from "./calendar-layout";
 
@@ -91,6 +92,47 @@ describe("chevauchements d'une journée", () => {
 });
 
 const days = ["2026-11-30", "2026-12-01", "2026-12-02"];
+
+describe("tâches à heure fixe parmi les événements", () => {
+  const task = (key: string, due: string) => ({ key, due: at(due) });
+  const day = (events: ReturnType<typeof item>[], tasks: ReturnType<typeof task>[]) =>
+    Object.fromEntries(layoutDay(events, tasks).map((p) => [p.key, [p.column, p.columns, p.span]]));
+
+  it("une tâche et un événement simultanés se partagent la largeur", () => {
+    expect(day([item("réunion", "13:00", "14:00")], [task("rapport", "13:00")])).toEqual({
+      réunion: [0, 2, 1],
+      rapport: [1, 2, 1],
+    });
+  });
+
+  it("une tâche au milieu d'un événement ne le recouvre pas", () => {
+    expect(day([item("réunion", "13:00", "14:00")], [task("rapport", "13:30")])).toEqual({
+      réunion: [0, 2, 1],
+      rapport: [1, 2, 1],
+    });
+  });
+
+  it("une tâche seule occupe toute la largeur, même près d'un événement", () => {
+    expect(day([item("réunion", "13:00", "14:00")], [task("rapport", "14:00")])).toEqual({
+      réunion: [0, 1, 1],
+      rapport: [0, 1, 1],
+    });
+  });
+
+  it("une tâche occupe la hauteur de sa pastille : deux échéances proches côte à côte", () => {
+    expect(day([], [task("a", "13:00"), task("b", "13:20")])).toEqual({
+      a: [0, 2, 1],
+      b: [1, 2, 1],
+    });
+  });
+
+  it("une tâche juste avant minuit reste dans la journée", () => {
+    expect(day([item("veille", "23:30", "23:59")], [task("tard", "23:45")])).toEqual({
+      veille: [0, 2, 1],
+      tard: [1, 2, 1],
+    });
+  });
+});
 
 describe("répartition sur les jours affichés", () => {
   it("un événement dans la journée donne un segment", () => {

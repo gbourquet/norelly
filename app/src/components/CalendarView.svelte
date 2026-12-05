@@ -30,7 +30,7 @@
     bandRows,
     bandSpan,
     inBand,
-    layoutColumns,
+    layoutDay,
     timedSegments,
     type Segment,
   } from "../lib/calendar-layout";
@@ -185,14 +185,20 @@
     });
     return days.map((day) => {
       const items = perDay.get(day) ?? [];
+      const tasks = calendar
+        .tasksOn(day)
+        .filter((t) => !t.all_day)
+        .map((task) => ({ key: `task:${task.id}`, task, due: dueMinutes(task.due) }));
       const placed = new Map(
-        layoutColumns(
+        layoutDay(
           items.map((x) => ({ key: x.key, start: x.segment.start, end: x.segment.end })),
+          tasks.map((t) => ({ key: t.key, due: t.due })),
         ).map((p) => [p.key, p]),
       );
       return {
         day,
         events: items.map((x) => ({ ...x, place: placed.get(x.key) })),
+        tasks: tasks.map((t) => ({ ...t, place: placed.get(t.key) })),
       };
     });
   });
@@ -719,10 +725,16 @@
                 {/if}
               </li>
             {/each}
-            {#each calendar.tasksOn(column.day).filter((t) => !t.all_day) as task (task.id)}
-              <li class="timed-task" style:top={pct(dueMinutes(task.due))}>
+            {#each column.tasks as item (item.key)}
+              {@const place = item.place}
+              <li
+                class="timed-task"
+                style:top={pct(item.due)}
+                style:left="{((place?.column ?? 0) / (place?.columns ?? 1)) * 100}%"
+                style:width="{((place?.span ?? 1) / (place?.columns ?? 1)) * 100}%"
+              >
                 <CalendarTask
-                  {task}
+                  task={item.task}
                   {locale}
                   onToggle={(t) => void calendar.toggleTask(t)}
                   onOpen={(t) => onOpenTask?.(t)}
@@ -1096,10 +1108,8 @@
      événements, du côté droit de la colonne. */
   .timed-task {
     position: absolute;
-    right: 2px;
     z-index: 2;
     display: flex;
-    width: calc(100% - var(--space-4));
     height: var(--space-5);
   }
 

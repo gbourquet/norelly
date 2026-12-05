@@ -359,7 +359,19 @@ async fn cocher_et_supprimer_avec_les_sous_taches() {
     assert_eq!(below, vec![1, 0, 0], "a emporte g s'il est supprimé");
 
     // Cocher avec les sous-tâches : les deux encore à faire.
-    assert_eq!(edit.complete_with_subtasks(parent.id, now()).await, Ok(2));
+    let complete = CompleteTask {
+        store: &store,
+        zones: &FakeTimeZones,
+        expander: &FakeRecurrenceExpander::default(),
+    };
+    let utc = TimeZoneId::utc();
+    let checked = complete
+        .with_subtasks(parent.id, now(), "inutile@t", &utc)
+        .await
+        .unwrap();
+    assert_eq!(checked.subtasks, 2);
+    assert_eq!(checked.done, None);
+    assert_eq!(checked.task, read.task(parent.id).await.unwrap());
     for id in [parent.id, a.id, b.id, g.id] {
         assert!(read.task(id).await.unwrap().task.is_done());
     }
@@ -384,9 +396,93 @@ async fn cocher_et_supprimer_avec_les_sous_taches() {
     assert!(read.task(b.id).await.is_err());
     assert_eq!(edit.delete(parent.id).await, Ok(false));
     assert_eq!(
-        edit.complete_with_subtasks(parent.id, now()).await,
+        complete
+            .with_subtasks(parent.id, now(), "inutile@t", &utc)
+            .await,
         Err(TaskFailure::Store(TaskStoreError::UnknownTask))
     );
+}
+
+#[tokio::test]
+async fn tache_repetee_cochee_remet_ses_sous_taches_a_faire() {
+    let store = InMemoryTaskStore::default();
+    let mine = with_default(&store).await;
+    let zones = FakeTimeZones;
+    let expander = FakeRecurrenceExpander::default();
+    let edit = EditTasks {
+        store: &store,
+        zones: &zones,
+    };
+    let complete = CompleteTask {
+        store: &store,
+        zones: &zones,
+        expander: &expander,
+    };
+    let read = ReadTasks { query: &store };
+    let utc = TimeZoneId::utc();
+    let outline = |filter| {
+        read.outline(
+            mine.id,
+            view(filter, TaskOrder::Added),
+            None,
+            TaskPageSize::new(10),
+        )
+    };
+
+    // Chaque jour : « Ménage », avec sa liste de contrôle.
+    let mut draft = TaskDraft::new("Ménage");
+    draft.due = Some(june(10));
+    draft.repeat = Repeat::Simple(SimpleRepeat::new(RepeatFrequency::Daily));
+    let chore = edit.create(mine.id, "menage@t", draft).await.unwrap();
+    let dust = edit
+        .create_subtask(chore.id, "poussiere@t", TaskDraft::new("Poussière"))
+        .await
+        .unwrap();
+    let floor = edit
+        .create_subtask(chore.id, "sol@t", TaskDraft::new("Sol"))
+        .await
+        .unwrap();
+    // Une sous-tâche cochée seule le reste jusqu'à l'avance.
+    edit.set_done(dust.id, true, now()).await.unwrap();
+    assert!(read.task(dust.id).await.unwrap().task.is_done());
+
+    // Cocher la tâche, avec ou sans les sous-tâches : elle avance, et ses
+    // sous-tâches sont remises à faire.
+    let checked = complete
+        .with_subtasks(chore.id, now(), "fait-1@t", &utc)
+        .await
+        .unwrap();
+    assert_eq!(checked.subtasks, 1, "la seule cochée");
+    assert_eq!(checked.task.task.input().due, Some(june(11)));
+    assert!(!checked.task.task.is_done());
+    for id in [dust.id, floor.id] {
+        let sub = read.task(id).await.unwrap().task;
+        assert!(!sub.is_done(), "remise à faire");
+        assert_eq!(sub.parent(), Some("menage@t"), "toujours rattachée");
+    }
+    let open = outline(TaskFilter::Open).await.unwrap();
+    assert_eq!(entry_ids(&open), vec![(chore.id, vec![dust.id, floor.id])]);
+    assert_eq!(
+        open.entries.first().map(|entry| entry.progress),
+        Some(SubtaskProgress { done: 0, total: 2 })
+    );
+    // L'occurrence faite, parmi les terminées, sans sous-tâches.
+    let done = checked.done.unwrap();
+    assert_eq!(done.task.uid(), "fait-1@t");
+    assert_eq!(
+        entry_ids(&outline(TaskFilter::Done).await.unwrap()),
+        vec![(done.id, vec![])]
+    );
+
+    // Par la case de la tâche : même chose.
+    edit.set_done(floor.id, true, now()).await.unwrap();
+    let checked = complete
+        .execute(chore.id, now(), "fait-2@t", &utc)
+        .await
+        .unwrap();
+    assert_eq!(checked.subtasks, 1);
+    assert_eq!(checked.task.task.input().due, Some(june(12)));
+    assert!(!read.task(floor.id).await.unwrap().task.is_done());
 }
 
 #[tokio::test]

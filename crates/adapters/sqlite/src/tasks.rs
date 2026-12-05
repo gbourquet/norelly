@@ -408,11 +408,17 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
         id: TaskId,
         next: &Task,
         done: &Task,
+        subtasks: &[StoredTask],
     ) -> Result<StoredTask, TaskStoreError> {
-        let next_data = record::encode(next)?;
         let done_data = record::encode(done)?;
-        let (next_keys, done_keys) = (self.keys(next), self.keys(done));
-        let (next, done) = (next.clone(), done.clone());
+        let done_keys = self.keys(done);
+        let done = done.clone();
+        // La tâche avancée puis ses sous-tâches, chacune à sa place.
+        let replaced = std::iter::once((id, next))
+            .chain(subtasks.iter().map(|sub| (sub.id, &sub.task)))
+            .map(|(row, task)| Ok((row, record::encode(task)?, self.keys(task), task.clone())))
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        let next = next.clone();
         self.db
             .run(move |c| {
                 let tx = c.transaction().map_err(store_error)?;
@@ -428,30 +434,48 @@ impl<Z: TimeZones> TaskStore for SqliteTaskStore<Z> {
                 if is_list_read_only(&tx, list)? {
                     return Ok(Err(TaskStoreError::ReadOnlyList));
                 }
-                if next.uid() == done.uid()
-                    || uid_taken(&tx, list, next.uid(), Some(id))?
-                    || uid_taken(&tx, list, done.uid(), Some(id))?
-                {
+                // Un refus abandonne la transaction : rien n'est écrit.
+                for (row, ..) in &replaced {
+                    let found = tx
+                        .query_row(
+                            "SELECT 1 FROM tasks WHERE id = ?1 AND list_id = ?2",
+                            params![row.get(), list],
+                            |_| Ok(()),
+                        )
+                        .optional()
+                        .map_err(store_error)?;
+                    if found.is_none() {
+                        return Ok(Err(TaskStoreError::UnknownTask));
+                    }
+                }
+                if next.uid() == done.uid() || uid_taken(&tx, list, done.uid(), Some(id))? {
                     return Ok(Err(TaskStoreError::DuplicateUid));
                 }
-                tx.execute(
-                    "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
-                     parent_uid = ?6, due_day = ?7, priority_rank = ?8, due_local = ?9, \
-                     due_at = ?10 WHERE id = ?1",
-                    params![
-                        id.get(),
-                        next.uid(),
-                        next.is_done(),
-                        next_data,
-                        next.input().extra.as_str(),
-                        next.parent(),
-                        due_day_of(&next),
-                        next_keys.priority_rank,
-                        next_keys.due_local,
-                        next_keys.due_at
-                    ],
-                )
-                .map_err(store_error)?;
+                for (row, _, _, task) in &replaced {
+                    if uid_taken(&tx, list, task.uid(), Some(*row))? {
+                        return Ok(Err(TaskStoreError::DuplicateUid));
+                    }
+                }
+                for (row, data, keys, task) in &replaced {
+                    tx.execute(
+                        "UPDATE tasks SET uid = ?2, done = ?3, data = ?4, extra = ?5, \
+                         parent_uid = ?6, due_day = ?7, priority_rank = ?8, due_local = ?9, \
+                         due_at = ?10 WHERE id = ?1",
+                        params![
+                            row.get(),
+                            task.uid(),
+                            task.is_done(),
+                            data,
+                            task.input().extra.as_str(),
+                            task.parent(),
+                            due_day_of(task),
+                            keys.priority_rank,
+                            keys.due_local,
+                            keys.due_at
+                        ],
+                    )
+                    .map_err(store_error)?;
+                }
                 tx.execute(
                     "INSERT INTO tasks (list_id, uid, done, data, extra, parent_uid, due_day, \
                      priority_rank, due_local, due_at) \

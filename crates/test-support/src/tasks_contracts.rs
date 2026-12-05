@@ -492,6 +492,7 @@ impl TaskStore for InMemoryTaskStore {
         id: TaskId,
         next: &Task,
         done: &Task,
+        subtasks: &[StoredTask],
     ) -> Result<StoredTask, TaskStoreError> {
         let mut state = self.state();
         let list = state
@@ -501,14 +502,31 @@ impl TaskStore for InMemoryTaskStore {
             .map(|stored| stored.list)
             .ok_or(TaskStoreError::UnknownTask)?;
         state.check_writable(list)?;
+        // Tout est vérifié avant la moindre écriture : un refus n'écrit rien.
+        if subtasks.iter().any(|sub| {
+            !state
+                .tasks
+                .iter()
+                .any(|stored| stored.id == sub.id && stored.list == list)
+        }) {
+            return Err(TaskStoreError::UnknownTask);
+        }
         if next.uid() == done.uid()
             || state.uid_taken(list, next.uid(), Some(id))
             || state.uid_taken(list, done.uid(), Some(id))
+            || subtasks
+                .iter()
+                .any(|sub| state.uid_taken(list, sub.task.uid(), Some(sub.id)))
         {
             return Err(TaskStoreError::DuplicateUid);
         }
-        if let Some(stored) = state.tasks.iter_mut().find(|stored| stored.id == id) {
-            stored.task = next.clone();
+        for (target, task) in
+            std::iter::once((id, next)).chain(subtasks.iter().map(|sub| (sub.id, &sub.task)))
+        {
+            if let Some(stored) = state.tasks.iter_mut().find(|stored| stored.id == target) {
+                stored.task = task.clone();
+            }
+            state.sync.written(target);
         }
         state.last_task += 1;
         let added = StoredTask {
@@ -517,6 +535,7 @@ impl TaskStore for InMemoryTaskStore {
             task: done.clone(),
         };
         state.tasks.push(added.clone());
+        state.sync.written(added.id);
         Ok(added)
     }
 }
@@ -762,31 +781,83 @@ where
     done.parent = Some("projet@norelly.test".to_owned());
     let done = task(done).completed_at(task_stamp());
 
+    // Une autre tâche de la liste remise à faire avec elle (une sous-tâche
+    // pour le domaine ; le stockage ne fait que la remplacer), telle
+    // qu'enregistrée maintenant.
+    let Some(other) = store.task(other.id).await? else {
+        panic!("tâche enregistrée");
+    };
+    let reset = StoredTask {
+        task: other.task.reopened(),
+        ..other.clone()
+    };
+    let subtasks = [reset.clone()];
+
     // Refus sans effet : tâche inconnue, UID déjà pris dans la liste.
     assert_eq!(
-        store.advance_task(unknown_task(), &next, &done).await,
+        store
+            .advance_task(unknown_task(), &next, &done, &subtasks)
+            .await,
         Err(TaskStoreError::UnknownTask)
+    );
+    let missing = StoredTask {
+        id: unknown_task(),
+        ..reset.clone()
+    };
+    assert_eq!(
+        store
+            .advance_task(repeating.id, &next, &done, &[reset.clone(), missing])
+            .await,
+        Err(TaskStoreError::UnknownTask),
+        "sous-tâche inconnue"
     );
     let mut taken = done.input().clone();
     taken.uid = other.task.uid().to_owned();
     assert_eq!(
-        store.advance_task(repeating.id, &next, &task(taken)).await,
+        store
+            .advance_task(repeating.id, &next, &task(taken), &subtasks)
+            .await,
         Err(TaskStoreError::DuplicateUid)
     );
     assert_eq!(
-        store.advance_task(repeating.id, &next, &next).await,
+        store
+            .advance_task(repeating.id, &next, &next, &subtasks)
+            .await,
         Err(TaskStoreError::DuplicateUid),
         "même UID pour les deux"
+    );
+    let stolen = StoredTask {
+        task: task(next.input().clone()),
+        ..reset.clone()
+    };
+    assert_eq!(
+        store
+            .advance_task(repeating.id, &next, &done, &[stolen])
+            .await,
+        Err(TaskStoreError::DuplicateUid),
+        "sous-tâche à l'UID d'une autre tâche"
     );
     assert_eq!(
         store.task(repeating.id).await?,
         Some(repeating.clone()),
         "refus sans effet"
     );
+    assert_eq!(
+        store.task(other.id).await?,
+        Some(other.clone()),
+        "refus sans effet sur les sous-tâches"
+    );
 
-    let added = store.advance_task(repeating.id, &next, &done).await?;
+    let added = store
+        .advance_task(repeating.id, &next, &done, &subtasks)
+        .await?;
     assert_eq!(added.list, repeating.list);
     assert_eq!(added.task, done);
+    assert_eq!(
+        store.task(other.id).await?,
+        Some(reset),
+        "sous-tâche remise à faire, à sa place"
+    );
     assert!(
         created.iter().all(|stored| stored.id < added.id),
         "tâche faite en fin de liste"

@@ -35,7 +35,7 @@ use norelly_domain::tasks::page::{
     StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView,
 };
 use norelly_domain::tasks::priority::PriorityLevel;
-use norelly_domain::tasks::repeat::complete_task;
+use norelly_domain::tasks::repeat::{complete_task, subtasks_on_completion};
 use norelly_domain::tasks::subtasks::{SubtaskGroup, SubtaskProgress, TaskOutline, new_subtask};
 use norelly_domain::tasks::task::{Task, TaskError};
 
@@ -245,30 +245,6 @@ impl<S: TaskStore + TaskQuery, Z: TimeZones> EditTasks<'_, S, Z> {
         Ok(stored)
     }
 
-    /// Coche la tâche `id` et ses sous-tâches encore à faire, à tous les
-    /// niveaux (faites à l'instant `now`) ; rend le nombre de sous-tâches
-    /// cochées.
-    pub async fn complete_with_subtasks(
-        &self,
-        id: TaskId,
-        now: Instant,
-    ) -> Result<usize, TaskFailure> {
-        let stored = existing(self.store, id).await?;
-        let outline = outline_of(self.store, &stored).await?;
-        let below = self.store.tasks_by_id(&outline.descendants(id)).await?;
-        let mut checked = 0;
-        for sub in below.into_iter().filter(|sub| !sub.task.is_done()) {
-            self.store
-                .replace_task(sub.id, &sub.task.completed_at(now))
-                .await?;
-            checked += 1;
-        }
-        self.store
-            .replace_task(id, &stored.task.completed_at(now))
-            .await?;
-        Ok(checked)
-    }
-
     /// Supprime la tâche `id` et ses sous-tâches, à tous les niveaux ;
     /// `false` si elle n'existait plus.
     pub async fn delete(&self, id: TaskId) -> Result<bool, TaskFailure> {
@@ -317,6 +293,9 @@ pub struct CheckedTask {
     pub task: StoredTask,
     /// L'occurrence faite d'une tâche répétée, ajoutée à sa liste.
     pub done: Option<StoredTask>,
+    /// Sous-tâches réécrites : remises à faire (tâche répétée avancée) ou
+    /// cochées avec elle.
+    pub subtasks: usize,
 }
 
 /// Cas d'usage : cocher une tâche, répétée ou non
@@ -337,13 +316,38 @@ where
 {
     /// Coche la tâche `id` à l'instant `now` ; `done_uid` est l'`UID` de
     /// l'occurrence faite d'une tâche répétée, `floating_zone` le fuseau
-    /// de l'utilisateur.
+    /// de l'utilisateur. Une tâche répétée qui avance remet ses
+    /// sous-tâches à faire ([`subtasks_on_completion`]).
     pub async fn execute(
         &self,
         id: TaskId,
         now: Instant,
         done_uid: &str,
         floating_zone: &TimeZoneId,
+    ) -> Result<CheckedTask, TaskFailure> {
+        self.check(id, now, done_uid, floating_zone, false).await
+    }
+
+    /// Comme [`Self::execute`], en cochant aussi les sous-tâches encore à
+    /// faire, à tous les niveaux, d'une tâche qui n'avance pas (non
+    /// répétée, ou dernière occurrence).
+    pub async fn with_subtasks(
+        &self,
+        id: TaskId,
+        now: Instant,
+        done_uid: &str,
+        floating_zone: &TimeZoneId,
+    ) -> Result<CheckedTask, TaskFailure> {
+        self.check(id, now, done_uid, floating_zone, true).await
+    }
+
+    async fn check(
+        &self,
+        id: TaskId,
+        now: Instant,
+        done_uid: &str,
+        floating_zone: &TimeZoneId,
+        with_subtasks: bool,
     ) -> Result<CheckedTask, TaskFailure> {
         let mut stored = existing(self.store, id).await?;
         let completion = complete_task(
@@ -354,19 +358,38 @@ where
             self.expander,
             floating_zone,
         )?;
+        let below = if completion.next.is_some() || with_subtasks {
+            let outline = outline_of(self.store, &stored).await?;
+            self.store.tasks_by_id(&outline.descendants(id)).await?
+        } else {
+            Vec::new()
+        };
+        let subtasks = subtasks_on_completion(&completion, below, with_subtasks, now);
         let done = match completion.next {
             Some(next) => {
-                let added = self.store.advance_task(id, &next, &completion.done).await?;
+                // D'un seul tenant : la tâche avancée, ses sous-tâches
+                // remises à faire, l'occurrence faite.
+                let added = self
+                    .store
+                    .advance_task(id, &next, &completion.done, &subtasks)
+                    .await?;
                 stored.task = next;
                 Some(added)
             }
             None => {
+                for sub in &subtasks {
+                    self.store.replace_task(sub.id, &sub.task).await?;
+                }
                 self.store.replace_task(id, &completion.done).await?;
                 stored.task = completion.done;
                 None
             }
         };
-        Ok(CheckedTask { task: stored, done })
+        Ok(CheckedTask {
+            task: stored,
+            done,
+            subtasks: subtasks.len(),
+        })
     }
 }
 

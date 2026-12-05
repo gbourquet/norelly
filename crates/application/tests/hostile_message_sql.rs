@@ -3355,10 +3355,14 @@ async fn trapped_task_import_cannot_alter_the_database() -> Result<(), Box<dyn s
 
     // Cochée avec ses sous-tâches, puis supprimée avec elles (identifiants
     // liés par `json_each`).
-    assert_eq!(
-        edit.complete_with_subtasks(root, after).await?,
-        payloads.len() - 1
-    );
+    let checked = norelly_application::tasks::CompleteTask {
+        store: &store,
+        zones: &JiffTimeZones,
+        expander: &CalcardExpander,
+    }
+    .with_subtasks(root, after, "fait@norelly.test", &zone)
+    .await?;
+    assert_eq!(checked.subtasks, payloads.len() - 1);
     assert!(
         store
             .tasks_with_uids(&uids)

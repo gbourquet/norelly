@@ -521,6 +521,59 @@ where
     assert!(second.revision > first.revision);
     assert_eq!(second.object, titled("pain", "Pain complet"));
 
+    // Tâche répétée cochée : la tâche avancée, ses sous-tâches remises à
+    // faire et l'occurrence faite sont toutes à envoyer.
+    let mut input = TaskInput::new("mie");
+    input.title = "Mie".to_owned();
+    input.parent = Some("pain".to_owned());
+    let crumb = store
+        .create_task(
+            courses,
+            &Task::new(input, &FakeTimeZones).map_err(|_| fail("sous-tâche"))?,
+        )
+        .await
+        .map_err(|e| fail(&e.to_string()))?;
+    let crumb_before = local_of(store, courses, "mie")
+        .await?
+        .ok_or_else(|| fail("sous-tâche créée"))?;
+    store
+        .advance_task(
+            created.id,
+            &titled("pain", "Pain demain"),
+            &titled("pain-fait", "Pain complet"),
+            &[StoredTask {
+                task: crumb.task.reopened(),
+                ..crumb.clone()
+            }],
+        )
+        .await
+        .map_err(|e| fail(&e.to_string()))?;
+    let advanced = local_of(store, courses, "pain")
+        .await?
+        .ok_or_else(|| fail("tâche avancée"))?;
+    assert!(advanced.revision > second.revision, "tâche avancée");
+    let crumb_after = local_of(store, courses, "mie")
+        .await?
+        .ok_or_else(|| fail("sous-tâche remise à faire"))?;
+    assert!(
+        crumb_after.revision > crumb_before.revision,
+        "sous-tâche remise à faire"
+    );
+    let finished = local_of(store, courses, "pain-fait")
+        .await?
+        .ok_or_else(|| fail("occurrence faite"))?;
+    assert!(finished.revision > 0, "occurrence faite");
+    for uid in ["pain-fait", "mie"] {
+        let id = stored_task(store, courses, uid)
+            .await?
+            .ok_or_else(|| fail(uid))?
+            .id;
+        store
+            .delete_task(id)
+            .await
+            .map_err(|e| fail(&e.to_string()))?;
+    }
+
     // Reprise d'une nouvelle tâche du serveur : créée et reliée.
     let lait = entry("/cal/courses/lait.ics", "\"1\"");
     assert!(
@@ -752,7 +805,8 @@ where
             .advance_task(
                 roman.id,
                 &titled("roman", "Roman"),
-                &titled("roman-2", "Roman")
+                &titled("roman-2", "Roman"),
+                &[]
             )
             .await
             .map(|_| ()),

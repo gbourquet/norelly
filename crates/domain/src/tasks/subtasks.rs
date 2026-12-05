@@ -13,7 +13,9 @@
 //!   s'affiche au premier niveau, les autres en descendent. Le lien reçu
 //!   n'est pas modifié, seul l'affichage le rompt.
 //!
-//! Cocher une tâche propose de cocher aussi ses sous-tâches ; supprimer une
+//! Cocher une tâche propose de cocher aussi ses sous-tâches, sauf une tâche
+//! répétée, dont les sous-tâches sont remises à faire quand elle avance
+//! ([`super::repeat::subtasks_on_completion`]) ; supprimer une
 //! tâche supprime ses sous-tâches, à tous les niveaux
 //! ([`TaskOutline::descendants`]).
 

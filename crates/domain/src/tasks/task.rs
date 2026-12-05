@@ -338,6 +338,15 @@ impl Task {
         input.extra = next_sequence(&input.extra);
         Self(input)
     }
+
+    /// La même tâche remise à zéro : décochée ([`Task::reopened`]), ni en
+    /// cours ni avancée.
+    #[must_use]
+    pub(crate) fn restarted(&self) -> Self {
+        let mut input = self.reopened().0;
+        input.percent = None;
+        Self(input)
+    }
 }
 
 /// Parent reçu d'un fichier ou d'un serveur (`raw`) pour la tâche

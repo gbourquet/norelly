@@ -18,11 +18,15 @@
 //!   occurrence suivante dans [`MAX_NEXT_DUE_SEARCH_WINDOWS`] périodes de
 //!   [`MAX_EXPANSION_DAYS`] jours) : la tâche elle-même est cochée, sans
 //!   suivante.
+//! - Ses sous-tâches (`RELATED-TO` vers son `UID`, qui ne change pas)
+//!   restent les siennes et sont remises à faire quand elle avance, comme
+//!   une liste de contrôle réutilisée ([`subtasks_on_completion`]).
 //!
 //! L'échéance suivante est calculée par le port
 //! [`RecurrenceExpander`] (ADR-018), sur des périodes bornées.
 
 use super::import::next_sequence;
+use super::page::StoredTask;
 use super::task::{Task, TaskError, TaskStatus};
 use crate::calendar::event::{Event, EventInput, EventTime};
 use crate::calendar::expansion::{
@@ -108,6 +112,39 @@ pub fn complete_task(
         done,
         next: Some(Task::new(next, zones)?),
     })
+}
+
+/// Sous-tâches à réécrire quand leur tâche est cochée (`completion`, à
+/// l'instant `at`), parmi `subtasks`, ses sous-tâches à tous les niveaux :
+/// - tâche répétée avancée : ses sous-tâches servent de liste de contrôle
+///   pour la fois suivante, celles faites ou en cours sont remises à faire
+///   (sans avancement), que `with_subtasks` soit demandé ou non. Elles
+///   restent rattachées à la tâche répétée, qui garde son `UID` ;
+///   l'occurrence faite, d'un nouvel `UID`, n'en a donc aucune ;
+/// - sinon (tâche non répétée, ou dernière occurrence), avec
+///   `with_subtasks` : celles encore à faire, cochées ;
+/// - sinon, aucune.
+#[must_use]
+pub fn subtasks_on_completion(
+    completion: &Completion,
+    subtasks: Vec<StoredTask>,
+    with_subtasks: bool,
+    at: Instant,
+) -> Vec<StoredTask> {
+    let change: fn(&Task, Instant) -> Option<Task> = if completion.next.is_some() {
+        |task, _| (task.is_done() || task.is_in_process()).then(|| task.restarted())
+    } else if with_subtasks {
+        |task, at| (!task.is_done()).then(|| task.completed_at(at))
+    } else {
+        return Vec::new();
+    };
+    subtasks
+        .into_iter()
+        .filter_map(|mut stored| {
+            stored.task = change(&stored.task, at)?;
+            Some(stored)
+        })
+        .collect()
 }
 
 /// Règle de la tâche avancée d'une occurrence : une règle comptée en perd

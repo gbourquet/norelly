@@ -8,6 +8,8 @@ use crate::calendar::recurrence::{Frequency, RecurrenceRuleInput, WeekdayNum};
 use crate::calendar::repeat::{RepeatEnd, RepeatFrequency, SimpleRepeat};
 use crate::calendar::time::{Date, DateTime, Time, Weekday};
 use crate::tasks::import::next_sequence;
+use crate::tasks::list::TaskListId;
+use crate::tasks::page::{StoredTask, TaskId};
 use crate::tasks::task::TaskInput;
 
 /// Développement d'essai : les échéances `slots` (de la forme de
@@ -322,4 +324,93 @@ fn repetition_presentee_comme_celle_d_un_evenement() {
             end: RepeatEnd::Never,
         }
     );
+}
+
+/// Sous-tâche `uid` (identifiant `id`) de « Sortir les poubelles », dans
+/// l'état `status`.
+fn step(id: i64, uid: &str, status: TaskStatus) -> StoredTask {
+    let mut input = TaskInput::new(uid);
+    input.title = uid.to_owned();
+    input.parent = Some("poubelles@norelly".to_owned());
+    input.status = Some(status);
+    if status == TaskStatus::Completed {
+        input.completed = Some(at(500));
+    }
+    if status == TaskStatus::InProcess {
+        input.percent = crate::tasks::priority::TaskPercent::new(50);
+    }
+    StoredTask {
+        id: TaskId::new(id).unwrap(),
+        list: TaskListId::new(1).unwrap(),
+        task: Task::new(input, &ZoneTable).unwrap(),
+    }
+}
+
+fn steps() -> Vec<StoredTask> {
+    vec![
+        step(2, "trier", TaskStatus::Completed),
+        step(3, "rincer", TaskStatus::InProcess),
+        step(4, "sortir", TaskStatus::NeedsAction),
+    ]
+}
+
+fn ids(changed: &[StoredTask]) -> Vec<i64> {
+    changed.iter().map(|stored| stored.id.get()).collect()
+}
+
+#[test]
+fn tache_repetee_avancee_remet_ses_sous_taches_a_faire() {
+    let task = bins(june(10), Some(rule(|_| {})));
+    let expander = Slots::new(vec![june(10), june(11)], SECONDS_PER_DAY);
+    let completion = complete(&task, &expander).unwrap();
+    // Même réponse que l'on demande de cocher les sous-tâches ou non : la
+    // question n'a pas lieu d'être pour une tâche répétée.
+    for with_subtasks in [false, true] {
+        let changed = subtasks_on_completion(&completion, steps(), with_subtasks, at(1_000));
+        assert_eq!(ids(&changed), vec![2, 3], "seules les entamées changent");
+        for sub in &changed {
+            let input = sub.task.input();
+            assert_eq!(input.status, Some(TaskStatus::NeedsAction));
+            assert_eq!(input.completed, None);
+            assert_eq!(input.percent, None);
+            // Toujours rattachée à la tâche répétée, qui garde son UID.
+            assert_eq!(input.parent.as_deref(), Some("poubelles@norelly"));
+        }
+        // Révision augmentée : une ressource changée pour le serveur.
+        assert_eq!(
+            changed[0].task.input().extra,
+            next_sequence(&steps()[0].task.input().extra)
+        );
+    }
+}
+
+#[test]
+fn tache_non_repetee_cochee_avec_ses_sous_taches_sur_demande() {
+    let task = bins(june(10), None);
+    let completion = complete(&task, &Slots::new(vec![], SECONDS_PER_DAY)).unwrap();
+    let changed = subtasks_on_completion(&completion, steps(), true, at(1_000));
+    assert_eq!(ids(&changed), vec![3, 4], "celles encore à faire");
+    assert_eq!(changed[0].task, steps()[1].task.completed_at(at(1_000)));
+    assert!(changed.iter().all(|sub| sub.task.is_done()));
+    assert!(subtasks_on_completion(&completion, steps(), false, at(1_000)).is_empty());
+}
+
+#[test]
+fn derniere_occurrence_cochee_comme_une_tache_non_repetee() {
+    let task = bins(
+        june(12),
+        Some(rule(|r| r.end = RecurrenceEnd::Until(june(12)))),
+    );
+    let expander = Slots::new(vec![june(12)], SECONDS_PER_DAY);
+    let completion = complete(&task, &expander).unwrap();
+    assert_eq!(
+        ids(&subtasks_on_completion(
+            &completion,
+            steps(),
+            true,
+            at(1_000)
+        )),
+        vec![3, 4]
+    );
+    assert!(subtasks_on_completion(&completion, steps(), false, at(1_000)).is_empty());
 }

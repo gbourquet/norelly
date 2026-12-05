@@ -248,11 +248,7 @@ fn outline_dtos(
         .map(|entry| page_task_dto(&entry.stored, &mut budget, zone, zones))
         .collect::<Result<_, _>>()?;
     let mut subtasks = Vec::new();
-    for entry in page
-        .entries
-        .iter()
-        .filter(|entry| entry.progress.total > 0)
-    {
+    for entry in page.entries.iter().filter(|entry| entry.progress.total > 0) {
         subtasks.push(SubtaskGroupDto {
             parent: id32(entry.stored.id.get())?,
             done: u32::try_from(entry.progress.done).unwrap_or(u32::MAX),

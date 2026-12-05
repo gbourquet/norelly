@@ -11,8 +11,8 @@ use norelly_domain::calendar::time::{DateTime, Time};
 use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::CalendarStore;
 use norelly_domain::ports::{TaskQuery, TaskStore};
-use norelly_domain::tasks::list::{TaskList, TaskListName};
 use norelly_domain::tasks::agenda::MAX_AGENDA_TASKS;
+use norelly_domain::tasks::list::{TaskList, TaskListName};
 use norelly_domain::tasks::page::StoredTask;
 use norelly_domain::tasks::task::{Task, TaskInput};
 use norelly_test_support::calendar_contracts::{

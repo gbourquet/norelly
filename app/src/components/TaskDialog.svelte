@@ -162,8 +162,12 @@
   {onClose}
   locked={busy}
 >
+  <!-- Validation par Rust, refus affiché sous le formulaire : celle du
+       navigateur bloquerait l'envoi en silence (WebKitGTK juge parfois
+       invalide un champ de date vide). -->
   <form
     class="task-form"
+    novalidate
     onsubmit={(e) => {
       e.preventDefault();
       void submit();

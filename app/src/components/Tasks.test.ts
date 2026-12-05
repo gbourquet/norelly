@@ -458,6 +458,26 @@ describe("fenêtre de la tâche", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it("« Enregistrer » n'est pas bloqué par un champ que le navigateur juge invalide", async () => {
+    // WebKitGTK peut tenir pour invalide un champ de date vide : sans
+    // message ni bulle, l'envoi serait bloqué en silence. Rust valide.
+    const { api, tasks } = await shown();
+    const onClose = vi.fn();
+    const prefill = {
+      title: "Rapport annuel",
+      notes: "",
+      due: null,
+      mail: null,
+      repeat: { kind: "never" as const },
+    };
+    render(TaskDialog, { props: { open: true, task: null, prefill, tasks, onClose } });
+    const date = (await screen.findByLabelText("Échéance (facultatif)")) as HTMLInputElement;
+    date.setCustomValidity("jugé invalide par le navigateur");
+    await fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(api.createTask).toHaveBeenCalled());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
   it("tâche créée depuis un mail : « Ouvrir le mail d'origine », ou mail introuvable", async () => {
     const { tasks } = await shown();
     const onOpenMail = vi.fn();

@@ -90,7 +90,9 @@ Les tâches restent sur cet ordinateur.
   - **Enregistrer** garde les changements ; **Annuler** les abandonne.
 - Sous le titre d'une tâche, son échéance (« Échéance : 3 juin 2025 à
   18:00 »), sa répétition (« Se répète : Chaque semaine le mardi ») et le
-  début de ses notes.
+  début de ses notes, suivi de « … » quand elles sont plus longues ; la
+  fenêtre **Tâche** les montre en entier. Une liste aux notes très
+  nombreuses ou très longues reste rapide à afficher.
 - **Supprimer** supprime aussitôt une tâche sans sous-tâche ; avec des
   sous-tâches, il demande confirmation (voir **Sous-tâches**).
 

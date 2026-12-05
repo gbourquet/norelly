@@ -1886,6 +1886,7 @@ paramètre).
 | Stockage : rang de priorité et clé d'échéance rangés à chaque écriture (création, remplacement, import), fuseaux résolus par le port `TimeZones` ; filtre, ordre, instant courant et curseur en paramètres liés d'une seule requête (`TASK_PAGE_SQL`) ; contrat : chaque filtre et chaque ordre, pages de toute taille, égal à la page de référence | `crates/adapters/sqlite/src/tasks.rs`, `crates/adapters/sqlite/migrations/0041_taches_filtres.sql`, `crates/test-support/src/tasks_contracts.rs` (`task_store_contract`, `task_import_contract`) |
 | Cas d'usage : régler la priorité (`EditTasks::set_priority`), marquer en cours (`EditTasks::set_in_process`), page selon une vue (`ReadTasks::page`, `ReadTasks::outline`) | `crates/application/src/tasks.rs` |
 | Commandes : page filtrée et triée (`view_tasks`, instant courant pris à l'horloge, fuseau revalidé, curseur opaque revalidé : clé de tri et identifiant), niveau de priorité (`set_task_priority`), en cours (`set_task_in_process`) ; synchronisation demandée après chaque écriture (`AppState::task_list_changed`) ; niveau de priorité et « en cours » dans `TaskDto` | `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs` |
+| Notes dans une page bornées : extrait de `MAX_NOTES_EXCERPT_CHARS` caractères au plus, coupé sur une frontière de caractère, `truncated` si les notes sont plus longues ; budget de `MAX_PAGE_NOTES_BYTES` octets pour tous les extraits d'une page, tâches du premier niveau d'abord puis sous-tâches, extraits vides au-delà (`NotesBudget`) ; `list_tasks` et `view_tasks` n'envoient que l'extrait et `notes_truncated` ; notes complètes par `get_task` et dans la tâche rendue par une écriture ; les écritures (priorité, en cours, cocher, cocher avec les sous-tâches, tâche répétée avancée) partent de la tâche enregistrée, jamais du DTO de page ; la fiche **Tâche** relit la tâche (`get_task`) avant de l'afficher, son enregistrement ne peut donc pas remplacer les notes par l'extrait ; l'agenda (`read_calendar_tasks`) n'envoie pas de notes | `crates/domain/src/tasks/page.rs`, `app/src-tauri/src/tasks.rs`, `app/src-tauri/src/ipc.rs`, `app/src/lib/app.svelte.ts` (`openTask`), `app/src/components/TasksView.svelte` |
 | Interface : menus **Afficher** et **Trier par** toujours visibles au-dessus de la liste, gardés d'une liste à l'autre ; vue par défaut (à faire, ordre d'ajout) avec la section des tâches faites, autre vue relue après chaque changement ; étiquettes de priorité et « En cours » dans la liste ; **Priorité** et **En cours** dans la fenêtre **Tâche** | `app/src/lib/tasks.svelte.ts`, `app/src/components/TasksView.svelte`, `app/src/components/TaskDialog.svelte` |
 
 Vérifications : `crates/domain/src/tasks/priority.rs`,
@@ -1898,7 +1899,10 @@ Vérifications : `crates/domain/src/tasks/priority.rs`,
 `crates/adapters/sqlite/src/tasks/record.rs`,
 `crates/application/src/tasks/tests.rs`,
 `app/src-tauri/src/tasks/tests.rs` (`priorite_et_en_cours_reglables`,
-`vue_filtree_et_triee_par_pages`), `app/src/lib/tasks.test.ts`,
+`vue_filtree_et_triee_par_pages`,
+`une_page_ne_porte_qu_un_extrait_borne_des_notes`,
+`les_ecritures_partent_de_la_tache_enregistree_pas_de_l_extrait`),
+`app/src/lib/tasks.test.ts`, `app/src/lib/app-tasks.test.ts`,
 `app/src/components/Tasks.test.ts`, `app/e2e/specs/tasks.e2e.mjs`.
 
 ## Notifications des nouveaux messages

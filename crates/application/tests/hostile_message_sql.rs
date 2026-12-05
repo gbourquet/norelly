@@ -3394,6 +3394,241 @@ async fn trapped_task_import_cannot_alter_the_database() -> Result<(), Box<dyn s
     Ok(())
 }
 
+/// Titre de la tâche `n` dans la version `sequence` du fichier de tâches
+/// répétées.
+fn revised_task_title(n: usize, sequence: u32) -> String {
+    format!("{} v{sequence}", attachment_payloads()[n])
+}
+
+/// Fichier de tâches (VTODO) en version `sequence` : les tâches de
+/// [`trapped_tasks_ics`] (mêmes `UID` piégés, sous-tâches de la
+/// première), la première répétée chaque jour, titres et propriété `X-`
+/// propres à la version.
+fn revised_trapped_tasks_ics(sequence: u32) -> String {
+    let mut ics = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Piege//FR\r\n");
+    for (n, payload) in attachment_payloads().iter().enumerate() {
+        let title = ics_text(&revised_task_title(n, sequence));
+        let related = if n == 0 {
+            "RRULE:FREQ=DAILY;COUNT=3\r\n".to_owned()
+        } else {
+            format!("RELATED-TO;RELTYPE=PARENT:{}\r\n", ics_text(&task_uid(0)))
+        };
+        ics.push_str(&format!(
+            "BEGIN:VTODO\r\n\
+             UID:{}\r\n\
+             DTSTAMP:20261101T090000Z\r\n\
+             SEQUENCE:{sequence}\r\n\
+             DUE:202611{:02}T100000Z\r\n\
+             SUMMARY:{title}\r\n\
+             DESCRIPTION:{}\r\n\
+             {related}\
+             X-PIEGE:{title}\r\n\
+             END:VTODO\r\n",
+            ics_text(&task_uid(n)),
+            20 + n,
+            ics_text(payload),
+        ));
+    }
+    ics.push_str("END:VCALENDAR\r\n");
+    ics
+}
+
+/// Chemins d'écriture et de lecture des tâches que l'import ne parcourt
+/// pas, sur des tâches piégées : réimport d'un fichier choisi en version
+/// plus récente (mise à jour des tâches de même `UID`), lecture de
+/// l'agenda (tâches à échéance, faites ou non), priorité, tâche en cours,
+/// tâche répétée cochée avec ses sous-tâches remises à faire (tâche
+/// avancée, occurrence faite à l'`UID` piégé ajoutée, en une fois).
+/// `UID`, titres, notes, parente et propriétés `X-` y restent de simples
+/// données.
+#[tokio::test]
+async fn trapped_task_updates_cannot_alter_the_database() -> Result<(), Box<dyn std::error::Error>>
+{
+    use norelly_application::calendar::import::CalendarImportOrigin;
+    use norelly_application::tasks::agenda::ReadAgendaTasks;
+    use norelly_application::tasks::import::ApplyTaskImport;
+    use norelly_application::tasks::{CompleteTask, EditTasks, ManageTaskLists};
+    use norelly_calendar::{CalcardExpander, ICalendarCodec, JiffTimeZones};
+    use norelly_domain::calendar::expansion::ExpansionRange;
+    use norelly_domain::calendar::import::CalendarImportCounts;
+    use norelly_domain::calendar::time::{Instant, TimeZoneId};
+    use norelly_domain::ports::{CalendarCodec, TaskQuery, TaskStore, TaskSyncStore};
+    use norelly_domain::tasks::edit::TaskDraft;
+    use norelly_domain::tasks::list::{TaskList, TaskListName};
+    use norelly_domain::tasks::priority::PriorityLevel;
+    use norelly_sqlite::tasks::SqliteTaskStore;
+
+    let pwned = std::path::Path::new("/tmp/pwn.db");
+    let l = local("sql-injection-task-updates").await;
+    let schema_before = l.db.schema().await?;
+    let accounts = SqliteAccountRepository::new(l.db.clone());
+    let accounts_before = accounts.list().await?;
+    let payloads = attachment_payloads();
+    let uids: Vec<String> = (0..payloads.len()).map(task_uid).collect();
+    let store = SqliteTaskStore::new(l.db.clone(), JiffTimeZones);
+    let edit = EditTasks {
+        store: &store,
+        zones: &JiffTimeZones,
+    };
+
+    // Liste par défaut avec une tâche témoin qui ne doit pas bouger ;
+    // liste au nom piégé.
+    let mine = store
+        .create_task_list(
+            &TaskList {
+                name: TaskListName::new("Mes tâches")?,
+            },
+            true,
+        )
+        .await?
+        .id;
+    let witness = edit
+        .create(mine, "temoin@norelly", TaskDraft::new("Témoin"))
+        .await?;
+    let list = ManageTaskLists { store: &store }
+        .create(TaskListName::new(PAYLOADS[1])?)
+        .await?
+        .id;
+
+    // Import d'un fichier choisi, puis réimport d'une version plus
+    // récente : chaque tâche de même `UID` est mise à jour.
+    let apply = ApplyTaskImport { store: &store };
+    let counts = |added, updated| CalendarImportCounts {
+        added,
+        updated,
+        ignored: 0,
+    };
+    for (sequence, expected) in [
+        (0, counts(payloads.len(), 0)),
+        (1, counts(0, payloads.len())),
+    ] {
+        let decoded = ICalendarCodec
+            .decode(revised_trapped_tasks_ics(sequence).as_bytes())?
+            .tasks;
+        assert_eq!(decoded.tasks.len(), payloads.len());
+        assert_eq!(
+            apply
+                .execute(CalendarImportOrigin::File, &decoded, list)
+                .await?,
+            expected,
+            "version {sequence}"
+        );
+    }
+    let stored = store.tasks_with_uids(&uids).await?;
+    assert_eq!(stored.len(), payloads.len());
+    let id_of = |n: usize| {
+        stored
+            .iter()
+            .find(|s| s.task.uid() == task_uid(n))
+            .map(|s| s.id)
+            .ok_or_else(|| format!("tâche {n} absente"))
+    };
+    for (n, payload) in payloads.iter().enumerate() {
+        let found = store.task(id_of(n)?).await?.ok_or("tâche perdue")?;
+        assert_eq!(found.list, list);
+        let task = found.task.input();
+        assert_eq!(task.title, revised_task_title(n, 1), "tâche {n}");
+        assert_eq!(task.notes, *payload);
+        assert_eq!(task.parent, (n > 0).then(|| task_uid(0)));
+        assert_eq!(task.rule.is_some(), n == 0);
+        let unfolded = task.extra.as_str().replace("\r\n ", "");
+        assert!(
+            unfolded.contains(&ics_text(&revised_task_title(n, 1))),
+            "{:?}",
+            task.extra
+        );
+    }
+    let root = id_of(0)?;
+
+    // Priorité de la tâche répétée, sous-tâches cochée et en cours.
+    let prioritized = edit.set_priority(root, Some(PriorityLevel::High)).await?;
+    assert_eq!(prioritized.task.priority_level(), Some(PriorityLevel::High));
+    let zone = TimeZoneId::new("Europe/Paris")?;
+    let after = Instant::saturating_from_unix_seconds(1_795_046_400 + 5 * 86_400);
+    edit.set_done(id_of(1)?, true, after).await?;
+    let busy = edit.set_in_process(id_of(2)?, true).await?;
+    assert!(busy.task.is_in_process());
+    for (n, priority, done, in_process) in [
+        (0, Some(PriorityLevel::High), false, false),
+        (1, None, true, false),
+        (2, None, false, true),
+    ] {
+        let task = store.task(id_of(n)?).await?.ok_or("tâche perdue")?.task;
+        assert_eq!(task.priority_level(), priority, "tâche {n}");
+        assert_eq!(task.is_done(), done, "tâche {n}");
+        assert_eq!(task.is_in_process(), in_process, "tâche {n}");
+        assert_eq!(task.input().title, revised_task_title(n, 1));
+    }
+
+    // Lecture de l'agenda de novembre 2026 : toutes les tâches à échéance,
+    // faites ou non.
+    let november = ExpansionRange::new(
+        Instant::saturating_from_unix_seconds(1_793_491_200),
+        Instant::saturating_from_unix_seconds(1_793_491_200 + 30 * 86_400),
+    )?;
+    let agenda = ReadAgendaTasks {
+        query: &store,
+        zones: &JiffTimeZones,
+    };
+    let due = agenda.execute(november, &zone).await?;
+    let mut seen: Vec<String> = due.iter().map(|t| t.stored.task.uid().to_owned()).collect();
+    seen.sort();
+    let mut expected = uids.clone();
+    expected.sort();
+    assert_eq!(seen, expected);
+
+    // Tâche répétée cochée : avancée à l'échéance suivante, sous-tâches
+    // remises à faire, occurrence faite ajoutée sous un `UID` piégé.
+    let done_uid = format!("faite{}@norelly.test", PAYLOADS[0]);
+    let checked = CompleteTask {
+        store: &store,
+        zones: &JiffTimeZones,
+        expander: &CalcardExpander,
+    }
+    .execute(root, after, &done_uid, &zone)
+    .await?;
+    assert_eq!(checked.subtasks, 2, "{checked:?}");
+    let occurrence = checked.done.ok_or("occurrence faite absente")?;
+    assert_eq!(occurrence.task.uid(), done_uid);
+    assert_eq!(occurrence.list, list);
+    assert!(occurrence.task.is_done());
+    let advanced = store.task(root).await?.ok_or("tâche avancée perdue")?;
+    assert!(!advanced.task.is_done());
+    assert_eq!(advanced.task.uid(), task_uid(0));
+    assert_eq!(advanced.task.input().title, revised_task_title(0, 1));
+    for n in 1..payloads.len() {
+        let task = store.task(id_of(n)?).await?.ok_or("tâche perdue")?.task;
+        assert!(!task.is_done() && !task.is_in_process(), "tâche {n}");
+        assert_eq!(task.input().parent.as_deref(), Some(task_uid(0).as_str()));
+    }
+    let due = agenda.execute(november, &zone).await?;
+    assert_eq!(due.len(), payloads.len() + 1, "{due:?}");
+    assert!(
+        due.iter()
+            .any(|t| t.stored.task.uid() == done_uid && t.stored.task.is_done())
+    );
+
+    // Base intègre, schéma identique, rien d'autre de touché.
+    assert_eq!(l.db.integrity_problems().await?, Vec::<String>::new());
+    assert_eq!(l.db.schema().await?, schema_before, "schéma modifié");
+    assert_eq!(accounts.list().await?, accounts_before, "comptes modifiés");
+    assert!(!pwned.exists(), "ATTACH exécuté");
+    let names: Vec<String> = store
+        .task_lists()
+        .await?
+        .into_iter()
+        .map(|s| s.stored.list.name.as_str().to_owned())
+        .collect();
+    assert_eq!(names, ["Mes tâches", PAYLOADS[1]]);
+    assert_eq!(store.local_tasks(list).await?.len(), payloads.len() + 1);
+    assert_eq!(
+        store.task(witness.id).await?,
+        Some(witness),
+        "témoin modifié"
+    );
+    Ok(())
+}
+
 /// Tâche du serveur d'`UID` `uid`, titre, notes et propriété inconnue
 /// piégés par `payload`.
 fn trapped_todo(uid: &str, payload: &str) -> String {

@@ -1152,6 +1152,11 @@ l'adaptateur).
   clés refusées ; `occurrences.rs` (lecture stricte des clés).
 - Commandes des tâches (`app/src-tauri/src/tasks/tests.rs`) : tâche répétée
   aux sous-tâches avancée par la case ou par « Cocher aussi les sous-tâches ».
+- Injection SQL : `crates/application/tests/hostile_message_sql.rs`
+  (`trapped_task_updates_cannot_alter_the_database` : tâche répétée
+  piégée cochée, sous-tâches remises à faire, occurrence faite à l'`UID`
+  piégé ; réimport d'un fichier en version plus récente ; priorité et
+  tâche en cours ; lecture de l'agenda).
 - Interface : `repeat.test.ts`, `recurring-scope.test.ts`,
   `event-editor.test.ts`, `tasks.test.ts` (tâche répétée cochée sans
   question, sous-tâches remises à faire).
@@ -1245,6 +1250,9 @@ rattrapage au lancement), ADR-015 (notifications natives).
   `oversized_text_columns_are_not_loaded`).
 - Cas d'usage : `crates/application/src/tasks/agenda/tests.rs`,
   `calendar/reminders/tests.rs` (`rappels_d_une_tache_comme_ceux_d_un_evenement`).
+- Injection SQL : `crates/application/tests/hostile_message_sql.rs`
+  (`trapped_task_updates_cannot_alter_the_database` : tâches piégées
+  lues par l'agenda, faites ou non).
 - Commandes contre SQLite réel : `app/src-tauri/src/calendar/agenda_tasks/tests.rs`,
   `reminders/tests.rs` (`rappel_d_une_tache_presente_reporte_et_ignore`).
   `app/src-tauri/src/tasks/tests.rs` (`rappels_saisis_gardes_ou_retires`).

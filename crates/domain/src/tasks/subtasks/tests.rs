@@ -322,3 +322,34 @@ fn premier_niveau_filtre_et_trie_sous_taches_comprises() {
     assert_eq!(all(TaskFilter::Overdue, TaskOrder::Added), ids(&[2]));
     assert_eq!(all(TaskFilter::Done, TaskOrder::Added), ids(&[5]));
 }
+
+#[test]
+fn les_sous_taches_d_une_page_sont_bornees_toutes_ensemble() {
+    // 10 tâches du premier niveau, chacune avec MAX_SUBTASKS_SHOWN
+    // sous-tâches : plus que ce qu'une page peut montrer.
+    let per = i64::try_from(MAX_SUBTASKS_SHOWN).unwrap();
+    let mut links = Vec::new();
+    let mut tops = Vec::new();
+    for top in 0..10 {
+        let first = top * (per + 1) + 1;
+        tops.push(id(first));
+        links.push(link(first, None, false));
+        let parent = format!("u{first}");
+        links.extend((first + 1..=first + per).map(|raw| link(raw, Some(&parent), raw % 2 == 0)));
+    }
+    let outline = TaskOutline::new(links);
+    let groups = outline.page_groups(&tops);
+    assert_eq!(groups.len(), tops.len());
+    let shown: usize = groups.iter().map(|group| group.shown.len()).sum();
+    assert_eq!(shown, MAX_PAGE_SUBTASKS_SHOWN);
+    for (group, top) in groups.iter().zip(&tops) {
+        // Rien de perdu : montrées et cachées font toutes les
+        // sous-tâches, l'avancement est celui de la tâche seule.
+        assert_eq!(group.shown.len() + group.hidden, MAX_SUBTASKS_SHOWN);
+        assert_eq!(group.progress, outline.group(*top).progress);
+    }
+    // Les premières tâches de la page d'abord.
+    let full = MAX_PAGE_SUBTASKS_SHOWN / MAX_SUBTASKS_SHOWN;
+    assert!(groups[..full].iter().all(|group| group.hidden == 0));
+    assert!(groups[full..].iter().all(|group| group.shown.is_empty()));
+}

@@ -75,6 +75,12 @@ pub struct SubtaskProgress {
 /// le nombre des autres.
 pub const MAX_SUBTASKS_SHOWN: usize = 200;
 
+/// Sous-tâches montrées au plus dans toute une page, toutes tâches du
+/// premier niveau confondues : avec [`MAX_TASK_PAGE`](super::page::MAX_TASK_PAGE)
+/// tâches, titres et notes au plus long, ce qu'une page envoie à l'écran
+/// reste de quelques mégaoctets.
+pub const MAX_PAGE_SUBTASKS_SHOWN: usize = 1000;
+
 /// Sous-tâche montrée et le nombre de sous-tâches qu'elle emporte si elle
 /// est supprimée (niveaux plus profonds, affichés à plat).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,6 +259,26 @@ impl TaskOutline {
                 .collect(),
             hidden,
         }
+    }
+
+    /// Sous-tâches à montrer sous chacune des tâches `ids` d'une page
+    /// ([`Self::group`]), dans l'ordre de la page, sur un budget de
+    /// [`MAX_PAGE_SUBTASKS_SHOWN`] pour toute la page : au-delà, les
+    /// suivantes sont comptées dans `hidden` ; l'avancement reste calculé
+    /// sur toutes.
+    #[must_use]
+    pub fn page_groups(&self, ids: &[TaskId]) -> Vec<SubtaskGroup> {
+        let mut left = MAX_PAGE_SUBTASKS_SHOWN;
+        ids.iter()
+            .map(|id| {
+                let mut group = self.group(*id);
+                let keep = group.shown.len().min(left);
+                group.hidden += group.shown.len() - keep;
+                group.shown.truncate(keep);
+                left -= keep;
+                group
+            })
+            .collect()
     }
 
     fn is_done(&self, id: TaskId) -> bool {

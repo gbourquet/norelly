@@ -2,7 +2,8 @@ use super::*;
 use crate::calendar::event::tests::ZoneTable;
 use crate::calendar::time::Date;
 use crate::tasks::priority::{PriorityLevel, TaskPriority};
-use crate::tasks::task::TaskInput;
+use crate::tasks::subtasks::MAX_SUBTASKS_SHOWN;
+use crate::tasks::task::{MAX_TASK_NOTES_CHARS, TaskInput};
 
 fn day(d: u8) -> Date {
     Date::new(2025, 6, d).unwrap()
@@ -349,5 +350,63 @@ fn page_et_curseur() {
     assert_eq!(
         TaskPage::from_fetched(vec![], TaskPageSize::new(2)),
         TaskPage::default()
+    );
+}
+
+#[test]
+fn des_notes_courtes_passent_entieres() {
+    let mut budget = NotesBudget::page();
+    let short = "é".repeat(MAX_NOTES_EXCERPT_CHARS);
+    assert_eq!(
+        budget.excerpt(&short),
+        NotesExcerpt {
+            text: short.clone(),
+            truncated: false
+        }
+    );
+    assert_eq!(
+        budget.excerpt(""),
+        NotesExcerpt {
+            text: String::new(),
+            truncated: false
+        }
+    );
+}
+
+#[test]
+fn des_notes_longues_sont_coupees_sur_une_frontiere_de_caractere() {
+    let mut budget = NotesBudget::page();
+    let long = "a🦀".repeat(MAX_TASK_NOTES_CHARS / 2);
+    let excerpt = budget.excerpt(&long);
+    assert!(excerpt.truncated);
+    assert_eq!(excerpt.text.chars().count(), MAX_NOTES_EXCERPT_CHARS);
+    assert!(long.starts_with(&excerpt.text));
+}
+
+#[test]
+fn le_budget_d_une_page_borne_tous_ses_extraits() {
+    let mut budget = NotesBudget::page();
+    // 4 octets par caractère : le pire cas d'un extrait.
+    let long = "🦀".repeat(MAX_TASK_NOTES_CHARS);
+    let mut total = 0;
+    let mut empty = 0;
+    // Une page maximale : tâches du premier niveau et leurs sous-tâches.
+    for _ in 0..MAX_TASK_PAGE * (1 + MAX_SUBTASKS_SHOWN) {
+        let excerpt = budget.excerpt(&long);
+        assert!(excerpt.truncated);
+        assert!(long.starts_with(&excerpt.text));
+        total += excerpt.text.len();
+        empty += usize::from(excerpt.text.is_empty());
+    }
+    assert!(total <= MAX_PAGE_NOTES_BYTES, "{total}");
+    assert!(total > MAX_PAGE_NOTES_BYTES - 4, "{total}");
+    assert!(empty > 0);
+    // Budget épuisé : des notes vides le restent, sans être « tronquées ».
+    assert_eq!(
+        budget.excerpt(""),
+        NotesExcerpt {
+            text: String::new(),
+            truncated: false
+        }
     );
 }

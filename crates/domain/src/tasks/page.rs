@@ -366,6 +366,63 @@ impl TaskCursor {
     }
 }
 
+/// Caractères au plus de l'extrait des notes d'une tâche dans une page :
+/// la liste n'en montre que le début, les notes complètes ne se lisent
+/// que sur la tâche seule.
+pub const MAX_NOTES_EXCERPT_CHARS: usize = 200;
+
+/// Octets au plus de tous les extraits de notes d'une page : une page
+/// porte jusqu'à des dizaines de milliers de tâches (sous-tâches
+/// comprises) ; au-delà, les extraits suivants sont vides.
+pub const MAX_PAGE_NOTES_BYTES: usize = 256 * 1024;
+
+/// Extrait des notes d'une tâche dans une page ; `truncated` : les notes
+/// sont plus longues que `text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotesExcerpt {
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// Budget d'octets des extraits de notes d'une page
+/// ([`MAX_PAGE_NOTES_BYTES`]), consommé dans l'ordre où les tâches sont
+/// présentées.
+#[derive(Debug, Clone)]
+pub struct NotesBudget {
+    left: usize,
+}
+
+impl NotesBudget {
+    /// Budget d'une page.
+    #[must_use]
+    pub const fn page() -> Self {
+        Self {
+            left: MAX_PAGE_NOTES_BYTES,
+        }
+    }
+
+    /// Extrait de `notes` : leurs [`MAX_NOTES_EXCERPT_CHARS`] premiers
+    /// caractères, coupé plus court (sur une frontière de caractère) si le
+    /// budget restant ne les contient pas.
+    pub fn excerpt(&mut self, notes: &str) -> NotesExcerpt {
+        let mut end = notes
+            .char_indices()
+            .nth(MAX_NOTES_EXCERPT_CHARS)
+            .map_or(notes.len(), |(at, _)| at);
+        if end > self.left {
+            end = self.left;
+            while !notes.is_char_boundary(end) {
+                end -= 1;
+            }
+        }
+        self.left -= end;
+        NotesExcerpt {
+            text: notes[..end].to_owned(),
+            truncated: end < notes.len(),
+        }
+    }
+}
+
 /// Taille d'une page : de 1 à [`MAX_TASK_PAGE`] tâches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TaskPageSize(usize);

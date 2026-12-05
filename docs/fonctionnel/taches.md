@@ -146,6 +146,8 @@ Les tâches restent sur cet ordinateur.
   lancement, avec ceux des événements.
 - Une tâche faite ou annulée ne sonne plus ; une tâche supprimée n'a plus
   de rappel. Une tâche dont l'échéance change sonne à la nouvelle.
+- Une tâche sonne quel que soit le nombre d'autres tâches reçues ou
+  importées à échéance proche, avec ou sans rappel.
 
 ### Tâche répétée
 

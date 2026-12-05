@@ -235,9 +235,12 @@ en tête et à chaque table.
   dans la période (`TaskQuery::tasks_due`, par jour d'échéance puis ordre
   d'ajout, au plus `MAX_AGENDA_TASKS`, troncature signalée et journalisée
   sans rien des tâches). Les rappels ne lisent que les tâches qui sonnent
-  encore (ni faites, colonne `done`, ni annulées, état du JSON lu en
-  deçà de sa borne, en paramètres liés) : des tâches faites reçues en
-  masse ne masquent pas celles de l'utilisateur. Les
+  encore et ont au moins un rappel (ni faites, colonne `done`, ni
+  annulées, tableau `reminders` non vide, JSON lu en deçà de sa borne et
+  seulement s'il est valide, en paramètres liés), et toute la période,
+  page par page au curseur (jour d'échéance, identifiant) : des tâches
+  faites, sans rappel ou à rappel reçues en masse ne masquent pas celles
+  de l'utilisateur. Les
   rappels d'une tâche sont dans son JSON ; leur état dû est une ligne de
   `task_reminders` (tâche, `UID`, échéance), aux mêmes règles que
   `calendar_reminders`, supprimée avec la tâche.

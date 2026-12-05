@@ -1233,21 +1233,23 @@ rattrapage au lancement), ADR-015 (notifications natives).
 | VALARM d'un VTODO lus et écrits : affichés, rapportés à l'échéance ou à un instant fixé, dans le modèle ; les autres opaques | `crates/adapters/calendar/src/todo.rs` (`due_anchored`) |
 | Jour d'échéance tel qu'écrit, jours lus élargis de deux jours (écart entre fuseaux), tâche placée si son échéance tombe dans la période (date seule : sur la journée), ordre de l'agenda ; aucune copie en événement | `crates/domain/src/tasks/agenda.rs` (`due_day`, `DueDays`, `in_period`, `sort_agenda`) |
 | Rappels dus et prochaine échéance d'une tâche, tant qu'elle n'est ni faite ni annulée ; clé du rappel : la tâche et son échéance (`ReminderSource::Task`) | `agenda.rs` (`rings`, `task_due_reminder`, `task_next_reminder`), `crates/domain/src/calendar/reminder.rs` (`ReminderSource`) |
-| Port de requête : tâches par jour d'échéance (index `tasks.due_day`), par jour puis ordre d'ajout, au plus `MAX_AGENDA_TASKS` (`DueTasks::truncated`, journalisé sans rien des tâches) ; toutes pour l'agenda, seulement celles qui sonnent pour les rappels (`DueScope` : ni faites ni annulées, des tâches faites reçues en masse ne masquent pas les autres) ; colonnes de texte d'une tâche (JSON, propriétés inconnues, `UID`, parente) chargées seulement en deçà de leur borne, ligne écartée sinon ; état des rappels dus des tâches (`task_reminders`), mêmes règles que ceux des événements, supprimé avec la tâche | `crates/domain/src/ports.rs` (`TaskQuery::tasks_due`), `crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`, migration 42 |
-| Lecture des tâches d'une période ; passage du planificateur, présentation, report et acquittement des rappels de tâche par le même mécanisme (tâche supprimée, faite ou annulée : rappel acquitté) | `crates/application/src/tasks/agenda.rs` (`ReadAgendaTasks`), `crates/application/src/calendar/reminders.rs` |
+| Port de requête : tâches par jour d'échéance (index `tasks.due_day`), par jour puis ordre d'ajout, au plus `MAX_AGENDA_TASKS` par lecture, suite au curseur (`DueCursor`, `DueTasks::next`) ; toutes pour l'agenda (troncature journalisée sans rien des tâches), seulement celles qui sonnent et ont un rappel pour les rappels (`DueScope` : ni faites, ni annulées, au moins un rappel), lues en entier page par page par le planificateur (`for_each_due_task`) : des tâches faites, sans rappel ou à rappel reçues en masse ne masquent pas les autres ; colonnes de texte d'une tâche (JSON, propriétés inconnues, `UID`, parente) chargées seulement en deçà de leur borne, ligne écartée sinon ; état des rappels dus des tâches (`task_reminders`), mêmes règles que ceux des événements, supprimé avec la tâche | `crates/domain/src/ports.rs` (`TaskQuery::tasks_due`), `crates/adapters/sqlite/src/tasks.rs`, `reminders.rs`, migration 42 |
+| Lecture des tâches d'une période ; passage du planificateur, présentation, report et acquittement des rappels de tâche par le même mécanisme (tâche supprimée, faite ou annulée : rappel acquitté) ; une tâche à rappel sonne malgré la masse des autres (`tache_plus_tardive_sonne_malgre_la_masse_des_rappels`) | `crates/application/src/tasks/agenda.rs` (`ReadAgendaTasks`), `crates/application/src/calendar/reminders.rs` |
 | Commandes : `read_calendar_tasks` (jours et fuseau revalidés) ; rappel désigné par la tâche (`task`) au lieu de l'agenda, revalidé ; une tâche écrite ici (`AppState::task_list_changed`) recalcule les rappels | `app/src-tauri/src/calendar/agenda_tasks.rs`, `reminders.rs`, `state.rs` |
 | Rappels saisis dans la fiche d'une tâche (`TaskDraftDto.reminders` : absent garde ceux de la tâche, liste vide les retire, au plus `MAX_REMINDERS_PER_EVENT`, chacun revalidé, refus `task_reminders`) et rendus (`TaskDto.reminders`) | `app/src-tauri/src/tasks.rs` (`draft_of`, `task_dto`), `ipc.rs` |
 | Interface : choix des rappels rapportés à l'échéance (`ReminderAnchor` `due`, composant des événements réutilisé) ; tâches de la période lues avec les événements, une année pour le planning, cochables, ouvertes par leur identifiant ; réglage « Tâches » retenu (`CALENDAR_TASKS_KEY`) ; alerte d'une tâche : échéance, clé propre, ouvre la tâche | `app/src/lib/event-reminders.ts`, `tasks.svelte.ts` (`TaskReminders`), `calendar.svelte.ts`, `calendar-planning.ts` (`withTasks`), `reminders.svelte.ts` (`isTaskAlert`, `alertKey`), `app.svelte.ts` (`openTaskById`, `calendar.toggle-tasks`), `visible-actions.ts`, `components/CalendarTask.svelte`, `CalendarView.svelte`, `CalendarMonth.svelte`, `CalendarPlanning.svelte`, `TaskDialog.svelte`, `RemindersDialog.svelte` |
 
 ### Vérifications et compléments
 
-- Domaine : `crates/domain/src/tasks/agenda/tests.rs`,
+- Domaine : `crates/domain/src/tasks/agenda/tests.rs`
+  (`les_rappels_ne_lisent_que_les_taches_a_rappel`),
   `tasks/task/tests.rs` (`rappels_rapportes_a_l_echeance_ou_a_un_instant`),
   `tasks/edit.rs` (`rappels_ramenes_a_l_echeance`).
 - Traducteur : `crates/adapters/calendar/tests/tasks.rs`
   (`rappels_de_l_echeance_lus_et_reecrits`).
 - Contrats : `crates/test-support/src/tasks_contracts.rs` (`tasks_due`,
-  `due_tasks_contract`),
+  `due_tasks_contract` : tâches sans rappel en masse, pagination au
+  curseur),
   `reminder_contracts.rs` (rappel d'une tâche), joués contre les faux et
   SQLite ; montée depuis la version 40
   (`upgrading_from_v40_fills_task_due_days`), rappels supprimés avec leur

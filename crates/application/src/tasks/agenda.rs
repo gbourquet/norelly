@@ -31,9 +31,9 @@ impl<Q: TaskQuery, Z: TimeZones> ReadAgendaTasks<'_, Q, Z> {
     ) -> Result<Vec<AgendaTask>, StoreError> {
         let due = self
             .query
-            .tasks_due(DueDays::around(range), DueScope::All)
+            .tasks_due(DueDays::around(range), DueScope::All, None)
             .await?;
-        if due.truncated {
+        if due.truncated() {
             tracing::warn!(
                 max = MAX_AGENDA_TASKS,
                 "trop de tâches à échéance : les plus lointaines ne paraissent pas dans l'agenda"

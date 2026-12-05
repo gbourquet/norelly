@@ -23,12 +23,14 @@ use crate::ports::TimeZones;
 /// Jours ajoutés de chaque côté d'une lecture par jour d'échéance : l'écart
 /// entre deux fuseaux (de UTC−12 à UTC+14) décale un jour d'au plus deux.
 pub const DUE_DAY_MARGIN: i64 = 2;
-/// Tâches au plus lues pour une période de l'agenda ou un passage du
-/// planificateur des rappels.
+/// Tâches au plus lues en une fois pour une période de l'agenda ou une
+/// page du planificateur des rappels.
 pub const MAX_AGENDA_TASKS: usize = 2000;
 
 /// Tâches à échéance lues : toutes, faites ou non (l'agenda), ou
-/// seulement celles qui sonnent encore ([`rings`] : les rappels).
+/// seulement celles qui sonnent encore et ont au moins un rappel (les
+/// rappels) : des tâches sans rappel, aussi nombreuses soient-elles, ne
+/// prennent pas la place de celles qui en ont.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DueScope {
     All,
@@ -41,18 +43,52 @@ impl DueScope {
     pub fn keeps(self, task: &Task) -> bool {
         match self {
             Self::All => true,
-            Self::Ringing => rings(task),
+            Self::Ringing => rings(task) && !task.input().reminders.is_empty(),
         }
+    }
+}
+
+/// Où reprendre une lecture des tâches à échéance : après la tâche de ce
+/// jour d'échéance (tel qu'écrit) et de cet identifiant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DueCursor {
+    day: Date,
+    id: TaskId,
+}
+
+impl DueCursor {
+    #[must_use]
+    pub const fn after(day: Date, id: TaskId) -> Self {
+        Self { day, id }
+    }
+
+    #[must_use]
+    pub const fn day(self) -> Date {
+        self.day
+    }
+
+    #[must_use]
+    pub const fn last(self) -> TaskId {
+        self.id
     }
 }
 
 /// Tâches à échéance lues, par jour d'échéance tel qu'écrit puis ordre
 /// d'ajout ; au plus [`MAX_AGENDA_TASKS`], les plus proches du début de
-/// la période. `truncated` : il y en avait davantage.
+/// la période (ou du curseur). `next` : il y en avait davantage, à lire
+/// à partir de là.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DueTasks {
     pub tasks: Vec<StoredTask>,
-    pub truncated: bool,
+    pub next: Option<DueCursor>,
+}
+
+impl DueTasks {
+    /// Il y avait davantage de tâches que celles lues.
+    #[must_use]
+    pub const fn truncated(&self) -> bool {
+        self.next.is_some()
+    }
 }
 
 /// Jour de l'échéance `due` tel qu'il est écrit : la date, ou le jour de

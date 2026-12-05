@@ -890,7 +890,7 @@ where
     let beurre = entry("/cal/courses/beurre.ics", "\"1\"");
     assert!(store.pull_task(courses, &due_on(10), None, &beurre).await?);
     assert_eq!(
-        uids(store.tasks_due(on(10), DueScope::All).await?.tasks),
+        uids(store.tasks_due(on(10), DueScope::All, None).await?.tasks),
         ["beurre"]
     );
     let revision = local_of(store, courses, "beurre")
@@ -904,12 +904,12 @@ where
             .await?
     );
     assert_eq!(
-        uids(store.tasks_due(on(12), DueScope::All).await?.tasks),
+        uids(store.tasks_due(on(12), DueScope::All, None).await?.tasks),
         ["beurre"]
     );
     assert!(
         store
-            .tasks_due(on(10), DueScope::All)
+            .tasks_due(on(10), DueScope::All, None)
             .await?
             .tasks
             .is_empty()

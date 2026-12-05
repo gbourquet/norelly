@@ -60,7 +60,7 @@ use crate::sync::{
     FlagUpdate, LocalMailbox, MailboxSyncState, SelectRequest, SelectedMailbox, ServerQuery,
     SyncExtensions,
 };
-use crate::tasks::agenda::{DueDays, DueScope, DueTasks};
+use crate::tasks::agenda::{DueCursor, DueDays, DueScope, DueTasks};
 use crate::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use crate::tasks::page::{StoredTask, TaskCursor, TaskId, TaskPage, TaskPageSize, TaskView};
 use crate::tasks::subtasks::TaskLink;
@@ -4081,13 +4081,17 @@ pub trait TaskQuery: Send + Sync {
 
     /// Tâches de toutes les listes dont le jour d'échéance tel qu'écrit
     /// ([`crate::tasks::agenda::due_day`]) est dans `days`, faites ou non
-    /// selon `scope`, par jour d'échéance puis identifiant croissant ; au
+    /// selon `scope` ([`DueScope::keeps`]), par jour d'échéance puis
+    /// identifiant croissant, après le curseur `after` s'il est donné ; au
     /// plus [`crate::tasks::agenda::MAX_AGENDA_TASKS`] (les premières),
-    /// troncature signalée ([`DueTasks::truncated`]).
+    /// avec le curseur de la suite s'il y en a davantage
+    /// ([`DueTasks::next`]). Le curseur suit les lignes lues, lisibles ou
+    /// non.
     fn tasks_due(
         &self,
         days: DueDays,
         scope: DueScope,
+        after: Option<DueCursor>,
     ) -> impl Future<Output = Result<DueTasks, StoreError>> + Send;
 }
 

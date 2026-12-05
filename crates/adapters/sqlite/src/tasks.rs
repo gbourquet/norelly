@@ -18,11 +18,13 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use norelly_domain::calendar::event::{MAX_EVENT_UID_CHARS, MAX_OPAQUE_PROPERTIES_BYTES};
-use norelly_domain::calendar::time::Instant;
+use norelly_domain::calendar::time::{Date, Instant};
 use norelly_domain::ports::{
     StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError, TimeZones,
 };
-use norelly_domain::tasks::agenda::{DueDays, DueScope, DueTasks, MAX_AGENDA_TASKS, due_day};
+use norelly_domain::tasks::agenda::{
+    DueCursor, DueDays, DueScope, DueTasks, MAX_AGENDA_TASKS, due_day,
+};
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
     NO_DUE_SORT, StoredTask, TaskCursor, TaskDueKey, TaskFilter, TaskId, TaskOrder, TaskPage,
@@ -689,17 +691,23 @@ const TASK_COLUMNS: &str = "id, list_id, \
     CASE WHEN octet_length(parent_uid) <= :max_uid THEN parent_uid END";
 
 /// Tâches à échéance d'une période ([`TaskQuery::tasks_due`]) : jours
-/// `:first` à `:last` par l'index de `due_day`, dans cet ordre puis par
-/// identifiant. Avec `:ringing`, seules celles qui sonnent encore
-/// ([`norelly_domain::tasks::agenda::rings`]) : ni faites (`done`), ni
-/// annulées (état `:cancelled` du JSON, lu seulement en deçà de sa borne
-/// et s'il est valide ; une ligne illisible reste, écartée à la lecture).
+/// `:first` à `:last` par l'index de `due_day`, après le jour
+/// `:after_day` et l'identifiant `:after_id` s'ils sont donnés, dans cet
+/// ordre puis par identifiant. Avec `:ringing`, seules celles qui
+/// sonnent encore et ont au moins un rappel
+/// ([`norelly_domain::tasks::agenda::DueScope`]) : ni faites (`done`), ni
+/// annulées (état `:cancelled` du JSON), avec un tableau `reminders` non
+/// vide ; le JSON n'est lu qu'en deçà de sa borne et s'il est valide, une
+/// ligne illisible ne sonne pas.
 const TASKS_DUE_FROM: &str = "FROM tasks \
     WHERE due_day BETWEEN :first AND :last \
-    AND (NOT :ringing OR (done = 0 AND NOT CASE \
+    AND (:after_day IS NULL OR due_day > :after_day \
+      OR (due_day = :after_day AND id > :after_id)) \
+    AND (NOT :ringing OR (done = 0 AND CASE \
       WHEN octet_length(data) > :max_data THEN 0 \
-      WHEN json_valid(data) THEN json_extract(data, '$.status') IS :cancelled \
-      ELSE 0 END)) \
+      WHEN NOT json_valid(data) THEN 0 \
+      WHEN json_extract(data, '$.status') IS :cancelled THEN 0 \
+      ELSE coalesce(json_array_length(data, '$.reminders'), 0) > 0 END)) \
     ORDER BY due_day, id LIMIT :limit";
 
 /// Lien d'une tâche vers sa parente (identifiant, `UID`, `UID` de la
@@ -984,7 +992,12 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
         })
     }
 
-    async fn tasks_due(&self, days: DueDays, scope: DueScope) -> Result<DueTasks, StoreError> {
+    async fn tasks_due(
+        &self,
+        days: DueDays,
+        scope: DueScope,
+        after: Option<DueCursor>,
+    ) -> Result<DueTasks, StoreError> {
         // Une ligne de plus que la borne : de quoi savoir s'il y en avait
         // davantage.
         let limit = i64::try_from(MAX_AGENDA_TASKS)
@@ -993,7 +1006,7 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
         self.db
             .read(move |c| {
                 // sql-const : colonnes et requête constantes, valeurs liées.
-                let sql = format!("SELECT {TASK_COLUMNS} {TASKS_DUE_FROM}");
+                let sql = format!("SELECT {TASK_COLUMNS}, due_day {TASKS_DUE_FROM}");
                 let mut stmt = c.prepare_cached(&sql).map_err(store_error)?;
                 let rows = stmt
                     .query_map(
@@ -1001,6 +1014,8 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
                             named_params! {
                                 ":first": days.first().days_since_epoch(),
                                 ":last": days.last().days_since_epoch(),
+                                ":after_day": after.map(|cursor| cursor.day().days_since_epoch()),
+                                ":after_id": after.map(|cursor| cursor.last().get()),
                                 ":limit": limit,
                                 ":ringing": scope == DueScope::Ringing,
                                 ":cancelled": record::CANCELLED,
@@ -1008,26 +1023,37 @@ impl<Z: TimeZones> TaskQuery for SqliteTaskStore<Z> {
                             &task_bounds(),
                         )
                         .as_slice(),
-                        read_task,
+                        |r| {
+                            let day = tolerant(r.get::<_, i64>(7))?;
+                            read_task(r).map(|(id, task)| (day, id, task))
+                        },
                     )
                     .map_err(store_error)?;
-                // La borne compte les lignes lues, lisibles ou non.
+                // La borne compte les lignes lues, lisibles ou non, et le
+                // curseur les suit : une tâche illisible ne coupe pas la
+                // lecture des suivantes.
                 let mut found = Vec::new();
                 let mut read = 0_usize;
+                let mut last = None;
                 for row in rows {
-                    let (_, task) = row.map_err(store_error)?;
+                    let (day, id, task) = row.map_err(store_error)?;
                     read += 1;
                     if read > MAX_AGENDA_TASKS {
                         return Ok(DueTasks {
                             tasks: found,
-                            truncated: true,
+                            next: last,
                         });
                     }
+                    last = day
+                        .and_then(Date::from_days_since_epoch)
+                        .zip(TaskId::new(id))
+                        .map(|(day, id)| DueCursor::after(day, id))
+                        .or(last);
                     found.extend(task);
                 }
                 Ok(DueTasks {
                     tasks: found,
-                    truncated: false,
+                    next: None,
                 })
             })
             .await

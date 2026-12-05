@@ -421,6 +421,7 @@ impl TaskQuery for NoTaskSync {
         &self,
         _days: norelly_domain::tasks::agenda::DueDays,
         _scope: norelly_domain::tasks::agenda::DueScope,
+        _after: Option<norelly_domain::tasks::agenda::DueCursor>,
     ) -> Result<norelly_domain::tasks::agenda::DueTasks, StoreError> {
         Ok(norelly_domain::tasks::agenda::DueTasks::default())
     }

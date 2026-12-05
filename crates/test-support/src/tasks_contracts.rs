@@ -16,7 +16,9 @@ use norelly_domain::calendar::time::{Date, DateTime, Instant, Time, TimeZoneId, 
 use norelly_domain::ports::{
     CalendarCodec, StoreError, TaskListSummary, TaskQuery, TaskStore, TaskStoreError,
 };
-use norelly_domain::tasks::agenda::{DueDays, DueScope, DueTasks, MAX_AGENDA_TASKS, due_day};
+use norelly_domain::tasks::agenda::{
+    DueCursor, DueDays, DueScope, DueTasks, MAX_AGENDA_TASKS, due_day,
+};
 use norelly_domain::tasks::list::{StoredTaskList, TaskList, TaskListId, TaskListName};
 use norelly_domain::tasks::page::{
     MAX_TASK_PAGE, StoredTask, TaskCursor, TaskDueKey, TaskFilter, TaskId, TaskNow, TaskOrder,
@@ -671,26 +673,35 @@ impl TaskQuery for InMemoryTaskStore {
             .collect())
     }
 
-    async fn tasks_due(&self, days: DueDays, scope: DueScope) -> Result<DueTasks, StoreError> {
-        let mut tasks: Vec<StoredTask> = self
+    async fn tasks_due(
+        &self,
+        days: DueDays,
+        scope: DueScope,
+        after: Option<DueCursor>,
+    ) -> Result<DueTasks, StoreError> {
+        let mut tasks: Vec<(Date, StoredTask)> = self
             .state()
             .tasks
             .iter()
-            .filter(|stored| {
-                stored
-                    .task
-                    .input()
-                    .due
-                    .as_ref()
-                    .is_some_and(|due| days.contains(due_day(due)))
+            .filter_map(|stored| {
+                let day = due_day(stored.task.input().due.as_ref()?);
+                days.contains(day).then(|| (day, stored.clone()))
             })
-            .filter(|stored| scope.keeps(&stored.task))
-            .cloned()
+            .filter(|(day, stored)| {
+                after.is_none_or(|cursor| (*day, stored.id) > (cursor.day(), cursor.last()))
+            })
+            .filter(|(_, stored)| scope.keeps(&stored.task))
             .collect();
-        tasks.sort_by_key(|stored| (stored.task.input().due.as_ref().map(due_day), stored.id));
-        let truncated = tasks.len() > MAX_AGENDA_TASKS;
+        tasks.sort_by_key(|(day, stored)| (*day, stored.id));
+        let next = (tasks.len() > MAX_AGENDA_TASKS)
+            .then(|| tasks.get(MAX_AGENDA_TASKS - 1))
+            .flatten()
+            .map(|(day, stored)| DueCursor::after(*day, stored.id));
         tasks.truncate(MAX_AGENDA_TASKS);
-        Ok(DueTasks { tasks, truncated })
+        Ok(DueTasks {
+            tasks: tasks.into_iter().map(|(_, stored)| stored).collect(),
+            next,
+        })
     }
 }
 
@@ -930,7 +941,10 @@ where
     let on = |day: Date| DueDays::new(day, day).unwrap_or_else(|| panic!("jours"));
     let ids = |found: Vec<StoredTask>| found.iter().map(|s| s.id).collect::<Vec<_>>();
     assert_eq!(
-        ids(store.tasks_due(on(august), DueScope::All).await?.tasks),
+        ids(store
+            .tasks_due(on(august), DueScope::All, None)
+            .await?
+            .tasks),
         vec![repeating.id]
     );
     let Some(old) = repeating.task.input().due.as_ref() else {
@@ -938,7 +952,7 @@ where
     };
     assert!(
         ids(store
-            .tasks_due(on(due_day(old)), DueScope::All)
+            .tasks_due(on(due_day(old)), DueScope::All, None)
             .await?
             .tasks)
         .contains(&added.id),
@@ -1049,7 +1063,11 @@ where
     assert_eq!(
         due_ids(
             store
-                .tasks_due(days(date(2025, 6, 3), date(2025, 6, 4)), DueScope::All)
+                .tasks_due(
+                    days(date(2025, 6, 3), date(2025, 6, 4)),
+                    DueScope::All,
+                    None
+                )
                 .await?
                 .tasks
         ),
@@ -1062,7 +1080,11 @@ where
     assert_eq!(
         due_ids(
             store
-                .tasks_due(days(date(2025, 5, 30), date(2025, 6, 5)), DueScope::All)
+                .tasks_due(
+                    days(date(2025, 5, 30), date(2025, 6, 5)),
+                    DueScope::All,
+                    None
+                )
                 .await?
                 .tasks
         ),
@@ -1077,7 +1099,11 @@ where
     );
     assert_eq!(
         store
-            .tasks_due(days(date(2025, 6, 6), date(2026, 1, 1)), DueScope::All)
+            .tasks_due(
+                days(date(2025, 6, 6), date(2026, 1, 1)),
+                DueScope::All,
+                None
+            )
             .await?
             .tasks,
         vec![]
@@ -1175,7 +1201,11 @@ where
     // Une tâche faite reste dans l'agenda ; une échéance déplacée suit.
     assert!(
         store
-            .tasks_due(days(date(2025, 6, 3), date(2025, 6, 3)), DueScope::All)
+            .tasks_due(
+                days(date(2025, 6, 3), date(2025, 6, 3)),
+                DueScope::All,
+                None
+            )
             .await?
             .tasks
             .iter()
@@ -1186,7 +1216,11 @@ where
     store.replace_task(target.id, &task(moved)).await?;
     assert_eq!(
         store
-            .tasks_due(days(date(2025, 7, 1), date(2025, 7, 1)), DueScope::All)
+            .tasks_due(
+                days(date(2025, 7, 1), date(2025, 7, 1)),
+                DueScope::All,
+                None
+            )
             .await?
             .tasks
             .into_iter()
@@ -1196,7 +1230,11 @@ where
     );
     assert!(
         !store
-            .tasks_due(days(date(2025, 6, 3), date(2025, 6, 3)), DueScope::All)
+            .tasks_due(
+                days(date(2025, 6, 3), date(2025, 6, 3)),
+                DueScope::All,
+                None
+            )
             .await?
             .tasks
             .iter()
@@ -1259,7 +1297,11 @@ where
     assert_eq!(store.task(target.id).await?, None);
     assert_eq!(
         store
-            .tasks_due(days(date(2025, 5, 30), date(2025, 6, 5)), DueScope::All)
+            .tasks_due(
+                days(date(2025, 5, 30), date(2025, 6, 5)),
+                DueScope::All,
+                None
+            )
             .await?
             .tasks,
         vec![],
@@ -1365,7 +1407,7 @@ where
         .await?;
     let july = DueDays::new(date(2025, 6, 30), date(2025, 7, 2)).unwrap_or_else(|| panic!("jours"));
     let dated: Vec<String> = store
-        .tasks_due(july, DueScope::All)
+        .tasks_due(july, DueScope::All, None)
         .await?
         .tasks
         .iter()
@@ -1668,16 +1710,16 @@ async fn filters_and_orders_contract<S: TaskQuery>(
 
 /// Contrat de la lecture des tâches à échéance (base sans liste au
 /// départ) : par jour d'échéance puis ordre d'ajout ; les rappels ne
-/// lisent que les tâches qui sonnent encore ; au plus [`MAX_AGENDA_TASKS`],
-/// troncature signalée. Des tâches faites reçues en masse ne masquent pas
-/// celles qui sonnent.
+/// lisent que les tâches qui sonnent encore et ont au moins un rappel ;
+/// au plus [`MAX_AGENDA_TASKS`], troncature signalée. Des tâches faites,
+/// ou sans rappel, reçues en masse ne masquent pas celles qui sonnent.
 pub async fn due_tasks_contract<S>(store: &S) -> Result<(), TaskStoreError>
 where
     S: TaskStore + TaskQuery,
 {
     let mine = store.create_task_list(&named("Mes tâches"), true).await?;
     let received = store.create_task_list(&named("Reçue"), false).await?;
-    let due_task = |uid: &str, on: Date, status: TaskStatus| {
+    let reminded = |uid: &str, on: Date, status: TaskStatus, reminders: usize| {
         let mut input = TaskInput::new(uid);
         input.title = "Tâche".to_owned();
         input.due = Some(EventTime::Date(on));
@@ -1685,8 +1727,18 @@ where
         if status == TaskStatus::Completed {
             input.completed = Some(Instant::from_utc(wall(on, 12, 0)));
         }
+        input.reminders = (0..reminders)
+            .map(|_| {
+                Reminder::new(ReminderTrigger::Relative {
+                    anchor: ReminderAnchor::End,
+                    offset_seconds: -3600,
+                })
+                .unwrap_or_else(|_| panic!("rappel"))
+            })
+            .collect();
         task(input)
     };
+    let due_task = |uid: &str, on: Date, status: TaskStatus| reminded(uid, on, status, 1);
     let ids = |found: &[StoredTask]| found.iter().map(|s| s.id).collect::<Vec<_>>();
     let (tenth, eleventh, twelfth) = (date(2025, 6, 10), date(2025, 6, 11), date(2025, 6, 12));
     let window = DueDays::new(tenth, twelfth).unwrap_or_else(|| panic!("jours"));
@@ -1717,20 +1769,20 @@ where
             &due_task("faite@t", eleventh, TaskStatus::Completed),
         )
         .await?;
-    let all = store.tasks_due(window, DueScope::All).await?;
+    let all = store.tasks_due(window, DueScope::All, None).await?;
     assert_eq!(
         ids(&all.tasks),
         vec![sooner.id, cancelled.id, done.id, later.id],
         "par jour d'échéance, puis ordre d'ajout"
     );
-    assert!(!all.truncated);
-    let ringing = store.tasks_due(window, DueScope::Ringing).await?;
+    assert!(!all.truncated());
+    let ringing = store.tasks_due(window, DueScope::Ringing, None).await?;
     assert_eq!(
         ids(&ringing.tasks),
         vec![sooner.id, later.id],
         "ni faite ni annulée"
     );
-    assert!(!ringing.truncated);
+    assert!(!ringing.truncated());
 
     // Tâches faites reçues en masse, au premier jour de la période : elles
     // remplissent l'agenda (troncature signalée), pas les rappels.
@@ -1738,20 +1790,68 @@ where
         .map(|i| due_task(&format!("{i}@recu"), tenth, TaskStatus::Completed))
         .collect();
     store.import_tasks(received.id, &flood, &[]).await?;
-    let all = store.tasks_due(window, DueScope::All).await?;
+    let all = store.tasks_due(window, DueScope::All, None).await?;
     assert_eq!(all.tasks.len(), MAX_AGENDA_TASKS);
-    assert!(all.truncated, "troncature signalée");
+    assert!(all.truncated(), "troncature signalée");
     assert!(
         all.tasks.iter().all(|stored| stored.list == received.id),
         "les échéances les plus proches du début d'abord"
     );
-    let ringing = store.tasks_due(window, DueScope::Ringing).await?;
+    let ringing = store.tasks_due(window, DueScope::Ringing, None).await?;
     assert_eq!(
         ids(&ringing.tasks),
         vec![sooner.id, later.id],
         "les tâches faites ne masquent pas celles qui sonnent"
     );
-    assert!(!ringing.truncated);
+    assert!(!ringing.truncated());
+
+    // Tâches à faire sans rappel reçues en masse, au premier jour : elles
+    // paraissent dans l'agenda, pas dans les rappels.
+    let silent: Vec<Task> = (0..=MAX_AGENDA_TASKS)
+        .map(|i| reminded(&format!("{i}@muette"), tenth, TaskStatus::NeedsAction, 0))
+        .collect();
+    store.import_tasks(received.id, &silent, &[]).await?;
+    let ringing = store.tasks_due(window, DueScope::Ringing, None).await?;
+    assert_eq!(
+        ids(&ringing.tasks),
+        vec![sooner.id, later.id],
+        "les tâches sans rappel ne masquent pas celles qui sonnent"
+    );
+    assert!(!ringing.truncated());
+
+    // Tâches à rappel reçues en masse, au premier jour : une lecture en
+    // rend au plus la borne, la suite se lit au curseur, jusqu'à la plus
+    // tardive.
+    let loud: Vec<Task> = (0..=MAX_AGENDA_TASKS)
+        .map(|i| due_task(&format!("{i}@bruyante"), tenth, TaskStatus::NeedsAction))
+        .collect();
+    store.import_tasks(received.id, &loud, &[]).await?;
+    let first = store.tasks_due(window, DueScope::Ringing, None).await?;
+    assert_eq!(first.tasks.len(), MAX_AGENDA_TASKS);
+    assert!(first.truncated());
+    assert!(
+        first.tasks.iter().all(|stored| stored.list == received.id),
+        "les échéances les plus proches du début d'abord"
+    );
+    let mut read = ids(&first.tasks);
+    let mut next = first.next;
+    let mut pages = 1;
+    while let Some(cursor) = next {
+        let page = store
+            .tasks_due(window, DueScope::Ringing, Some(cursor))
+            .await?;
+        assert!(page.tasks.len() <= MAX_AGENDA_TASKS);
+        read.extend(ids(&page.tasks));
+        next = page.next;
+        pages += 1;
+        assert!(pages <= 3, "la lecture avance");
+    }
+    assert_eq!(read.len(), MAX_AGENDA_TASKS + 3, "chaque tâche une fois");
+    assert_eq!(
+        read.get(MAX_AGENDA_TASKS + 1..),
+        Some([sooner.id, later.id].as_slice()),
+        "la plus tardive est lue"
+    );
     Ok(())
 }
 

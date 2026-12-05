@@ -12,6 +12,7 @@ use norelly_domain::labels::LabelColor;
 use norelly_domain::ports::CalendarStore;
 use norelly_domain::ports::{TaskQuery, TaskStore};
 use norelly_domain::tasks::list::{TaskList, TaskListName};
+use norelly_domain::tasks::agenda::MAX_AGENDA_TASKS;
 use norelly_domain::tasks::page::StoredTask;
 use norelly_domain::tasks::task::{Task, TaskInput};
 use norelly_test_support::calendar_contracts::{
@@ -578,6 +579,36 @@ async fn tache_cochee_ne_sonne_pas() -> Result<(), StoreError> {
         service.next_wake(at(0), &zone()).await?,
         at(SECONDS_PER_DAY),
         "seulement l'horizon"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tache_plus_tardive_sonne_malgre_la_masse_des_rappels() -> Result<(), StoreError> {
+    let service = service();
+    // Plus de tâches à rappel qu'une lecture n'en rend, dues la veille,
+    // rappelées trois semaines après (hors de la fenêtre).
+    for i in 0..=MAX_AGENDA_TASKS {
+        add_task(
+            &service,
+            &format!("{i}@masse"),
+            EventTime::Date(june(1)),
+            &[21 * SECONDS_PER_DAY],
+        )
+        .await;
+    }
+    let late = add_task(&service, "tardive", eight_utc(), &[-15 * MINUTE]).await;
+
+    assert_eq!(
+        service.next_wake(at(-HOUR), &zone()).await?,
+        at(-15 * MINUTE),
+        "la tâche la plus tardive est vue"
+    );
+    assert_eq!(service.tick(at(-HOUR), &zone()).await?, vec![]);
+    assert_eq!(
+        service.tick(at(-9 * MINUTE), &zone()).await?,
+        vec![task_view(&late, 0, -15 * MINUTE, false)],
+        "elle sonne"
     );
     Ok(())
 }

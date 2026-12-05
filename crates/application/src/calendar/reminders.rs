@@ -28,7 +28,7 @@ use norelly_domain::ports::{
     TimeZones,
 };
 use norelly_domain::tasks::agenda::{
-    DueDays, DueScope, MAX_AGENDA_TASKS, due_instant, rings, task_due_reminder, task_next_reminder,
+    DueDays, DueScope, due_instant, rings, task_due_reminder, task_next_reminder,
 };
 use norelly_domain::tasks::page::{StoredTask, TaskId};
 use tokio::sync::Notify;
@@ -109,34 +109,33 @@ impl<
         .await
     }
 
-    /// Tâches dont l'échéance peut porter un rappel dû dans `range`
-    /// (élargie des quatre semaines d'un décalage), avec l'instant de leur
-    /// échéance (dates seules et heures flottantes lues dans `zone`) ;
-    /// seules celles qui sonnent encore sont lues. Une lecture tronquée est
-    /// journalisée (la borne seule, rien des tâches).
-    async fn tasks_due(
+    /// Applique `visit` à chaque tâche dont l'échéance peut porter un
+    /// rappel dû dans `range` (élargie des quatre semaines d'un décalage),
+    /// avec l'instant de son échéance (dates seules et heures flottantes
+    /// lues dans `zone`) ; seules celles qui sonnent encore et ont un
+    /// rappel sont lues. La période est lue en entier, page par page
+    /// ([`norelly_domain::tasks::agenda::MAX_AGENDA_TASKS`] tâches au plus en mémoire) : aucune tâche, si
+    /// nombreuses soient les autres, n'est laissée de côté.
+    async fn for_each_due_task(
         &self,
         range: ExpansionRange,
         zone: &TimeZoneId,
-    ) -> Result<Vec<(StoredTask, Instant)>, StoreError> {
-        let due = self
-            .tasks
-            .tasks_due(DueDays::around(range), DueScope::Ringing)
-            .await?;
-        if due.truncated {
-            tracing::warn!(
-                max = MAX_AGENDA_TASKS,
-                "trop de tâches à échéance : les rappels des plus lointaines ne sont pas cherchés"
-            );
+        mut visit: impl FnMut(&StoredTask, Instant) + Send,
+    ) -> Result<(), StoreError> {
+        let days = DueDays::around(range);
+        let mut after = None;
+        loop {
+            let page = self.tasks.tasks_due(days, DueScope::Ringing, after).await?;
+            for stored in &page.tasks {
+                if let Some(due) = due_instant(&stored.task, zone, &self.zones) {
+                    visit(stored, due);
+                }
+            }
+            match page.next {
+                Some(next) if after != Some(next) => after = Some(next),
+                _ => return Ok(()),
+            }
         }
-        Ok(due
-            .tasks
-            .into_iter()
-            .filter_map(|stored| {
-                let due = due_instant(&stored.task, zone, &self.zones)?;
-                Some((stored, due))
-            })
-            .collect())
     }
 
     /// Rappels des agendas affichés et des tâches dus dans `]after, until]`, un par
@@ -163,9 +162,10 @@ impl<
                 until,
             ));
         }
-        for (stored, at) in self.tasks_due(range, zone).await? {
+        self.for_each_due_task(range, zone, |stored, at| {
             due.extend(task_due_reminder(stored.id, &stored.task, at, after, until));
-        }
+        })
+        .await?;
         Ok(due)
     }
 
@@ -189,11 +189,12 @@ impl<
                 next = Some(next.map_or(at, |n| n.min(at)));
             }
         }
-        for (stored, due) in self.tasks_due(range, zone).await? {
+        self.for_each_due_task(range, zone, |stored, due| {
             if let Some(at) = task_next_reminder(&stored.task, due, now) {
                 next = Some(next.map_or(at, |n| n.min(at)));
             }
-        }
+        })
+        .await?;
         Ok(next)
     }
 

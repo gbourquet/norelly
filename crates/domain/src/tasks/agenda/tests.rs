@@ -219,3 +219,15 @@ fn tache_faite_ou_annulee_ne_sonne_plus() {
         vec![on_due(-60)]
     )));
 }
+
+#[test]
+fn les_rappels_ne_lisent_que_les_taches_a_rappel() {
+    let ringing = with_reminders(None, vec![on_due(-60)]);
+    let silent = with_reminders(None, Vec::new());
+    let done = with_reminders(Some(TaskStatus::Completed), vec![on_due(-60)]);
+    assert!(DueScope::Ringing.keeps(&ringing));
+    assert!(!DueScope::Ringing.keeps(&silent), "aucun rappel");
+    assert!(!DueScope::Ringing.keeps(&done), "faite");
+    assert!(DueScope::All.keeps(&silent));
+    assert!(DueScope::All.keeps(&done));
+}

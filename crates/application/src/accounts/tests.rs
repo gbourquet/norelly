@@ -15,7 +15,9 @@ use norelly_test_support::contracts::{
     InMemoryAccountRepository, InMemoryCertificateExceptionStore, RecordingAccountDataStore,
     sample_account,
 };
+use norelly_test_support::compose_contracts::{InMemoryComposeStore, sample_draft};
 use norelly_test_support::fakes::{FakeAutoconfig, FakeMailServers, FakeProber, FakeSrvResolver};
+use norelly_test_support::mail_contracts::{InMemoryMailStore, mailbox};
 
 use super::*;
 
@@ -125,6 +127,8 @@ struct World {
     accounts: InMemoryAccountRepository,
     data: RecordingAccountDataStore,
     tokens: Tokens,
+    mail: InMemoryMailStore,
+    drafts: InMemoryComposeStore,
 }
 
 impl World {
@@ -137,6 +141,8 @@ impl World {
             accounts: InMemoryAccountRepository::default(),
             data: RecordingAccountDataStore::default(),
             tokens: Tokens::default(),
+            mail: InMemoryMailStore::default(),
+            drafts: InMemoryComposeStore::default(),
         }
     }
 
@@ -2615,7 +2621,10 @@ mod change_password_safety {
 
 mod change_servers {
     use super::*;
+    use norelly_domain::compose::draft::RemoteCopy;
     use norelly_domain::endpoint::Host;
+    use norelly_domain::mailbox::{MailboxName, MailboxRole, Uid, UidValidity};
+    use norelly_domain::ports::{DraftId, DraftStore, FolderTreeQuery, MailStore};
 
     fn server(protocol: Protocol, host: &str, port: u16, security: Security) -> ServerSettings {
         ServerSettings {
@@ -2644,7 +2653,32 @@ mod change_servers {
             imap: new_imap(),
             smtp: new_smtp(),
             plaintext: PlaintextPolicy::deny_all(),
+            // Hors du domaine de l'adresse : choix confirmé.
+            confirmed_hosts: vec![new_imap().endpoint.host().clone()],
         }
+    }
+
+    /// Copie locale du compte : un dossier, un brouillon copié sur le
+    /// serveur.
+    async fn local_copy(w: &World, account: AccountId) -> DraftId {
+        w.mail
+            .replace_mailboxes(account, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+            .await
+            .unwrap_or_else(|e| panic!("boîtes : {e}"));
+        let draft = sample_draft(account).unwrap_or_else(|e| panic!("{e}"));
+        let saved = w
+            .drafts
+            .save_draft(None, &draft, 100)
+            .await
+            .unwrap_or_else(|e| panic!("brouillon : {e}"));
+        let copy = RemoteCopy {
+            mailbox: MailboxName::parse("Drafts").unwrap_or_else(|_| panic!("boîte")),
+            validity: UidValidity::new(7).unwrap_or_else(|| panic!("validité")),
+            uid: Uid::new(3).unwrap_or_else(|| panic!("uid")),
+        };
+        let (synced, _) = saved.sync.remote_saved(1, Some(copy), 150);
+        let _ = w.drafts.set_remote(account, saved.id, synced, None).await;
+        saved.id
     }
 
     async fn change_with<D: AccountRepository>(
@@ -2657,6 +2691,9 @@ mod change_servers {
             test: &test,
             secrets: &w.keyring,
             accounts,
+            mail: &w.mail,
+            drafts: &w.drafts,
+            data: &w.data,
         }
         .execute(request)
         .await
@@ -2848,5 +2885,134 @@ mod change_servers {
             change_with(&w, &Vanishing(&w.accounts), change_request(account.id())).await,
             Err(ChangeServersError::NotFound)
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_host_outside_the_address_domain_is_confirmed_before_any_connection() {
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        let unconfirmed = ChangeServersRequest {
+            confirmed_hosts: vec![],
+            ..change_request(account.id())
+        };
+        assert_eq!(
+            change(&w, unconfirmed).await,
+            Err(ChangeServersError::ConfirmationRequired(
+                new_imap().endpoint.host().clone()
+            ))
+        );
+        assert!(w.servers.requests().is_empty(), "mot de passe pas envoyé");
+        assert_eq!(reread(&w, account.id()).await, Some(account.clone()));
+        // Dans le domaine de l'adresse : pas de question.
+        let in_domain = ChangeServersRequest {
+            imap: server(Protocol::Imap, "mail.example.com", 993, Security::Tls),
+            smtp: server(Protocol::Smtp, "mail.example.com", 587, Security::StartTls),
+            confirmed_hosts: vec![],
+            ..change_request(account.id())
+        };
+        assert!(change(&w, in_domain).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_certificate_refused_on_a_host_already_used_is_a_security_refusal() {
+        // Serveur habituel qui présente soudain un certificat inconnu :
+        // refus de sécurité, aucune confiance proposée (comme au changement
+        // de mot de passe) ; un nouvel hôte, lui, peut être accepté.
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        let rejection = |host: &norelly_domain::endpoint::Host| CertificateRejection {
+            host: host.clone(),
+            fingerprint: CertificateFingerprint::from_bytes([7; 32]),
+            issue: CertificateIssue::UnknownIssuer,
+            fingerprint_changed: false,
+            name_mismatch: false,
+        };
+        let same = account.imap().clone();
+        w.servers.set(
+            &same.endpoint,
+            Err(ConnectionError::Certificate(rejection(same.endpoint.host()))),
+        );
+        let request = ChangeServersRequest {
+            imap: same.clone(),
+            ..change_request(account.id())
+        };
+        let Err(ChangeServersError::ConnectionFailed { outcome, .. }) =
+            change(&w, request).await
+        else {
+            panic!("refus attendu");
+        };
+        assert_eq!(
+            outcome,
+            TestConnectionOutcome::Security(ConnectionError::Certificate(rejection(
+                same.endpoint.host()
+            )))
+        );
+        w.servers.set(
+            &new_imap().endpoint,
+            Err(ConnectionError::Certificate(rejection(new_imap().endpoint.host()))),
+        );
+        let Err(ChangeServersError::ConnectionFailed { outcome, .. }) =
+            change(&w, change_request(account.id())).await
+        else {
+            panic!("refus attendu");
+        };
+        assert!(matches!(outcome, TestConnectionOutcome::Certificate(_)));
+    }
+
+    #[tokio::test]
+    async fn another_mailbox_forgets_the_local_copy_before_saving() {
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        let draft = local_copy(&w, account.id()).await;
+        assert!(change(&w, change_request(account.id())).await.is_ok());
+        assert!(
+            w.mail
+                .tree(account.id())
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .is_empty()
+        );
+        let kept = w
+            .drafts
+            .draft(draft)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("brouillon gardé"));
+        assert_eq!(kept.sync.remote, None);
+        assert_eq!(w.data.purged(), [account.id()]);
+    }
+
+    #[tokio::test]
+    async fn the_same_mailbox_keeps_the_local_copy() {
+        // Port et sécurité changés, même hôte et même utilisateur.
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        let draft = local_copy(&w, account.id()).await;
+        let mut imap = account.imap().clone();
+        imap.endpoint = ServerEndpoint::new(imap.endpoint.host().clone(), 143, Security::StartTls)
+            .unwrap_or_else(|_| panic!("port"));
+        let request = ChangeServersRequest {
+            imap,
+            smtp: account.smtp().clone(),
+            confirmed_hosts: vec![],
+            ..change_request(account.id())
+        };
+        assert!(change(&w, request).await.is_ok());
+        assert_eq!(
+            w.mail
+                .tree(account.id())
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .len(),
+            1
+        );
+        let kept = w
+            .drafts
+            .draft(draft)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("brouillon"));
+        assert!(kept.sync.remote.is_some());
+        assert!(w.data.purged().is_empty());
     }
 }

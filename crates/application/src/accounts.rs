@@ -20,7 +20,7 @@ use norelly_domain::endpoint::{Protocol, ServerEndpoint};
 use norelly_domain::ports::{
     AccountDataStore, AccountRepository, AccountStoreError, AutoconfigClient,
     CertificateExceptionStore, ConnectRequest, MailSender, PortProber, RemoteMailboxConnector,
-    SecretStore, SrvResolver,
+    DraftStore, MailStore, SecretStore, SrvResolver, StoreError,
 };
 use norelly_domain::security::{CertificateException, CertificateRejection, PlaintextPolicy};
 
@@ -810,6 +810,9 @@ pub struct ChangeServersRequest {
     pub smtp: ServerSettings,
     /// Consentements au clair donnés explicitement par l'utilisateur.
     pub plaintext: PlaintextPolicy,
+    /// Nouveaux hôtes que l'utilisateur a confirmés
+    /// ([`Account::hosts_to_confirm`]).
+    pub confirmed_hosts: Vec<Host>,
 }
 
 /// Échec d'un changement de serveurs ; rien n'a changé.
@@ -823,6 +826,9 @@ pub enum ChangeServersError {
     /// Un nouveau serveur est en clair sans consentement explicite.
     #[error("connexion en clair vers {0} sans consentement")]
     PlaintextConsentRequired(ServerEndpoint),
+    /// Un nouvel hôte recevrait le mot de passe sans confirmation.
+    #[error("le serveur {0} doit être confirmé")]
+    ConfirmationRequired(Host),
     #[error("paramètres invalides : {0}")]
     Invalid(String),
     /// Un nouveau serveur a refusé la connexion.
@@ -842,19 +848,26 @@ pub enum ChangeServersError {
 /// compte à mot de passe (faute de saisie, serveurs changés chez le
 /// fournisseur).
 #[derive(Debug)]
-pub struct ChangeServers<'a, I, S, E, K, D> {
+pub struct ChangeServers<'a, I, S, E, K, D, M, R, A> {
     pub test: &'a TestConnection<I, S, E>,
     pub secrets: &'a K,
     pub accounts: &'a D,
+    /// Copie locale de la boîte, oubliée si la boîte change.
+    pub mail: &'a M,
+    pub drafts: &'a R,
+    pub data: &'a A,
 }
 
-impl<I, S, E, K, D> ChangeServers<'_, I, S, E, K, D>
+impl<I, S, E, K, D, M, R, A> ChangeServers<'_, I, S, E, K, D, M, R, A>
 where
     I: RemoteMailboxConnector,
     S: MailSender,
     E: CertificateExceptionStore,
     K: SecretStore,
     D: AccountRepository,
+    M: MailStore,
+    R: DraftStore,
+    A: AccountDataStore,
 {
     /// Vérifie les nouveaux serveurs ([`Account::with_servers`]), les essaie
     /// avec le mot de passe du compte, puis les enregistre. Un refus, ou un
@@ -879,6 +892,15 @@ where
                 }
                 e => ChangeServersError::Invalid(e.to_string()),
             })?;
+        // Un nouvel hôte hors du domaine de l'adresse ne reçoit le mot de
+        // passe qu'après confirmation explicite.
+        if let Some(host) = account
+            .hosts_to_confirm(&changed)
+            .into_iter()
+            .find(|h| !request.confirmed_hosts.contains(h))
+        {
+            return Err(ChangeServersError::ConfirmationRequired(host));
+        }
         // Le mot de passe du compte, lu avant toute connexion.
         let mut passwords = Vec::with_capacity(2);
         for protocol in [Protocol::Imap, Protocol::Smtp] {
@@ -905,6 +927,17 @@ where
                     plaintext: changed.plaintext_policy(),
                 })
                 .await;
+            // Certificat inconnu sur un serveur que le compte utilise déjà :
+            // refus de sécurité, sans confiance possible (un certificat ne
+            // s'accepte que pour un serveur choisi à neuf).
+            let outcome = match outcome {
+                TestConnectionOutcome::Certificate(rejection)
+                    if account.uses_host(server.endpoint.host()) =>
+                {
+                    TestConnectionOutcome::Security(ConnectionError::Certificate(rejection))
+                }
+                outcome => outcome,
+            };
             if !matches!(outcome, TestConnectionOutcome::Success { .. }) {
                 let advice = match &outcome {
                     TestConnectionOutcome::Authentication(error) => {
@@ -921,6 +954,23 @@ where
                     advice,
                 });
             }
+        }
+        // Autre boîte aux lettres : rien de la copie locale de l'ancienne
+        // (UID, opérations en attente, copies de brouillons) ne doit
+        // s'appliquer à la nouvelle. Oubliée avant l'enregistrement : une
+        // interruption entre les deux ne laisse que des anciens serveurs à
+        // resynchroniser.
+        if account.mailbox_changed(&changed) {
+            let storage = |e: StoreError| ChangeServersError::Storage(e.to_string());
+            self.drafts
+                .forget_remote_copies(account.id())
+                .await
+                .map_err(storage)?;
+            self.mail
+                .forget_account_mail(account.id())
+                .await
+                .map_err(storage)?;
+            self.data.purge(account.id()).await.map_err(storage)?;
         }
         // Compte supprimé pendant l'essai : rien n'est enregistré.
         if !self

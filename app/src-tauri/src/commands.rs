@@ -422,6 +422,11 @@ fn change_servers_request(input: &ChangeServersInput) -> Result<ChangeServersReq
         imap: server_settings(Protocol::Imap, &input.imap)?,
         smtp: server_settings(Protocol::Smtp, &input.smtp)?,
         plaintext: plaintext_policy(&input.plaintext_consents)?,
+        confirmed_hosts: input
+            .confirmed_hosts
+            .iter()
+            .map(|h| Host::parse(h).map_err(|_| IpcError::invalid(FieldDto::Host)))
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -445,6 +450,11 @@ fn change_servers_result(
             AddAccountOutcome::PlaintextConsentRequired(endpoint)
         }
         Err(ChangeServersError::Invalid(m)) => AddAccountOutcome::Invalid(m),
+        Err(ChangeServersError::ConfirmationRequired(host)) => {
+            return Ok(AddAccountResultDto::ConfirmationRequired {
+                host: host.to_string(),
+            });
+        }
         Err(ChangeServersError::NotFound | ChangeServersError::NotPassword) => {
             return Err(IpcError::new(ErrorCodeDto::NotFound));
         }
@@ -467,46 +477,49 @@ pub async fn change_servers(
     input: ChangeServersInput,
 ) -> Result<AddAccountResultDto, IpcError> {
     let request = change_servers_request(&input)?;
-    let hosts = [request.imap.endpoint.host(), request.smtp.endpoint.host()];
-    if let Some(host) = state.check_confirmations(&hosts, &input.confirmed_hosts) {
-        return Ok(AddAccountResultDto::ConfirmationRequired {
-            host: host.to_string(),
-        });
-    }
+    let id = request.id;
     // Pas de suppression ni de changement de mot de passe pendant l'essai
     // et l'écriture.
-    let _held = state.account_locks.lock(request.id).await;
+    let _held = state.account_locks.lock(id).await;
+    // Synchronisation et envoi arrêtés le temps de l'essai : la copie
+    // locale d'une boîte qui change est oubliée sans qu'ils y écrivent.
+    // Relancés ensuite sur les serveurs en place, nouveaux ou anciens.
+    state.mail.stop(id).await;
     let result = ChangeServers {
         test: &state.test,
         secrets: &state.secrets,
         accounts: &state.accounts,
+        mail: state.mail.store.as_ref(),
+        drafts: state.mail.compose.as_ref(),
+        data: &state.local_data,
     }
     .execute(request)
     .await;
-    match &result {
-        Err(ChangeServersError::ConnectionFailed {
-            outcome: TestConnectionOutcome::Certificate(rejection),
-            ..
-        }) if rejection.can_be_excepted() => state.remember_rejection(rejection.clone()),
-        Ok(account) => {
-            // Les connexions en cours visent les anciens serveurs : arrêtées,
-            // puis rouvertes sur les nouveaux.
-            state.mail.stop(account.id()).await;
-            if let Err(e) = state
-                .mail
-                .start(
-                    &app,
-                    account,
-                    &state.secrets,
-                    &state.exceptions,
-                    &state.contacts,
-                )
-                .await
-            {
-                tracing::warn!(error = %e, "synchronisation non relancée");
-            }
-        }
-        Err(_) => {}
+    if let Err(ChangeServersError::ConnectionFailed {
+        outcome: TestConnectionOutcome::Certificate(rejection),
+        ..
+    }) = &result
+        && rejection.can_be_excepted()
+    {
+        state.remember_rejection(rejection.clone());
+    }
+    let current = match &result {
+        Ok(account) => Some(account.clone()),
+        Err(_) => state.accounts.get(id).await.ok().flatten(),
+    };
+    if let Some(account) = current
+        && let Err(e) = state
+            .mail
+            .start(
+                &app,
+                &account,
+                &state.secrets,
+                &state.exceptions,
+                &state.contacts,
+            )
+            .await
+    {
+        tracing::warn!(error = %e, "synchronisation non relancée");
     }
     change_servers_result(result)
 }
@@ -752,6 +765,24 @@ mod tests {
         )
         .unwrap_or_else(|_| panic!("port"));
         assert!(consented.is_ok_and(|r| r.plaintext.authorize(&plain).is_ok()));
+        // Hôtes confirmés : revalidés par le domaine.
+        let Ok(confirmed) = change_servers_request(&ChangeServersInput {
+            confirmed_hosts: vec!["Mail.Example.NET".into()],
+            ..change_input()
+        }) else {
+            panic!("hôte confirmé refusé");
+        };
+        assert_eq!(
+            confirmed.confirmed_hosts,
+            [Host::parse("mail.example.net").unwrap_or_else(|_| panic!("hôte"))]
+        );
+        assert_eq!(
+            field(ChangeServersInput {
+                confirmed_hosts: vec!["a b".into()],
+                ..change_input()
+            }),
+            Err((ErrorCodeDto::InvalidInput, Some(FieldDto::Host)))
+        );
     }
 
     #[test]
@@ -788,6 +819,14 @@ mod tests {
         )));
         assert_eq!(plain["kind"], "plaintext_consent_required");
         assert_eq!(plain["endpoint"]["host"], "imap.example.com");
+        assert_eq!(
+            json(change_servers_result(Err(
+                ChangeServersError::ConfirmationRequired(
+                    Host::parse("mail.example.net").unwrap_or_else(|_| panic!("hôte"))
+                )
+            ))),
+            serde_json::json!({ "kind": "confirmation_required", "host": "mail.example.net" })
+        );
         assert_eq!(
             json(change_servers_result(Err(ChangeServersError::Invalid(
                 "x".into()

@@ -1864,8 +1864,8 @@ export type ChangeServersInput = {
 	/**  Serveurs en clair acceptés explicitement par l'utilisateur. */
 	plaintext_consents: EndpointDto[],
 	/**
-	 *  Hôtes signalés par une découverte (DNS hors domaine) que
-	 *  l'utilisateur a confirmés explicitement.
+	 *  Nouveaux hôtes hors du domaine de l'adresse que l'utilisateur a
+	 *  confirmés explicitement (réponse `confirmation_required`).
 	 */
 	confirmed_hosts: string[],
 };

@@ -867,8 +867,8 @@ pub struct ChangeServersInput {
     pub smtp: ServerDto,
     /// Serveurs en clair acceptés explicitement par l'utilisateur.
     pub plaintext_consents: Vec<EndpointDto>,
-    /// Hôtes signalés par une découverte (DNS hors domaine) que
-    /// l'utilisateur a confirmés explicitement.
+    /// Nouveaux hôtes hors du domaine de l'adresse que l'utilisateur a
+    /// confirmés explicitement (réponse `confirmation_required`).
     pub confirmed_hosts: Vec<String>,
 }
 

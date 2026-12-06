@@ -425,11 +425,13 @@
     background: var(--color-selected);
   }
 
-  /* Actions au survol (souris) : par-dessus la date, à droite. */
+  /* Actions au survol (souris) : par-dessus la date, à droite, assez loin
+     du bord pour ne pas passer sous une barre de défilement superposée au
+     contenu (Linux). */
   .row-actions {
     position: absolute;
     top: var(--space-1);
-    right: var(--space-2);
+    right: var(--space-5);
     display: none;
     border-radius: var(--radius);
     background: var(--color-surface-raised);

@@ -802,6 +802,139 @@ where
     }
 }
 
+/// Demande de changement des serveurs d'un compte.
+#[derive(Debug, Clone)]
+pub struct ChangeServersRequest {
+    pub id: AccountId,
+    pub imap: ServerSettings,
+    pub smtp: ServerSettings,
+    /// Consentements au clair donnés explicitement par l'utilisateur.
+    pub plaintext: PlaintextPolicy,
+}
+
+/// Échec d'un changement de serveurs ; rien n'a changé.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChangeServersError {
+    #[error("compte introuvable")]
+    NotFound,
+    /// Compte connecté par OAuth : serveurs imposés par le fournisseur.
+    #[error("les serveurs de ce compte sont imposés par son fournisseur")]
+    NotPassword,
+    /// Un nouveau serveur est en clair sans consentement explicite.
+    #[error("connexion en clair vers {0} sans consentement")]
+    PlaintextConsentRequired(ServerEndpoint),
+    #[error("paramètres invalides : {0}")]
+    Invalid(String),
+    /// Un nouveau serveur a refusé la connexion.
+    #[error("échec de la connexion ({protocol:?})")]
+    ConnectionFailed {
+        protocol: Protocol,
+        outcome: TestConnectionOutcome,
+        advice: Option<AuthenticationAdvice>,
+    },
+    #[error("trousseau : {0}")]
+    SecretStore(String),
+    #[error("stockage : {0}")]
+    Storage(String),
+}
+
+/// Cas d'usage : remplacer les serveurs de réception et d'envoi d'un
+/// compte à mot de passe (faute de saisie, serveurs changés chez le
+/// fournisseur).
+#[derive(Debug)]
+pub struct ChangeServers<'a, I, S, E, K, D> {
+    pub test: &'a TestConnection<I, S, E>,
+    pub secrets: &'a K,
+    pub accounts: &'a D,
+}
+
+impl<I, S, E, K, D> ChangeServers<'_, I, S, E, K, D>
+where
+    I: RemoteMailboxConnector,
+    S: MailSender,
+    E: CertificateExceptionStore,
+    K: SecretStore,
+    D: AccountRepository,
+{
+    /// Vérifie les nouveaux serveurs ([`Account::with_servers`]), les essaie
+    /// avec le mot de passe du compte, puis les enregistre. Un refus, ou un
+    /// compte supprimé entre-temps, ne change rien ; le mot de passe reste
+    /// sous les mêmes clés.
+    pub async fn execute(
+        &self,
+        request: ChangeServersRequest,
+    ) -> Result<Account, ChangeServersError> {
+        let account = self
+            .accounts
+            .get(request.id)
+            .await
+            .map_err(|e| ChangeServersError::Storage(e.to_string()))?
+            .ok_or(ChangeServersError::NotFound)?;
+        let changed = account
+            .with_servers(request.imap, request.smtp, &request.plaintext)
+            .map_err(|e| match e {
+                AccountError::ServersSetByProvider => ChangeServersError::NotPassword,
+                AccountError::PlaintextWithoutConsent(endpoint) => {
+                    ChangeServersError::PlaintextConsentRequired(endpoint)
+                }
+                e => ChangeServersError::Invalid(e.to_string()),
+            })?;
+        // Le mot de passe du compte, lu avant toute connexion.
+        let mut passwords = Vec::with_capacity(2);
+        for protocol in [Protocol::Imap, Protocol::Smtp] {
+            let password = self
+                .secrets
+                .get(&account.secret_key(protocol))
+                .await
+                .map_err(|e| ChangeServersError::SecretStore(e.to_string()))?
+                .ok_or_else(|| {
+                    ChangeServersError::SecretStore("mot de passe absent du trousseau".to_owned())
+                })?;
+            passwords.push((protocol, password));
+        }
+        for (protocol, password) in passwords {
+            let server = changed.server(protocol);
+            let credentials = Credentials::new(server.username.clone(), password)
+                .map_err(|e| ChangeServersError::Invalid(e.to_string()))?;
+            let outcome = self
+                .test
+                .execute(TestConnectionParams {
+                    protocol,
+                    endpoint: server.endpoint.clone(),
+                    credentials,
+                    plaintext: changed.plaintext_policy(),
+                })
+                .await;
+            if !matches!(outcome, TestConnectionOutcome::Success { .. }) {
+                let advice = match &outcome {
+                    TestConnectionOutcome::Authentication(error) => {
+                        let (imap, smtp) = (&changed.imap().endpoint, &changed.smtp().endpoint);
+                        let excepted = self.test.has_certificate_exception(imap.host()).await
+                            || self.test.has_certificate_exception(smtp.host()).await;
+                        authentication_advice(imap, smtp, excepted, error)
+                    }
+                    _ => None,
+                };
+                return Err(ChangeServersError::ConnectionFailed {
+                    protocol,
+                    outcome,
+                    advice,
+                });
+            }
+        }
+        // Compte supprimé pendant l'essai : rien n'est enregistré.
+        if !self
+            .accounts
+            .update_servers(&changed)
+            .await
+            .map_err(|e| ChangeServersError::Storage(e.to_string()))?
+        {
+            return Err(ChangeServersError::NotFound);
+        }
+        Ok(changed)
+    }
+}
+
 /// Verrous par compte : sérialisent les opérations qui touchent au compte
 /// et à ses secrets (changement de mot de passe, fin d'une reconnexion
 /// OAuth et relance de sa synchronisation, suppression), pour qu'aucune ne

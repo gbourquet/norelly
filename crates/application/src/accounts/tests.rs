@@ -669,6 +669,9 @@ impl AccountRepository for UndeletableAccounts<'_> {
     ) -> Result<bool, AccountStoreError> {
         self.0.record_oauth_subject(id, subject).await
     }
+    async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+        self.0.update_servers(account).await
+    }
 }
 
 /// La base refuse la suppression après l'effacement des secrets : le compte
@@ -802,6 +805,9 @@ impl AccountRepository for RacingRepository {
         subject: &norelly_domain::oauth::OAuthSubject,
     ) -> Result<bool, AccountStoreError> {
         self.0.record_oauth_subject(id, subject).await
+    }
+    async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+        self.0.update_servers(account).await
     }
 }
 
@@ -1944,6 +1950,9 @@ mod oauth {
         ) -> Result<bool, AccountStoreError> {
             self.inner.record_oauth_subject(id, subject).await
         }
+        async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+            self.inner.update_servers(account).await
+        }
     }
 
     /// Le compte relu au retour du navigateur n'est plus celui dont
@@ -2218,6 +2227,9 @@ mod oauth {
             } else {
                 Ok(false)
             }
+        }
+        async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+            self.0.update_servers(account).await
         }
     }
 
@@ -2500,6 +2512,9 @@ mod change_password_safety {
         ) -> Result<bool, AccountStoreError> {
             self.inner.record_oauth_subject(id, subject).await
         }
+        async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+            self.inner.update_servers(account).await
+        }
     }
 
     async fn change_with<D: AccountRepository>(
@@ -2595,5 +2610,243 @@ mod change_password_safety {
         let after =
             tokio::time::timeout(std::time::Duration::from_millis(50), locks.lock(one)).await;
         assert!(after.is_ok());
+    }
+}
+
+mod change_servers {
+    use super::*;
+    use norelly_domain::endpoint::Host;
+
+    fn server(protocol: Protocol, host: &str, port: u16, security: Security) -> ServerSettings {
+        ServerSettings {
+            protocol,
+            endpoint: ServerEndpoint::new(
+                Host::parse(host).unwrap_or_else(|_| panic!("hôte")),
+                port,
+                security,
+            )
+            .unwrap_or_else(|_| panic!("port")),
+            username: Username::parse("alice").unwrap_or_else(|_| panic!("identifiant")),
+        }
+    }
+
+    fn new_imap() -> ServerSettings {
+        server(Protocol::Imap, "mail.example.net", 993, Security::Tls)
+    }
+
+    fn new_smtp() -> ServerSettings {
+        server(Protocol::Smtp, "mail.example.net", 587, Security::StartTls)
+    }
+
+    fn change_request(id: AccountId) -> ChangeServersRequest {
+        ChangeServersRequest {
+            id,
+            imap: new_imap(),
+            smtp: new_smtp(),
+            plaintext: PlaintextPolicy::deny_all(),
+        }
+    }
+
+    async fn change_with<D: AccountRepository>(
+        w: &World,
+        accounts: &D,
+        request: ChangeServersRequest,
+    ) -> Result<Account, ChangeServersError> {
+        let test = TestConnection::new(w.servers.clone(), w.servers.clone(), &w.exceptions);
+        ChangeServers {
+            test: &test,
+            secrets: &w.keyring,
+            accounts,
+        }
+        .execute(request)
+        .await
+    }
+
+    async fn change(
+        w: &World,
+        request: ChangeServersRequest,
+    ) -> Result<Account, ChangeServersError> {
+        change_with(w, &w.accounts, request).await
+    }
+
+    async fn reread(w: &World, id: AccountId) -> Option<Account> {
+        w.accounts
+            .get(id)
+            .await
+            .unwrap_or_else(|e| panic!("relecture : {e}"))
+    }
+
+    #[tokio::test]
+    async fn new_servers_are_tested_with_the_stored_password_then_saved() {
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        let Ok(changed) = change(&w, change_request(account.id())).await else {
+            panic!("changement refusé");
+        };
+        assert_eq!((changed.imap(), changed.smtp()), (&new_imap(), &new_smtp()));
+        assert_eq!(changed.id(), account.id());
+        let requests = w.servers.requests();
+        assert_eq!(
+            requests
+                .iter()
+                .map(|(p, r)| (*p, r.endpoint.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (Protocol::Imap, new_imap().endpoint),
+                (Protocol::Smtp, new_smtp().endpoint)
+            ]
+        );
+        assert!(requests.iter().all(|(_, r)| {
+            r.credentials.secret().expose() == PASSWORD
+                && r.credentials.username().as_str() == "alice"
+        }));
+        assert_eq!(reread(&w, account.id()).await, Some(changed));
+        // Mot de passe inchangé, sous les mêmes clés.
+        for protocol in [Protocol::Imap, Protocol::Smtp] {
+            assert_eq!(
+                w.keyring.get_sync(account.secret_key(protocol).as_str()),
+                Some(PASSWORD.to_owned())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_changes_nothing() {
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        w.servers.set(&new_smtp().endpoint, Err(rejected_login()));
+        let Err(ChangeServersError::ConnectionFailed {
+            protocol, outcome, ..
+        }) = change(&w, change_request(account.id())).await
+        else {
+            panic!("refus attendu");
+        };
+        assert_eq!(protocol, Protocol::Smtp);
+        assert!(matches!(outcome, TestConnectionOutcome::Authentication(_)));
+        assert_eq!(reread(&w, account.id()).await, Some(account));
+    }
+
+    #[tokio::test]
+    async fn a_new_plaintext_server_needs_consent_before_any_connection() {
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        let plain = server(Protocol::Imap, "mail.example.net", 143, Security::Plain);
+        let request = ChangeServersRequest {
+            imap: plain.clone(),
+            ..change_request(account.id())
+        };
+        assert_eq!(
+            change(&w, request.clone()).await,
+            Err(ChangeServersError::PlaintextConsentRequired(
+                plain.endpoint.clone()
+            ))
+        );
+        assert!(w.servers.requests().is_empty());
+        let consented = ChangeServersRequest {
+            plaintext: PlaintextPolicy::deny_all().with_consent(PlaintextConsent {
+                host: plain.endpoint.host().clone(),
+                port: 143,
+            }),
+            ..request
+        };
+        let Ok(changed) = change(&w, consented).await else {
+            panic!("consentement ignoré");
+        };
+        assert_eq!(changed.imap(), &plain);
+        // Connexion d'essai en clair autorisée par ce seul consentement.
+        assert!(
+            w.servers
+                .requests()
+                .first()
+                .is_some_and(|(_, r)| r.plaintext.authorize(&plain.endpoint).is_ok())
+        );
+    }
+
+    #[tokio::test]
+    async fn oauth_and_unknown_accounts_are_refused_without_connecting() {
+        let w = World::new();
+        let draft = sample_account("alice@outlook.com", false).with_oauth(OAuthProvider::Microsoft);
+        let oauth = w
+            .accounts
+            .insert(&draft)
+            .await
+            .unwrap_or_else(|e| panic!("compte : {e}"));
+        assert_eq!(
+            change(&w, change_request(oauth.id())).await,
+            Err(ChangeServersError::NotPassword)
+        );
+        let missing = AccountId::new(99).unwrap_or_else(|_| panic!("identifiant"));
+        assert_eq!(
+            change(&w, change_request(missing)).await,
+            Err(ChangeServersError::NotFound)
+        );
+        assert!(w.servers.requests().is_empty());
+        assert_eq!(
+            reread(&w, oauth.id()).await.map(|a| a.imap().clone()),
+            Some(draft.imap().clone())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_password_missing_from_the_keyring_is_reported_without_connecting() {
+        let w = World::new();
+        let draft = sample_account("alice@example.com", false);
+        let account = w
+            .accounts
+            .insert(&draft)
+            .await
+            .unwrap_or_else(|e| panic!("compte : {e}"));
+        assert!(matches!(
+            change(&w, change_request(account.id())).await,
+            Err(ChangeServersError::SecretStore(_))
+        ));
+        assert!(w.servers.requests().is_empty());
+        assert_eq!(reread(&w, account.id()).await, Some(account));
+    }
+
+    /// Dépôt dont le compte disparaît avant l'enregistrement (supprimé
+    /// pendant l'essai).
+    struct Vanishing<'a>(&'a InMemoryAccountRepository);
+
+    impl AccountRepository for Vanishing<'_> {
+        async fn list(&self) -> Result<Vec<Account>, AccountStoreError> {
+            self.0.list().await
+        }
+        async fn get(&self, id: AccountId) -> Result<Option<Account>, AccountStoreError> {
+            self.0.get(id).await
+        }
+        async fn find_by_address(
+            &self,
+            address: &EmailAddress,
+        ) -> Result<Option<Account>, AccountStoreError> {
+            self.0.find_by_address(address).await
+        }
+        async fn insert(&self, draft: &AccountDraft) -> Result<Account, AccountStoreError> {
+            self.0.insert(draft).await
+        }
+        async fn delete(&self, id: AccountId) -> Result<bool, AccountStoreError> {
+            self.0.delete(id).await
+        }
+        async fn record_oauth_subject(
+            &self,
+            id: AccountId,
+            subject: &norelly_domain::oauth::OAuthSubject,
+        ) -> Result<bool, AccountStoreError> {
+            self.0.record_oauth_subject(id, subject).await
+        }
+        async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+            self.0.delete(account.id()).await?;
+            self.0.update_servers(account).await
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_removed_during_the_test_is_not_found() {
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        assert_eq!(
+            change_with(&w, &Vanishing(&w.accounts), change_request(account.id())).await,
+            Err(ChangeServersError::NotFound)
+        );
     }
 }

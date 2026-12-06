@@ -328,7 +328,8 @@ impl Account {
     /// Vrai si `host` est déjà un serveur du compte (réception ou envoi).
     #[must_use]
     pub fn uses_host(&self, host: &Host) -> bool {
-        self.imap().endpoint.host() == host || self.smtp().endpoint.host() == host
+        self.imap().endpoint.host().designates_same(host)
+            || self.smtp().endpoint.host().designates_same(host)
     }
 
     /// Hôtes de `changed` qui recevront le mot de passe du compte sans en
@@ -338,7 +339,10 @@ impl Account {
     pub fn hosts_to_confirm(&self, changed: &Account) -> Vec<Host> {
         let domain = self.address().domain().as_str();
         let mut hosts: Vec<Host> = Vec::new();
-        for host in [changed.imap().endpoint.host(), changed.smtp().endpoint.host()] {
+        for host in [
+            changed.imap().endpoint.host(),
+            changed.smtp().endpoint.host(),
+        ] {
             let name = host.as_str();
             let in_domain = name == domain
                 || name
@@ -743,6 +747,15 @@ mod tests {
         assert!(account.uses_host(&host("imap.example.com")));
         assert!(account.uses_host(&host("smtp.example.com")));
         assert!(!account.uses_host(&host("mail.example.com")));
+        // Adresse IP : même serveur, quelle que soit l'écriture.
+        let by_ip = stored(
+            settings(Protocol::Imap, "[2001:db8::1]", 993, Security::Tls),
+            settings(Protocol::Smtp, "192.0.2.1", 465, Security::Tls),
+        );
+        assert!(by_ip.uses_host(&host("2001:0db8:0:0::1")));
+        assert!(by_ip.uses_host(&host("[2001:DB8::0:1]")));
+        assert!(!by_ip.uses_host(&host("2001:db8::2")));
+        assert!(by_ip.uses_host(&host("192.0.2.1")));
     }
 
     #[test]

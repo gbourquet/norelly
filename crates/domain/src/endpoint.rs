@@ -117,6 +117,19 @@ impl Host {
         Ok(Self(raw.to_ascii_lowercase()))
     }
 
+    /// Vrai si `self` et `other` désignent le même hôte : même nom, ou même
+    /// adresse IP quelle que soit son écriture (IPv6 abrégée ou non).
+    #[must_use]
+    pub fn designates_same(&self, other: &Self) -> bool {
+        match (
+            self.0.parse::<std::net::IpAddr>(),
+            other.0.parse::<std::net::IpAddr>(),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => self == other,
+        }
+    }
+
     /// L'hôte normalisé.
     #[must_use]
     pub fn as_str(&self) -> &str {

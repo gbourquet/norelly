@@ -47,7 +47,9 @@ demande pas de mot de passe : il propose **Se connecter avec Microsoft**.
    s'y connecte et accepte l'accès de Norelly. Pendant cette attente, la
    fenêtre d'ajout propose **Annuler** et peut être fermée : l'attente
    s'arrête, et une connexion terminée plus tard dans un vieil onglet
-   n'ajoute plus rien.
+   n'ajoute plus rien. Une fois la connexion faite, le navigateur affiche
+   une page aux couleurs de Norelly, en thème clair ou sombre selon le
+   système, qui invite à fermer la page et à revenir dans l'application.
 2. De retour dans Norelly, la réception et l'envoi sont testés, puis le
    compte est enregistré et la synchronisation démarre.
 3. Quand le serveur refuse l'accès, à la réception comme à l'envoi,

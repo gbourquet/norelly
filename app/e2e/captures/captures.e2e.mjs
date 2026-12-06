@@ -403,11 +403,16 @@ describe(`captures d'écran (${lang})`, () => {
     );
 
     // Panneau de gauche réduit : le dossier est sous le bord bas, hors de vue.
+    // Le haut et le pied du panneau restent collés ; seule une bande de
+    // dossiers, entre les deux, défile.
     // Éléments résolus : `browser.execute` ne reçoit que des éléments trouvés.
     const nav = await $("nav[data-drop-scroll]");
     const folder = await target;
     await browser.execute((el) => {
-      el.style.height = "200px";
+      const fixed = [".top", ".footer"]
+        .map((s) => el.querySelector(s)?.getBoundingClientRect().height ?? 0)
+        .reduce((a, b) => a + b, 0);
+      el.style.height = `${Math.ceil(fixed) + 120}px`;
       el.style.alignSelf = "start";
       el.scrollTop = 0;
     }, nav);

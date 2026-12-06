@@ -1973,7 +1973,9 @@ Fiche : [clavier.md](../fonctionnel/clavier.md).
 | Les composants relisent le registre à l'abonnement (commandes enregistrées avant) | `app/src/lib/commands/watch.svelte.ts` |
 | Touches de la fenêtre de rédaction et de l'éditeur, affichées dans les infobulles et l'aide | `app/src/lib/fixed-shortcuts.ts` |
 | Bouton Fermer de chaque fenêtre, dernier dans l'ordre de tabulation | `app/src/components/Modal.svelte` |
-| Bouton « ? », « Nouveau message », menu « ⋯ » des comptes, « Ajouter un compte », « Paramètres » et menu « Aide » toujours visibles | `app/src/components/Sidebar.svelte` |
+| Bouton « ? », « Nouveau message », menu « ⋯ » des comptes, « Ajouter un compte », « Paramètres » et menu « Aide » toujours visibles ; haut du panneau (titre, bascule des vues, bouton principal) collé en haut pendant le défilement | `app/src/components/Sidebar.svelte`, `app/e2e/specs/panes-layout.e2e.mjs` |
+| Actions de survol d'une ligne de la liste à l'écart du bord droit, hors d'une barre de défilement superposée | `app/src/components/ConversationList.svelte`, `app/e2e/specs/panes-layout.e2e.mjs` |
+| Page de retour OAuth du navigateur : constante, bilingue, mise en forme en ligne (thème clair et sombre), CSP sans chargement ni script (feuille de style désignée par son empreinte, ni cadre, ni formulaire), `Referrer-Policy: no-referrer` ; aucune valeur de la requête dans la page | `crates/adapters/oauth/src/lib.rs` (`DONE_PAGE`, `respond`), `crates/adapters/oauth/src/tests.rs` |
 | Menu « Aide » : guide, aide des raccourcis, site | `app/src/lib/visible-actions.ts` (`helpMenuActions`) |
 | Guide et site : l'interface ne choisit qu'une page (`home`, `guide`) et une langue (`fr`, `en`, celle de l'interface ; même type des deux côtés), listes fermées revalidées par les DTO ; l'adresse est construite en Rust sous `https://norelly.fr`, passée par `ExternalLink`, puis ouverte dans le navigateur du système (`open_site_page`) ; échec : `open_failed` dans la bande d'information | `crates/domain/src/site.rs` (`site_page_url`), `app/src-tauri/src/reading.rs` (`open_site_page`), `app/src/lib/app.svelte.ts` |
 

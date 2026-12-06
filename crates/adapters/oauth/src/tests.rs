@@ -241,6 +241,78 @@ async fn authorize_opens_browser_and_exchanges_code() {
     assert!(param(&url, "state").is_some_and(|s| s.len() >= 22));
 }
 
+/// Réponse complète du navigateur à la redirection `target` (`{state}`
+/// remplacé), et `state` de la connexion.
+async fn callback_page(target: &'static str) -> (String, String) {
+    let (page, received) = once::<(String, String)>();
+    let browser = Browser::with(move |port, state| {
+        let page = page.clone();
+        tokio::spawn(async move {
+            let target = target.replace("{state}", &state);
+            let response = get(LOCALHOST_V4, port, &target).await.unwrap_or_default();
+            fire(&page, (response, state));
+        });
+    });
+    let server = token_server(&browser).await;
+    let _ = client(&server, browser)
+        .authorize(OAuthProvider::Microsoft.config(), &hint())
+        .await;
+    received.await.unwrap_or_default()
+}
+
+/// Encodage base64 standard, avec remplissage, d'après l'encodage base64url.
+fn base64_standard(data: &[u8]) -> String {
+    let mut out = base64url(data).replace('-', "+").replace('_', "/");
+    while !out.len().is_multiple_of(4) {
+        out.push('=');
+    }
+    out
+}
+
+#[tokio::test]
+async fn the_page_shown_after_sign_in_is_styled_in_both_themes() {
+    let (response, _) = callback_page("/?code=le-code&state={state}").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let (head, body) = response.split_once("\r\n\r\n").unwrap_or_default();
+    // Page autonome : rien n'est chargé d'ailleurs ; seule la feuille de
+    // style de la page, désignée par son empreinte, est appliquée.
+    let style = body
+        .split_once("<style>")
+        .and_then(|(_, rest)| rest.split_once("</style>"))
+        .map(|(css, _)| css)
+        .unwrap_or_default();
+    assert!(style.contains("prefers-color-scheme: dark"), "{body}");
+    let hash = base64_standard(&Sha256::digest(style.as_bytes()));
+    let csp = format!(
+        "Content-Security-Policy: default-src 'none'; style-src 'sha256-{hash}'; \
+         frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n"
+    );
+    assert!(head.contains(&csp), "{head}\nattendu : {csp}");
+    assert!(head.contains("Referrer-Policy: no-referrer\r\n"), "{head}");
+    assert!(body.contains("name=viewport"), "{body}");
+    assert!(body.contains("lang=fr"), "{body}");
+    assert!(body.contains("vous pouvez fermer cette page"), "{body}");
+    assert!(body.contains("you can close this page"), "{body}");
+    assert!(!body.contains("<script"), "{body}");
+}
+
+#[tokio::test]
+async fn the_page_shown_after_sign_in_repeats_nothing_from_the_request() {
+    let (response, state) = callback_page("/?code=le-code-secret&state={state}").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(!response.contains("le-code-secret"), "{response}");
+    assert!(!response.contains(&state), "{response}");
+
+    let (response, state) = callback_page(
+        "/?error=access_denied&error_description=%3Cscript%3Epiege%3C%2Fscript%3E&state={state}",
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(!response.contains("piege"), "{response}");
+    assert!(!response.contains("access_denied"), "{response}");
+    assert!(!response.contains(&state), "{response}");
+}
+
 #[tokio::test]
 async fn denied_authorization_is_cancelled() {
     let browser = Browser::new(vec!["/?error=access_denied&state={state}"]);

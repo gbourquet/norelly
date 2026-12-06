@@ -739,6 +739,21 @@ pub trait AccountRepository: Send + Sync {
     ) -> impl Future<Output = Result<bool, AccountStoreError>> + Send;
 }
 
+/// Passage d'un compte à une autre boîte aux lettres
+/// ([`Account::mailbox_changed`]).
+pub trait MailboxSwitch: Send + Sync {
+    /// D'un bloc : enregistre les serveurs de `account`
+    /// ([`AccountRepository::update_servers`]), oublie la copie locale de
+    /// l'ancienne boîte ([`MailStore::forget_account_mail`]) et les copies
+    /// distantes de ses brouillons ([`DraftStore::forget_remote_copies`]).
+    /// `false`, sans rien toucher, si le compte est absent ou connecté par
+    /// OAuth.
+    fn switch_mailbox(
+        &self,
+        account: &Account,
+    ) -> impl Future<Output = Result<bool, AccountStoreError>> + Send;
+}
+
 /// Données locales d'un compte hors base (messages bruts, caches).
 pub trait AccountDataStore: Send + Sync {
     /// Supprime toutes les données locales du compte ; sans effet s'il n'y

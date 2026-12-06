@@ -41,7 +41,8 @@ use norelly_domain::credentials::Username;
 use norelly_domain::endpoint::{Host, Protocol, Security, ServerEndpoint};
 use norelly_domain::oauth::{OAuthProvider, OAuthSubject};
 use norelly_domain::ports::{
-    AccountRepository, AccountStoreError, CertificateExceptionStore, StoreError, TextNormalizer,
+    AccountRepository, AccountStoreError, CertificateExceptionStore, MailboxSwitch, StoreError,
+    TextNormalizer,
 };
 use norelly_domain::security::{CertificateException, CertificateFingerprint};
 use rusqlite::{Connection, OpenFlags, Row, params};
@@ -580,28 +581,61 @@ impl AccountRepository for SqliteAccountRepository {
         let (imap, smtp) = (account.imap().clone(), account.smtp().clone());
         let updated = self
             .db
-            .run(move |c| {
-                c.execute(
-                    "UPDATE accounts SET \
-                     imap_host = ?2, imap_port = ?3, imap_security = ?4, imap_username = ?5, \
-                     smtp_host = ?6, smtp_port = ?7, smtp_security = ?8, smtp_username = ?9 \
-                     WHERE id = ?1 AND oauth_provider IS NULL",
-                    params![
-                        id,
-                        imap.endpoint.host().as_str(),
-                        imap.endpoint.port(),
-                        security_str(imap.endpoint.security()),
-                        imap.username.as_str(),
-                        smtp.endpoint.host().as_str(),
-                        smtp.endpoint.port(),
-                        security_str(smtp.endpoint.security()),
-                        smtp.username.as_str(),
-                    ],
-                )
-                .map_err(store_error)
-            })
+            .run(move |c| update_servers_in(c, id, &imap, &smtp))
             .await?;
         Ok(updated > 0)
+    }
+}
+
+/// Écrit les serveurs du compte à mot de passe `id` ; nombre de lignes
+/// modifiées (0 : compte absent ou OAuth).
+fn update_servers_in(
+    c: &Connection,
+    id: i64,
+    imap: &ServerSettings,
+    smtp: &ServerSettings,
+) -> Result<usize, StoreError> {
+    c.execute(
+        "UPDATE accounts SET \
+         imap_host = ?2, imap_port = ?3, imap_security = ?4, imap_username = ?5, \
+         smtp_host = ?6, smtp_port = ?7, smtp_security = ?8, smtp_username = ?9 \
+         WHERE id = ?1 AND oauth_provider IS NULL",
+        params![
+            id,
+            imap.endpoint.host().as_str(),
+            imap.endpoint.port(),
+            security_str(imap.endpoint.security()),
+            imap.username.as_str(),
+            smtp.endpoint.host().as_str(),
+            smtp.endpoint.port(),
+            security_str(smtp.endpoint.security()),
+            smtp.username.as_str(),
+        ],
+    )
+    .map_err(store_error)
+}
+
+impl MailboxSwitch for SqliteAccountRepository {
+    async fn switch_mailbox(&self, account: &Account) -> Result<bool, AccountStoreError> {
+        let id = account.id();
+        let (imap, smtp) = (account.imap().clone(), account.smtp().clone());
+        let switched = self
+            .db
+            .run(move |c| {
+                let tx = c
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(store_error)?;
+                // Compte absent ou OAuth : rien n'est écrit (annulation).
+                if update_servers_in(&tx, id.get(), &imap, &smtp)? == 0 {
+                    return Ok(false);
+                }
+                crate::compose::forget_remote_copies_in(&tx, id)?;
+                crate::mail::forget_account_mail_in(&tx, id)?;
+                tx.commit().map_err(store_error)?;
+                Ok(true)
+            })
+            .await?;
+        Ok(switched)
     }
 }
 
@@ -2377,6 +2411,26 @@ mod tests {
     #[tokio::test]
     async fn account_repository_passes_contract() -> Result<(), AccountStoreError> {
         account_repository_contract(&SqliteAccountRepository::new(db())).await
+    }
+
+    #[tokio::test]
+    async fn mailbox_switch_passes_contract() -> Result<(), AccountStoreError> {
+        let db = db();
+        let accounts = SqliteAccountRepository::new(db.clone());
+        norelly_test_support::contracts::mailbox_switch_contract(
+            &accounts,
+            &accounts,
+            &crate::mail::SqliteMailStore::new(db.clone()),
+            &crate::compose::SqliteComposeStore::new(db.clone()),
+        )
+        .await?;
+        assert_eq!(
+            db.integrity_problems()
+                .await
+                .map_err(|e| AccountStoreError::Store(StoreError(e.to_string())))?,
+            Vec::<String>::new()
+        );
+        Ok(())
     }
 
     #[tokio::test]

@@ -197,7 +197,9 @@ pub async fn forget_remote_copies_contract<S: DraftStore>(
         let (synced, _) = saved.sync.remote_saved(1, Some(copy(7, uid)?), 150);
         assert!(store.set_remote(owner, saved.id, synced, None).await?);
         // Copie remplacée : à supprimer du serveur.
-        let again = store.save_draft(Some(saved.id), &sample_draft(owner)?, 160).await?;
+        let again = store
+            .save_draft(Some(saved.id), &sample_draft(owner)?, 160)
+            .await?;
         let (synced, old) = again.sync.remote_saved(2, Some(copy(7, uid + 1)?), 170);
         assert!(store.set_remote(owner, saved.id, synced, old).await?);
         kept.push(saved.id);
@@ -216,7 +218,10 @@ pub async fn forget_remote_copies_contract<S: DraftStore>(
     assert_eq!(draft.sync.last_remote_save, None);
     assert!(store.remote_trash(account).await?.is_empty());
     // L'autre compte est intact.
-    let other_draft = store.draft(theirs).await?.ok_or_else(|| fail("brouillon"))?;
+    let other_draft = store
+        .draft(theirs)
+        .await?
+        .ok_or_else(|| fail("brouillon"))?;
     assert_eq!(other_draft.sync.remote, Some(copy(7, 21)?));
     assert_eq!(store.remote_trash(other).await?, [copy(7, 20)?]);
     Ok(())

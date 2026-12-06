@@ -437,22 +437,31 @@ impl DraftStore for SqliteComposeStore {
                 let tx = c
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(store_error)?;
-                tx.execute(
-                    "UPDATE drafts SET remote_revision = NULL, remote_validity = NULL, \
-                     remote_uid = NULL, last_remote_save = NULL, remote_mailbox = NULL \
-                     WHERE account_id = ?1",
-                    [account.get()],
-                )
-                .map_err(store_error)?;
-                tx.execute(
-                    "DELETE FROM draft_remote_trash WHERE account_id = ?1",
-                    [account.get()],
-                )
-                .map_err(store_error)?;
+                forget_remote_copies_in(&tx, account)?;
                 tx.commit().map_err(store_error)
             })
             .await
     }
+}
+
+/// [`DraftStore::forget_remote_copies`] dans la transaction `tx`.
+pub(crate) fn forget_remote_copies_in(
+    tx: &rusqlite::Transaction<'_>,
+    account: AccountId,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE drafts SET remote_revision = NULL, remote_validity = NULL, \
+         remote_uid = NULL, last_remote_save = NULL, remote_mailbox = NULL \
+         WHERE account_id = ?1",
+        [account.get()],
+    )
+    .map_err(store_error)?;
+    tx.execute(
+        "DELETE FROM draft_remote_trash WHERE account_id = ?1",
+        [account.get()],
+    )
+    .map_err(store_error)?;
+    Ok(())
 }
 
 // --- File d'envoi ---

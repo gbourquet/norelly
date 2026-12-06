@@ -280,6 +280,26 @@ fn apply_batch(
     tx.commit().map_err(store_error)
 }
 
+/// [`MailStore::forget_account_mail`] dans la transaction `tx`.
+pub(crate) fn forget_account_mail_in(
+    tx: &rusqlite::Transaction<'_>,
+    account: AccountId,
+) -> Result<(), StoreError> {
+    // Boîtes : leurs messages (pièces, textes cherchables, invitations)
+    // partent en cascade ; dossier d'archives choisi remis à rien
+    // (ON DELETE SET NULL).
+    for sql in [
+        "DELETE FROM pending_ops WHERE account_id = ?1",
+        "DELETE FROM label_rewrites WHERE account_id = ?1",
+        "DELETE FROM mailboxes WHERE account_id = ?1",
+        "DELETE FROM conversations WHERE account_id = ?1",
+        "DELETE FROM conversation_links WHERE account_id = ?1",
+    ] {
+        tx.execute(sql, [account.get()]).map_err(store_error)?;
+    }
+    Ok(())
+}
+
 fn replace(
     conn: &mut Connection,
     account: AccountId,
@@ -664,18 +684,7 @@ impl MailStore for SqliteMailStore {
                 let tx = c
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(store_error)?;
-                // Boîtes : leurs messages (pièces, textes cherchables,
-                // invitations) partent en cascade ; dossier d'archives
-                // choisi remis à rien (ON DELETE SET NULL).
-                for sql in [
-                    "DELETE FROM pending_ops WHERE account_id = ?1",
-                    "DELETE FROM label_rewrites WHERE account_id = ?1",
-                    "DELETE FROM mailboxes WHERE account_id = ?1",
-                    "DELETE FROM conversations WHERE account_id = ?1",
-                    "DELETE FROM conversation_links WHERE account_id = ?1",
-                ] {
-                    tx.execute(sql, [account.get()]).map_err(store_error)?;
-                }
+                forget_account_mail_in(&tx, account)?;
                 tx.commit().map_err(store_error)
             })
             .await

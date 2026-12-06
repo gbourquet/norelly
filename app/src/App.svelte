@@ -13,6 +13,7 @@
   import AddAccountDialog from "./components/AddAccountDialog.svelte";
   import RemoveAccountDialog from "./components/RemoveAccountDialog.svelte";
   import ChangePasswordDialog from "./components/ChangePasswordDialog.svelte";
+  import ChangeServersDialog from "./components/ChangeServersDialog.svelte";
   import ConversationList from "./components/ConversationList.svelte";
   import ConversationView from "./components/ConversationView.svelte";
   import FolderPicker from "./components/FolderPicker.svelte";
@@ -1180,6 +1181,17 @@
   onChanged={(account) => {
     app.close();
     mail.passwordChanged(account.id);
+  }}
+/>
+<ChangeServersDialog
+  open={app.dialog === "change-servers"}
+  {api}
+  account={app.selectedAccount}
+  onClose={() => app.close()}
+  onChanged={async (account) => {
+    app.close();
+    mail.serversChanged(account.id);
+    await app.refreshAccounts();
   }}
 />
 <RemoveAccountDialog

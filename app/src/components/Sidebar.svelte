@@ -1,6 +1,7 @@
 <script lang="ts" generics="C">
   import LogInIcon from "@lucide/svelte/icons/log-in";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
+  import ServerCogIcon from "@lucide/svelte/icons/server-cog";
   import { m } from "../lib/paraglide/messages.js";
   import { folderLabel, folderServerName } from "../lib/folder-label";
   // Panneau de navigation : bascule Courrier / Agenda / Tâches, « Nouveau
@@ -143,6 +144,12 @@
     calendarActive ? "calendar" : tasksActive ? "tasks" : contactsActive ? "contacts" : "mail",
   );
 
+  /** Entrées du menu d'un compte sans objet pour un compte à mot de passe
+   * (reconnexion chez un fournisseur), ou pour un compte OAuth (mot de
+   * passe et serveurs imposés par le fournisseur). */
+  const PASSWORD_HIDDEN = ["account.reconnect"];
+  const OAUTH_HIDDEN = ["account.change-password", "account.change-servers"];
+
   /** Menu d'un compte : actions qui visent le compte sélectionné. */
   const accountActions: VisibleAction[] = [
     { command: "account.sync", icon: RefreshIcon, label: m.sidebar_sync, section: 0 },
@@ -151,6 +158,12 @@
       command: "account.change-password",
       icon: KeyRoundIcon,
       label: m.sidebar_change_password,
+      section: 0,
+    },
+    {
+      command: "account.change-servers",
+      icon: ServerCogIcon,
+      label: m.sidebar_server_settings,
       section: 0,
     },
     { command: "drafts.open", icon: FileIcon, section: 0 },
@@ -301,10 +314,9 @@
               <CommandMenu
                 actions={accountActions.filter(
                   (a) =>
-                    a.command !==
-                    (account.oauth_provider === null
-                      ? "account.reconnect"
-                      : "account.change-password"),
+                    !(account.oauth_provider === null ? PASSWORD_HIDDEN : OAUTH_HIDDEN).includes(
+                      a.command,
+                    ),
                 )}
                 {registry}
                 {context}

@@ -186,6 +186,7 @@ the message's **More…** menu.
 | Synchronise selected account | palette |
 | Sign in again to the selected account | palette |
 | Change the selected account's password… | palette |
+| Change the selected account's servers… | palette |
 | Remove selected account… | palette |
 | Account's online calendar… | palette |
 

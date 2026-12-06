@@ -188,6 +188,7 @@ actions sont dans le menu **Plus…** du message.
 | Synchroniser le compte sélectionné | palette |
 | Se reconnecter au compte sélectionné | palette |
 | Changer le mot de passe du compte sélectionné… | palette |
+| Modifier les serveurs du compte sélectionné… | palette |
 | Supprimer le compte sélectionné… | palette |
 | Agenda en ligne du compte… | palette |
 

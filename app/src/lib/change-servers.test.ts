@@ -144,6 +144,39 @@ describe("changement des serveurs d'un compte", () => {
     );
   });
 
+  it("nouvel hôte hors du domaine : confirmation explicite, renvoyée au nouvel essai", async () => {
+    const api = fakeApi({ kind: "confirmation_required", host: "mail.example.net" }, added);
+    const form = new ChangeServersForm(api, account);
+    expect(await form.submit()).toBe(false);
+    expect(form.step).toBe("confirm");
+    expect(form.hostToConfirm).toBe("mail.example.net");
+    // Rien n'est envoyé sans la case cochée.
+    expect(await form.confirmHost()).toBe(false);
+    expect(api.changeServers).toHaveBeenCalledTimes(1);
+    form.hostConfirmed = true;
+    expect(await form.confirmHost()).toBe(true);
+    expect(api.changeServers).toHaveBeenLastCalledWith(
+      expect.objectContaining({ confirmed_hosts: ["mail.example.net"] }),
+    );
+    expect(form.hostToConfirm).toBeNull();
+    expect(form.hostConfirmed).toBe(false);
+  });
+
+  it("confirmation refusée : retour au formulaire, aucun hôte confirmé", async () => {
+    const api = fakeApi({ kind: "confirmation_required", host: "mail.example.net" });
+    const form = new ChangeServersForm(api, account);
+    await form.submit();
+    form.hostConfirmed = true;
+    form.decline();
+    expect(form.step).toBe("form");
+    expect(form.hostToConfirm).toBeNull();
+    expect(form.hostConfirmed).toBe(false);
+    await form.submit();
+    expect(api.changeServers).toHaveBeenLastCalledWith(
+      expect.objectContaining({ confirmed_hosts: [] }),
+    );
+  });
+
   it("erreur de l'application : message lisible, retour au formulaire", async () => {
     const form = new ChangeServersForm(fakeApi(new Error("panne")), account);
     expect(await form.submit()).toBe(false);

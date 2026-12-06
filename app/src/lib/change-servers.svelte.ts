@@ -17,7 +17,7 @@ import type {
 
 export type ChangeServersApi = Pick<Api, "changeServers" | "trustCertificate">;
 
-export type ChangeServersStep = "form" | "testing" | "certificate" | "plaintext";
+export type ChangeServersStep = "form" | "testing" | "certificate" | "plaintext" | "confirm";
 
 export class ChangeServersForm {
   imap = $state<ServerDto>({ host: "", port: 0, security: "tls", username: "" });
@@ -26,12 +26,18 @@ export class ChangeServersForm {
   message = $state<string | null>(null);
   certificate = $state<CertificateProblemDto | null>(null);
   plaintextEndpoint = $state<EndpointDto | null>(null);
+  /** Nouvel hôte hors du domaine de l'adresse, à confirmer. */
+  hostToConfirm = $state<string | null>(null);
+  /** Case « Je confirme que … » cochée. */
+  hostConfirmed = $state(false);
   /** Compte enregistré avec ses nouveaux serveurs. */
   changed = $state<AccountDto | null>(null);
   #api: ChangeServersApi;
   #account: AccountDto;
   /** Serveurs en clair acceptés explicitement pendant ce changement. */
   #consents: EndpointDto[] = [];
+  /** Nouveaux hôtes confirmés explicitement pendant ce changement. */
+  #confirmed: string[] = [];
 
   constructor(api: ChangeServersApi, account: AccountDto) {
     this.#api = api;
@@ -56,7 +62,7 @@ export class ChangeServersForm {
         imap: server(this.imap),
         smtp: server(this.smtp),
         plaintext_consents: [...this.#consents],
-        confirmed_hosts: [],
+        confirmed_hosts: [...this.#confirmed],
       });
     } catch (e) {
       this.step = "form";
@@ -91,10 +97,22 @@ export class ChangeServersForm {
     return this.submit();
   }
 
+  /** L'utilisateur confirme le nouvel hôte (case cochée), puis réessaie. */
+  async confirmHost(): Promise<boolean> {
+    const host = this.hostToConfirm;
+    if (host === null || !this.hostConfirmed) return false;
+    this.#confirmed = [...this.#confirmed, host];
+    this.hostToConfirm = null;
+    this.hostConfirmed = false;
+    return this.submit();
+  }
+
   /** Refus d'un avertissement : retour à la saisie, rien n'est accepté. */
   decline(): void {
     this.certificate = null;
     this.plaintextEndpoint = null;
+    this.hostToConfirm = null;
+    this.hostConfirmed = false;
     this.step = "form";
     this.message = m.add_msg_cancelled();
   }
@@ -114,8 +132,9 @@ export class ChangeServersForm {
         this.step = "plaintext";
         return false;
       case "confirmation_required":
-        this.step = "form";
-        this.message = m.add_msg_must_confirm({ host: result.host });
+        this.hostToConfirm = result.host;
+        this.hostConfirmed = false;
+        this.step = "confirm";
         return false;
       case "failed":
         this.step = "form";

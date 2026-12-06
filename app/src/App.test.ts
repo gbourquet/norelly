@@ -1187,6 +1187,53 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
+  it("paramètres du serveur : un hôte hors du domaine est confirmé avant l'envoi du mot de passe", async () => {
+    const account = {
+      id: 15,
+      address: "ines@example.com",
+      display_name: "Inès",
+      imap: server,
+      smtp: server,
+      oauth_provider: null,
+    } as AccountDto;
+    accounts.push(account);
+    api.changeServers = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "confirmation_required", host: "mail.migration.test" })
+      .mockResolvedValueOnce({ kind: "added", send_unchecked: false, account });
+    render(App);
+    await screen.findAllByText("ines@example.com");
+    const menu = await openAccountMenu("ines@example.com");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Paramètres du serveur…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Paramètres du serveur" });
+    await fireEvent.input(must(dialog.querySelector<HTMLInputElement>("#imap-host")), {
+      target: { value: "mail.migration.test" },
+    });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer" }));
+    const warning = await within(dialog).findByRole("alertdialog", {
+      name: "Serveur à confirmer",
+    });
+    expect(warning).toHaveTextContent("mail.migration.test");
+    expect(warning).toHaveTextContent("ines@example.com");
+    const save = within(warning).getByRole("button", { name: "Confirmer et enregistrer" });
+    expect(save).toBeDisabled();
+    await fireEvent.click(
+      within(warning).getByRole("checkbox", {
+        name: "Je confirme que mail.migration.test est un serveur de mon fournisseur",
+      }),
+    );
+    expect(save).toBeEnabled();
+    await fireEvent.click(save);
+    await waitFor(() =>
+      expect(api.changeServers).toHaveBeenLastCalledWith(
+        expect.objectContaining({ confirmed_hosts: ["mail.migration.test"] }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Paramètres du serveur" })).toBeNull(),
+    );
+  });
+
   it("compte connecté par Microsoft : serveurs imposés, pas de paramètres du serveur", async () => {
     accounts.push({
       id: 14,

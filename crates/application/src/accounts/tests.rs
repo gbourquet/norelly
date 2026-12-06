@@ -2926,6 +2926,45 @@ mod change_servers {
     }
 
     #[tokio::test]
+    async fn a_request_is_checked_without_the_keyring_nor_any_connection() {
+        // Vérification préalable (avant d'arrêter la synchronisation) :
+        // compte, règles des serveurs et confirmation, sans trousseau ni
+        // réseau.
+        let w = World::new();
+        let account = saved_account(&w, "alice@example.com").await;
+        let test = TestConnection::new(w.servers.clone(), w.servers.clone(), &w.exceptions);
+        let switch = InMemoryMailboxSwitch {
+            accounts: &w.accounts,
+            mail: &w.mail,
+            drafts: &w.drafts,
+        };
+        let use_case = ChangeServers {
+            test: &test,
+            secrets: &w.keyring,
+            accounts: &w.accounts,
+            switch: &switch,
+        };
+        assert_eq!(use_case.check(&change_request(account.id())).await, Ok(()));
+        let unconfirmed = ChangeServersRequest {
+            confirmed_hosts: vec![],
+            ..change_request(account.id())
+        };
+        assert_eq!(
+            use_case.check(&unconfirmed).await,
+            Err(ChangeServersError::ConfirmationRequired(
+                new_imap().endpoint.host().clone()
+            ))
+        );
+        let missing = AccountId::new(99).unwrap_or_else(|_| panic!("identifiant"));
+        assert_eq!(
+            use_case.check(&change_request(missing)).await,
+            Err(ChangeServersError::NotFound)
+        );
+        assert!(w.servers.requests().is_empty());
+        assert_eq!(reread(&w, account.id()).await, Some(account));
+    }
+
+    #[tokio::test]
     async fn a_certificate_refused_on_a_host_already_used_is_a_security_refusal() {
         // Serveur habituel qui présente soudain un certificat inconnu :
         // refus de sécurité, aucune confiance proposée (comme au changement

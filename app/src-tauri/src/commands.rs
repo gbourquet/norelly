@@ -481,18 +481,22 @@ pub async fn change_servers(
     // Pas de suppression ni de changement de mot de passe pendant l'essai
     // et l'écriture.
     let _held = state.account_locks.lock(id).await;
-    // Synchronisation et envoi arrêtés le temps de l'essai : la copie
-    // locale d'une boîte qui change est oubliée sans qu'ils y écrivent.
-    // Relancés ensuite sur les serveurs en place, nouveaux ou anciens.
-    state.mail.stop(id).await;
-    let result = ChangeServers {
+    let use_case = ChangeServers {
         test: &state.test,
         secrets: &state.secrets,
         accounts: &state.accounts,
         switch: &state.accounts,
+    };
+    // Demande refusée sans essai (règles, confirmation) : la
+    // synchronisation n'est pas touchée.
+    if let Err(e) = use_case.check(&request).await {
+        return change_servers_result(Err(e));
     }
-    .execute(request)
-    .await;
+    // Synchronisation et envoi arrêtés le temps de l'essai : la copie
+    // locale d'une boîte qui change est oubliée sans qu'ils y écrivent.
+    // Relancés ensuite sur les serveurs en place, nouveaux ou anciens.
+    state.mail.stop(id).await;
+    let result = use_case.execute(request).await;
     if let Err(ChangeServersError::ConnectionFailed {
         outcome: TestConnectionOutcome::Certificate(rejection),
         ..

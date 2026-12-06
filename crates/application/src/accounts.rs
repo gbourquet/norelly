@@ -865,14 +865,19 @@ where
     D: AccountRepository,
     W: MailboxSwitch,
 {
-    /// Vérifie les nouveaux serveurs ([`Account::with_servers`]), les essaie
-    /// avec le mot de passe du compte, puis les enregistre. Un refus, ou un
-    /// compte supprimé entre-temps, ne change rien ; le mot de passe reste
-    /// sous les mêmes clés.
-    pub async fn execute(
+    /// Vérifie la demande sans trousseau ni connexion : compte, règles des
+    /// serveurs, confirmation des nouveaux hôtes ([`Self::execute`] refait
+    /// ces vérifications).
+    pub async fn check(&self, request: &ChangeServersRequest) -> Result<(), ChangeServersError> {
+        self.prepare(request).await.map(|_| ())
+    }
+
+    /// Compte enregistré et compte aux nouveaux serveurs, si la demande
+    /// respecte les règles et que ses nouveaux hôtes sont confirmés.
+    async fn prepare(
         &self,
-        request: ChangeServersRequest,
-    ) -> Result<Account, ChangeServersError> {
+        request: &ChangeServersRequest,
+    ) -> Result<(Account, Account), ChangeServersError> {
         let account = self
             .accounts
             .get(request.id)
@@ -880,7 +885,7 @@ where
             .map_err(|e| ChangeServersError::Storage(e.to_string()))?
             .ok_or(ChangeServersError::NotFound)?;
         let changed = account
-            .with_servers(request.imap, request.smtp, &request.plaintext)
+            .with_servers(request.imap.clone(), request.smtp.clone(), &request.plaintext)
             .map_err(|e| match e {
                 AccountError::ServersSetByProvider => ChangeServersError::NotPassword,
                 AccountError::PlaintextWithoutConsent(endpoint) => {
@@ -897,6 +902,18 @@ where
         {
             return Err(ChangeServersError::ConfirmationRequired(host));
         }
+        Ok((account, changed))
+    }
+
+    /// Vérifie les nouveaux serveurs ([`Account::with_servers`]), les essaie
+    /// avec le mot de passe du compte, puis les enregistre. Un refus, ou un
+    /// compte supprimé entre-temps, ne change rien ; le mot de passe reste
+    /// sous les mêmes clés.
+    pub async fn execute(
+        &self,
+        request: ChangeServersRequest,
+    ) -> Result<Account, ChangeServersError> {
+        let (account, changed) = self.prepare(&request).await?;
         // Le mot de passe du compte, lu avant toute connexion.
         let mut passwords = Vec::with_capacity(2);
         for protocol in [Protocol::Imap, Protocol::Smtp] {

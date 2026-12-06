@@ -105,6 +105,11 @@
     tasksPane,
   }: Props = $props();
 
+  /** Hauteurs du haut et du pied, collés : un élément amené en vue (Tab,
+   * recherche) s'arrête à leur bord au lieu de passer dessous. */
+  let topHeight = $state(0);
+  let footerHeight = $state(0);
+
   /** Bouton de la souris enfoncé (ou doigt posé) sur un dossier : début
    * possible d'un glisser (dossiers ordinaires seulement). Au doigt, l'appui
    * long ouvre aussi le menu du dossier, qui l'emporte si le doigt ne bouge
@@ -190,10 +195,10 @@
   }
 </script>
 
-<div class="sidebar">
+<div class="sidebar" style:--sidebar-top="{topHeight}px" style:--sidebar-footer="{footerHeight}px">
   <!-- En haut du panneau, toujours visible : seuls les comptes, dossiers
        et agendas défilent dessous. -->
-  <div class="top">
+  <div class="top" bind:offsetHeight={topHeight}>
     <header>
       <span class="brand">{m.app_name()}</span>
       <button
@@ -254,7 +259,6 @@
   {:else if tasksActive && tasksPane}
     {@render tasksPane()}
   {:else}
-
     {#if accounts.length === 0}
       <p class="empty">{m.sidebar_no_account()}</p>
     {:else}
@@ -452,7 +456,7 @@
     {/if}
   {/if}
 
-  <ul class="folders footer">
+  <ul class="folders footer" bind:offsetHeight={footerHeight}>
     <li class:selected={contactsActive}>
       <button
         class="folder"
@@ -509,6 +513,14 @@
     gap: var(--space-2);
     min-height: 100%;
     padding: 0 var(--space-2);
+  }
+
+  /* Ce qui défile (dossiers, agendas, listes de tâches, rendus aussi par
+     d'autres composants) s'arrête au bord du haut et du pied collés quand
+     il est amené en vue. */
+  .sidebar :global(:is(button, a, input, [tabindex]):not(.top *, .footer *)) {
+    scroll-margin-top: var(--sidebar-top);
+    scroll-margin-bottom: var(--sidebar-footer);
   }
 
   /* Collé en haut du panneau qui défile ; déborde sur la marge latérale

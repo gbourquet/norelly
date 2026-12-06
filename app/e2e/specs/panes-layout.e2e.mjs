@@ -47,7 +47,7 @@ describe("disposition des panneaux", () => {
   it("garde le haut du panneau de gauche visible pendant le défilement", async () => {
     // Fenêtre basse : la liste des comptes et dossiers déborde.
     await browser.setWindowSize(size.width, 480);
-    const write = $("nav").$("button=Nouveau message");
+    const write = await $("nav").$("button=Nouveau message");
     await write.waitForDisplayed({ timeout: 30000 });
 
     const state = await browser.execute((button) => {
@@ -70,12 +70,37 @@ describe("disposition des panneaux", () => {
     expect(state).toEqual({ scrollable: true, scrolled: true, visible: true, brandInside: true });
   });
 
+  it("amène un dossier en vue sans le cacher sous le haut ni le pied du panneau", async () => {
+    // Fenêtre basse : le défilement est nécessaire.
+    await browser.setWindowSize(size.width, 480);
+    const write = await $("nav").$("button=Nouveau message");
+    await write.waitForDisplayed({ timeout: 30000 });
+    const covered = await browser.execute((button) => {
+      const pane = button.closest("nav");
+      if (pane === null) return ["panneau introuvable"];
+      const items = [...pane.querySelectorAll("ul button")];
+      const hidden = [];
+      // Comme un clic WebDriver ou la touche Tab : l'élément est amené au
+      // bord haut, puis au bord bas, du panneau.
+      for (const block of ["start", "end"]) {
+        for (const item of items) {
+          item.scrollIntoView({ block });
+          const r = item.getBoundingClientRect();
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (top === null || !item.contains(top)) hidden.push(`${block} : ${item.textContent}`);
+        }
+      }
+      return hidden;
+    }, write);
+    expect(covered).toEqual([]);
+  });
+
   it("laisse la place de la barre de défilement à droite des actions de survol", async () => {
     await browser.setWindowSize(size.width, size.height);
     const row = $(`//*[@role="option"][.//span[normalize-space()="${SUBJECT}"]]`);
     await row.waitForDisplayed({ timeout: 90000 });
     await row.moveTo();
-    const actions = row.$(".row-actions");
+    const actions = await row.$(".row-actions");
     await actions.waitForDisplayed({ timeout: 10000 });
 
     const gap = await browser.execute((el) => {

@@ -536,17 +536,24 @@ async fn connection_loss_keeps_the_queue_for_the_next_session() {
 async fn an_action_is_refused_when_the_account_queue_is_full() {
     let w = world(true, true).await;
     let m1 = w.id_of("INBOX", 1).await;
-    // File pleine d'opérations visant un message absent (sans effet local).
-    let filler = PendingOp {
-        account: account(),
-        message: MessageId::new(999_999).unwrap_or_else(|| panic!("id")),
-        mailbox: MailboxName::parse("INBOX").unwrap_or_else(|_| panic!("nom")),
-        uid_validity: norelly_domain::mailbox::UidValidity::new(1)
-            .unwrap_or_else(|| panic!("validité")),
-        uid: uid(99),
-        kind: OpKind::Expunge,
-        not_before: 0,
-    };
+    // File pleine d'opérations de drapeau sur un autre message (aucun
+    // message masqué).
+    let m2 = w.id_of("INBOX", 2).await;
+    let target = w
+        .store
+        .action_target(m2)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("cible"));
+    let filler = PendingOp::new(
+        &norelly_domain::actions::Effect::SetFlag(norelly_domain::actions::FlagChange {
+            flag: norelly_domain::actions::ActionFlag::Flagged,
+            value: true,
+        }),
+        &target,
+        0,
+    )
+    .unwrap_or_else(|| panic!("opération"));
     let fill: Vec<QueueChange> = (0..norelly_domain::actions::MAX_PENDING_OPS)
         .map(|_| QueueChange::Push(filler.clone()))
         .collect();

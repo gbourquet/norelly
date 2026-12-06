@@ -191,6 +191,27 @@ fn remove_placeholders(c: &Connection, op_id: i64) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Le message visé par `op` existe toujours à cet UID, dans cette boîte du
+/// compte et sous cette UIDVALIDITY (sinon, boîte oubliée ou resynchronisée
+/// entre la lecture de la cible et l'enregistrement : l'opération viserait
+/// un autre message).
+fn targets_current_message(c: &Connection, op: &PendingOp) -> Result<bool, StoreError> {
+    c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM messages m JOIN mailboxes b ON b.id = m.mailbox_id \
+         WHERE m.id = ?1 AND b.account_id = ?2 AND b.name = ?3 AND b.uid_validity = ?4 \
+         AND m.uid = ?5)",
+        params![
+            op.message.get(),
+            op.account.get(),
+            op.mailbox.as_str(),
+            op.uid_validity.get(),
+            op.uid.get(),
+        ],
+        |r| r.get::<_, bool>(0),
+    )
+    .map_err(store_error)
+}
+
 fn insert_op(c: &Connection, op: &PendingOp) -> Result<i64, StoreError> {
     let (kind, flag, value, previous, since, target) = match &op.kind {
         OpKind::Flag {
@@ -644,6 +665,9 @@ impl PendingOpStore for SqliteMailStore {
                             op
                         }
                     };
+                    if !targets_current_message(&tx, op)? {
+                        continue;
+                    }
                     let id = insert_op(&tx, op)?;
                     apply_effect(&tx, local_effect(op))?;
                     if let OpKind::Move { to } = &op.kind {

@@ -749,7 +749,10 @@ where
             .apply_sync(
                 inbox,
                 &SyncBatch {
-                    new: vec![sample_message(1, 1_000, false), sample_message(2, 2_000, false)],
+                    new: vec![
+                        sample_message(1, 1_000, false),
+                        sample_message(2, 2_000, false),
+                    ],
                     state: state(7, 50, 3),
                     ..SyncBatch::default()
                 },
@@ -790,7 +793,37 @@ where
         inboxes.push(inbox);
     }
 
+    // Action préparée avant l'oubli (message lu), enregistrée après.
+    let first_inbox = inboxes.first().copied().ok_or_else(|| fail("INBOX"))?;
+    let late_target = target(
+        store,
+        visible_ids(store, first_inbox)
+            .await?
+            .first()
+            .copied()
+            .ok_or_else(|| fail("message"))?,
+    )
+    .await?;
+    let late = PendingOp::new(
+        &Effect::SetFlag(FlagChange {
+            flag: ActionFlag::Flagged,
+            value: true,
+        }),
+        &late_target,
+        100,
+    )
+    .ok_or_else(|| fail("opération"))?;
+
     store.forget_account_mail(account).await?;
+
+    // Son message n'existe plus : elle est ignorée, jamais rejouée sur une
+    // autre boîte.
+    assert!(
+        store
+            .record_all(&[QueueChange::Push(late)])
+            .await?
+            .is_empty()
+    );
 
     // Le compte n'a plus ni dossier, ni message, ni conversation, ni
     // opération en attente : la synchronisation suivante repart de zéro.

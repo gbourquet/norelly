@@ -388,30 +388,67 @@ async fn readers_see_committed_writes() -> Result<(), StoreError> {
 #[tokio::test]
 async fn record_all_is_all_or_nothing() -> Result<(), StoreError> {
     use norelly_domain::actions::{OpKind, PendingOp, QueueChange};
-    use norelly_domain::mailbox::{MailboxName, Uid, UidValidity};
+    use norelly_domain::mailbox::{MailboxName, MailboxRole, Uid, UidValidity};
     use norelly_domain::ports::PendingOpStore;
+    use norelly_test_support::mail_contracts::{mailbox, state};
     let db = Database::open_in_memory(norelly_test_support::contact_import_contracts::FakeNfc)
         .map_err(|e| StoreError(e.to_string()))?;
     let (a, _) = two_accounts(&db).await?;
-    let store = SqliteMailStore::new(db);
-    let op = |account: AccountId| -> Result<PendingOp, StoreError> {
-        Ok(PendingOp {
-            account,
-            message: MessageId::new(1).ok_or_else(|| StoreError("id".into()))?,
+    let store = SqliteMailStore::new(db.clone());
+    let inbox = store
+        .replace_mailboxes(a, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+        .await?
+        .first()
+        .map(|m| m.id)
+        .ok_or_else(|| StoreError("INBOX".into()))?;
+    store
+        .apply_sync(
+            inbox,
+            &SyncBatch {
+                new: vec![
+                    sample_message(1, 1_000, false),
+                    sample_message(2, 2_000, false),
+                ],
+                state: state(7, 10, 3),
+                ..SyncBatch::default()
+            },
+        )
+        .await?;
+    let mut ops = Vec::new();
+    for item in store.page(inbox, None, 10).await?.items {
+        let target = store
+            .action_target(item.id)
+            .await?
+            .ok_or_else(|| StoreError("cible".into()))?;
+        ops.push(QueueChange::Push(PendingOp {
+            account: a,
+            message: item.id,
             mailbox: MailboxName::parse("INBOX").map_err(|e| StoreError(e.to_string()))?,
             uid_validity: UidValidity::new(7).ok_or_else(|| StoreError("validité".into()))?,
-            uid: Uid::new(1).ok_or_else(|| StoreError("uid".into()))?,
+            uid: Uid::new(target.uid.get()).ok_or_else(|| StoreError("uid".into()))?,
             kind: OpKind::Expunge,
             not_before: 0,
-        })
-    };
-    // Second changement invalide (compte inexistant : clé étrangère).
-    let ghost = AccountId::new(999).map_err(|e| StoreError(e.to_string()))?;
-    let result = store
-        .record_all(&[QueueChange::Push(op(a)?), QueueChange::Push(op(ghost)?)])
-        .await;
+        }));
+    }
+    assert_eq!(ops.len(), 2);
+    // Second enregistrement refusé par la base.
+    db.run(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER refuse_second_op BEFORE INSERT ON pending_ops \
+             WHEN (SELECT count(*) FROM pending_ops) >= 1 \
+             BEGIN SELECT RAISE(ABORT, 'refusé'); END;",
+        )
+        .map_err(store_error)
+    })
+    .await?;
+    let result = store.record_all(&ops).await;
     assert!(result.is_err(), "lot refusé : {result:?}");
     assert!(store.pending(a).await?.is_empty(), "rien n'est enfilé");
+    assert_eq!(
+        store.page(inbox, None, 10).await?.items.len(),
+        2,
+        "aucun effet local"
+    );
     Ok(())
 }
 

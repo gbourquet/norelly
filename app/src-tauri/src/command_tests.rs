@@ -2008,3 +2008,83 @@ async fn labels_are_created_set_shown_searched_renamed_and_deleted() {
         ErrorCodeDto::LabelRefused
     );
 }
+
+#[tokio::test]
+async fn startup_waits_for_a_server_change_and_starts_the_saved_servers() {
+    use norelly_domain::ports::AccountRepository;
+    let t = test_app().await;
+    let state = t.state();
+    let state = state.inner();
+    let account = state
+        .accounts
+        .get(t.account)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| panic!("compte"));
+    let moved = norelly_test_support::contracts::sample_account("alice@example.net", false);
+    let changed = account
+        .with_servers(
+            moved.imap().clone(),
+            moved.smtp().clone(),
+            &norelly_domain::security::PlaintextPolicy::deny_all(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Changement de serveurs en cours (verrou du compte tenu) quand le
+    // démarrage de l'application arrive à ce compte.
+    let held = state.account_locks.lock(t.account).await;
+    let started = std::sync::Mutex::new(Vec::new());
+    let starting = crate::state::start_each_account(state, |account| {
+        started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(account);
+        async { Ok(()) }
+    });
+    let changing = async {
+        tokio::task::yield_now().await;
+        let saved = state.accounts.update_servers(&changed).await;
+        drop(held);
+        saved
+    };
+    let ((), saved) = tokio::join!(starting, changing);
+    assert_eq!(saved.ok(), Some(true));
+    // Démarré une fois, sur les serveurs enregistrés après le changement.
+    assert_eq!(
+        started
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [changed]
+    );
+}
+
+#[tokio::test]
+async fn startup_skips_an_account_removed_meanwhile() {
+    use norelly_domain::ports::AccountRepository;
+    let t = test_app().await;
+    let state = t.state();
+    let state = state.inner();
+    let held = state.account_locks.lock(t.account).await;
+    let started = std::sync::Mutex::new(Vec::new());
+    let starting = crate::state::start_each_account(state, |account| {
+        started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(account.id());
+        async { Ok(()) }
+    });
+    let removing = async {
+        tokio::task::yield_now().await;
+        let removed = state.accounts.delete(t.account).await;
+        drop(held);
+        removed
+    };
+    let ((), removed) = tokio::join!(starting, removing);
+    assert_eq!(removed.ok(), Some(true));
+    assert!(
+        started
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    );
+}

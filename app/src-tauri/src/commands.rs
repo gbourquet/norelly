@@ -489,9 +489,7 @@ pub async fn change_servers(
         test: &state.test,
         secrets: &state.secrets,
         accounts: &state.accounts,
-        mail: state.mail.store.as_ref(),
-        drafts: state.mail.compose.as_ref(),
-        data: &state.local_data,
+        switch: &state.accounts,
     }
     .execute(request)
     .await;
@@ -505,7 +503,13 @@ pub async fn change_servers(
     }
     let current = match &result {
         Ok(account) => Some(account.clone()),
-        Err(_) => state.accounts.get(id).await.ok().flatten(),
+        Err(_) => match state.accounts.get(id).await {
+            Ok(account) => account,
+            Err(e) => {
+                tracing::warn!(error = %e, "compte non relu, synchronisation non relancée");
+                None
+            }
+        },
     };
     if let Some(account) = current
         && let Err(e) = state

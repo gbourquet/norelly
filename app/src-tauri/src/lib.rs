@@ -33,7 +33,6 @@ pub mod tasks;
 mod test_app;
 pub mod updates;
 
-use norelly_domain::ports::AccountRepository;
 use tauri::Manager;
 
 /// Chemin des bindings TypeScript générés, relatif à `app/src-tauri`.
@@ -343,27 +342,7 @@ pub fn run() {
             // Synchronisation de chaque compte enregistré.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let state = handle.state::<state::AppState>();
-                match state.accounts.list().await {
-                    Ok(accounts) => {
-                        for account in &accounts {
-                            if let Err(e) = state
-                                .mail
-                                .start(
-                                    &handle,
-                                    account,
-                                    &state.secrets,
-                                    &state.exceptions,
-                                    &state.contacts,
-                                )
-                                .await
-                            {
-                                tracing::warn!(error = %e, "synchronisation non démarrée");
-                            }
-                        }
-                    }
-                    Err(e) => tracing::error!(error = %e, "lecture des comptes"),
-                }
+                state::start_saved_accounts(&handle).await;
             });
             Ok(())
         })

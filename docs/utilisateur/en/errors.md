@@ -193,6 +193,8 @@ confirm it, because your password will be sent to it. Only tick the box if
 this server is listed in your provider's help: an email asking you to
 "change servers" is often an attempt to steal your password.
 
+![The confirmation of a server outside the address's domain](captures/change-servers-confirm.png)
+
 If you change the incoming server or the user, Norelly downloads your
 messages again from the new mailbox; your drafts and outbox are kept.
 Draft copies already saved on the old server stay there: delete them from

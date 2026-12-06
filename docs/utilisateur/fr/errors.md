@@ -216,6 +216,8 @@ envoyé. Ne cochez la case que si ce serveur figure dans l'aide de votre
 fournisseur : un courriel qui vous demande de « changer de serveur » est
 souvent une tentative de vol de mot de passe.
 
+![La confirmation d'un serveur hors du domaine de l'adresse](captures/change-servers-confirm.png)
+
 Si vous changez de serveur de réception ou d'utilisateur, Norelly
 télécharge à nouveau vos messages depuis la nouvelle boîte ; vos
 brouillons et la boîte d'envoi sont gardés. Les copies de brouillons déjà

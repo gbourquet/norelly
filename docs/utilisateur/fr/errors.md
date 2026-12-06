@@ -201,6 +201,17 @@ montre les réglages des serveurs, comparez le **Serveur** et le **Port**
 avec la page d'aide de votre fournisseur : une seule lettre de travers
 suffit à empêcher la connexion.
 
+Pour un **compte déjà ajouté** (faute de frappe à l'ajout, serveurs
+changés par votre fournisseur), cliquez sur le bouton **⋯** à côté de
+l'adresse du compte, puis sur **Paramètres du serveur…**. Corrigez le
+serveur, le port, la sécurité ou l'utilisateur, puis cliquez sur
+**Enregistrer** : Norelly essaie les nouveaux serveurs avec le mot de passe
+du compte avant de les garder ; s'ils sont refusés, les anciens restent en
+place. Cette entrée n'existe pas pour un compte connecté avec Microsoft ou
+Google : leurs serveurs sont fixés par le fournisseur.
+
+![La fenêtre « Paramètres du serveur » d'un compte](captures/change-servers.png)
+
 ## Le serveur ne répond pas
 
 **Ce que vous voyez** : « le serveur ne répond pas. Vérifiez votre

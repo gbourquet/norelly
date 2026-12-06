@@ -245,6 +245,19 @@ describe(`captures d'écran (${lang})`, () => {
     await dialog.waitForDisplayed({ reverse: true, timeout: 10000 });
   });
 
+  it("paramètres du serveur (à la souris)", async () => {
+    await accountMenu(
+      address,
+      msg("sidebar_server_settings"),
+      msg("sidebar_account_menu", { address }),
+    );
+    const dialog = dialogTitled(msg("servers_title"));
+    await dialog.waitForDisplayed({ timeout: 10000 });
+    await capture("change-servers");
+    await dialog.$(`button=${msg("common_cancel")}`).click();
+    await dialog.waitForDisplayed({ reverse: true, timeout: 10000 });
+  });
+
   it("brouillons, raccourcis, palette, paramètres (à la souris)", async () => {
     await accountMenu(address, msg("cmd_drafts"), msg("sidebar_account_menu", { address }));
     const drafts = dialogTitled(msg("drafts_title"));

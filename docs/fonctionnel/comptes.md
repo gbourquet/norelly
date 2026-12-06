@@ -94,6 +94,28 @@ avec Microsoft ou Google, qui se reconnecte par « Se reconnecter »).
 4. S'il est refusé, rien ne change : la raison s'affiche dans la fenêtre,
    comme à l'ajout, et l'utilisateur peut réessayer.
 
+### Modifier les serveurs
+
+Pour un compte ajouté avec un mot de passe (faute de saisie à l'ajout,
+serveurs changés par le fournisseur). Un compte connecté avec Microsoft ou
+Google n'a pas cette entrée : ses serveurs sont ceux du fournisseur.
+
+1. Depuis le menu « ⋯ » du compte (entrée « Paramètres du serveur… ») ou la
+   commande « Modifier les serveurs du compte sélectionné… ».
+2. La fenêtre « Paramètres du serveur » montre les serveurs de réception et
+   d'envoi du compte (serveur, port, sécurité, utilisateur), modifiables
+   comme à l'ajout ; l'adresse et le mot de passe ne changent pas.
+3. « Enregistrer » : les nouveaux serveurs sont essayés avec le mot de
+   passe du compte, la réception puis l'envoi. Un certificat non reconnu ou
+   un serveur non chiffré donnent les mêmes avertissements qu'à l'ajout,
+   avec le même choix explicite ; un serveur non chiffré déjà accepté et
+   gardé tel quel ne redemande rien.
+4. S'ils sont acceptés, ils remplacent les anciens ; la synchronisation et
+   l'envoi reprennent aussitôt avec eux, et « Serveurs enregistrés. La
+   synchronisation reprend. » s'affiche.
+5. S'ils sont refusés, rien ne change : la raison s'affiche dans la
+   fenêtre, comme à l'ajout, et l'utilisateur peut corriger et réessayer.
+
 ### Compte Google dont le mot de passe d'application ne marche plus
 
 Google annule les mots de passe d'application quand le mot de passe du
@@ -375,6 +397,8 @@ acceptés) sont supprimées. **Rien n'est supprimé sur le serveur.**
 | Envoi désactivé (Microsoft) | {prefix}Microsoft n'autorise pas l'envoi depuis les applications pour ce compte. Envoyez depuis outlook.com, ou contactez le support Microsoft. |
 | Changer le mot de passe | Saisissez le nouveau mot de passe de {address}. Norelly l'essaie avant de remplacer l'ancien. Champ « Nouveau mot de passe », bouton « Enregistrer » ; pendant l'essai : « Vérification du nouveau mot de passe… » ; champ vide : « Saisissez le nouveau mot de passe. » |
 | Mot de passe changé | Mot de passe changé. La synchronisation reprend. |
+| Paramètres du serveur | Fenêtre « Paramètres du serveur » : Serveurs de réception et d'envoi de {address}. Norelly les essaie avec le mot de passe du compte avant de remplacer les anciens. Bouton « Enregistrer » ; pendant l'essai : « Vérification des serveurs… » |
+| Serveurs enregistrés | Serveurs enregistrés. La synchronisation reprend. |
 | Mot de passe d'application révoqué (compte existant, serveurs de Google seulement) | Sous le compte : « Google demande un nouveau mot de passe d'application. » et bouton « Changer le mot de passe » (infobulle « Changer le mot de passe de {address} ») ; raison de l'icône « Hors ligne » : « mot de passe d'application Google nécessaire ». Dans la fenêtre : les trois étapes, la dernière étant « Copiez le code de 16 lettres affiché par Google et collez-le ci-dessous, dans le champ « Nouveau mot de passe ». » |
 | Certificat refusé au changement de mot de passe | {prefix}connexion refusée par sécurité. (Un certificat ne s'accepte qu'à l'ajout du compte.) |
 | Reconnexion nécessaire | Bouton « Se reconnecter » à côté du compte ; infobulle « Reconnexion nécessaire : {address} » ; « Compte reconnecté. » après succès. |
@@ -391,4 +415,5 @@ acceptés) sont supprimées. **Rien n'est supprimé sur le serveur.**
 |---|---|
 | Ajouter un compte… | palette |
 | Changer le mot de passe du compte sélectionné… | palette |
+| Modifier les serveurs du compte sélectionné… | palette |
 | Supprimer le compte sélectionné… | palette |

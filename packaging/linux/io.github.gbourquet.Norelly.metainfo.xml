@@ -76,6 +76,22 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.2.2" date="2026-12-06">
+      <description>
+        <p>Server settings of an account, and interface fixes.</p>
+        <p xml:lang="fr">Paramètres du serveur d’un compte, et corrections de l’interface.</p>
+        <ul>
+          <li>The incoming and outgoing servers of an account can be changed; the new servers are tested before they are saved.</li>
+          <li xml:lang="fr">Les serveurs de réception et d’envoi d’un compte se modifient ; les nouveaux serveurs sont essayés avant d’être enregistrés.</li>
+          <li>The top of the left column stays in place while scrolling.</li>
+          <li xml:lang="fr">Le haut de la colonne de gauche reste en place pendant le défilement.</li>
+          <li>The scroll bar no longer hides the Read / Unread button of the list.</li>
+          <li xml:lang="fr">L’ascenseur ne cache plus le bouton Lu / Non lu de la liste.</li>
+          <li>The page shown after signing in with Google or Microsoft has Norelly’s look.</li>
+          <li xml:lang="fr">La page affichée après une connexion Google ou Microsoft est aux couleurs de Norelly.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-05">
       <description>
         <p>The calendar guide is split into three pages.</p>

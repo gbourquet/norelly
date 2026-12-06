@@ -19,8 +19,8 @@ use norelly_domain::discovery::{
 use norelly_domain::endpoint::{Protocol, ServerEndpoint};
 use norelly_domain::ports::{
     AccountDataStore, AccountRepository, AccountStoreError, AutoconfigClient,
-    CertificateExceptionStore, ConnectRequest, MailSender, PortProber, RemoteMailboxConnector,
-    SecretStore, SrvResolver,
+    CertificateExceptionStore, ConnectRequest, MailSender, MailboxSwitch, PortProber,
+    RemoteMailboxConnector, SecretStore, SrvResolver,
 };
 use norelly_domain::security::{CertificateException, CertificateRejection, PlaintextPolicy};
 
@@ -799,6 +799,195 @@ where
             return Err(ChangePasswordError::NotFound);
         }
         Ok(account)
+    }
+}
+
+/// Demande de changement des serveurs d'un compte.
+#[derive(Debug, Clone)]
+pub struct ChangeServersRequest {
+    pub id: AccountId,
+    pub imap: ServerSettings,
+    pub smtp: ServerSettings,
+    /// Consentements au clair donnés explicitement par l'utilisateur.
+    pub plaintext: PlaintextPolicy,
+    /// Nouveaux hôtes que l'utilisateur a confirmés
+    /// ([`Account::hosts_to_confirm`]).
+    pub confirmed_hosts: Vec<Host>,
+}
+
+/// Échec d'un changement de serveurs ; rien n'a changé.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChangeServersError {
+    #[error("compte introuvable")]
+    NotFound,
+    /// Compte connecté par OAuth : serveurs imposés par le fournisseur.
+    #[error("les serveurs de ce compte sont imposés par son fournisseur")]
+    NotPassword,
+    /// Un nouveau serveur est en clair sans consentement explicite.
+    #[error("connexion en clair vers {0} sans consentement")]
+    PlaintextConsentRequired(ServerEndpoint),
+    /// Un nouvel hôte recevrait le mot de passe sans confirmation.
+    #[error("le serveur {0} doit être confirmé")]
+    ConfirmationRequired(Host),
+    #[error("paramètres invalides : {0}")]
+    Invalid(String),
+    /// Un nouveau serveur a refusé la connexion.
+    #[error("échec de la connexion ({protocol:?})")]
+    ConnectionFailed {
+        protocol: Protocol,
+        outcome: TestConnectionOutcome,
+        advice: Option<AuthenticationAdvice>,
+    },
+    #[error("trousseau : {0}")]
+    SecretStore(String),
+    #[error("stockage : {0}")]
+    Storage(String),
+}
+
+/// Cas d'usage : remplacer les serveurs de réception et d'envoi d'un
+/// compte à mot de passe (faute de saisie, serveurs changés chez le
+/// fournisseur).
+#[derive(Debug)]
+pub struct ChangeServers<'a, I, S, E, K, D, W> {
+    pub test: &'a TestConnection<I, S, E>,
+    pub secrets: &'a K,
+    pub accounts: &'a D,
+    /// Enregistrement d'une autre boîte, copie locale oubliée d'un bloc.
+    pub switch: &'a W,
+}
+
+impl<I, S, E, K, D, W> ChangeServers<'_, I, S, E, K, D, W>
+where
+    I: RemoteMailboxConnector,
+    S: MailSender,
+    E: CertificateExceptionStore,
+    K: SecretStore,
+    D: AccountRepository,
+    W: MailboxSwitch,
+{
+    /// Vérifie la demande sans trousseau ni connexion : compte, règles des
+    /// serveurs, confirmation des nouveaux hôtes ([`Self::execute`] refait
+    /// ces vérifications).
+    pub async fn check(&self, request: &ChangeServersRequest) -> Result<(), ChangeServersError> {
+        self.prepare(request).await.map(|_| ())
+    }
+
+    /// Compte enregistré et compte aux nouveaux serveurs, si la demande
+    /// respecte les règles et que ses nouveaux hôtes sont confirmés.
+    async fn prepare(
+        &self,
+        request: &ChangeServersRequest,
+    ) -> Result<(Account, Account), ChangeServersError> {
+        let account = self
+            .accounts
+            .get(request.id)
+            .await
+            .map_err(|e| ChangeServersError::Storage(e.to_string()))?
+            .ok_or(ChangeServersError::NotFound)?;
+        let changed = account
+            .with_servers(
+                request.imap.clone(),
+                request.smtp.clone(),
+                &request.plaintext,
+            )
+            .map_err(|e| match e {
+                AccountError::ServersSetByProvider => ChangeServersError::NotPassword,
+                AccountError::PlaintextWithoutConsent(endpoint) => {
+                    ChangeServersError::PlaintextConsentRequired(endpoint)
+                }
+                e => ChangeServersError::Invalid(e.to_string()),
+            })?;
+        // Un nouvel hôte hors du domaine de l'adresse ne reçoit le mot de
+        // passe qu'après confirmation explicite.
+        if let Some(host) = account
+            .hosts_to_confirm(&changed)
+            .into_iter()
+            .find(|h| !request.confirmed_hosts.contains(h))
+        {
+            return Err(ChangeServersError::ConfirmationRequired(host));
+        }
+        Ok((account, changed))
+    }
+
+    /// Vérifie les nouveaux serveurs ([`Account::with_servers`]), les essaie
+    /// avec le mot de passe du compte, puis les enregistre. Un refus, ou un
+    /// compte supprimé entre-temps, ne change rien ; le mot de passe reste
+    /// sous les mêmes clés.
+    pub async fn execute(
+        &self,
+        request: ChangeServersRequest,
+    ) -> Result<Account, ChangeServersError> {
+        let (account, changed) = self.prepare(&request).await?;
+        // Le mot de passe du compte, lu avant toute connexion.
+        let mut passwords = Vec::with_capacity(2);
+        for protocol in [Protocol::Imap, Protocol::Smtp] {
+            let password = self
+                .secrets
+                .get(&account.secret_key(protocol))
+                .await
+                .map_err(|e| ChangeServersError::SecretStore(e.to_string()))?
+                .ok_or_else(|| {
+                    ChangeServersError::SecretStore("mot de passe absent du trousseau".to_owned())
+                })?;
+            passwords.push((protocol, password));
+        }
+        for (protocol, password) in passwords {
+            let server = changed.server(protocol);
+            let credentials = Credentials::new(server.username.clone(), password)
+                .map_err(|e| ChangeServersError::Invalid(e.to_string()))?;
+            let outcome = self
+                .test
+                .execute(TestConnectionParams {
+                    protocol,
+                    endpoint: server.endpoint.clone(),
+                    credentials,
+                    plaintext: changed.plaintext_policy(),
+                })
+                .await;
+            // Certificat inconnu sur un serveur que le compte utilise déjà :
+            // refus de sécurité, sans confiance possible (un certificat ne
+            // s'accepte que pour un serveur choisi à neuf).
+            let outcome = match outcome {
+                TestConnectionOutcome::Certificate(rejection)
+                    if account.uses_host(server.endpoint.host()) =>
+                {
+                    TestConnectionOutcome::Security(ConnectionError::Certificate(rejection))
+                }
+                outcome => outcome,
+            };
+            if !matches!(outcome, TestConnectionOutcome::Success { .. }) {
+                let advice = match &outcome {
+                    TestConnectionOutcome::Authentication(error) => {
+                        let (imap, smtp) = (&changed.imap().endpoint, &changed.smtp().endpoint);
+                        let excepted = self.test.has_certificate_exception(imap.host()).await
+                            || self.test.has_certificate_exception(smtp.host()).await;
+                        authentication_advice(imap, smtp, excepted, error)
+                    }
+                    _ => None,
+                };
+                return Err(ChangeServersError::ConnectionFailed {
+                    protocol,
+                    outcome,
+                    advice,
+                });
+            }
+        }
+        // Autre boîte aux lettres : rien de la copie locale de l'ancienne
+        // (UID, opérations en attente, copies de brouillons) ne doit
+        // s'appliquer à la nouvelle ; oubliée en même temps que les
+        // serveurs sont enregistrés. Les fichiers du compte restent (pièces
+        // jointes des brouillons gardés). Compte supprimé pendant l'essai :
+        // rien n'est enregistré.
+        let saved = if account.mailbox_changed(&changed) {
+            self.switch.switch_mailbox(&changed).await
+        } else {
+            self.accounts.update_servers(&changed).await
+        }
+        .map_err(|e| ChangeServersError::Storage(e.to_string()))?;
+        if !saved {
+            return Err(ChangeServersError::NotFound);
+        }
+        Ok(changed)
     }
 }
 

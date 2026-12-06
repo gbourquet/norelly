@@ -85,6 +85,7 @@ export type DialogName =
   | "add-account"
   | "remove-account"
   | "change-password"
+  | "change-servers"
   | "move"
   | "label"
   | "archive-folder"
@@ -1926,6 +1927,14 @@ export function registerAppCommands(): () => void {
       keywords: words(m.cmd_account_change_password_keywords()),
       when: (ctx) => ctx.selectedAccount !== null && ctx.selectedAccount.oauth_provider === null,
       run: () => app.open("change-password"),
+    }),
+    registry.register({
+      id: "account.change-servers",
+      title: m.cmd_account_change_servers(),
+      group: m.group_accounts(),
+      keywords: words(m.cmd_account_change_servers_keywords()),
+      when: (ctx) => ctx.selectedAccount !== null && ctx.selectedAccount.oauth_provider === null,
+      run: () => app.open("change-servers"),
     }),
     registry.register({
       id: "account.remove",

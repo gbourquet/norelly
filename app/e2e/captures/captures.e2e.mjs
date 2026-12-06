@@ -245,6 +245,26 @@ describe(`captures d'écran (${lang})`, () => {
     await dialog.waitForDisplayed({ reverse: true, timeout: 10000 });
   });
 
+  it("paramètres du serveur (à la souris)", async () => {
+    await accountMenu(
+      address,
+      msg("sidebar_server_settings"),
+      msg("sidebar_account_menu", { address }),
+    );
+    const dialog = dialogTitled(msg("servers_title"));
+    await dialog.waitForDisplayed({ timeout: 10000 });
+    await capture("change-servers");
+    // Serveur hors du domaine de l'adresse : confirmation demandée avant
+    // tout envoi du mot de passe (aucune connexion n'est tentée).
+    await $("#imap-host").setValue("mail.autre-fournisseur.test");
+    await dialog.$(`button=${msg("servers_save")}`).click();
+    await dialog.$(`button=${msg("servers_confirm_save")}`).waitForDisplayed({ timeout: 20000 });
+    await capture("change-servers-confirm");
+    await dialog.$(`button=${msg("add_plain_edit")}`).click();
+    await dialog.$(`button=${msg("common_cancel")}`).click();
+    await dialog.waitForDisplayed({ reverse: true, timeout: 10000 });
+  });
+
   it("brouillons, raccourcis, palette, paramètres (à la souris)", async () => {
     await accountMenu(address, msg("cmd_drafts"), msg("sidebar_account_menu", { address }));
     const drafts = dialogTitled(msg("drafts_title"));

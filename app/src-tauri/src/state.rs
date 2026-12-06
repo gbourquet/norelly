@@ -524,6 +524,63 @@ pub struct AppState {
     undoable_ops: Mutex<VecDeque<PendingOpId>>,
 }
 
+/// Démarre la synchronisation de chaque compte enregistré (lancement de
+/// l'application).
+pub async fn start_saved_accounts<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let state = state.inner();
+    start_each_account(state, |account| async move {
+        state
+            .mail
+            .start(
+                app,
+                &account,
+                &state.secrets,
+                &state.exceptions,
+                &state.contacts,
+            )
+            .await
+    })
+    .await;
+}
+
+/// Appelle `start` pour chaque compte enregistré, sous le verrou du compte
+/// et relu sous ce verrou : un changement de serveurs ou une suppression en
+/// cours passe d'abord, et la synchronisation démarre sur ce qui est
+/// enregistré ensuite (ou pas du tout).
+pub(crate) async fn start_each_account<F, Fut>(state: &AppState, start: F)
+where
+    F: Fn(norelly_domain::account::Account) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    use norelly_domain::ports::AccountRepository;
+    let ids = match state.accounts.list().await {
+        Ok(accounts) => accounts
+            .iter()
+            .map(norelly_domain::account::Account::id)
+            .collect::<Vec<_>>(),
+        Err(e) => {
+            tracing::error!(error = %e, "lecture des comptes");
+            return;
+        }
+    };
+    for id in ids {
+        let _held = state.account_locks.lock(id).await;
+        let account = match state.accounts.get(id).await {
+            Ok(Some(account)) => account,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::warn!(error = %e, "compte non relu, synchronisation non démarrée");
+                continue;
+            }
+        };
+        if let Err(e) = start(account).await {
+            tracing::warn!(error = %e, "synchronisation non démarrée");
+        }
+    }
+}
+
 /// Crée le répertoire de données, accessible au seul utilisateur sous Unix
 /// (la base contient adresses, serveurs et exceptions de certificats).
 pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {

@@ -109,6 +109,26 @@ describe("compte de messagerie", () => {
     await $(`span=${address}`).waitForDisplayed({ timeout: 20000 });
   });
 
+  it("modifie les serveurs à la souris : port faux refusé, puis serveurs corrects gardés", async () => {
+    // Les nouveaux serveurs sont essayés avec le mot de passe du compte
+    // avant de remplacer les anciens : un port faux ne change rien.
+    await accountMenu(address, "Paramètres du serveur…");
+    const port = $("#imap-port");
+    await port.waitForDisplayed({ timeout: 10000 });
+    await expect(port).toHaveValue("31993");
+    await expect($("#smtp-port")).toHaveValue("1025");
+    await port.setValue("31994");
+    await $("button=Enregistrer").click();
+    await expect($("p*=serveur injoignable")).toBeDisplayed({ wait: 60000 });
+    await expect(port).toBeDisplayed();
+    await port.setValue("31993");
+    await $("button=Enregistrer").click();
+    await port.waitForDisplayed({ reverse: true, timeout: 60000 });
+    await expect($("span=Serveurs enregistrés. La synchronisation reprend.")).toBeDisplayed();
+    await browser.refresh();
+    await $(`span=${address}`).waitForDisplayed({ timeout: 20000 });
+  });
+
   it("supprime le compte après confirmation", async () => {
     await accountMenu(address, "Supprimer ce compte…");
     const confirm = $("button=Supprimer le compte");

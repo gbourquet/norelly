@@ -1145,6 +1145,110 @@ describe("App", () => {
     expect(within(menu).queryByRole("menuitem", { name: "Changer le mot de passe" })).toBeNull();
   });
 
+  it("paramètres du serveur : menu du compte, serveurs préremplis, nouveaux serveurs essayés", async () => {
+    const account = {
+      id: 13,
+      address: "gina@example.com",
+      display_name: "Gina",
+      imap: server,
+      smtp: { ...server, host: "smtp.example.com", port: 587, security: "starttls" as const },
+      oauth_provider: null,
+    } as AccountDto;
+    accounts.push(account);
+    api.changeServers = vi.fn(async () => ({
+      kind: "added" as const,
+      send_unchecked: false,
+      account: { ...account, imap: { ...server, host: "mail.example.net" } },
+    }));
+    render(App);
+    await screen.findAllByText("gina@example.com");
+    const menu = await openAccountMenu("gina@example.com");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Paramètres du serveur…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Paramètres du serveur" });
+    const host = must(dialog.querySelector<HTMLInputElement>("#imap-host"));
+    expect(host.value).toBe("imap.example.com");
+    expect(must(dialog.querySelector<HTMLInputElement>("#smtp-port")).value).toBe("587");
+    await fireEvent.input(host, { target: { value: "mail.example.net" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() =>
+      expect(api.changeServers).toHaveBeenCalledWith({
+        account: 13,
+        imap: { ...server, host: "mail.example.net" },
+        smtp: { ...server, host: "smtp.example.com", port: 587, security: "starttls" },
+        plaintext_consents: [],
+        confirmed_hosts: [],
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Paramètres du serveur" })).toBeNull(),
+    );
+    expect(
+      await screen.findByText("Serveurs enregistrés. La synchronisation reprend."),
+    ).toBeInTheDocument();
+  });
+
+  it("paramètres du serveur : un hôte hors du domaine est confirmé avant l'envoi du mot de passe", async () => {
+    const account = {
+      id: 15,
+      address: "ines@example.com",
+      display_name: "Inès",
+      imap: server,
+      smtp: server,
+      oauth_provider: null,
+    } as AccountDto;
+    accounts.push(account);
+    api.changeServers = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "confirmation_required", host: "mail.migration.test" })
+      .mockResolvedValueOnce({ kind: "added", send_unchecked: false, account });
+    render(App);
+    await screen.findAllByText("ines@example.com");
+    const menu = await openAccountMenu("ines@example.com");
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Paramètres du serveur…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Paramètres du serveur" });
+    await fireEvent.input(must(dialog.querySelector<HTMLInputElement>("#imap-host")), {
+      target: { value: "mail.migration.test" },
+    });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer" }));
+    const warning = await within(dialog).findByRole("alertdialog", {
+      name: "Serveur à confirmer",
+    });
+    expect(warning).toHaveTextContent("mail.migration.test");
+    expect(warning).toHaveTextContent("ines@example.com");
+    const save = within(warning).getByRole("button", { name: "Confirmer et enregistrer" });
+    expect(save).toBeDisabled();
+    await fireEvent.click(
+      within(warning).getByRole("checkbox", {
+        name: "Je confirme que mail.migration.test est un serveur de mon fournisseur",
+      }),
+    );
+    expect(save).toBeEnabled();
+    await fireEvent.click(save);
+    await waitFor(() =>
+      expect(api.changeServers).toHaveBeenLastCalledWith(
+        expect.objectContaining({ confirmed_hosts: ["mail.migration.test"] }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Paramètres du serveur" })).toBeNull(),
+    );
+  });
+
+  it("compte connecté par Microsoft : serveurs imposés, pas de paramètres du serveur", async () => {
+    accounts.push({
+      id: 14,
+      address: "hugo@outlook.com",
+      display_name: "Hugo",
+      imap: server,
+      smtp: server,
+      oauth_provider: "microsoft",
+    } as AccountDto);
+    render(App);
+    await screen.findAllByText("hugo@outlook.com");
+    const menu = await openAccountMenu("hugo@outlook.com");
+    expect(within(menu).queryByRole("menuitem", { name: "Paramètres du serveur…" })).toBeNull();
+  });
+
   it("synchronisation en cours : progression visible sous le compte, puis effacée", async () => {
     accounts.push({
       id: 8,
@@ -1358,6 +1462,7 @@ describe("App", () => {
     ).toEqual([
       "Synchroniser",
       "Changer le mot de passe",
+      "Paramètres du serveur…",
       "Brouillons…",
       "Boîte d'envoi",
       "Nouveau dossier…",

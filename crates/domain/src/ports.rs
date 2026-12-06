@@ -729,6 +729,29 @@ pub trait AccountRepository: Send + Sync {
         id: AccountId,
         subject: &crate::oauth::OAuthSubject,
     ) -> impl Future<Output = Result<bool, AccountStoreError>> + Send;
+
+    /// Enregistre les serveurs de réception et d'envoi de `account`
+    /// ([`Account::with_servers`]) pour le compte de même identifiant ;
+    /// `false` s'il est absent ou connecté par OAuth (gardé tel quel).
+    fn update_servers(
+        &self,
+        account: &Account,
+    ) -> impl Future<Output = Result<bool, AccountStoreError>> + Send;
+}
+
+/// Passage d'un compte à une autre boîte aux lettres
+/// ([`Account::mailbox_changed`]).
+pub trait MailboxSwitch: Send + Sync {
+    /// D'un bloc : enregistre les serveurs de `account`
+    /// ([`AccountRepository::update_servers`]), oublie la copie locale de
+    /// l'ancienne boîte ([`MailStore::forget_account_mail`]) et les copies
+    /// distantes de ses brouillons ([`DraftStore::forget_remote_copies`]).
+    /// `false`, sans rien toucher, si le compte est absent ou connecté par
+    /// OAuth.
+    fn switch_mailbox(
+        &self,
+        account: &Account,
+    ) -> impl Future<Output = Result<bool, AccountStoreError>> + Send;
 }
 
 /// Données locales d'un compte hors base (messages bruts, caches).
@@ -933,6 +956,17 @@ pub trait MailStore: Send + Sync {
         uid: Uid,
         reuse: &crate::gmail::BodyReuse,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Oublie la copie locale de la boîte aux lettres du compte, d'un bloc :
+    /// dossiers, messages, conversations, opérations et réécritures
+    /// d'étiquettes en attente, dossier d'archives choisi. Les étiquettes
+    /// (nom, couleur) restent. Pour un compte qui pointe désormais vers une
+    /// autre boîte ([`crate::account::Account::mailbox_changed`]) : rien de
+    /// l'ancienne ne doit s'appliquer à la nouvelle.
+    fn forget_account_mail(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
 // ---------------------------------------------------------------------------
@@ -1563,6 +1597,14 @@ pub trait DraftStore: Send + Sync {
         &self,
         account: AccountId,
         copy: RemoteCopy,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Le compte pointe vers une autre boîte aux lettres : ses copies
+    /// distantes (brouillons et copies à supprimer) désignent des messages
+    /// de l'ancienne et sont oubliées, d'un bloc. Le contenu des brouillons
+    /// reste ; chacun sera copié à nouveau.
+    fn forget_remote_copies(
+        &self,
+        account: AccountId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 

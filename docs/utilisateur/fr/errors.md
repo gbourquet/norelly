@@ -201,6 +201,31 @@ montre les réglages des serveurs, comparez le **Serveur** et le **Port**
 avec la page d'aide de votre fournisseur : une seule lettre de travers
 suffit à empêcher la connexion.
 
+Pour un **compte déjà ajouté** (faute de frappe à l'ajout, serveurs
+changés par votre fournisseur), cliquez sur le bouton **⋯** à côté de
+l'adresse du compte, puis sur **Paramètres du serveur…**. Corrigez le
+serveur, le port, la sécurité ou l'utilisateur, puis cliquez sur
+**Enregistrer** : Norelly essaie les nouveaux serveurs avec le mot de passe
+du compte avant de les garder ; s'ils sont refusés, les anciens restent en
+place. Cette entrée n'existe pas pour un compte connecté avec Microsoft ou
+Google : leurs serveurs sont fixés par le fournisseur.
+
+Si le nouveau serveur n'appartient pas au domaine de votre adresse,
+Norelly vous demande de le confirmer, car votre mot de passe va lui être
+envoyé. Ne cochez la case que si ce serveur figure dans l'aide de votre
+fournisseur : un courriel qui vous demande de « changer de serveur » est
+souvent une tentative de vol de mot de passe.
+
+![La confirmation d'un serveur hors du domaine de l'adresse](captures/change-servers-confirm.png)
+
+Si vous changez de serveur de réception ou d'utilisateur, Norelly
+télécharge à nouveau vos messages depuis la nouvelle boîte ; vos
+brouillons et la boîte d'envoi sont gardés. Les copies de brouillons déjà
+déposées sur l'ancien serveur y restent : supprimez-les depuis le site de
+votre ancien fournisseur si besoin.
+
+![La fenêtre « Paramètres du serveur » d'un compte](captures/change-servers.png)
+
 ## Le serveur ne répond pas
 
 **Ce que vous voyez** : « le serveur ne répond pas. Vérifiez votre

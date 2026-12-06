@@ -706,6 +706,13 @@ export class MailState {
     this.notice = { text: m.notice_password_changed(), undoable: false };
   }
 
+  /** Serveurs du compte changés : la synchronisation repart sur les
+   * nouveaux. */
+  serversChanged(account: number): void {
+    this.offline = without(this.offline, account);
+    this.notice = { text: m.notice_servers_changed(), undoable: false };
+  }
+
   /** Reconnexion chez le fournisseur OAuth du compte (navigateur). */
   async reconnect(account: number): Promise<void> {
     try {

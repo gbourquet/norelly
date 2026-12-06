@@ -7,10 +7,11 @@ use norelly_domain::actions::{
     resolve,
 };
 use norelly_domain::conversation::ConversationScope;
-use norelly_domain::mailbox::{Flags, MailboxRole};
+use norelly_domain::labels::{LabelRewrite, StoredLabel};
+use norelly_domain::mailbox::{Flags, Keyword, MailboxRole};
 use norelly_domain::ports::{
-    ConversationQuery, FolderTreeQuery, MailStore, MessageId, MessageListQuery, PendingOpStore,
-    StoreError, SyncBatch,
+    ConversationQuery, FolderTreeQuery, LabelStore, MailStore, MessageId, MessageListQuery,
+    PendingOpStore, StoreError, SyncBatch,
 };
 use norelly_domain::sender_auth::SenderAuth;
 use norelly_domain::sync::FlagUpdate;
@@ -707,6 +708,169 @@ where
     Ok(())
 }
 
+/// Contrat de [`MailStore::forget_account_mail`] pour `account` (qui doit
+/// exister et n'avoir aucune boîte) ; `other` : second compte, intact.
+pub async fn forget_account_mail_contract<S>(
+    store: &S,
+    account: AccountId,
+    other: AccountId,
+) -> Result<(), StoreError>
+where
+    S: PendingOpStore
+        + MailStore
+        + LabelStore
+        + MessageListQuery
+        + FolderTreeQuery
+        + ConversationQuery,
+{
+    let keyword = |raw: &str| Keyword::parse(raw).ok_or_else(|| fail("mot-clé"));
+    let mut inboxes = Vec::new();
+    for owner in [account, other] {
+        let boxes = store
+            .replace_mailboxes(
+                owner,
+                &[
+                    mailbox("INBOX", MailboxRole::Inbox, true),
+                    mailbox("Archives", MailboxRole::Archive, true),
+                ],
+            )
+            .await?;
+        let inbox = boxes
+            .iter()
+            .find(|m| m.mailbox.name.as_str() == "INBOX")
+            .map(|m| m.id)
+            .ok_or_else(|| fail("INBOX"))?;
+        let archives = boxes
+            .iter()
+            .find(|m| m.mailbox.name.as_str() == "Archives")
+            .map(|m| m.id)
+            .ok_or_else(|| fail("Archives"))?;
+        store
+            .apply_sync(
+                inbox,
+                &SyncBatch {
+                    new: vec![
+                        sample_message(1, 1_000, false),
+                        sample_message(2, 2_000, false),
+                    ],
+                    state: state(7, 50, 3),
+                    ..SyncBatch::default()
+                },
+            )
+            .await?;
+        store.set_archive_fallback(owner, Some(archives)).await?;
+        let message = visible_ids(store, inbox)
+            .await?
+            .first()
+            .copied()
+            .ok_or_else(|| fail("message"))?;
+        let seen = Effect::SetFlag(FlagChange {
+            flag: ActionFlag::Seen,
+            value: true,
+        });
+        let op = PendingOp::new(&seen, &target(store, message).await?, 100)
+            .ok_or_else(|| fail("opération"))?;
+        record_one(store, &op).await?;
+        store
+            .save_label(
+                owner,
+                &StoredLabel {
+                    keyword: keyword("Projet")?,
+                    color: None,
+                    hidden: false,
+                },
+            )
+            .await?;
+        store
+            .record_rewrite(
+                owner,
+                &LabelRewrite {
+                    from: keyword("Vieux")?,
+                    to: None,
+                },
+            )
+            .await?;
+        inboxes.push(inbox);
+    }
+
+    // Action préparée avant l'oubli (message lu), enregistrée après.
+    let first_inbox = inboxes.first().copied().ok_or_else(|| fail("INBOX"))?;
+    let late_target = target(
+        store,
+        visible_ids(store, first_inbox)
+            .await?
+            .first()
+            .copied()
+            .ok_or_else(|| fail("message"))?,
+    )
+    .await?;
+    let late = PendingOp::new(
+        &Effect::SetFlag(FlagChange {
+            flag: ActionFlag::Flagged,
+            value: true,
+        }),
+        &late_target,
+        100,
+    )
+    .ok_or_else(|| fail("opération"))?;
+
+    store.forget_account_mail(account).await?;
+
+    // Son message n'existe plus : elle est ignorée, jamais rejouée sur une
+    // autre boîte.
+    assert!(
+        store
+            .record_all(&[QueueChange::Push(late)])
+            .await?
+            .is_empty()
+    );
+
+    // Le compte n'a plus ni dossier, ni message, ni conversation, ni
+    // opération en attente : la synchronisation suivante repart de zéro.
+    assert!(store.tree(account).await?.is_empty());
+    assert!(store.action_folders(account).await?.is_empty());
+    assert!(store.pending(account).await?.is_empty());
+    assert!(store.label_rewrites(account).await?.is_empty());
+    assert_eq!(store.archive_fallback(account).await?, None);
+    let inbox = inboxes.first().copied().ok_or_else(|| fail("INBOX"))?;
+    assert!(store.local_mailbox(inbox).await?.messages.is_empty());
+    assert!(
+        store
+            .conversations(ConversationScope::Unified(MailboxRole::Inbox), None, 10)
+            .await?
+            .items
+            .iter()
+            .all(|c| c.account != account),
+        "conversations du compte oubliées"
+    );
+    // Les étiquettes (nom, couleur) sont des réglages : gardées.
+    assert_eq!(store.stored_labels(account).await?.len(), 1);
+
+    // L'autre compte est intact.
+    let other_inbox = inboxes.get(1).copied().ok_or_else(|| fail("INBOX"))?;
+    assert_eq!(store.tree(other).await?.len(), 2);
+    assert_eq!(store.local_mailbox(other_inbox).await?.messages.len(), 2);
+    assert_eq!(store.pending(other).await?.len(), 1);
+    assert_eq!(store.label_rewrites(other).await?.len(), 1);
+    assert!(store.archive_fallback(other).await?.is_some());
+    assert!(
+        store
+            .conversations(ConversationScope::Unified(MailboxRole::Inbox), None, 10)
+            .await?
+            .items
+            .iter()
+            .any(|c| c.account == other)
+    );
+
+    // Les boîtes reviennent comme au premier jour.
+    let again = store
+        .replace_mailboxes(account, &[mailbox("INBOX", MailboxRole::Inbox, true)])
+        .await?;
+    let fresh = again.first().map(|m| m.id).ok_or_else(|| fail("INBOX"))?;
+    assert_eq!(store.local_mailbox(fresh).await?, Default::default());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -719,5 +883,14 @@ mod tests {
             AccountId::new(2).map_err(|e| StoreError(e.to_string()))?,
         );
         pending_op_store_contract(&InMemoryMailStore::default(), a, b).await
+    }
+
+    #[tokio::test]
+    async fn in_memory_store_forgets_the_mail_of_an_account() -> Result<(), StoreError> {
+        let (a, b) = (
+            AccountId::new(1).map_err(|e| StoreError(e.to_string()))?,
+            AccountId::new(2).map_err(|e| StoreError(e.to_string()))?,
+        );
+        forget_account_mail_contract(&InMemoryMailStore::default(), a, b).await
     }
 }

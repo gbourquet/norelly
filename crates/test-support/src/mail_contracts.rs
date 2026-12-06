@@ -1139,6 +1139,34 @@ impl MailStore for InMemoryMailStore {
         Ok(())
     }
 
+    async fn forget_account_mail(&self, account: AccountId) -> Result<(), StoreError> {
+        let mut s = lock(&self.state);
+        let boxes: Vec<MailboxId> = s
+            .mailboxes
+            .iter()
+            .filter(|(a, _, _)| *a == account)
+            .map(|(_, m, _)| m.id)
+            .collect();
+        s.mailboxes.retain(|(a, _, _)| *a != account);
+        for id in &boxes {
+            s.messages.remove(id);
+            s.permissions.remove(id);
+        }
+        let ops: Vec<PendingOpId> = s
+            .ops
+            .iter()
+            .filter(|(_, op)| op.account == account)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &ops {
+            s.ops.remove(id);
+            s.claimed.remove(id);
+        }
+        s.archive.remove(&account);
+        s.rewrites.retain(|_, (a, _, _)| *a != account);
+        Ok(())
+    }
+
     async fn reuse_body(
         &self,
         mailbox: MailboxId,
@@ -2433,6 +2461,22 @@ impl PendingOpStore for InMemoryMailStore {
                     op
                 }
             };
+            // Message disparu entre-temps (boîte oubliée, resynchronisée) :
+            // l'opération ne viserait plus le même message.
+            let present = s
+                .mailboxes
+                .iter()
+                .find(|(a, m, st)| {
+                    *a == op.account
+                        && m.mailbox.name == op.mailbox
+                        && st.uid_validity == Some(op.uid_validity)
+                })
+                .and_then(|(_, m, _)| s.messages.get(&m.id))
+                .and_then(|messages| messages.get(&op.uid))
+                .is_some_and(|m| m.id == op.message);
+            if !present {
+                continue;
+            }
             s.next_op += 1;
             let id = PendingOpId::new(s.next_op).ok_or_else(|| StoreError("identifiant".into()))?;
             s.ops.insert(id, op.clone());

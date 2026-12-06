@@ -52,6 +52,12 @@ export const commands = {
 	 */
 	changePassword: (account: number, password: string) => typedError<AddAccountResultDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("change_password", { account, password })),
 	/**
+	 *  Remplace les serveurs de réception et d'envoi d'un compte à mot de
+	 *  passe après les avoir essayés avec son mot de passe ; la
+	 *  synchronisation et l'envoi repartent sur les nouveaux.
+	 */
+	changeServers: (input: ChangeServersInput) => typedError<AddAccountResultDto_Serialize, IpcError_Serialize>(__TAURI_INVOKE("change_servers", { input })),
+	/**
 	 *  Fait confiance au certificat refusé `fingerprint` pour `host`. Seul un
 	 *  refus effectivement présenté à l'utilisateur peut être accepté.
 	 */
@@ -1848,6 +1854,20 @@ export type CertificateProblemDto = {
 	name_mismatch: boolean,
 	/**  Une exception est possible (pas pour un certificat révoqué). */
 	can_trust: boolean,
+};
+
+/**  Nouveaux serveurs d'un compte à mot de passe. */
+export type ChangeServersInput = {
+	account: number,
+	imap: ServerDto,
+	smtp: ServerDto,
+	/**  Serveurs en clair acceptés explicitement par l'utilisateur. */
+	plaintext_consents: EndpointDto[],
+	/**
+	 *  Nouveaux hôtes hors du domaine de l'adresse que l'utilisateur a
+	 *  confirmés explicitement (réponse `confirmation_required`).
+	 */
+	confirmed_hosts: string[],
 };
 
 /**  Date civile (sans fuseau), revalidée par le domaine. */

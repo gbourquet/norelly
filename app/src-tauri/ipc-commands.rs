@@ -13,6 +13,7 @@ const APP_COMMANDS: &[&str] = &[
     "add_oauth_account",
     "reconnect_account",
     "change_password",
+    "change_servers",
     "trust_certificate",
     "allow_file_secrets",
     "secrets_backend",

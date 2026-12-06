@@ -12,8 +12,9 @@ use norelly_domain::address::EmailAddress;
 use norelly_domain::credentials::{Secret, Username};
 use norelly_domain::endpoint::{Host, Protocol, Security, ServerEndpoint};
 use norelly_domain::ports::{
-    AccountDataStore, AccountRepository, AccountStoreError, CertificateExceptionStore, SecretKey,
-    SecretStore, SecretStoreError, StoreError,
+    AccountDataStore, AccountRepository, AccountStoreError, CertificateExceptionStore, DraftStore,
+    FolderTreeQuery, MailStore, MailboxSwitch, SecretKey, SecretStore, SecretStoreError,
+    StoreError,
 };
 use norelly_domain::security::{CertificateException, CertificateFingerprint};
 
@@ -273,6 +274,22 @@ pub async fn account_repository_contract<R: AccountRepository>(
             .record_oauth_subject(unknown, &subject("oid-x"))
             .await?
     );
+    // Serveurs d'un compte OAuth : ceux du fournisseur, jamais remplacés.
+    let elsewhere = sample_account("carol@example.net", false);
+    let forged = AccountDraft::restore(
+        oauth.display_name().clone(),
+        oauth.address().clone(),
+        elsewhere.imap().clone(),
+        elsewhere.smtp().clone(),
+    )
+    .unwrap_or_else(|e| panic!("compte de test : {e}"))
+    .with_id(stored.id());
+    assert!(!repo.update_servers(&forged).await?);
+    assert_eq!(
+        repo.get(stored.id()).await?.map(|a| a.imap().clone()),
+        Some(oauth.imap().clone()),
+        "serveur d'un compte OAuth remplacé"
+    );
     repo.delete(without.id()).await?;
     repo.delete(stored_google.id()).await?;
     repo.delete(stored.id()).await?;
@@ -299,6 +316,30 @@ pub async fn account_repository_contract<R: AccountRepository>(
             .authorize(&stored_b.imap().endpoint)
             .is_ok()
     );
+
+    // Serveurs remplacés (dont un en clair consenti) : relus tels quels,
+    // le reste du compte inchangé, les autres comptes intacts.
+    let other = sample_account("alice@example.net", true);
+    let consent = other.plaintext_policy();
+    let changed = stored_a
+        .with_servers(other.imap().clone(), other.smtp().clone(), &consent)
+        .unwrap_or_else(|e| panic!("serveurs refusés : {e}"));
+    assert!(repo.update_servers(&changed).await?);
+    assert_eq!(repo.get(stored_a.id()).await?, Some(changed.clone()));
+    assert_eq!(repo.get(stored_b.id()).await?, Some(stored_b.clone()));
+    assert!(
+        changed
+            .plaintext_policy()
+            .authorize(&changed.imap().endpoint)
+            .is_ok()
+    );
+    let unknown_account = changed
+        .draft()
+        .clone()
+        .with_id(AccountId::new(i64::MAX).unwrap_or_else(|_| panic!("id")));
+    assert!(!repo.update_servers(&unknown_account).await?);
+    // Serveurs d'origine remis pour la suite.
+    assert!(repo.update_servers(&stored_a).await?);
 
     // Recherche par adresse (domaine insensible à la casse).
     let upper = EmailAddress::parse("alice@EXAMPLE.com").unwrap_or_else(|_| panic!("adresse"));
@@ -403,6 +444,26 @@ impl AccountRepository for InMemoryAccountRepository {
         *account = draft.with_id(id);
         Ok(true)
     }
+
+    async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+        let mut state = self.lock();
+        let Some(stored) = state
+            .1
+            .iter_mut()
+            .find(|a| a.id() == account.id() && a.oauth_provider().is_none())
+        else {
+            return Ok(false);
+        };
+        let draft = AccountDraft::restore(
+            stored.display_name().clone(),
+            stored.address().clone(),
+            account.imap().clone(),
+            account.smtp().clone(),
+        )
+        .map_err(|e| AccountStoreError::Corrupted(e.to_string()))?;
+        *stored = draft.with_id(account.id());
+        Ok(true)
+    }
 }
 
 /// Faux [`AccountDataStore`] : mémorise les purges demandées.
@@ -432,9 +493,166 @@ impl AccountDataStore for RecordingAccountDataStore {
     }
 }
 
+/// Faux [`MailboxSwitch`] : les trois écritures des faux en mémoire, l'une
+/// après l'autre.
+#[derive(Debug, Clone, Copy)]
+pub struct InMemoryMailboxSwitch<'a> {
+    pub accounts: &'a InMemoryAccountRepository,
+    pub mail: &'a crate::mail_contracts::InMemoryMailStore,
+    pub drafts: &'a crate::compose_contracts::InMemoryComposeStore,
+}
+
+impl MailboxSwitch for InMemoryMailboxSwitch<'_> {
+    async fn switch_mailbox(&self, account: &Account) -> Result<bool, AccountStoreError> {
+        let password = self
+            .accounts
+            .get(account.id())
+            .await?
+            .is_some_and(|a| a.oauth_provider().is_none());
+        if !password {
+            return Ok(false);
+        }
+        self.drafts.forget_remote_copies(account.id()).await?;
+        self.mail.forget_account_mail(account.id()).await?;
+        self.accounts.update_servers(account).await
+    }
+}
+
+fn copy_of(uid: u32) -> norelly_domain::compose::draft::RemoteCopy {
+    norelly_domain::compose::draft::RemoteCopy {
+        mailbox: norelly_domain::mailbox::MailboxName::parse("Drafts")
+            .unwrap_or_else(|_| panic!("boîte")),
+        validity: norelly_domain::mailbox::UidValidity::new(7)
+            .unwrap_or_else(|| panic!("validité")),
+        uid: norelly_domain::mailbox::Uid::new(uid).unwrap_or_else(|| panic!("uid")),
+    }
+}
+
+/// Copie locale d'un compte : une boîte, un brouillon copié sur le serveur.
+async fn seed_local_copy<M, R>(
+    mail: &M,
+    drafts: &R,
+    account: AccountId,
+    uid: u32,
+) -> Result<norelly_domain::ports::DraftId, StoreError>
+where
+    M: MailStore,
+    R: DraftStore,
+{
+    mail.replace_mailboxes(
+        account,
+        &[crate::mail_contracts::mailbox(
+            "INBOX",
+            norelly_domain::mailbox::MailboxRole::Inbox,
+            true,
+        )],
+    )
+    .await?;
+    let saved = drafts
+        .save_draft(None, &crate::compose_contracts::sample_draft(account)?, 100)
+        .await?;
+    let (synced, _) = saved.sync.remote_saved(1, Some(copy_of(uid)), 150);
+    drafts.set_remote(account, saved.id, synced, None).await?;
+    Ok(saved.id)
+}
+
+/// Contrat de [`MailboxSwitch`] : `switch` écrit dans la base que lisent
+/// `accounts`, `mail` et `drafts`, vides au départ.
+pub async fn mailbox_switch_contract<W, D, M, R>(
+    switch: &W,
+    accounts: &D,
+    mail: &M,
+    drafts: &R,
+) -> Result<(), AccountStoreError>
+where
+    W: MailboxSwitch,
+    D: AccountRepository,
+    M: MailStore + FolderTreeQuery,
+    R: DraftStore,
+{
+    let store = AccountStoreError::Store;
+    let alice = accounts
+        .insert(&sample_account("alice@example.com", false))
+        .await?;
+    let oauth = accounts
+        .insert(
+            &sample_account("bob@outlook.com", false)
+                .with_oauth(norelly_domain::oauth::OAuthProvider::Microsoft),
+        )
+        .await?;
+    let alice_draft = seed_local_copy(mail, drafts, alice.id(), 3)
+        .await
+        .map_err(store)?;
+    let oauth_draft = seed_local_copy(mail, drafts, oauth.id(), 4)
+        .await
+        .map_err(store)?;
+
+    // Compte OAuth (serveurs forgés) et compte inconnu : rien ne bouge.
+    let forged = sample_account("carol@example.net", false).with_id(oauth.id());
+    assert!(!switch.switch_mailbox(&forged).await?);
+    let unknown = sample_account("dan@example.net", false).with_id(
+        AccountId::new(9_999).map_err(|e| AccountStoreError::Store(StoreError(e.to_string())))?,
+    );
+    assert!(!switch.switch_mailbox(&unknown).await?);
+    assert_eq!(mail.tree(oauth.id()).await.map_err(store)?.len(), 1);
+    assert!(
+        drafts
+            .draft(oauth_draft)
+            .await
+            .map_err(store)?
+            .is_some_and(|d| d.sync.remote.is_some())
+    );
+    assert_eq!(
+        accounts.get(oauth.id()).await?.map(|a| a.imap().clone()),
+        Some(oauth.imap().clone())
+    );
+
+    // Compte à mot de passe : nouveaux serveurs, ancienne copie oubliée.
+    let moved = sample_account("alice@example.net", false);
+    let changed = alice
+        .with_servers(
+            moved.imap().clone(),
+            moved.smtp().clone(),
+            &norelly_domain::security::PlaintextPolicy::deny_all(),
+        )
+        .map_err(|e| AccountStoreError::Store(StoreError(e.to_string())))?;
+    assert!(switch.switch_mailbox(&changed).await?);
+    assert_eq!(accounts.get(alice.id()).await?, Some(changed));
+    assert!(mail.tree(alice.id()).await.map_err(store)?.is_empty());
+    let kept = drafts
+        .draft(alice_draft)
+        .await
+        .map_err(store)?
+        .ok_or_else(|| AccountStoreError::Store(StoreError("brouillon perdu".into())))?;
+    assert_eq!(kept.sync.remote, None, "copie distante oubliée");
+    assert!(
+        drafts
+            .remote_trash(alice.id())
+            .await
+            .map_err(store)?
+            .is_empty()
+    );
+    // L'autre compte est intact.
+    assert_eq!(mail.tree(oauth.id()).await.map_err(store)?.len(), 1);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn in_memory_mailbox_switch_passes_contract() -> Result<(), AccountStoreError> {
+        let accounts = InMemoryAccountRepository::default();
+        let mail = crate::mail_contracts::InMemoryMailStore::default();
+        let drafts = crate::compose_contracts::InMemoryComposeStore::default();
+        let switch = InMemoryMailboxSwitch {
+            accounts: &accounts,
+            mail: &mail,
+            drafts: &drafts,
+        };
+        mailbox_switch_contract(&switch, &accounts, &mail, &drafts).await
+    }
 
     #[tokio::test]
     async fn in_memory_exception_store_passes_contract() -> Result<(), StoreError> {

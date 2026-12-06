@@ -180,6 +180,28 @@ or intercept these connections.
 settings, compare **Server** and **Port** with your provider's help page: a
 single wrong letter is enough to prevent the connection.
 
+For an **account already added** (a typo when adding it, servers changed by
+your provider), click the **⋯** button next to the account's address, then
+**Server settings…**. Correct the server, port, security or user, then click
+**Save**: Norelly tries the new servers with the account's password before
+keeping them; if they are refused, the old ones stay in place. This entry
+does not exist for an account signed in with Microsoft or Google: their
+servers are set by the provider.
+
+If the new server is not in your address's domain, Norelly asks you to
+confirm it, because your password will be sent to it. Only tick the box if
+this server is listed in your provider's help: an email asking you to
+"change servers" is often an attempt to steal your password.
+
+![The confirmation of a server outside the address's domain](captures/change-servers-confirm.png)
+
+If you change the incoming server or the user, Norelly downloads your
+messages again from the new mailbox; your drafts and outbox are kept.
+Draft copies already saved on the old server stay there: delete them from
+your old provider's website if needed.
+
+![The "Server settings" window of an account](captures/change-servers.png)
+
 ## The server is not responding
 
 **What you see**: "the server is not responding. Check your internet

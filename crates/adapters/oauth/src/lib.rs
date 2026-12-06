@@ -67,6 +67,14 @@ p{margin:0}
 <p class=en lang=en>Sign-in finished: you can close this page and return to Norelly.</p>
 </main></body></html>"#;
 
+/// Politique de sécurité du contenu des réponses au navigateur : rien n'est
+/// chargé ni exécuté, seule la feuille de style de [`DONE_PAGE`], désignée
+/// par son empreinte SHA-256 (vérifiée par les tests), est appliquée ; la
+/// page ne peut être ni encadrée ni soumise ailleurs.
+const CALLBACK_CSP: &str = "default-src 'none'; \
+style-src 'sha256-tmPYJybJNdTcXcE0cIDHHy85JZl6K0pellvT6Rr2qas='; \
+frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
 /// Ouverture d'une URL dans le navigateur du système.
 pub trait BrowserOpener: Send + Sync {
     fn open(&self, url: &str) -> Result<(), String>;
@@ -423,7 +431,7 @@ async fn fill_request_line(
 async fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
-         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n\
+         Content-Security-Policy: {CALLBACK_CSP}\r\nReferrer-Policy: no-referrer\r\n\
          Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );

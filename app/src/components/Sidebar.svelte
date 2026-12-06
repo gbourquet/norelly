@@ -191,61 +191,69 @@
 </script>
 
 <div class="sidebar">
-  <header>
-    <span class="brand">{m.app_name()}</span>
-    <button
-      class="btn help"
-      type="button"
-      aria-label={help?.label}
-      title={help?.tooltip}
-      onclick={() => void registry.execute("help.shortcuts", context)}
-    >
-      <span aria-hidden="true">?</span>
-    </button>
-  </header>
-  <div class="switch" role="group" aria-label={m.sidebar_switch()}>
-    {#each switches as action (action.command)}
-      {@const d = describe(action.command, action.label?.())}
-      {@const pressed = viewSwitchPressed(action.command, shownView)}
+  <!-- En haut du panneau, toujours visible : seuls les comptes, dossiers
+       et agendas défilent dessous. -->
+  <div class="top">
+    <header>
+      <span class="brand">{m.app_name()}</span>
       <button
-        class="btn switch-button"
-        class:pressed
+        class="btn help"
         type="button"
-        title={d?.tooltip}
-        aria-pressed={pressed}
-        onclick={() => void registry.execute(action.command, context)}
+        aria-label={help?.label}
+        title={help?.tooltip}
+        onclick={() => void registry.execute("help.shortcuts", context)}
       >
-        <action.icon size={16} aria-hidden="true" />
-        <span>{d?.label}</span>
+        <span aria-hidden="true">?</span>
       </button>
-    {/each}
+    </header>
+    <div class="switch" role="group" aria-label={m.sidebar_switch()}>
+      {#each switches as action (action.command)}
+        {@const d = describe(action.command, action.label?.())}
+        {@const pressed = viewSwitchPressed(action.command, shownView)}
+        <button
+          class="btn switch-button"
+          class:pressed
+          type="button"
+          title={d?.tooltip}
+          aria-pressed={pressed}
+          onclick={() => void registry.execute(action.command, context)}
+        >
+          <action.icon size={16} aria-hidden="true" />
+          <span>{d?.label}</span>
+        </button>
+      {/each}
+    </div>
+
+    {#if calendarActive && calendarPane}
+      <button
+        class="btn btn-primary write"
+        type="button"
+        title={newEvent?.tooltip}
+        disabled={!newEvent?.enabled}
+        onclick={() => void registry.execute(createEvent.command, context)}
+      >
+        <createEvent.icon size={16} aria-hidden="true" />
+        <span>{newEvent?.label}</span>
+      </button>
+    {:else if !(tasksActive && tasksPane)}
+      <button
+        class="btn btn-primary write"
+        type="button"
+        title={write?.tooltip}
+        disabled={!write?.enabled}
+        onclick={() => void registry.execute("compose.new", context)}
+      >
+        <SquarePenIcon size={16} aria-hidden="true" />
+        <span>{write?.label}</span>
+      </button>
+    {/if}
   </div>
 
   {#if calendarActive && calendarPane}
-    <button
-      class="btn btn-primary write"
-      type="button"
-      title={newEvent?.tooltip}
-      disabled={!newEvent?.enabled}
-      onclick={() => void registry.execute(createEvent.command, context)}
-    >
-      <createEvent.icon size={16} aria-hidden="true" />
-      <span>{newEvent?.label}</span>
-    </button>
     {@render calendarPane()}
   {:else if tasksActive && tasksPane}
     {@render tasksPane()}
   {:else}
-    <button
-      class="btn btn-primary write"
-      type="button"
-      title={write?.tooltip}
-      disabled={!write?.enabled}
-      onclick={() => void registry.execute("compose.new", context)}
-    >
-      <SquarePenIcon size={16} aria-hidden="true" />
-      <span>{write?.label}</span>
-    </button>
 
     {#if accounts.length === 0}
       <p class="empty">{m.sidebar_no_account()}</p>
@@ -500,7 +508,21 @@
     flex-direction: column;
     gap: var(--space-2);
     min-height: 100%;
+    padding: 0 var(--space-2);
+  }
+
+  /* Collé en haut du panneau qui défile ; déborde sur la marge latérale
+     pour que rien ne transparaisse sur les côtés. */
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0 calc(-1 * var(--space-2));
     padding: var(--space-3) var(--space-2) 0;
+    background: var(--color-surface);
   }
 
   .switch {

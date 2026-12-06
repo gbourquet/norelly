@@ -65,6 +65,9 @@ pub enum AccountError {
     PlaintextWithoutConsent(ServerEndpoint),
     #[error("identifiant stable sans fournisseur qui en délivre un")]
     OAuthSubjectNotSupported,
+    /// Compte connecté par OAuth : ses serveurs sont ceux du fournisseur.
+    #[error("les serveurs de ce compte sont imposés par son fournisseur")]
+    ServersSetByProvider,
 }
 
 /// Nom affiché à côté de l'adresse (« Alice Martin »). Sans caractère de
@@ -322,6 +325,39 @@ impl Account {
         &self.draft
     }
 
+    /// Le compte avec d'autres serveurs de réception et d'envoi, aux mêmes
+    /// règles qu'un nouveau compte ([`AccountDraft::new`]) : un serveur en
+    /// clair exige un consentement explicite, sauf s'il l'était déjà et
+    /// reste le même (hôte et port). Refusé pour un compte OAuth, dont les
+    /// serveurs sont ceux du fournisseur.
+    pub fn with_servers(
+        &self,
+        imap: ServerSettings,
+        smtp: ServerSettings,
+        plaintext: &PlaintextPolicy,
+    ) -> Result<Self, AccountError> {
+        if self.oauth_provider().is_some() {
+            return Err(AccountError::ServersSetByProvider);
+        }
+        let consents = [self.imap(), self.smtp()]
+            .into_iter()
+            .filter(|s| s.endpoint.security() == Security::Plain)
+            .fold(plaintext.clone(), |policy, s| {
+                policy.with_consent(PlaintextConsent {
+                    host: s.endpoint.host().clone(),
+                    port: s.endpoint.port(),
+                })
+            });
+        let draft = AccountDraft::new(
+            self.display_name().clone(),
+            self.address().clone(),
+            imap,
+            smtp,
+            &consents,
+        )?;
+        Ok(draft.with_id(self.id))
+    }
+
     /// Clé du secret de ce compte pour `protocol` dans le trousseau (propre
     /// au compte, voir [`SecretKey::for_account`]).
     #[must_use]
@@ -492,6 +528,97 @@ mod tests {
         assert!(policy.authorize(&imap.endpoint).is_ok());
         let other = settings(Protocol::Imap, "other.example.com", 143, Security::Plain);
         assert!(policy.authorize(&other.endpoint).is_err());
+    }
+
+    fn stored(imap: ServerSettings, smtp: ServerSettings) -> Account {
+        let Ok(draft) = AccountDraft::restore(name(), address(), imap, smtp) else {
+            panic!("compte valide refusé");
+        };
+        draft.with_id(AccountId::new(4).unwrap_or_else(|_| panic!("id")))
+    }
+
+    #[test]
+    fn servers_are_replaced_keeping_the_account() {
+        let account = stored(
+            settings(Protocol::Imap, "imap.example.com", 993, Security::Tls),
+            settings(Protocol::Smtp, "smtp.example.com", 465, Security::Tls),
+        );
+        let imap = settings(Protocol::Imap, "mail.example.net", 143, Security::StartTls);
+        let smtp = settings(Protocol::Smtp, "mail.example.net", 587, Security::StartTls);
+        let Ok(changed) =
+            account.with_servers(imap.clone(), smtp.clone(), &PlaintextPolicy::deny_all())
+        else {
+            panic!("serveurs valides refusés");
+        };
+        assert_eq!((changed.imap(), changed.smtp()), (&imap, &smtp));
+        assert_eq!(changed.id(), account.id());
+        assert_eq!(changed.address(), account.address());
+        assert_eq!(changed.display_name(), account.display_name());
+        assert_eq!(changed.oauth_provider(), None);
+    }
+
+    #[test]
+    fn servers_of_an_oauth_account_are_set_by_its_provider() {
+        let imap = settings(Protocol::Imap, "outlook.office365.com", 993, Security::Tls);
+        let smtp = settings(Protocol::Smtp, "smtp.office365.com", 587, Security::StartTls);
+        let account = stored(imap.clone(), smtp.clone());
+        let oauth = account
+            .draft()
+            .clone()
+            .with_oauth(OAuthProvider::Microsoft)
+            .with_id(account.id());
+        let other = settings(Protocol::Imap, "imap.example.com", 993, Security::Tls);
+        assert_eq!(
+            oauth.with_servers(other, smtp, &PlaintextPolicy::deny_all()),
+            Err(AccountError::ServersSetByProvider)
+        );
+    }
+
+    #[test]
+    fn replaced_servers_follow_the_rules_of_a_new_account() {
+        let imap = settings(Protocol::Imap, "imap.example.com", 993, Security::Tls);
+        let smtp = settings(Protocol::Smtp, "smtp.example.com", 465, Security::Tls);
+        let account = stored(imap.clone(), smtp.clone());
+        let deny = PlaintextPolicy::deny_all();
+        assert_eq!(
+            account.with_servers(smtp.clone(), imap.clone(), &deny),
+            Err(AccountError::WrongProtocol(Protocol::Smtp, Protocol::Imap))
+        );
+        // Nouveau serveur en clair : consentement explicite exigé.
+        let plain = settings(Protocol::Imap, "imap.example.com", 143, Security::Plain);
+        assert!(matches!(
+            account.with_servers(plain.clone(), smtp.clone(), &deny),
+            Err(AccountError::PlaintextWithoutConsent(_))
+        ));
+        let consent = PlaintextPolicy::deny_all().with_consent(PlaintextConsent {
+            host: plain.endpoint.host().clone(),
+            port: 143,
+        });
+        let Ok(changed) = account.with_servers(plain.clone(), smtp, &consent) else {
+            panic!("consentement ignoré");
+        };
+        assert!(changed.plaintext_policy().authorize(&plain.endpoint).is_ok());
+    }
+
+    #[test]
+    fn a_kept_plaintext_server_keeps_its_consent() {
+        // Serveur en clair déjà consenti, gardé : pas de nouvelle question.
+        let plain = settings(Protocol::Imap, "imap.example.com", 143, Security::Plain);
+        let smtp = settings(Protocol::Smtp, "smtp.example.com", 465, Security::Tls);
+        let account = stored(plain.clone(), smtp);
+        let new_smtp = settings(Protocol::Smtp, "smtp.example.net", 587, Security::StartTls);
+        let Ok(changed) =
+            account.with_servers(plain.clone(), new_smtp.clone(), &PlaintextPolicy::deny_all())
+        else {
+            panic!("serveur en clair déjà consenti refusé");
+        };
+        assert_eq!((changed.imap(), changed.smtp()), (&plain, &new_smtp));
+        // Le même hôte sur un autre port en clair : nouvelle question.
+        let other_port = settings(Protocol::Imap, "imap.example.com", 144, Security::Plain);
+        assert!(matches!(
+            account.with_servers(other_port, new_smtp, &PlaintextPolicy::deny_all()),
+            Err(AccountError::PlaintextWithoutConsent(_))
+        ));
     }
 
     #[test]

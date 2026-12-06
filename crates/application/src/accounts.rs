@@ -885,7 +885,11 @@ where
             .map_err(|e| ChangeServersError::Storage(e.to_string()))?
             .ok_or(ChangeServersError::NotFound)?;
         let changed = account
-            .with_servers(request.imap.clone(), request.smtp.clone(), &request.plaintext)
+            .with_servers(
+                request.imap.clone(),
+                request.smtp.clone(),
+                &request.plaintext,
+            )
             .map_err(|e| match e {
                 AccountError::ServersSetByProvider => ChangeServersError::NotPassword,
                 AccountError::PlaintextWithoutConsent(endpoint) => {

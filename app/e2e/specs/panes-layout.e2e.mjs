@@ -110,5 +110,7 @@ describe("disposition des panneaux", () => {
     }, actions);
 
     expect(gap).toBeGreaterThanOrEqual(SCROLLBAR);
+    // La date, recouverte par les actions, ne dépasse pas à leur droite.
+    await expect(row.$(".date")).toHaveStyle({ visibility: "hidden" });
   });
 });

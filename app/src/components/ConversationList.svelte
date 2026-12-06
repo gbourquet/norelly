@@ -441,6 +441,11 @@
     display: block;
   }
 
+  /* La date, sous les actions, ne dépasse pas à leur droite. */
+  .row:hover .date {
+    visibility: hidden;
+  }
+
   /* Conversations en cours de glisser. */
   .row.dragged {
     opacity: 0.5;

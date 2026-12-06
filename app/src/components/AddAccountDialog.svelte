@@ -2,13 +2,14 @@
   // Parcours d'ajout de compte (voir lib/add-account.svelte.ts).
   import CheckIcon from "@lucide/svelte/icons/check";
   import LoaderIcon from "@lucide/svelte/icons/loader-circle";
-  import ShieldAlertIcon from "@lucide/svelte/icons/shield-alert";
   import LockOpenIcon from "@lucide/svelte/icons/lock-open";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import AppPasswordHelp from "./AppPasswordHelp.svelte";
+  import CertificateWarning from "./CertificateWarning.svelte";
+  import PlaintextWarning from "./PlaintextWarning.svelte";
   import Modal from "./Modal.svelte";
   import ServerFields from "./ServerFields.svelte";
-  import { AddAccountFlow, sourceLabel, issueText } from "../lib/add-account.svelte";
+  import { AddAccountFlow, sourceLabel } from "../lib/add-account.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import type { AccountApi, AccountDto, OAuthProviderDto } from "../lib/ipc/api";
 
@@ -35,8 +36,6 @@
     waiting: { microsoft: m.add_oauth_waiting_microsoft, google: m.add_oauth_waiting_google },
     testing: { microsoft: m.add_oauth_testing_microsoft, google: m.add_oauth_testing_google },
   };
-  /** Confirmation renforcée exigée quand l'empreinte a changé. */
-  let acknowledgeChange = $state(false);
 
   /** Fermeture : l'essai en cours est abandonné, Rust arrête l'attente du
    *  navigateur et oublie la connexion gardée. */
@@ -262,79 +261,17 @@
       </div>
     </form>
   {:else if flow.step === "certificate" && flow.certificate}
-    {@const problem = flow.certificate}
-    <div class="warning" role="alertdialog" aria-labelledby="cert-title">
-      <h3 id="cert-title">
-        <ShieldAlertIcon size={18} aria-hidden="true" />
-        {m.add_cert_title()}
-      </h3>
-      {#if problem.fingerprint_changed}
-        <p class="danger">
-          <strong>{m.add_cert_changed_label()}</strong>
-          {m.add_cert_changed()}
-        </p>
-      {/if}
-      <p>{issueText(problem.issue)}</p>
-      {#if problem.name_mismatch}
-        <p>{m.add_cert_name_mismatch()}</p>
-      {/if}
-      <dl>
-        <dt>{m.add_cert_server()}</dt>
-        <dd>{problem.host} ({problem.protocol.toUpperCase()})</dd>
-        <dt>{m.add_cert_fingerprint()}</dt>
-        <dd class="fingerprint">{problem.fingerprint}</dd>
-      </dl>
-      {#if problem.can_trust && problem.fingerprint_changed}
-        <label class="acknowledge">
-          <input type="checkbox" bind:checked={acknowledgeChange} />
-          {m.add_cert_acknowledge()}
-        </label>
-      {/if}
-      {#if problem.can_trust}
-        <p>
-          {m.add_cert_trust_advice()}
-        </p>
-      {:else}
-        <p class="danger">{m.add_cert_cannot_trust()}</p>
-      {/if}
-      <div class="actions">
-        <button class="btn" type="button" onclick={() => flow.decline()}>{m.common_cancel()}</button
-        >
-        {#if problem.can_trust}
-          <button
-            class="btn btn-danger"
-            type="button"
-            disabled={problem.fingerprint_changed && !acknowledgeChange}
-            onclick={() => {
-              acknowledgeChange = false;
-              void flow.trustCertificate();
-            }}
-          >
-            {m.add_cert_trust()}
-          </button>
-        {/if}
-      </div>
-    </div>
+    <CertificateWarning
+      problem={flow.certificate}
+      onCancel={() => flow.decline()}
+      onTrust={() => void flow.trustCertificate()}
+    />
   {:else if flow.step === "plaintext" && flow.plaintextEndpoint}
-    {@const endpoint = flow.plaintextEndpoint}
-    <div class="warning" role="alertdialog" aria-labelledby="plain-title">
-      <h3 id="plain-title">
-        <LockOpenIcon size={18} aria-hidden="true" />
-        {m.add_plain_title()}
-      </h3>
-      <p class="danger">
-        {m.add_plain_warning({ host: endpoint.host, port: endpoint.port })}
-      </p>
-      <p>{m.add_plain_starttls()}</p>
-      <div class="actions">
-        <button class="btn btn-primary" type="button" onclick={() => flow.decline()}
-          >{m.add_plain_edit()}</button
-        >
-        <button class="btn btn-danger" type="button" onclick={() => void flow.allowPlaintext()}>
-          {m.add_plain_allow()}
-        </button>
-      </div>
-    </div>
+    <PlaintextWarning
+      endpoint={flow.plaintextEndpoint}
+      onEdit={() => flow.decline()}
+      onAllow={() => void flow.allowPlaintext()}
+    />
   {:else if flow.step === "secrets" && flow.secretsFile}
     <div class="warning" role="alertdialog" aria-labelledby="secrets-title">
       <h3 id="secrets-title">
@@ -439,30 +376,9 @@
     color: var(--color-danger);
   }
 
-  dl {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--space-1) var(--space-3);
-  }
-
-  dt {
-    color: var(--color-text-muted);
-  }
-
-  dd {
-    margin: 0;
-  }
-
-  .acknowledge,
   .confirm label {
     display: flex;
     gap: var(--space-2);
     align-items: center;
-  }
-
-  .fingerprint {
-    font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    word-break: break-all;
   }
 </style>

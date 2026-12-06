@@ -105,15 +105,29 @@ Google n'a pas cette entrée : ses serveurs sont ceux du fournisseur.
 2. La fenêtre « Paramètres du serveur » montre les serveurs de réception et
    d'envoi du compte (serveur, port, sécurité, utilisateur), modifiables
    comme à l'ajout ; l'adresse et le mot de passe ne changent pas.
-3. « Enregistrer » : les nouveaux serveurs sont essayés avec le mot de
-   passe du compte, la réception puis l'envoi. Un certificat non reconnu ou
-   un serveur non chiffré donnent les mêmes avertissements qu'à l'ajout,
-   avec le même choix explicite ; un serveur non chiffré déjà accepté et
-   gardé tel quel ne redemande rien.
-4. S'ils sont acceptés, ils remplacent les anciens ; la synchronisation et
+3. « Enregistrer » : un nouveau serveur qui n'est ni un serveur actuel du
+   compte, ni dans le domaine de l'adresse, doit d'abord être confirmé :
+   « Serveur à confirmer » explique que le mot de passe du compte va lui
+   être envoyé ; la case « Je confirme que {host} est un serveur de mon
+   fournisseur » débloque « Confirmer et enregistrer », « Modifier les
+   paramètres » ramène au formulaire. Rien n'est envoyé avant.
+4. Les nouveaux serveurs sont essayés avec le mot de passe du compte, la
+   réception puis l'envoi ; la synchronisation est suspendue pendant
+   l'essai. Un certificat non reconnu sur un nouveau serveur, ou un serveur
+   non chiffré, donnent les mêmes avertissements qu'à l'ajout, avec le
+   même choix explicite ; un serveur non chiffré déjà accepté et gardé tel
+   quel ne redemande rien. Un certificat non reconnu sur un serveur que le
+   compte utilise déjà est refusé par sécurité, sans possibilité de lui
+   faire confiance (comme au changement de mot de passe).
+5. S'ils sont acceptés, ils remplacent les anciens ; la synchronisation et
    l'envoi reprennent aussitôt avec eux, et « Serveurs enregistrés. La
-   synchronisation reprend. » s'affiche.
-5. S'ils sont refusés, rien ne change : la raison s'affiche dans la
+   synchronisation reprend. » s'affiche. Si le serveur ou l'utilisateur de
+   réception a changé (autre boîte aux lettres), les messages déjà
+   téléchargés et les actions pas encore transmises sont oubliés, puis la
+   boîte est téléchargée à nouveau ; les brouillons, la boîte d'envoi et
+   les étiquettes restent. Un simple changement de port ou de sécurité
+   garde tout.
+6. S'ils sont refusés, rien ne change : la raison s'affiche dans la
    fenêtre, comme à l'ajout, et l'utilisateur peut corriger et réessayer.
 
 ### Compte Google dont le mot de passe d'application ne marche plus
@@ -399,6 +413,8 @@ acceptés) sont supprimées. **Rien n'est supprimé sur le serveur.**
 | Mot de passe changé | Mot de passe changé. La synchronisation reprend. |
 | Paramètres du serveur | Fenêtre « Paramètres du serveur » : Serveurs de réception et d'envoi de {address}. Norelly les essaie avec le mot de passe du compte avant de remplacer les anciens. Bouton « Enregistrer » ; pendant l'essai : « Vérification des serveurs… » |
 | Serveurs enregistrés | Serveurs enregistrés. La synchronisation reprend. |
+| Nouveau serveur hors du domaine de l'adresse | « Serveur à confirmer » : {host} n'est pas un serveur du domaine de votre adresse. Norelly va lui envoyer le mot de passe de {address}. Continuez seulement si ce serveur est indiqué dans l'aide de votre fournisseur, jamais sur la seule foi d'un courriel ou d'un appel. Case « Je confirme que {host} est un serveur de mon fournisseur », boutons « Modifier les paramètres » et « Confirmer et enregistrer ». |
+| Certificat refusé sur un serveur déjà utilisé par le compte | {prefix}connexion refusée par sécurité. |
 | Mot de passe d'application révoqué (compte existant, serveurs de Google seulement) | Sous le compte : « Google demande un nouveau mot de passe d'application. » et bouton « Changer le mot de passe » (infobulle « Changer le mot de passe de {address} ») ; raison de l'icône « Hors ligne » : « mot de passe d'application Google nécessaire ». Dans la fenêtre : les trois étapes, la dernière étant « Copiez le code de 16 lettres affiché par Google et collez-le ci-dessous, dans le champ « Nouveau mot de passe ». » |
 | Certificat refusé au changement de mot de passe | {prefix}connexion refusée par sécurité. (Un certificat ne s'accepte qu'à l'ajout du compte.) |
 | Reconnexion nécessaire | Bouton « Se reconnecter » à côté du compte ; infobulle « Reconnexion nécessaire : {address} » ; « Compte reconnecté. » après succès. |

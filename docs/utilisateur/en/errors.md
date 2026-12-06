@@ -188,6 +188,14 @@ keeping them; if they are refused, the old ones stay in place. This entry
 does not exist for an account signed in with Microsoft or Google: their
 servers are set by the provider.
 
+If the new server is not in your address's domain, Norelly asks you to
+confirm it, because your password will be sent to it. Only tick the box if
+this server is listed in your provider's help: an email asking you to
+"change servers" is often an attempt to steal your password.
+
+If you change the incoming server or the user, Norelly downloads your
+messages again from the new mailbox; your drafts and outbox are kept.
+
 ![The "Server settings" window of an account](captures/change-servers.png)
 
 ## The server is not responding

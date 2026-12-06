@@ -210,6 +210,16 @@ du compte avant de les garder ; s'ils sont refusés, les anciens restent en
 place. Cette entrée n'existe pas pour un compte connecté avec Microsoft ou
 Google : leurs serveurs sont fixés par le fournisseur.
 
+Si le nouveau serveur n'appartient pas au domaine de votre adresse,
+Norelly vous demande de le confirmer, car votre mot de passe va lui être
+envoyé. Ne cochez la case que si ce serveur figure dans l'aide de votre
+fournisseur : un courriel qui vous demande de « changer de serveur » est
+souvent une tentative de vol de mot de passe.
+
+Si vous changez de serveur de réception ou d'utilisateur, Norelly
+télécharge à nouveau vos messages depuis la nouvelle boîte ; vos
+brouillons et la boîte d'envoi sont gardés.
+
 ![La fenêtre « Paramètres du serveur » d'un compte](captures/change-servers.png)
 
 ## Le serveur ne répond pas

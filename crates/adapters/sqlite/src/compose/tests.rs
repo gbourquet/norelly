@@ -1,6 +1,7 @@
 use norelly_domain::ports::AccountRepository;
 use norelly_test_support::compose_contracts::{
-    contact_query_contract, draft_store_contract, forget_remote_copies_contract, outbox_store_contract,
+    contact_query_contract, draft_store_contract, forget_remote_copies_contract,
+    outbox_store_contract,
 };
 use norelly_test_support::contracts::sample_account;
 

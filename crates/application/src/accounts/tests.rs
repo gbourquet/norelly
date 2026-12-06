@@ -11,11 +11,11 @@ use norelly_domain::discovery::{
 };
 use norelly_domain::ports::{SecretKey, SecretStoreError};
 use norelly_domain::security::{CertificateFingerprint, CertificateIssue, PlaintextConsent};
-use norelly_test_support::contracts::{
-    InMemoryAccountRepository, InMemoryCertificateExceptionStore, RecordingAccountDataStore,
-    sample_account,
-};
 use norelly_test_support::compose_contracts::{InMemoryComposeStore, sample_draft};
+use norelly_test_support::contracts::{
+    InMemoryAccountRepository, InMemoryCertificateExceptionStore, InMemoryMailboxSwitch,
+    RecordingAccountDataStore, sample_account,
+};
 use norelly_test_support::fakes::{FakeAutoconfig, FakeMailServers, FakeProber, FakeSrvResolver};
 use norelly_test_support::mail_contracts::{InMemoryMailStore, mailbox};
 
@@ -2691,9 +2691,11 @@ mod change_servers {
             test: &test,
             secrets: &w.keyring,
             accounts,
-            mail: &w.mail,
-            drafts: &w.drafts,
-            data: &w.data,
+            switch: &InMemoryMailboxSwitch {
+                accounts: &w.accounts,
+                mail: &w.mail,
+                drafts: &w.drafts,
+            },
         }
         .execute(request)
         .await
@@ -2881,8 +2883,18 @@ mod change_servers {
     async fn an_account_removed_during_the_test_is_not_found() {
         let w = World::new();
         let account = saved_account(&w, "alice@example.com").await;
+        // Même boîte (port changé) : enregistrement par `update_servers`.
+        let mut imap = account.imap().clone();
+        imap.endpoint = ServerEndpoint::new(imap.endpoint.host().clone(), 143, Security::StartTls)
+            .unwrap_or_else(|_| panic!("port"));
+        let request = ChangeServersRequest {
+            imap,
+            smtp: account.smtp().clone(),
+            confirmed_hosts: vec![],
+            ..change_request(account.id())
+        };
         assert_eq!(
-            change_with(&w, &Vanishing(&w.accounts), change_request(account.id())).await,
+            change_with(&w, &Vanishing(&w.accounts), request).await,
             Err(ChangeServersError::NotFound)
         );
     }
@@ -2930,14 +2942,15 @@ mod change_servers {
         let same = account.imap().clone();
         w.servers.set(
             &same.endpoint,
-            Err(ConnectionError::Certificate(rejection(same.endpoint.host()))),
+            Err(ConnectionError::Certificate(rejection(
+                same.endpoint.host(),
+            ))),
         );
         let request = ChangeServersRequest {
             imap: same.clone(),
             ..change_request(account.id())
         };
-        let Err(ChangeServersError::ConnectionFailed { outcome, .. }) =
-            change(&w, request).await
+        let Err(ChangeServersError::ConnectionFailed { outcome, .. }) = change(&w, request).await
         else {
             panic!("refus attendu");
         };
@@ -2949,7 +2962,9 @@ mod change_servers {
         );
         w.servers.set(
             &new_imap().endpoint,
-            Err(ConnectionError::Certificate(rejection(new_imap().endpoint.host()))),
+            Err(ConnectionError::Certificate(rejection(
+                new_imap().endpoint.host(),
+            ))),
         );
         let Err(ChangeServersError::ConnectionFailed { outcome, .. }) =
             change(&w, change_request(account.id())).await
@@ -2979,7 +2994,9 @@ mod change_servers {
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("brouillon gardé"));
         assert_eq!(kept.sync.remote, None);
-        assert_eq!(w.data.purged(), [account.id()]);
+        // Les fichiers du compte restent : les pièces jointes des
+        // brouillons gardés y sont.
+        assert!(w.data.purged().is_empty());
     }
 
     #[tokio::test]

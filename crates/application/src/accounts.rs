@@ -19,8 +19,8 @@ use norelly_domain::discovery::{
 use norelly_domain::endpoint::{Protocol, ServerEndpoint};
 use norelly_domain::ports::{
     AccountDataStore, AccountRepository, AccountStoreError, AutoconfigClient,
-    CertificateExceptionStore, ConnectRequest, MailSender, PortProber, RemoteMailboxConnector,
-    DraftStore, MailStore, SecretStore, SrvResolver, StoreError,
+    CertificateExceptionStore, ConnectRequest, MailSender, MailboxSwitch, PortProber,
+    RemoteMailboxConnector, SecretStore, SrvResolver,
 };
 use norelly_domain::security::{CertificateException, CertificateRejection, PlaintextPolicy};
 
@@ -848,26 +848,22 @@ pub enum ChangeServersError {
 /// compte à mot de passe (faute de saisie, serveurs changés chez le
 /// fournisseur).
 #[derive(Debug)]
-pub struct ChangeServers<'a, I, S, E, K, D, M, R, A> {
+pub struct ChangeServers<'a, I, S, E, K, D, W> {
     pub test: &'a TestConnection<I, S, E>,
     pub secrets: &'a K,
     pub accounts: &'a D,
-    /// Copie locale de la boîte, oubliée si la boîte change.
-    pub mail: &'a M,
-    pub drafts: &'a R,
-    pub data: &'a A,
+    /// Enregistrement d'une autre boîte, copie locale oubliée d'un bloc.
+    pub switch: &'a W,
 }
 
-impl<I, S, E, K, D, M, R, A> ChangeServers<'_, I, S, E, K, D, M, R, A>
+impl<I, S, E, K, D, W> ChangeServers<'_, I, S, E, K, D, W>
 where
     I: RemoteMailboxConnector,
     S: MailSender,
     E: CertificateExceptionStore,
     K: SecretStore,
     D: AccountRepository,
-    M: MailStore,
-    R: DraftStore,
-    A: AccountDataStore,
+    W: MailboxSwitch,
 {
     /// Vérifie les nouveaux serveurs ([`Account::with_servers`]), les essaie
     /// avec le mot de passe du compte, puis les enregistre. Un refus, ou un
@@ -957,28 +953,17 @@ where
         }
         // Autre boîte aux lettres : rien de la copie locale de l'ancienne
         // (UID, opérations en attente, copies de brouillons) ne doit
-        // s'appliquer à la nouvelle. Oubliée avant l'enregistrement : une
-        // interruption entre les deux ne laisse que des anciens serveurs à
-        // resynchroniser.
-        if account.mailbox_changed(&changed) {
-            let storage = |e: StoreError| ChangeServersError::Storage(e.to_string());
-            self.drafts
-                .forget_remote_copies(account.id())
-                .await
-                .map_err(storage)?;
-            self.mail
-                .forget_account_mail(account.id())
-                .await
-                .map_err(storage)?;
-            self.data.purge(account.id()).await.map_err(storage)?;
+        // s'appliquer à la nouvelle ; oubliée en même temps que les
+        // serveurs sont enregistrés. Les fichiers du compte restent (pièces
+        // jointes des brouillons gardés). Compte supprimé pendant l'essai :
+        // rien n'est enregistré.
+        let saved = if account.mailbox_changed(&changed) {
+            self.switch.switch_mailbox(&changed).await
+        } else {
+            self.accounts.update_servers(&changed).await
         }
-        // Compte supprimé pendant l'essai : rien n'est enregistré.
-        if !self
-            .accounts
-            .update_servers(&changed)
-            .await
-            .map_err(|e| ChangeServersError::Storage(e.to_string()))?
-        {
+        .map_err(|e| ChangeServersError::Storage(e.to_string()))?;
+        if !saved {
             return Err(ChangeServersError::NotFound);
         }
         Ok(changed)

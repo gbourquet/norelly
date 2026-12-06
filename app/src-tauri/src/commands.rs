@@ -6,8 +6,8 @@ use norelly_application::accounts::{
     AddAccount, AddAccountOutcome, AddAccountRequest, RemoveAccount, trust_certificate as trust,
 };
 use norelly_application::accounts::{
-    AddOAuthAccount, AddOAuthAccountRequest, ChangePassword, ChangePasswordError, ReconnectError,
-    Reconnected, reconnect_oauth_account,
+    AddOAuthAccount, AddOAuthAccountRequest, ChangePassword, ChangePasswordError, ChangeServers,
+    ChangeServersError, ChangeServersRequest, ReconnectError, Reconnected, reconnect_oauth_account,
 };
 use norelly_application::test_connection::TestConnectionOutcome;
 use norelly_domain::account::{AccountError, AccountId, DisplayName, ServerSettings};
@@ -20,8 +20,9 @@ use tauri::State;
 use tauri::ipc::Channel;
 
 use crate::ipc::{
-    AccountDto, AddAccountInput, AddAccountResultDto, DiscoveryDto, DiscoverySourceDto,
-    ErrorCodeDto, FieldDto, IpcError, SecretsBackendDto, ServerDto,
+    AccountDto, AddAccountInput, AddAccountResultDto, ChangeServersInput, DiscoveryDto,
+    DiscoverySourceDto, EndpointDto, ErrorCodeDto, FieldDto, IpcError, SecretsBackendDto,
+    ServerDto,
 };
 use crate::ipc::{AddOAuthAccountInput, OAuthProviderDto, OAuthSignInStepDto};
 use crate::state::AppState;
@@ -73,6 +74,18 @@ fn server_settings(protocol: Protocol, dto: &ServerDto) -> Result<ServerSettings
     })
 }
 
+/// Consentements au clair donnés par l'utilisateur, revalidés.
+fn plaintext_policy(consents: &[EndpointDto]) -> Result<PlaintextPolicy, IpcError> {
+    consents
+        .iter()
+        .try_fold(PlaintextPolicy::deny_all(), |policy, consent| {
+            Ok(policy.with_consent(PlaintextConsent {
+                host: Host::parse(&consent.host).map_err(|_| IpcError::invalid(FieldDto::Host))?,
+                port: consent.port,
+            }))
+        })
+}
+
 fn add_request(input: AddAccountInput) -> Result<AddAccountRequest, IpcError> {
     let address =
         EmailAddress::parse(&input.address).map_err(|_| IpcError::invalid(FieldDto::Address))?;
@@ -87,13 +100,7 @@ fn add_request(input: AddAccountInput) -> Result<AddAccountRequest, IpcError> {
             return Err(IpcError::invalid(FieldDto::Servers));
         }
     };
-    let mut plaintext = PlaintextPolicy::deny_all();
-    for consent in &input.plaintext_consents {
-        plaintext = plaintext.with_consent(PlaintextConsent {
-            host: Host::parse(&consent.host).map_err(|_| IpcError::invalid(FieldDto::Host))?,
-            port: consent.port,
-        });
-    }
+    let plaintext = plaintext_policy(&input.plaintext_consents)?;
     Ok(AddAccountRequest {
         address,
         display_name,
@@ -406,6 +413,104 @@ pub async fn change_password(
     change_password_result(result)
 }
 
+/// Compte et nouveaux serveurs d'un changement, revalidés par le domaine.
+fn change_servers_request(input: &ChangeServersInput) -> Result<ChangeServersRequest, IpcError> {
+    let id = AccountId::new(i64::from(input.account))
+        .map_err(|_| IpcError::invalid(FieldDto::Account))?;
+    Ok(ChangeServersRequest {
+        id,
+        imap: server_settings(Protocol::Imap, &input.imap)?,
+        smtp: server_settings(Protocol::Smtp, &input.smtp)?,
+        plaintext: plaintext_policy(&input.plaintext_consents)?,
+    })
+}
+
+/// Réponse de l'interface à un changement de serveurs : mêmes issues qu'à
+/// l'ajout du compte (consentement au clair, certificat, conseil compris).
+fn change_servers_result(
+    result: Result<norelly_domain::account::Account, ChangeServersError>,
+) -> Result<AddAccountResultDto, IpcError> {
+    let outcome = match result {
+        Ok(account) => AddAccountOutcome::Added(account),
+        Err(ChangeServersError::ConnectionFailed {
+            protocol,
+            outcome,
+            advice,
+        }) => AddAccountOutcome::ConnectionFailed {
+            protocol,
+            outcome,
+            advice,
+        },
+        Err(ChangeServersError::PlaintextConsentRequired(endpoint)) => {
+            AddAccountOutcome::PlaintextConsentRequired(endpoint)
+        }
+        Err(ChangeServersError::Invalid(m)) => AddAccountOutcome::Invalid(m),
+        Err(ChangeServersError::NotFound | ChangeServersError::NotPassword) => {
+            return Err(IpcError::new(ErrorCodeDto::NotFound));
+        }
+        Err(ChangeServersError::SecretStore(e)) => {
+            return Err(IpcError::new(ErrorCodeDto::SecretStore).with_detail(e));
+        }
+        Err(ChangeServersError::Storage(e)) => return Err(IpcError::storage(e)),
+    };
+    Ok(AddAccountResultDto::from_outcome(&outcome))
+}
+
+/// Remplace les serveurs de réception et d'envoi d'un compte à mot de
+/// passe après les avoir essayés avec son mot de passe ; la
+/// synchronisation et l'envoi repartent sur les nouveaux.
+#[tauri::command]
+#[specta::specta]
+pub async fn change_servers(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    input: ChangeServersInput,
+) -> Result<AddAccountResultDto, IpcError> {
+    let request = change_servers_request(&input)?;
+    let hosts = [request.imap.endpoint.host(), request.smtp.endpoint.host()];
+    if let Some(host) = state.check_confirmations(&hosts, &input.confirmed_hosts) {
+        return Ok(AddAccountResultDto::ConfirmationRequired {
+            host: host.to_string(),
+        });
+    }
+    // Pas de suppression ni de changement de mot de passe pendant l'essai
+    // et l'écriture.
+    let _held = state.account_locks.lock(request.id).await;
+    let result = ChangeServers {
+        test: &state.test,
+        secrets: &state.secrets,
+        accounts: &state.accounts,
+    }
+    .execute(request)
+    .await;
+    match &result {
+        Err(ChangeServersError::ConnectionFailed {
+            outcome: TestConnectionOutcome::Certificate(rejection),
+            ..
+        }) if rejection.can_be_excepted() => state.remember_rejection(rejection.clone()),
+        Ok(account) => {
+            // Les connexions en cours visent les anciens serveurs : arrêtées,
+            // puis rouvertes sur les nouveaux.
+            state.mail.stop(account.id()).await;
+            if let Err(e) = state
+                .mail
+                .start(
+                    &app,
+                    account,
+                    &state.secrets,
+                    &state.exceptions,
+                    &state.contacts,
+                )
+                .await
+            {
+                tracing::warn!(error = %e, "synchronisation non relancée");
+            }
+        }
+        Err(_) => {}
+    }
+    change_servers_result(result)
+}
+
 /// Fait confiance au certificat refusé `fingerprint` pour `host`. Seul un
 /// refus effectivement présenté à l'utilisateur peut être accepté.
 #[tauri::command]
@@ -567,6 +672,149 @@ mod tests {
             ..input()
         };
         assert!(add_request(bad_consent).is_err());
+    }
+
+    fn change_input() -> ChangeServersInput {
+        ChangeServersInput {
+            account: 3,
+            imap: server("imap.example.net"),
+            smtp: ServerDto {
+                port: 587,
+                security: SecurityDto::Starttls,
+                ..server("smtp.example.net")
+            },
+            plaintext_consents: vec![],
+            confirmed_hosts: vec![],
+        }
+    }
+
+    #[test]
+    fn change_servers_input_is_revalidated() {
+        let Ok(request) = change_servers_request(&change_input()) else {
+            panic!("entrée valide refusée");
+        };
+        assert_eq!(request.id.get(), 3);
+        assert_eq!(request.imap.protocol, Protocol::Imap);
+        assert_eq!(request.imap.endpoint.host().as_str(), "imap.example.net");
+        assert_eq!(request.smtp.protocol, Protocol::Smtp);
+        assert_eq!(request.smtp.endpoint.port(), 587);
+        assert_eq!(request.smtp.username.as_str(), "alice");
+        let field = |input: ChangeServersInput| {
+            change_servers_request(&input)
+                .map(|_| ())
+                .map_err(|e| (e.code, e.field))
+        };
+        assert_eq!(
+            field(ChangeServersInput {
+                account: 0,
+                ..change_input()
+            }),
+            Err((ErrorCodeDto::InvalidInput, Some(FieldDto::Account)))
+        );
+        assert_eq!(
+            field(ChangeServersInput {
+                imap: server("imap.example.net\r\nA1 LOGIN"),
+                ..change_input()
+            }),
+            Err((ErrorCodeDto::InvalidInput, Some(FieldDto::Host)))
+        );
+        assert_eq!(
+            field(ChangeServersInput {
+                smtp: ServerDto {
+                    port: 0,
+                    ..server("smtp.example.net")
+                },
+                ..change_input()
+            }),
+            Err((ErrorCodeDto::InvalidInput, Some(FieldDto::Port)))
+        );
+        assert_eq!(
+            field(ChangeServersInput {
+                plaintext_consents: vec![EndpointDto {
+                    host: "a b".into(),
+                    port: 143,
+                }],
+                ..change_input()
+            }),
+            Err((ErrorCodeDto::InvalidInput, Some(FieldDto::Host)))
+        );
+        let consented = change_servers_request(&ChangeServersInput {
+            plaintext_consents: vec![EndpointDto {
+                host: "imap.example.net".into(),
+                port: 143,
+            }],
+            ..change_input()
+        });
+        let plain = ServerEndpoint::new(
+            Host::parse("imap.example.net").unwrap_or_else(|_| panic!("hôte")),
+            143,
+            norelly_domain::endpoint::Security::Plain,
+        )
+        .unwrap_or_else(|_| panic!("port"));
+        assert!(consented.is_ok_and(|r| r.plaintext.authorize(&plain).is_ok()));
+    }
+
+    #[test]
+    fn change_servers_outcomes_are_those_of_an_added_account() {
+        use norelly_domain::auth::AuthError;
+        let json = |r: Result<AddAccountResultDto, IpcError>| {
+            serde_json::to_value(r.unwrap_or_else(|e| panic!("{e:?}"))).unwrap_or_default()
+        };
+        let account = norelly_test_support::contracts::sample_account("alice@example.com", false)
+            .with_id(AccountId::new(2).unwrap_or_else(|_| panic!("identifiant")));
+        assert_eq!(
+            json(change_servers_result(Ok(account.clone())))["kind"],
+            "added"
+        );
+        assert_eq!(
+            json(change_servers_result(Err(
+                ChangeServersError::ConnectionFailed {
+                    protocol: Protocol::Smtp,
+                    outcome: TestConnectionOutcome::Authentication(AuthError::Rejected {
+                        message: "Invalid credentials".into(),
+                    }),
+                    advice: None,
+                }
+            ))),
+            serde_json::json!({
+                "kind": "failed",
+                "protocol": "smtp",
+                "failure": "authentication",
+                "detail": "Invalid credentials",
+            })
+        );
+        let plain = json(change_servers_result(Err(
+            ChangeServersError::PlaintextConsentRequired(account.imap().endpoint.clone()),
+        )));
+        assert_eq!(plain["kind"], "plaintext_consent_required");
+        assert_eq!(plain["endpoint"]["host"], "imap.example.com");
+        assert_eq!(
+            json(change_servers_result(Err(ChangeServersError::Invalid(
+                "x".into()
+            ))))["failure"],
+            "invalid_input"
+        );
+        let code = |e| {
+            change_servers_result(Err(e))
+                .map(|_| ())
+                .map_err(|e| e.code)
+        };
+        assert_eq!(
+            code(ChangeServersError::NotFound),
+            Err(ErrorCodeDto::NotFound)
+        );
+        assert_eq!(
+            code(ChangeServersError::NotPassword),
+            Err(ErrorCodeDto::NotFound)
+        );
+        assert_eq!(
+            code(ChangeServersError::SecretStore("verrouillé".into())),
+            Err(ErrorCodeDto::SecretStore)
+        );
+        assert_eq!(
+            code(ChangeServersError::Storage("base".into())),
+            Err(ErrorCodeDto::Storage)
+        );
     }
 
     #[test]

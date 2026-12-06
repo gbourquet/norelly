@@ -15,6 +15,7 @@ permissions = [
   "allow-add-oauth-account",
   "allow-reconnect-account",
   "allow-change-password",
+  "allow-change-servers",
   "allow-trust-certificate",
   "allow-allow-file-secrets",
   "allow-secrets-backend",

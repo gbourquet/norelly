@@ -53,6 +53,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::add_oauth_account,
             commands::reconnect_account,
             commands::change_password,
+            commands::change_servers,
             commands::trust_certificate,
             commands::allow_file_secrets,
             commands::secrets_backend,

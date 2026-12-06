@@ -859,6 +859,19 @@ impl fmt::Debug for AddAccountInput {
     }
 }
 
+/// Nouveaux serveurs d'un compte à mot de passe.
+#[derive(Debug, Clone, Deserialize, Type)]
+pub struct ChangeServersInput {
+    pub account: u32,
+    pub imap: ServerDto,
+    pub smtp: ServerDto,
+    /// Serveurs en clair acceptés explicitement par l'utilisateur.
+    pub plaintext_consents: Vec<EndpointDto>,
+    /// Hôtes signalés par une découverte (DNS hors domaine) que
+    /// l'utilisateur a confirmés explicitement.
+    pub confirmed_hosts: Vec<String>,
+}
+
 /// Code stable du problème de certificat (pour l'interface).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]

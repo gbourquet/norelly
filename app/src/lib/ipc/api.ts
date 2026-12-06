@@ -21,6 +21,7 @@ import {
   type ScopeDto,
   type SyncEventDto,
   type AddAccountInput_Deserialize,
+  type ChangeServersInput,
   type AddAccountResultDto_Serialize,
   type DiscoveryDto_Serialize,
   type DiscoverySourceDto,
@@ -155,6 +156,7 @@ import { IpcFailure } from "../errors";
 
 export type {
   CardDavBookDto,
+  ChangeServersInput,
   CardDavFailureDto,
   CardDavReportDto,
   OAuthProviderDto,
@@ -405,6 +407,11 @@ export const api = {
   /** Nouveau mot de passe d'un compte, essayé avant de remplacer l'ancien. */
   changePassword: (account: number, password: string): Promise<AddAccountResult> =>
     unwrap(commands.changePassword(account, password)),
+
+  /** Nouveaux serveurs d'un compte, essayés avec son mot de passe avant de
+   * remplacer les anciens. */
+  changeServers: (input: ChangeServersInput): Promise<AddAccountResult> =>
+    unwrap(commands.changeServers(input)),
 
   trustCertificate: (host: string, fingerprint: string): Promise<void> =>
     unwrap(commands.trustCertificate(host, fingerprint)).then(() => undefined),

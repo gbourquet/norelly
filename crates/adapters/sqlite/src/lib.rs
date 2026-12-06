@@ -574,6 +574,35 @@ impl AccountRepository for SqliteAccountRepository {
             .await?;
         Ok(recorded > 0)
     }
+
+    async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+        let id = account.id().get();
+        let (imap, smtp) = (account.imap().clone(), account.smtp().clone());
+        let updated = self
+            .db
+            .run(move |c| {
+                c.execute(
+                    "UPDATE accounts SET \
+                     imap_host = ?2, imap_port = ?3, imap_security = ?4, imap_username = ?5, \
+                     smtp_host = ?6, smtp_port = ?7, smtp_security = ?8, smtp_username = ?9 \
+                     WHERE id = ?1 AND oauth_provider IS NULL",
+                    params![
+                        id,
+                        imap.endpoint.host().as_str(),
+                        imap.endpoint.port(),
+                        security_str(imap.endpoint.security()),
+                        imap.username.as_str(),
+                        smtp.endpoint.host().as_str(),
+                        smtp.endpoint.port(),
+                        security_str(smtp.endpoint.security()),
+                        smtp.username.as_str(),
+                    ],
+                )
+                .map_err(store_error)
+            })
+            .await?;
+        Ok(updated > 0)
+    }
 }
 
 // ---------------------------------------------------------------------------

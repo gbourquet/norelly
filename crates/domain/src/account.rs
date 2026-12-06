@@ -560,7 +560,12 @@ mod tests {
     #[test]
     fn servers_of_an_oauth_account_are_set_by_its_provider() {
         let imap = settings(Protocol::Imap, "outlook.office365.com", 993, Security::Tls);
-        let smtp = settings(Protocol::Smtp, "smtp.office365.com", 587, Security::StartTls);
+        let smtp = settings(
+            Protocol::Smtp,
+            "smtp.office365.com",
+            587,
+            Security::StartTls,
+        );
         let account = stored(imap.clone(), smtp.clone());
         let oauth = account
             .draft()
@@ -597,7 +602,12 @@ mod tests {
         let Ok(changed) = account.with_servers(plain.clone(), smtp, &consent) else {
             panic!("consentement ignoré");
         };
-        assert!(changed.plaintext_policy().authorize(&plain.endpoint).is_ok());
+        assert!(
+            changed
+                .plaintext_policy()
+                .authorize(&plain.endpoint)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -607,9 +617,11 @@ mod tests {
         let smtp = settings(Protocol::Smtp, "smtp.example.com", 465, Security::Tls);
         let account = stored(plain.clone(), smtp);
         let new_smtp = settings(Protocol::Smtp, "smtp.example.net", 587, Security::StartTls);
-        let Ok(changed) =
-            account.with_servers(plain.clone(), new_smtp.clone(), &PlaintextPolicy::deny_all())
-        else {
+        let Ok(changed) = account.with_servers(
+            plain.clone(),
+            new_smtp.clone(),
+            &PlaintextPolicy::deny_all(),
+        ) else {
             panic!("serveur en clair déjà consenti refusé");
         };
         assert_eq!((changed.imap(), changed.smtp()), (&plain, &new_smtp));

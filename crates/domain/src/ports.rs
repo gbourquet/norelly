@@ -729,6 +729,14 @@ pub trait AccountRepository: Send + Sync {
         id: AccountId,
         subject: &crate::oauth::OAuthSubject,
     ) -> impl Future<Output = Result<bool, AccountStoreError>> + Send;
+
+    /// Enregistre les serveurs de réception et d'envoi de `account`
+    /// ([`Account::with_servers`]) pour le compte de même identifiant ;
+    /// `false` s'il est absent ou connecté par OAuth (gardé tel quel).
+    fn update_servers(
+        &self,
+        account: &Account,
+    ) -> impl Future<Output = Result<bool, AccountStoreError>> + Send;
 }
 
 /// Données locales d'un compte hors base (messages bruts, caches).

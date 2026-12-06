@@ -273,6 +273,22 @@ pub async fn account_repository_contract<R: AccountRepository>(
             .record_oauth_subject(unknown, &subject("oid-x"))
             .await?
     );
+    // Serveurs d'un compte OAuth : ceux du fournisseur, jamais remplacés.
+    let elsewhere = sample_account("carol@example.net", false);
+    let forged = AccountDraft::restore(
+        oauth.display_name().clone(),
+        oauth.address().clone(),
+        elsewhere.imap().clone(),
+        elsewhere.smtp().clone(),
+    )
+    .unwrap_or_else(|e| panic!("compte de test : {e}"))
+    .with_id(stored.id());
+    assert!(!repo.update_servers(&forged).await?);
+    assert_eq!(
+        repo.get(stored.id()).await?.map(|a| a.imap().clone()),
+        Some(oauth.imap().clone()),
+        "serveur d'un compte OAuth remplacé"
+    );
     repo.delete(without.id()).await?;
     repo.delete(stored_google.id()).await?;
     repo.delete(stored.id()).await?;
@@ -299,6 +315,30 @@ pub async fn account_repository_contract<R: AccountRepository>(
             .authorize(&stored_b.imap().endpoint)
             .is_ok()
     );
+
+    // Serveurs remplacés (dont un en clair consenti) : relus tels quels,
+    // le reste du compte inchangé, les autres comptes intacts.
+    let other = sample_account("alice@example.net", true);
+    let consent = other.plaintext_policy();
+    let changed = stored_a
+        .with_servers(other.imap().clone(), other.smtp().clone(), &consent)
+        .unwrap_or_else(|e| panic!("serveurs refusés : {e}"));
+    assert!(repo.update_servers(&changed).await?);
+    assert_eq!(repo.get(stored_a.id()).await?, Some(changed.clone()));
+    assert_eq!(repo.get(stored_b.id()).await?, Some(stored_b.clone()));
+    assert!(
+        changed
+            .plaintext_policy()
+            .authorize(&changed.imap().endpoint)
+            .is_ok()
+    );
+    let unknown_account = changed
+        .draft()
+        .clone()
+        .with_id(AccountId::new(i64::MAX).unwrap_or_else(|_| panic!("id")));
+    assert!(!repo.update_servers(&unknown_account).await?);
+    // Serveurs d'origine remis pour la suite.
+    assert!(repo.update_servers(&stored_a).await?);
 
     // Recherche par adresse (domaine insensible à la casse).
     let upper = EmailAddress::parse("alice@EXAMPLE.com").unwrap_or_else(|_| panic!("adresse"));
@@ -401,6 +441,26 @@ impl AccountRepository for InMemoryAccountRepository {
             return Ok(false);
         };
         *account = draft.with_id(id);
+        Ok(true)
+    }
+
+    async fn update_servers(&self, account: &Account) -> Result<bool, AccountStoreError> {
+        let mut state = self.lock();
+        let Some(stored) = state
+            .1
+            .iter_mut()
+            .find(|a| a.id() == account.id() && a.oauth_provider().is_none())
+        else {
+            return Ok(false);
+        };
+        let draft = AccountDraft::restore(
+            stored.display_name().clone(),
+            stored.address().clone(),
+            account.imap().clone(),
+            account.smtp().clone(),
+        )
+        .map_err(|e| AccountStoreError::Corrupted(e.to_string()))?;
+        *stored = draft.with_id(account.id());
         Ok(true)
     }
 }

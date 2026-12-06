@@ -8,7 +8,7 @@ use std::fmt;
 
 use crate::address::EmailAddress;
 use crate::credentials::Username;
-use crate::endpoint::{Protocol, Security, ServerEndpoint};
+use crate::endpoint::{Host, Protocol, Security, ServerEndpoint};
 use crate::oauth::{OAuthProvider, OAuthSubject};
 use crate::ports::SecretKey;
 use crate::security::{PlaintextConsent, PlaintextPolicy};
@@ -325,6 +325,40 @@ impl Account {
         &self.draft
     }
 
+    /// Vrai si `host` est déjà un serveur du compte (réception ou envoi).
+    #[must_use]
+    pub fn uses_host(&self, host: &Host) -> bool {
+        self.imap().endpoint.host() == host || self.smtp().endpoint.host() == host
+    }
+
+    /// Hôtes de `changed` qui recevront le mot de passe du compte sans en
+    /// être déjà des serveurs ni appartenir au domaine de l'adresse : leur
+    /// choix doit être confirmé explicitement.
+    #[must_use]
+    pub fn hosts_to_confirm(&self, changed: &Account) -> Vec<Host> {
+        let domain = self.address().domain().as_str();
+        let mut hosts: Vec<Host> = Vec::new();
+        for host in [changed.imap().endpoint.host(), changed.smtp().endpoint.host()] {
+            let name = host.as_str();
+            let in_domain = name == domain
+                || name
+                    .strip_suffix(domain)
+                    .is_some_and(|prefix| prefix.ends_with('.'));
+            if !in_domain && !self.uses_host(host) && !hosts.contains(host) {
+                hosts.push(host.clone());
+            }
+        }
+        hosts
+    }
+
+    /// Vrai si `changed` désigne une autre boîte aux lettres : autre hôte
+    /// ou autre utilisateur de réception.
+    #[must_use]
+    pub fn mailbox_changed(&self, changed: &Account) -> bool {
+        self.imap().endpoint.host() != changed.imap().endpoint.host()
+            || self.imap().username != changed.imap().username
+    }
+
     /// Le compte avec d'autres serveurs de réception et d'envoi, aux mêmes
     /// règles qu'un nouveau compte ([`AccountDraft::new`]) : un serveur en
     /// clair exige un consentement explicite, sauf s'il l'était déjà et
@@ -376,7 +410,6 @@ impl std::ops::Deref for Account {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::endpoint::Host;
 
     fn settings(protocol: Protocol, host: &str, port: u16, security: Security) -> ServerSettings {
         let (Ok(h), Ok(u)) = (Host::parse(host), Username::parse("alice@example.com")) else {
@@ -695,5 +728,89 @@ mod tests {
         };
         assert_eq!(draft.oauth_subject(), Some(&oid));
         assert_eq!(draft.oauth_provider(), Some(OAuthProvider::Microsoft));
+    }
+
+    fn host(name: &str) -> Host {
+        Host::parse(name).unwrap_or_else(|_| panic!("hôte"))
+    }
+
+    #[test]
+    fn hosts_already_used_by_the_account() {
+        let account = stored(
+            settings(Protocol::Imap, "imap.example.com", 993, Security::Tls),
+            settings(Protocol::Smtp, "smtp.example.com", 465, Security::Tls),
+        );
+        assert!(account.uses_host(&host("imap.example.com")));
+        assert!(account.uses_host(&host("smtp.example.com")));
+        assert!(!account.uses_host(&host("mail.example.com")));
+    }
+
+    #[test]
+    fn a_new_host_outside_the_address_domain_must_be_confirmed() {
+        // Adresse alice@example.com.
+        let account = stored(
+            settings(Protocol::Imap, "imap.provider.net", 993, Security::Tls),
+            settings(Protocol::Smtp, "smtp.provider.net", 465, Security::Tls),
+        );
+        let change = |imap: &str, smtp: &str| {
+            account
+                .with_servers(
+                    settings(Protocol::Imap, imap, 993, Security::Tls),
+                    settings(Protocol::Smtp, smtp, 465, Security::Tls),
+                    &PlaintextPolicy::deny_all(),
+                )
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        // Hôtes déjà utilisés, échangés entre réception et envoi : rien.
+        assert!(
+            account
+                .hosts_to_confirm(&change("smtp.provider.net", "imap.provider.net"))
+                .is_empty()
+        );
+        // Domaine de l'adresse, ou un de ses sous-domaines : rien.
+        assert!(
+            account
+                .hosts_to_confirm(&change("example.com", "mail.example.com"))
+                .is_empty()
+        );
+        // Un nom qui finit seulement par le domaine n'en est pas un
+        // sous-domaine.
+        assert_eq!(
+            account.hosts_to_confirm(&change("notexample.com", "imap.provider.net")),
+            vec![host("notexample.com")]
+        );
+        // Ailleurs : chaque nouvel hôte, une seule fois.
+        assert_eq!(
+            account.hosts_to_confirm(&change("mail.migration.test", "mail.migration.test")),
+            vec![host("mail.migration.test")]
+        );
+        assert_eq!(
+            account.hosts_to_confirm(&change("in.other.test", "out.other.test")),
+            vec![host("in.other.test"), host("out.other.test")]
+        );
+    }
+
+    #[test]
+    fn the_mailbox_changes_with_the_imap_host_or_user() {
+        let imap = settings(Protocol::Imap, "imap.example.com", 993, Security::Tls);
+        let smtp = settings(Protocol::Smtp, "smtp.example.com", 465, Security::Tls);
+        let account = stored(imap.clone(), smtp.clone());
+        let deny = PlaintextPolicy::deny_all();
+        let with = |imap: ServerSettings, smtp: ServerSettings| {
+            account
+                .with_servers(imap, smtp, &deny)
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        // Port, sécurité ou envoi : même boîte.
+        let port = settings(Protocol::Imap, "imap.example.com", 143, Security::StartTls);
+        let other_smtp = settings(Protocol::Smtp, "smtp.example.net", 587, Security::StartTls);
+        assert!(!account.mailbox_changed(&with(port, other_smtp)));
+        // Autre hôte de réception : autre boîte.
+        let moved = settings(Protocol::Imap, "imap.example.net", 993, Security::Tls);
+        assert!(account.mailbox_changed(&with(moved, smtp.clone())));
+        // Autre utilisateur sur le même serveur : autre boîte.
+        let mut user = imap;
+        user.username = Username::parse("bob@example.com").unwrap_or_else(|_| panic!("id"));
+        assert!(account.mailbox_changed(&with(user, smtp)));
     }
 }

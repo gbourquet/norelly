@@ -195,6 +195,8 @@ this server is listed in your provider's help: an email asking you to
 
 If you change the incoming server or the user, Norelly downloads your
 messages again from the new mailbox; your drafts and outbox are kept.
+Draft copies already saved on the old server stay there: delete them from
+your old provider's website if needed.
 
 ![The "Server settings" window of an account](captures/change-servers.png)
 

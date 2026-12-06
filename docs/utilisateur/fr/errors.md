@@ -218,7 +218,9 @@ souvent une tentative de vol de mot de passe.
 
 Si vous changez de serveur de réception ou d'utilisateur, Norelly
 télécharge à nouveau vos messages depuis la nouvelle boîte ; vos
-brouillons et la boîte d'envoi sont gardés.
+brouillons et la boîte d'envoi sont gardés. Les copies de brouillons déjà
+déposées sur l'ancien serveur y restent : supprimez-les depuis le site de
+votre ancien fournisseur si besoin.
 
 ![La fenêtre « Paramètres du serveur » d'un compte](captures/change-servers.png)
 

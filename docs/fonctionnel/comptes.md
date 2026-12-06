@@ -124,9 +124,11 @@ Google n'a pas cette entrée : ses serveurs sont ceux du fournisseur.
    synchronisation reprend. » s'affiche. Si le serveur ou l'utilisateur de
    réception a changé (autre boîte aux lettres), les messages déjà
    téléchargés et les actions pas encore transmises sont oubliés, puis la
-   boîte est téléchargée à nouveau ; les brouillons, la boîte d'envoi et
-   les étiquettes restent. Un simple changement de port ou de sécurité
-   garde tout.
+   boîte est téléchargée à nouveau ; les brouillons (pièces jointes
+   comprises), la boîte d'envoi et les étiquettes restent. Les copies des
+   brouillons déjà déposées sur l'ancien serveur y restent. Une invitation
+   retrouvée dans la nouvelle boîte est traitée comme une nouvelle
+   invitation. Un simple changement de port ou de sécurité garde tout.
 6. S'ils sont refusés, rien ne change : la raison s'affiche dans la
    fenêtre, comme à l'ajout, et l'utilisateur peut corriger et réessayer.
 

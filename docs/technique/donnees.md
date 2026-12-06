@@ -99,15 +99,23 @@ en tête et à chaque table.
   remplacés par `INSERT OR REPLACE`.
 - Suppression d'un compte : cascade sur toutes ses données.
 - Compte qui pointe vers une autre boîte aux lettres (hôte ou utilisateur
-  IMAP changé, `Account::mailbox_changed`) : avant l'enregistrement des
-  nouveaux serveurs, `MailStore::forget_account_mail` supprime dans une
-  seule transaction ses boîtes (messages, textes cherchables et invitations
-  en cascade), conversations, opérations et réécritures d'étiquettes en
-  attente ; `DraftStore::forget_remote_copies` efface les copies distantes
-  des brouillons (contenu gardé) et la corbeille des copies ; les messages
-  bruts du compte sont supprimés. Étiquettes (nom, couleur) et boîte
-  d'envoi restent. Les UID de l'ancienne boîte ne s'appliquent ainsi
-  jamais à la nouvelle, même à UIDVALIDITY égale.
+  IMAP changé, `Account::mailbox_changed`) : `MailboxSwitch::switch_mailbox`
+  enregistre les nouveaux serveurs et, dans **la même transaction**,
+  supprime ses boîtes (messages, textes cherchables et invitations en
+  cascade), conversations, opérations et réécritures d'étiquettes en
+  attente (`MailStore::forget_account_mail`), et efface les copies
+  distantes des brouillons (contenu gardé) et la corbeille des copies
+  (`DraftStore::forget_remote_copies`). Étiquettes (nom, couleur), boîte
+  d'envoi et fichiers du compte restent : les pièces jointes des
+  brouillons y sont, et les messages bruts de l'ancienne boîte restent
+  comme ceux d'un message supprimé (fichiers adressés par leur contenu).
+  Les UID de l'ancienne boîte ne s'appliquent ainsi jamais à la nouvelle,
+  même à UIDVALIDITY égale.
+- Opération en attente (`PendingOpStore::record_all`) : enregistrée
+  seulement si son message existe encore à cet UID, dans cette boîte du
+  compte et sous cette UIDVALIDITY (sinon ignorée) : une action lue avant
+  l'oubli d'une boîte ou une resynchronisation ne vise jamais un autre
+  message.
 - Tâche répétée : sa règle (`RRULE`, appliquée à l'échéance) est gardée
   dans le JSON de la tâche, sous la forme de celle d'un événement, sans
   colonne. Cochée, la tâche avancée (même ligne) et l'occurrence faite

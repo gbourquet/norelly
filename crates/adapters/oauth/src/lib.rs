@@ -46,9 +46,26 @@ const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// Taille maximale d'une réponse du point d'accès des jetons.
 const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
 
-/// Page renvoyée au navigateur (texte neutre, bilingue, sans donnée).
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Norelly</title>\
-<p>Norelly : vous pouvez fermer cette page.</p><p>Norelly: you can close this page.</p>";
+/// Page renvoyée au navigateur (texte neutre, bilingue, sans donnée) :
+/// autonome, mise en forme par une feuille de style en ligne aux couleurs
+/// de l'application, en thème clair ou sombre selon le système.
+const DONE_PAGE: &str = r#"<!doctype html><html lang=fr><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1"><title>Norelly</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--border:#e1e4e8;--text:#1b1f24;--muted:#59636e;--accent:#2f6fde}
+@media (prefers-color-scheme: dark){:root{--bg:#16181c;--card:#24282e;--border:#2d3138;--text:#e6e8eb;--muted:#9aa3ad;--accent:#6b9cf0}}
+html,body{height:100%;margin:0}
+body{display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Ubuntu,Cantarell,sans-serif}
+main{max-width:420px;padding:32px;border:1px solid var(--border);border-radius:10px;background:var(--card);text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.08)}
+.brand{margin:0 0 16px;color:var(--accent);font-weight:700;font-size:20px}
+p{margin:0}
+.fr{font-size:17px;font-weight:600}
+.en{margin-top:8px;color:var(--muted)}
+</style></head><body><main>
+<p class=brand>Norelly</p>
+<p class=fr>Connexion terminée : vous pouvez fermer cette page et revenir à Norelly.</p>
+<p class=en lang=en>Sign-in finished: you can close this page and return to Norelly.</p>
+</main></body></html>"#;
 
 /// Ouverture d'une URL dans le navigateur du système.
 pub trait BrowserOpener: Send + Sync {
@@ -406,6 +423,7 @@ async fn fill_request_line(
 async fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n\
          Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );

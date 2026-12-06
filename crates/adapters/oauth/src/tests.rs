@@ -241,6 +241,43 @@ async fn authorize_opens_browser_and_exchanges_code() {
     assert!(param(&url, "state").is_some_and(|s| s.len() >= 22));
 }
 
+/// Réponse complète du navigateur au retour d'une connexion réussie.
+async fn done_page() -> String {
+    let (page, received) = once::<String>();
+    let browser = Browser::with(move |port, state| {
+        let page = page.clone();
+        tokio::spawn(async move {
+            let target = format!("/?code=le-code&state={state}");
+            let response = get(LOCALHOST_V4, port, &target).await.unwrap_or_default();
+            fire(&page, response);
+        });
+    });
+    let server = token_server(&browser).await;
+    let _ = client(&server, browser)
+        .authorize(OAuthProvider::Microsoft.config(), &hint())
+        .await;
+    received.await.unwrap_or_default()
+}
+
+#[tokio::test]
+async fn the_page_shown_after_sign_in_is_styled_in_both_themes() {
+    let response = done_page().await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let (head, body) = response.split_once("\r\n\r\n").unwrap_or_default();
+    // Page autonome : rien n'est chargé d'ailleurs, ni script ni ressource.
+    assert!(
+        head.contains("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'"),
+        "{head}"
+    );
+    assert!(body.contains("<style>"), "{body}");
+    assert!(body.contains("prefers-color-scheme: dark"), "{body}");
+    assert!(body.contains("name=viewport"), "{body}");
+    assert!(body.contains("lang=fr"), "{body}");
+    assert!(body.contains("vous pouvez fermer cette page"), "{body}");
+    assert!(body.contains("you can close this page"), "{body}");
+    assert!(!body.contains("<script"), "{body}");
+}
+
 #[tokio::test]
 async fn denied_authorization_is_cancelled() {
     let browser = Browser::new(vec!["/?error=access_denied&state={state}"]);

@@ -1,5 +1,7 @@
 use norelly_domain::ports::AccountRepository;
-use norelly_test_support::actions_contracts::pending_op_store_contract;
+use norelly_test_support::actions_contracts::{
+    forget_account_mail_contract, pending_op_store_contract,
+};
 use norelly_test_support::contracts::sample_account;
 use norelly_test_support::labels_contracts::label_store_contract;
 use norelly_test_support::mail_contracts::{
@@ -82,6 +84,16 @@ async fn pending_ops_pass_contract() -> Result<(), StoreError> {
         .map_err(|e| StoreError(e.to_string()))?;
     let (a, b) = two_accounts(&db).await?;
     pending_op_store_contract(&SqliteMailStore::new(db), a, b).await
+}
+
+#[tokio::test]
+async fn forgetting_the_mail_of_an_account_passes_contract() -> Result<(), StoreError> {
+    let db = Database::open_in_memory(norelly_test_support::contact_import_contracts::FakeNfc)
+        .map_err(|e| StoreError(e.to_string()))?;
+    let (a, b) = two_accounts(&db).await?;
+    forget_account_mail_contract(&SqliteMailStore::new(db.clone()), a, b).await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
 }
 
 #[tokio::test]

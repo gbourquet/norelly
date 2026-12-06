@@ -1139,6 +1139,34 @@ impl MailStore for InMemoryMailStore {
         Ok(())
     }
 
+    async fn forget_account_mail(&self, account: AccountId) -> Result<(), StoreError> {
+        let mut s = lock(&self.state);
+        let boxes: Vec<MailboxId> = s
+            .mailboxes
+            .iter()
+            .filter(|(a, _, _)| *a == account)
+            .map(|(_, m, _)| m.id)
+            .collect();
+        s.mailboxes.retain(|(a, _, _)| *a != account);
+        for id in &boxes {
+            s.messages.remove(id);
+            s.permissions.remove(id);
+        }
+        let ops: Vec<PendingOpId> = s
+            .ops
+            .iter()
+            .filter(|(_, op)| op.account == account)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &ops {
+            s.ops.remove(id);
+            s.claimed.remove(id);
+        }
+        s.archive.remove(&account);
+        s.rewrites.retain(|_, (a, _, _)| *a != account);
+        Ok(())
+    }
+
     async fn reuse_body(
         &self,
         mailbox: MailboxId,

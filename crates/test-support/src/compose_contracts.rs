@@ -184,6 +184,44 @@ pub async fn draft_store_contract<S: DraftStore>(
     Ok(())
 }
 
+/// Contrat de [`DraftStore::forget_remote_copies`] : `account` et `other`
+/// existent, sans brouillon.
+pub async fn forget_remote_copies_contract<S: DraftStore>(
+    store: &S,
+    account: AccountId,
+    other: AccountId,
+) -> Result<(), StoreError> {
+    let mut kept = Vec::new();
+    for (owner, uid) in [(account, 10), (other, 20)] {
+        let saved = store.save_draft(None, &sample_draft(owner)?, 100).await?;
+        let (synced, _) = saved.sync.remote_saved(1, Some(copy(7, uid)?), 150);
+        assert!(store.set_remote(owner, saved.id, synced, None).await?);
+        // Copie remplacée : à supprimer du serveur.
+        let again = store.save_draft(Some(saved.id), &sample_draft(owner)?, 160).await?;
+        let (synced, old) = again.sync.remote_saved(2, Some(copy(7, uid + 1)?), 170);
+        assert!(store.set_remote(owner, saved.id, synced, old).await?);
+        kept.push(saved.id);
+    }
+
+    store.forget_remote_copies(account).await?;
+
+    let [mine, theirs] = kept[..] else {
+        return Err(fail("deux brouillons"));
+    };
+    let draft = store.draft(mine).await?.ok_or_else(|| fail("brouillon"))?;
+    assert_eq!(draft.draft, sample_draft(account)?, "contenu gardé");
+    assert_eq!(draft.sync.revision, 2, "révision locale gardée");
+    assert_eq!(draft.sync.remote, None);
+    assert_eq!(draft.sync.remote_revision, None, "à copier à nouveau");
+    assert_eq!(draft.sync.last_remote_save, None);
+    assert!(store.remote_trash(account).await?.is_empty());
+    // L'autre compte est intact.
+    let other_draft = store.draft(theirs).await?.ok_or_else(|| fail("brouillon"))?;
+    assert_eq!(other_draft.sync.remote, Some(copy(7, 21)?));
+    assert_eq!(store.remote_trash(other).await?, [copy(7, 20)?]);
+    Ok(())
+}
+
 fn message(n: u32) -> OutgoingMessage {
     OutgoingMessage {
         from: "moi@example.com".into(),
@@ -645,6 +683,19 @@ impl DraftStore for InMemoryComposeStore {
             .retain(|(a, c)| !(*a == account && *c == copy));
         Ok(())
     }
+
+    async fn forget_remote_copies(&self, account: AccountId) -> Result<(), StoreError> {
+        let mut s = lock(&self.state);
+        for draft in s.drafts.values_mut() {
+            if draft.draft.account == account {
+                draft.sync.remote = None;
+                draft.sync.remote_revision = None;
+                draft.sync.last_remote_save = None;
+            }
+        }
+        s.trash.retain(|(a, _)| *a != account);
+        Ok(())
+    }
 }
 
 impl OutboxStore for InMemoryComposeStore {
@@ -769,6 +820,12 @@ mod tests {
     async fn in_memory_store_passes_draft_contract() -> Result<(), StoreError> {
         let (a, b) = accounts()?;
         draft_store_contract(&InMemoryComposeStore::default(), a, b).await
+    }
+
+    #[tokio::test]
+    async fn in_memory_store_forgets_remote_copies() -> Result<(), StoreError> {
+        let (a, b) = accounts()?;
+        forget_remote_copies_contract(&InMemoryComposeStore::default(), a, b).await
     }
 
     #[tokio::test]

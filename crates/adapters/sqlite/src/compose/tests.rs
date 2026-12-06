@@ -1,6 +1,6 @@
 use norelly_domain::ports::AccountRepository;
 use norelly_test_support::compose_contracts::{
-    contact_query_contract, draft_store_contract, outbox_store_contract,
+    contact_query_contract, draft_store_contract, forget_remote_copies_contract, outbox_store_contract,
 };
 use norelly_test_support::contracts::sample_account;
 
@@ -26,6 +26,14 @@ async fn setup() -> Result<(SqliteComposeStore, Database, AccountId, AccountId),
 async fn drafts_pass_contract() -> Result<(), StoreError> {
     let (store, db, a, b) = setup().await?;
     draft_store_contract(&store, a, b).await?;
+    assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn forgetting_remote_copies_passes_contract() -> Result<(), StoreError> {
+    let (store, db, a, b) = setup().await?;
+    forget_remote_copies_contract(&store, a, b).await?;
     assert_eq!(db.integrity_problems().await?, Vec::<String>::new());
     Ok(())
 }

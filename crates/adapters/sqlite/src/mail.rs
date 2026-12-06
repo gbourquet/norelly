@@ -658,6 +658,29 @@ impl MailStore for SqliteMailStore {
             .await
     }
 
+    async fn forget_account_mail(&self, account: AccountId) -> Result<(), StoreError> {
+        self.db
+            .run(move |c| {
+                let tx = c
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(store_error)?;
+                // Boîtes : leurs messages (pièces, textes cherchables,
+                // invitations) partent en cascade ; dossier d'archives
+                // choisi remis à rien (ON DELETE SET NULL).
+                for sql in [
+                    "DELETE FROM pending_ops WHERE account_id = ?1",
+                    "DELETE FROM label_rewrites WHERE account_id = ?1",
+                    "DELETE FROM mailboxes WHERE account_id = ?1",
+                    "DELETE FROM conversations WHERE account_id = ?1",
+                    "DELETE FROM conversation_links WHERE account_id = ?1",
+                ] {
+                    tx.execute(sql, [account.get()]).map_err(store_error)?;
+                }
+                tx.commit().map_err(store_error)
+            })
+            .await
+    }
+
     async fn reuse_body(
         &self,
         mailbox: MailboxId,

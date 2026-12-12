@@ -670,9 +670,14 @@ impl OutboxStore for SqliteComposeStore {
                                     .ok_or_else(|| corrupted("identifiant d'envoi"))?,
                                 account,
                                 message: OutgoingMessage {
-                                    from,
-                                    recipients: serde_json::from_str(&recipients)
-                                        .map_err(|_| corrupted("destinataires"))?,
+                                    from: envelope_address(&from)
+                                        .ok_or_else(|| corrupted("expéditeur d'envoi"))?,
+                                    recipients: serde_json::from_str::<Vec<String>>(&recipients)
+                                        .ok()
+                                        .and_then(|r| {
+                                            r.iter().map(|a| envelope_address(a)).collect()
+                                        })
+                                        .ok_or_else(|| corrupted("destinataires"))?,
                                     raw,
                                 },
                                 sent_copy,
@@ -720,6 +725,13 @@ impl OutboxStore for SqliteComposeStore {
             })
             .await
     }
+}
+
+/// Adresse d'enveloppe relue dans la file d'envoi, revalidée par le domaine
+/// et rendue sous sa forme normalisée : une base modifiée à la main ne
+/// transmet jamais au transport SMTP une adresse hors des invariants.
+fn envelope_address(raw: &str) -> Option<String> {
+    EmailAddress::parse(raw).ok().map(|a| a.to_string())
 }
 
 impl SqliteComposeStore {

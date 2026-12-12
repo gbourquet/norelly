@@ -73,3 +73,34 @@ async fn hand_modified_draft_is_revalidated_on_read() -> Result<(), StoreError> 
     assert!(store.drafts(a).await.is_err());
     Ok(())
 }
+
+/// Adresses de la file d'envoi modifiées à la main dans la base (saut de
+/// ligne qui injecterait une commande SMTP, caractère de mise en forme) :
+/// relues comme une donnée corrompue, jamais transmises au transport.
+#[tokio::test]
+async fn hand_modified_outbox_addresses_are_revalidated_on_read() -> Result<(), StoreError> {
+    let tampered = [
+        "UPDATE outbox SET recipients = json_array('a@b.fr>' || char(13, 10) || 'RCPT TO:<x@y.fr')",
+        "UPDATE outbox SET recipients = json_array('a' || char(0) || '@b.fr')",
+        "UPDATE outbox SET envelope_from = 'a@b.fr' || char(10) || 'DATA'",
+        "UPDATE outbox SET envelope_from = 'a' || char(8238) || 'b@b.fr'",
+    ];
+    for update in tampered {
+        let (store, db, a, _) = setup().await?;
+        let message = OutgoingMessage {
+            from: "alice@example.com".into(),
+            recipients: vec!["bob@example.com".into()],
+            raw: b"Subject: x\r\n\r\ncorps".to_vec(),
+        };
+        store
+            .enqueue(a, &message, b"copie", "Sujet", None, 100)
+            .await?;
+        assert_eq!(store.outbox(a).await?.len(), 1);
+        db.write_for_tests(update).await?;
+        assert!(
+            store.outbox(a).await.is_err(),
+            "adresse relue sans revalidation : {update}"
+        );
+    }
+    Ok(())
+}

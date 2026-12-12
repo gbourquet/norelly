@@ -127,7 +127,8 @@ sans test rouge préalable.
   n'envoie aucun texte destiné à l'utilisateur, seulement des codes et un
   `detail` brut.
 - Contrat IPC : types dans `app/src-tauri/src/ipc.rs`, bindings TS générés
-  et commités (`app/src/lib/ipc/bindings.ts`).
+  et commités (`app/src/lib/ipc/bindings.ts`) ; toute entrée de
+  l'interface est revalidée par le domaine.
 - Dépendances : licences permissives (GPL et AGPL refusées, ADR-009),
   contrôlées par `cargo deny` ; toute nouvelle dépendance se justifie dans
   la PR. Une exception dans `deny.toml` exige l'accord du mainteneur.

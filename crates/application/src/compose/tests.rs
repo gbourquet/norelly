@@ -680,6 +680,53 @@ async fn permanent_refusal_fails_the_message() {
     );
 }
 
+/// Adresses illisibles : échec définitif signalé, sans connexion pour ce
+/// message ; les suivants partent. Relancé, il échoue de nouveau.
+#[tokio::test]
+async fn an_unreadable_message_fails_without_being_sent() {
+    let w = world(true).await;
+    let hostile = OutgoingMessage {
+        from: "moi@example.com".into(),
+        recipients: vec!["a@b.fr>\r\nDATA".into()],
+        raw: b"Subject: x\r\n\r\n".to_vec(),
+    };
+    let trapped = w
+        .compose
+        .enqueue(account(), &hostile, b"copie", "Sujet", None, NOW)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let healthy = w
+        .queue()
+        .execute(None, &draft_to("a@example.com"), &me(), NOW)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = w
+        .deliver()
+        .execute(&request(), NOW)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.failed, [(trapped, SendFailure::Rejected)]);
+    assert_eq!(report.sent, [healthy]);
+    assert_eq!(w.smtp.connections().len(), 1, "seul le message sain");
+    let failed = w.entries().await[0];
+    assert_eq!(failed.state, OutboxState::Failed(SendFailure::Rejected));
+
+    let again = failed.retry(NOW + 1).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        w.compose
+            .transition(trapped, failed, again)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    );
+    let report = w
+        .deliver()
+        .execute(&request(), NOW + 1)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.failed, [(trapped, SendFailure::Rejected)]);
+    assert_eq!(w.smtp.connections().len(), 1);
+}
+
 #[tokio::test]
 async fn interrupted_sends_are_recovered_as_uncertain() {
     let w = world(true).await;

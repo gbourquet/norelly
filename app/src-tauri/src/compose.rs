@@ -926,6 +926,7 @@ mod tests {
                 recipients: vec!["bob@example.com".into()],
                 raw: vec![],
             },
+            readable: true,
             sent_copy: vec![],
             subject: "Sujet".into(),
             entry: OutboxEntry { state, attempts: 2 },

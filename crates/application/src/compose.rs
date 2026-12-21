@@ -369,7 +369,12 @@ impl<O: OutboxStore, S: MailSender> DeliverOutbox<'_, O, S> {
             if !self.outbox.transition(item.id, item.entry, started).await? {
                 continue;
             }
-            let errors = self.send_with_retries(request, &item.message).await;
+            // Adresses illisibles : échec définitif sans connexion.
+            let errors = if item.readable {
+                self.send_with_retries(request, &item.message).await
+            } else {
+                vec![SendError::InvalidAddress("illisible".into())]
+            };
             let failure = SendFailure::of_attempt(&errors, provider);
             let next = match failure {
                 None => started.succeeded(),

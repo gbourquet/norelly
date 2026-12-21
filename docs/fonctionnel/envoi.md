@@ -79,6 +79,10 @@ En attente ──▶ Envoi en cours ──▶ Envoyé
 
 - Message en cours d'envoi : « Réessayer », « Annuler » et « Modifier »
   refusés.
+- Message de la boîte d'envoi dont les adresses ne sont plus lisibles
+  (données abîmées) : il apparaît sans destinataire et échoue au moment
+  de partir ; on peut l'annuler et, s'il est programmé, le modifier avant
+  l'échéance. Les autres messages partent normalement.
 - Envoi programmé à plus d'un an : refusé.
 - Échec « peut-être parti » : vérifier « Envoyés » ou demander au
   destinataire avant de réessayer.

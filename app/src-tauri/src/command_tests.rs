@@ -12,6 +12,7 @@ use crate::ipc::{
 };
 use crate::reading::{list_conversations, list_folders};
 use crate::test_app::test_app;
+use norelly_domain::ports::{OutboxStore, OutgoingMessage};
 
 fn code<T: std::fmt::Debug>(r: Result<T, IpcError>) -> (ErrorCodeDto, Option<FieldDto>) {
     match r {
@@ -95,6 +96,49 @@ async fn folders_conversations_and_actions_round_trip() {
     assert_eq!(
         code(set_archive_folder(t.state(), 0, None).await),
         (ErrorCodeDto::InvalidInput, Some(FieldDto::Account))
+    );
+}
+
+/// Message aux adresses illisibles (base altérée) : montré sans
+/// destinataire, il peut être retiré, sans empêcher de lire ni d'annuler les
+/// autres.
+#[tokio::test]
+async fn an_unreadable_outbox_message_can_be_cancelled() {
+    let t = test_app().await;
+    let account = id32(t.account.get());
+    let state = t.state();
+    let mut ids = Vec::new();
+    for from in ["a@b.fr\r\nDATA", "alice@example.com"] {
+        let message = OutgoingMessage {
+            from: from.into(),
+            recipients: vec!["bob@example.com".into()],
+            raw: b"Subject: x\r\n\r\ncorps".to_vec(),
+        };
+        let id = state
+            .mail
+            .compose
+            .enqueue(t.account, &message, b"copie", "Sujet", None, i64::MAX)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        ids.push(id32(id.get()));
+    }
+    let items = outbox(t.state(), account)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(items.len(), 2);
+    assert!(matches!(items[0].state, OutboxStateDto::Queued { .. }));
+    assert!(items[0].recipients.is_empty());
+    assert!(matches!(items[1].state, OutboxStateDto::Queued { .. }));
+    for id in ids {
+        cancel_send(t.state(), account, id)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+    }
+    assert!(
+        outbox(t.state(), account)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .is_empty()
     );
 }
 

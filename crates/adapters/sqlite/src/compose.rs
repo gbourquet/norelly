@@ -623,8 +623,8 @@ impl OutboxStore for SqliteComposeStore {
     async fn outbox(&self, account: AccountId) -> Result<Vec<OutboxItem>, StoreError> {
         type Row = (
             i64,
-            String,
-            String,
+            Option<String>,
+            Option<String>,
             Vec<u8>,
             Vec<u8>,
             String,
@@ -647,8 +647,8 @@ impl OutboxStore for SqliteComposeStore {
                     .query_map([account.get()], |r| {
                         Ok((
                             r.get(0)?,
-                            r.get(1)?,
-                            r.get(2)?,
+                            text_of(r, 1)?,
+                            text_of(r, 2)?,
                             r.get(3)?,
                             r.get(4)?,
                             r.get(5)?,
@@ -665,21 +665,22 @@ impl OutboxStore for SqliteComposeStore {
                 rows.into_iter()
                     .map(
                         |(id, from, recipients, raw, sent_copy, subject, state, nb, f, att, at)| {
+                            let recipients: Option<Vec<String>> =
+                                recipients.and_then(|r| serde_json::from_str(&r).ok());
+                            let (message, readable) = OutgoingMessage::reread(
+                                from.as_deref(),
+                                recipients.as_deref(),
+                                raw,
+                            );
+                            if !readable {
+                                tracing::debug!(%account, id, "adresses d'envoi illisibles");
+                            }
                             Ok(OutboxItem {
                                 id: OutboxId::new(id)
                                     .ok_or_else(|| corrupted("identifiant d'envoi"))?,
                                 account,
-                                message: OutgoingMessage {
-                                    from: envelope_address(&from)
-                                        .ok_or_else(|| corrupted("expéditeur d'envoi"))?,
-                                    recipients: serde_json::from_str::<Vec<String>>(&recipients)
-                                        .ok()
-                                        .and_then(|r| {
-                                            r.iter().map(|a| envelope_address(a)).collect()
-                                        })
-                                        .ok_or_else(|| corrupted("destinataires"))?,
-                                    raw,
-                                },
+                                message,
+                                readable,
                                 sent_copy,
                                 subject,
                                 entry: entry_of(&state, nb, f.as_deref(), att)?,
@@ -727,11 +728,10 @@ impl OutboxStore for SqliteComposeStore {
     }
 }
 
-/// Adresse d'enveloppe relue dans la file d'envoi, revalidée par le domaine
-/// et rendue sous sa forme normalisée : une base modifiée à la main ne
-/// transmet jamais au transport SMTP une adresse hors des invariants.
-fn envelope_address(raw: &str) -> Option<String> {
-    EmailAddress::parse(raw).ok().map(|a| a.to_string())
+/// Texte d'une colonne ; `None` si la valeur n'est pas du texte UTF-8 : une
+/// seule ligne altérée n'empêche pas de lire les autres.
+fn text_of(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
+    Ok(row.get_ref(column)?.as_str().ok().map(str::to_owned))
 }
 
 impl SqliteComposeStore {

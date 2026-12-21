@@ -587,6 +587,31 @@ pub struct OutgoingMessage {
     pub raw: Vec<u8>,
 }
 
+impl OutgoingMessage {
+    /// Message relu d'un stockage : enveloppe revalidée et rendue sous sa
+    /// forme normalisée (une base altérée ne transmet jamais au transport une
+    /// adresse hors des invariants). Le second membre vaut `false` dès qu'une
+    /// adresse manque (`None`) ou n'est pas valide : le message n'en porte
+    /// alors aucune, pour ne pas partir à une partie de ses destinataires.
+    #[must_use]
+    pub fn reread(from: Option<&str>, recipients: Option<&[String]>, raw: Vec<u8>) -> (Self, bool) {
+        let address = |raw: &str| EmailAddress::parse(raw).ok().map(|a| a.to_string());
+        let envelope = from
+            .and_then(address)
+            .zip(recipients.and_then(|r| r.iter().map(|a| address(a)).collect::<Option<Vec<_>>>()));
+        let readable = envelope.is_some();
+        let (from, recipients) = envelope.unwrap_or_default();
+        (
+            Self {
+                from,
+                recipients,
+                raw,
+            },
+            readable,
+        )
+    }
+}
+
 impl fmt::Debug for OutgoingMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OutgoingMessage")
@@ -3099,6 +3124,9 @@ pub struct OutboxItem {
     pub account: AccountId,
     /// Enveloppe et message transmis (sans `Bcc`).
     pub message: OutgoingMessage,
+    /// `false` : adresses illisibles à la relecture (base altérée).
+    /// `message` n'en porte alors aucune et ne doit jamais être transmis.
+    pub readable: bool,
     /// Copie pour « Envoyés » (avec `Bcc`).
     pub sent_copy: Vec<u8>,
     /// Sujet, pour l'affichage de la file.
@@ -3149,7 +3177,9 @@ pub trait OutboxStore: Send + Sync {
         now: i64,
     ) -> impl Future<Output = Result<Option<StoredDraft>, StoreError>> + Send;
 
-    /// Messages d'un compte, dans l'ordre de mise en file.
+    /// Messages d'un compte, dans l'ordre de mise en file. Un message aux
+    /// adresses illisibles n'empêche pas de lire les autres : il est rendu
+    /// dans son état réel, sans adresses ([`OutboxItem::readable`]).
     fn outbox(
         &self,
         account: AccountId,
@@ -4145,6 +4175,31 @@ pub trait TaskQuery: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reread_message_keeps_all_its_addresses_or_none() {
+        let to = |raw: &[&str]| raw.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+        let good = to(&["bob@example.com", "x'--@example.com"]);
+        let (message, readable) =
+            OutgoingMessage::reread(Some("moi@example.com"), Some(&good), b"corps".to_vec());
+        assert!(readable);
+        assert_eq!(message.from, "moi@example.com");
+        assert_eq!(message.recipients, good);
+        assert_eq!(message.raw, b"corps");
+
+        let bad = to(&["bob@example.com", "a@b.fr>\r\nRCPT TO:<x@y.fr"]);
+        for (from, recipients) in [
+            (Some("moi@example.com"), Some(bad.as_slice())),
+            (Some("moi@example.com\nDATA"), Some(good.as_slice())),
+            (None, Some(good.as_slice())),
+            (Some("moi@example.com"), None),
+        ] {
+            let (message, readable) = OutgoingMessage::reread(from, recipients, b"corps".to_vec());
+            assert!(!readable, "{from:?} {recipients:?}");
+            assert_eq!((message.from.as_str(), message.recipients.len()), ("", 0));
+            assert_eq!(message.raw, b"corps");
+        }
+    }
 
     #[test]
     fn page_size_is_capped_at_max() {

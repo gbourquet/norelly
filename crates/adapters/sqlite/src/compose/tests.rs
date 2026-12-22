@@ -98,6 +98,8 @@ async fn hand_modified_outbox_addresses_only_affect_their_message() -> Result<()
         "UPDATE outbox SET envelope_from = x'ff' WHERE id = 1",
         "UPDATE outbox SET envelope_from = CAST(x'61ff40622e6672' AS TEXT) WHERE id = 1",
         "UPDATE outbox SET recipients = x'ff' WHERE id = 1",
+        "UPDATE outbox SET recipients = '[]' WHERE id = 1",
+        "UPDATE outbox SET raw = 'texte' WHERE id = 1",
     ];
     for update in tampered {
         let (store, db, a, _) = setup().await?;
@@ -132,20 +134,51 @@ async fn hand_modified_outbox_addresses_only_affect_their_message() -> Result<()
     Ok(())
 }
 
+/// Sujet, copie ou date de mise en file altérés : le message reste lisible et
+/// n'empêche pas de lire les autres.
+#[tokio::test]
+async fn hand_modified_outbox_details_do_not_block_the_queue() -> Result<(), StoreError> {
+    let (store, db, a, _) = setup().await?;
+    let message = outgoing("alice@example.com", &["bob@example.com"]);
+    for subject in ["Altéré", "Sain"] {
+        store
+            .enqueue(a, &message, b"copie", subject, None, 100)
+            .await?;
+    }
+    db.write_for_tests(
+        "UPDATE outbox SET subject = x'ff', sent_copy = 'texte', queued_at = 'hier' WHERE id = 1",
+    )
+    .await?;
+    let items = store.outbox(a).await.unwrap_or_default();
+    assert_eq!(items.len(), 2, "file bloquée");
+    assert!(items[0].readable);
+    assert_eq!(items[0].message, message);
+    assert_eq!((items[0].subject.as_str(), items[0].queued_at), ("", 0));
+    assert!(items[0].sent_copy.is_empty());
+    assert_eq!(items[1].subject, "Sain");
+    Ok(())
+}
+
 /// Les adresses sont stockées telles quelles, comme des données liées :
 /// une charge d'injection SQL ne change ni les colonnes ni la base.
 #[tokio::test]
 async fn hostile_outbox_addresses_are_stored_as_plain_data() -> Result<(), StoreError> {
     let payloads = [
-        "'); DROP TABLE outbox; --",
+        "'); DROP TABLE messages; --",
         "\" OR 1=1 --",
+        "x' || (SELECT group_concat(sql) FROM sqlite_schema) || '",
+        "'; ATTACH DATABASE '/tmp/pwn.db' AS pwn; CREATE TABLE pwn.t(x); --",
+        "Robert'); DELETE FROM accounts; UPDATE mailboxes SET role='inbox'; --",
+        "'; PRAGMA writable_schema = 1; --",
+        "\\'; SELECT load_extension('evil'); --",
         "\"},{\"name\":\"injecté\",\"address\":\"pirate@example.com\"}]",
     ];
     let (store, db, a, _) = setup().await?;
+    let schema = db.schema().await?;
     store
         .enqueue(
             a,
-            &outgoing(payloads[1], &payloads),
+            &outgoing(payloads[0], &payloads),
             b"copie",
             "x",
             None,
@@ -160,7 +193,8 @@ async fn hostile_outbox_addresses_are_stored_as_plain_data() -> Result<(), Store
             .map_err(store_error)
         })
         .await?;
-    assert_eq!(from, payloads[1]);
+    assert_eq!(from, payloads[0]);
+    assert_eq!(db.schema().await?, schema);
     let recipients: Vec<String> =
         serde_json::from_str(&recipients).map_err(|e| StoreError(e.to_string()))?;
     assert_eq!(recipients, payloads);

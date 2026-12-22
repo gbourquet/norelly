@@ -680,6 +680,36 @@ async fn permanent_refusal_fails_the_message() {
     );
 }
 
+/// Copie illisible (vide) d'un message parti : rien n'est déposé dans
+/// « Envoyés », le message quitte la file.
+#[tokio::test]
+async fn an_empty_sent_copy_is_not_filed() {
+    let w = world(true).await;
+    let message = OutgoingMessage {
+        from: "moi@example.com".into(),
+        recipients: vec!["a@example.com".into()],
+        raw: b"Subject: x\r\n\r\n".to_vec(),
+    };
+    w.compose
+        .enqueue(account(), &message, b"", "Sujet", None, NOW)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.deliver()
+        .execute(&request(), NOW)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let filed = FileSentCopies {
+        account: account(),
+        outbox: &w.compose,
+        folders: &w.mail,
+    }
+    .execute(&mut w.session(&["IMAP4rev1", "UIDPLUS"]))
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(filed, 0);
+    assert!(w.entries().await.is_empty());
+}
+
 /// Adresses illisibles : échec définitif signalé, sans connexion pour ce
 /// message ; les suivants partent. Relancé, il échoue de nouveau.
 #[tokio::test]

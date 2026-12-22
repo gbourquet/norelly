@@ -588,27 +588,40 @@ pub struct OutgoingMessage {
 }
 
 impl OutgoingMessage {
-    /// Message relu d'un stockage : enveloppe revalidée et rendue sous sa
-    /// forme normalisée (une base altérée ne transmet jamais au transport une
-    /// adresse hors des invariants). Le second membre vaut `false` dès qu'une
-    /// adresse manque (`None`) ou n'est pas valide : le message n'en porte
-    /// alors aucune, pour ne pas partir à une partie de ses destinataires.
+    /// Message relu d'un stockage (`None` : valeur illisible) : enveloppe
+    /// revalidée et rendue sous sa forme normalisée (une base altérée ne
+    /// transmet jamais au transport une adresse hors des invariants). Le second membre vaut `false` dès qu'une
+    /// adresse n'est pas valide, qu'aucun destinataire n'est donné ou que le
+    /// contenu manque : le message ne porte alors aucune adresse, pour ne
+    /// partir ni vide, ni à une partie de ses destinataires.
     #[must_use]
-    pub fn reread(from: Option<&str>, recipients: Option<&[String]>, raw: Vec<u8>) -> (Self, bool) {
+    pub fn reread(
+        from: Option<&str>,
+        recipients: Option<&[String]>,
+        raw: Option<Vec<u8>>,
+    ) -> (Self, bool) {
         let address = |raw: &str| EmailAddress::parse(raw).ok().map(|a| a.to_string());
-        let envelope = from
-            .and_then(address)
-            .zip(recipients.and_then(|r| r.iter().map(|a| address(a)).collect::<Option<Vec<_>>>()));
-        let readable = envelope.is_some();
-        let (from, recipients) = envelope.unwrap_or_default();
-        (
-            Self {
-                from,
-                recipients,
-                raw,
-            },
-            readable,
-        )
+        let recipients = recipients
+            .filter(|r| !r.is_empty())
+            .and_then(|r| r.iter().map(|a| address(a)).collect::<Option<Vec<_>>>());
+        match (from.and_then(address), recipients, raw) {
+            (Some(from), Some(recipients), Some(raw)) => (
+                Self {
+                    from,
+                    recipients,
+                    raw,
+                },
+                true,
+            ),
+            (_, _, raw) => (
+                Self {
+                    from: String::new(),
+                    recipients: Vec::new(),
+                    raw: raw.unwrap_or_default(),
+                },
+                false,
+            ),
+        }
     }
 }
 
@@ -639,6 +652,32 @@ pub enum SendError {
     /// réponse du serveur : le message est peut-être parti.
     #[error("transmission interrompue, issue incertaine : {0}")]
     Interrupted(String),
+}
+
+impl SendError {
+    /// Texte pour le journal : la réponse du serveur, qui cite souvent un
+    /// destinataire, y perd ses adresses (remplacées par « … »).
+    #[must_use]
+    pub fn for_log(&self) -> String {
+        if matches!(self, Self::InvalidAddress(_)) {
+            return "adresse invalide".to_owned();
+        }
+        let separator = |c: char| {
+            c.is_whitespace()
+                || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '"' | ',' | ';' | ':')
+        };
+        self.to_string()
+            .split_inclusive(separator)
+            .map(|part| {
+                let word = part.trim_end_matches(separator);
+                if word.contains('@') {
+                    format!("…{}", &part[word.len()..])
+                } else {
+                    part.to_owned()
+                }
+            })
+            .collect()
+    }
 }
 
 /// Envoi de messages (SMTP).
@@ -3124,10 +3163,10 @@ pub struct OutboxItem {
     pub account: AccountId,
     /// Enveloppe et message transmis (sans `Bcc`).
     pub message: OutgoingMessage,
-    /// `false` : adresses illisibles à la relecture (base altérée).
+    /// `false` : adresses ou contenu illisibles à la relecture (base altérée).
     /// `message` n'en porte alors aucune et ne doit jamais être transmis.
     pub readable: bool,
-    /// Copie pour « Envoyés » (avec `Bcc`).
+    /// Copie pour « Envoyés » (avec `Bcc`) ; vide : aucune copie à déposer.
     pub sent_copy: Vec<u8>,
     /// Sujet, pour l'affichage de la file.
     pub subject: String,
@@ -3198,6 +3237,15 @@ pub trait OutboxStore: Send + Sync {
 
     /// Retire un message de la file. `false` s'il n'existait plus.
     fn remove(&self, id: OutboxId) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Retire un message seulement si son état courant est encore `entry`
+    /// (annulation : jamais un envoi commencé entre-temps). `false` sinon,
+    /// ou s'il n'existait plus.
+    fn remove_if(
+        &self,
+        id: OutboxId,
+        entry: OutboxEntry,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 // ---------------------------------------------------------------------------
@@ -4180,8 +4228,11 @@ mod tests {
     fn a_reread_message_keeps_all_its_addresses_or_none() {
         let to = |raw: &[&str]| raw.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
         let good = to(&["bob@example.com", "x'--@example.com"]);
-        let (message, readable) =
-            OutgoingMessage::reread(Some("moi@example.com"), Some(&good), b"corps".to_vec());
+        let (message, readable) = OutgoingMessage::reread(
+            Some("moi@example.com"),
+            Some(&good),
+            Some(b"corps".to_vec()),
+        );
         assert!(readable);
         assert_eq!(message.from, "moi@example.com");
         assert_eq!(message.recipients, good);
@@ -4193,11 +4244,40 @@ mod tests {
             (Some("moi@example.com\nDATA"), Some(good.as_slice())),
             (None, Some(good.as_slice())),
             (Some("moi@example.com"), None),
+            (Some("moi@example.com"), Some(&[])),
         ] {
-            let (message, readable) = OutgoingMessage::reread(from, recipients, b"corps".to_vec());
+            let (message, readable) =
+                OutgoingMessage::reread(from, recipients, Some(b"corps".to_vec()));
             assert!(!readable, "{from:?} {recipients:?}");
             assert_eq!((message.from.as_str(), message.recipients.len()), ("", 0));
             assert_eq!(message.raw, b"corps");
+        }
+        let (message, readable) =
+            OutgoingMessage::reread(Some("moi@example.com"), Some(&good), None);
+        assert!(!readable, "contenu illisible");
+        assert!(message.recipients.is_empty() && message.raw.is_empty());
+    }
+
+    #[test]
+    fn a_send_error_is_logged_without_addresses() {
+        for (error, logged) in [
+            (
+                SendError::Rejected(
+                    "permanent error (550): 5.1.1 <bob@example.com>: Recipient address rejected"
+                        .into(),
+                ),
+                "message refusé par le serveur : permanent error (550): 5.1.1 <…>: Recipient address rejected",
+            ),
+            (
+                SendError::Deferred("451 mailto:o'neil@example.com, réessayez".into()),
+                "message différé par le serveur : 451 mailto:…, réessayez",
+            ),
+            (
+                SendError::InvalidAddress("bob sans arobase".into()),
+                "adresse invalide",
+            ),
+        ] {
+            assert_eq!(error.for_log(), logged);
         }
     }
 

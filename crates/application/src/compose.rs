@@ -369,7 +369,7 @@ impl<O: OutboxStore, S: MailSender> DeliverOutbox<'_, O, S> {
             if !self.outbox.transition(item.id, item.entry, started).await? {
                 continue;
             }
-            // Adresses illisibles : échec définitif sans connexion.
+            // Adresses ou contenu illisibles : échec définitif sans connexion.
             let errors = if item.readable {
                 self.send_with_retries(request, &item.message).await
             } else {
@@ -387,7 +387,7 @@ impl<O: OutboxStore, S: MailSender> DeliverOutbox<'_, O, S> {
             self.outbox.transition(item.id, started, next).await?;
             match (failure, errors.last()) {
                 (Some(failure), Some(e)) => {
-                    tracing::warn!(account = %self.account, error = %e, ?failure, "envoi en échec");
+                    tracing::warn!(account = %self.account, error = %e.for_log(), ?failure, "envoi en échec");
                     report.failed.push((item.id, failure));
                     // Même cause pour tous les messages (hors ligne, serveur
                     // muet, identifiants ou connexion refusés) : inutile de
@@ -439,7 +439,7 @@ impl<O: OutboxStore, S: MailSender> DeliverOutbox<'_, O, S> {
             };
             let wait = next_send_connection(errors.len() + 1, &error);
             if wait.is_some() {
-                tracing::debug!(account = %self.account, %error, "connexion d'envoi refaite");
+                tracing::debug!(account = %self.account, error = %error.for_log(), "connexion d'envoi refaite");
             }
             errors.push(error);
             let Some(wait) = wait else { return errors };
@@ -510,7 +510,10 @@ impl<O: OutboxStore, F: PendingOpStore> FileSentCopies<'_, O, F> {
         };
         let mut filed = 0;
         for item in sent {
-            if let Some(name) = &target {
+            // Copie vide : illisible en base, rien à déposer.
+            if let Some(name) = &target
+                && !item.sent_copy.is_empty()
+            {
                 match session.append(name, &item.sent_copy, false).await {
                     Ok(_) => filed += 1,
                     // Refus (quota…) : la copie est abandonnée, le message

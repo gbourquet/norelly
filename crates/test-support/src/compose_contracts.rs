@@ -419,6 +419,23 @@ pub async fn outbox_store_contract<S: OutboxStore + DraftStore>(
     assert!(!store.transition(ghost, queued, sending).await?);
 
     // --- Retrait ---
+    let current = store
+        .outbox(account)
+        .await?
+        .first()
+        .map(|i| i.entry)
+        .ok_or_else(|| fail("message"))?;
+    assert!(
+        !store.remove_if(first, queued).await?,
+        "état changé entre-temps : gardé"
+    );
+    assert_eq!(store.outbox(account).await?.len(), 2);
+    let third = store
+        .enqueue(account, &message(5), b"copie 5", "Sujet 5", None, 400)
+        .await?;
+    assert!(store.remove_if(third, OutboxEntry::queued(400)).await?);
+    assert!(!store.remove_if(third, OutboxEntry::queued(400)).await?);
+    assert_ne!(current, queued);
     assert!(store.remove(first).await?);
     assert!(!store.remove(first).await?);
     let ids: Vec<OutboxId> = store.outbox(account).await?.iter().map(|i| i.id).collect();
@@ -814,7 +831,7 @@ impl OutboxStore for InMemoryComposeStore {
             .map(|item| {
                 let m = item.message;
                 let (message, readable) =
-                    OutgoingMessage::reread(Some(&m.from), Some(&m.recipients), m.raw);
+                    OutgoingMessage::reread(Some(&m.from), Some(&m.recipients), Some(m.raw));
                 OutboxItem {
                     message,
                     readable,
@@ -842,6 +859,14 @@ impl OutboxStore for InMemoryComposeStore {
 
     async fn remove(&self, id: OutboxId) -> Result<bool, StoreError> {
         Ok(lock(&self.state).outbox.remove(&id).is_some())
+    }
+
+    async fn remove_if(&self, id: OutboxId, entry: OutboxEntry) -> Result<bool, StoreError> {
+        let mut s = lock(&self.state);
+        if s.outbox.get(&id).is_none_or(|i| i.entry != entry) {
+            return Ok(false);
+        }
+        Ok(s.outbox.remove(&id).is_some())
     }
 }
 

@@ -625,7 +625,7 @@ impl OutboxStore for SqliteComposeStore {
             i64,
             Option<String>,
             Option<String>,
-            Vec<u8>,
+            Option<Vec<u8>>,
             Vec<u8>,
             String,
             String,
@@ -649,14 +649,14 @@ impl OutboxStore for SqliteComposeStore {
                             r.get(0)?,
                             text_of(r, 1)?,
                             text_of(r, 2)?,
-                            r.get(3)?,
-                            r.get(4)?,
-                            r.get(5)?,
+                            blob_of(r, 3)?,
+                            blob_of(r, 4)?.unwrap_or_default(),
+                            text_of(r, 5)?.unwrap_or_default(),
                             r.get(6)?,
                             r.get(7)?,
                             r.get(8)?,
                             r.get(9)?,
-                            r.get(10)?,
+                            r.get_ref(10)?.as_i64().unwrap_or_default(),
                         ))
                     })
                     .map_err(store_error)?
@@ -673,7 +673,7 @@ impl OutboxStore for SqliteComposeStore {
                                 raw,
                             );
                             if !readable {
-                                tracing::debug!(%account, id, "adresses d'envoi illisibles");
+                                tracing::debug!(%account, id, "message en file illisible");
                             }
                             Ok(OutboxItem {
                                 id: OutboxId::new(id)
@@ -716,6 +716,22 @@ impl OutboxStore for SqliteComposeStore {
             .await
     }
 
+    async fn remove_if(&self, id: OutboxId, entry: OutboxEntry) -> Result<bool, StoreError> {
+        let (state, not_before, failure, attempts) = entry_columns(entry);
+        self.db
+            .run(move |c| {
+                let n = c
+                    .execute(
+                        "DELETE FROM outbox WHERE id = ?1 AND state = ?2 AND not_before IS ?3 \
+                         AND failure IS ?4 AND attempts = ?5",
+                        params![id.get(), state, not_before, failure, attempts],
+                    )
+                    .map_err(store_error)?;
+                Ok(n > 0)
+            })
+            .await
+    }
+
     async fn remove(&self, id: OutboxId) -> Result<bool, StoreError> {
         self.db
             .run(move |c| {
@@ -732,6 +748,11 @@ impl OutboxStore for SqliteComposeStore {
 /// seule ligne altérée n'empêche pas de lire les autres.
 fn text_of(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
     Ok(row.get_ref(column)?.as_str().ok().map(str::to_owned))
+}
+
+/// Octets d'une colonne ; `None` si la valeur n'est pas un BLOB.
+fn blob_of(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Vec<u8>>> {
+    Ok(row.get_ref(column)?.as_blob().ok().map(<[u8]>::to_vec))
 }
 
 impl SqliteComposeStore {

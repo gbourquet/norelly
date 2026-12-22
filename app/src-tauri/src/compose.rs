@@ -14,7 +14,6 @@ use norelly_application::compose::{ComposeFailure, PrepareReply, QueueMessage, S
 use norelly_application::contacts::SuggestRecipients;
 use norelly_domain::compose::ReplyKind;
 use norelly_domain::compose::draft::MAX_ATTACHMENTS_BYTES;
-use norelly_domain::compose::outbox::OutboxEntry;
 use norelly_domain::connection::server_text;
 use norelly_domain::ports::{AccountRepository, BlobStore, DraftStore, MessageId, OutboxStore};
 use norelly_render::compose::MimeComposer;
@@ -566,28 +565,17 @@ pub async fn cancel_send(
     ) {
         return Err(IpcError::new(ErrorCodeDto::OutboxBusy));
     }
-    // Réservé d'abord (comparaison et échange) : le travailleur ne peut plus
-    // le prendre entre la vérification et le retrait.
-    let held = OutboxEntry {
-        state: OutboxState::Failed(SendFailure::Rejected),
-        attempts: item.entry.attempts,
-    };
-    if item.entry != held
-        && !state
-            .mail
-            .compose
-            .transition(item.id, item.entry, held)
-            .await
-            .map_err(IpcError::storage)?
+    // Retiré seulement s'il est encore dans l'état vérifié : le travailleur
+    // ou une relance ne peut pas le prendre entre-temps.
+    if !state
+        .mail
+        .compose
+        .remove_if(item.id, item.entry)
+        .await
+        .map_err(IpcError::storage)?
     {
         return Err(IpcError::new(ErrorCodeDto::OutboxBusy));
     }
-    state
-        .mail
-        .compose
-        .remove(item.id)
-        .await
-        .map_err(IpcError::storage)?;
     Ok(())
 }
 
@@ -745,6 +733,7 @@ pub async fn attach_dropped(
 
 #[cfg(test)]
 mod tests {
+    use norelly_domain::compose::outbox::OutboxEntry;
     use norelly_domain::ports::{OutboxId, OutgoingMessage, StoreError};
 
     use super::*;

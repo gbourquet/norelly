@@ -31,7 +31,7 @@ use crate::capabilities::ServerCapabilities;
 use crate::compose::ReplySource;
 use crate::compose::draft::{ComposeError, Draft, DraftSync, Recipient, RemoteCopy};
 use crate::compose::outbox::OutboxEntry;
-use crate::connection::ConnectionError;
+use crate::connection::{ConnectionError, without_addresses};
 use crate::contact_duplicates::DismissedPair;
 use crate::contact_export::{ContactSelection, ExportCard, ExportFormat, ExportList, ExportMember};
 use crate::contact_import::{ContactCompletion, DecodedContacts, ListImport, PlacedPhoto};
@@ -590,10 +590,11 @@ pub struct OutgoingMessage {
 impl OutgoingMessage {
     /// Message relu d'un stockage (`None` : valeur illisible) : enveloppe
     /// revalidée et rendue sous sa forme normalisée (une base altérée ne
-    /// transmet jamais au transport une adresse hors des invariants). Le second membre vaut `false` dès qu'une
-    /// adresse n'est pas valide, qu'aucun destinataire n'est donné ou que le
-    /// contenu manque : le message ne porte alors aucune adresse, pour ne
-    /// partir ni vide, ni à une partie de ses destinataires.
+    /// transmet jamais au transport une adresse hors des invariants). Le
+    /// second membre vaut `false` dès qu'une adresse n'est pas valide,
+    /// qu'aucun destinataire n'est donné ou que le contenu manque : le
+    /// message ne porte alors aucune adresse, pour ne partir ni vide, ni à
+    /// une partie de ses destinataires.
     #[must_use]
     pub fn reread(
         from: Option<&str>,
@@ -604,6 +605,7 @@ impl OutgoingMessage {
         let recipients = recipients
             .filter(|r| !r.is_empty())
             .and_then(|r| r.iter().map(|a| address(a)).collect::<Option<Vec<_>>>());
+        let raw = raw.filter(|r| !r.is_empty());
         match (from.and_then(address), recipients, raw) {
             (Some(from), Some(recipients), Some(raw)) => (
                 Self {
@@ -660,23 +662,9 @@ impl SendError {
     #[must_use]
     pub fn for_log(&self) -> String {
         if matches!(self, Self::InvalidAddress(_)) {
-            return "adresse invalide".to_owned();
+            return "adresse ou contenu invalide".to_owned();
         }
-        let separator = |c: char| {
-            c.is_whitespace()
-                || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '"' | ',' | ';' | ':')
-        };
-        self.to_string()
-            .split_inclusive(separator)
-            .map(|part| {
-                let word = part.trim_end_matches(separator);
-                if word.contains('@') {
-                    format!("…{}", &part[word.len()..])
-                } else {
-                    part.to_owned()
-                }
-            })
-            .collect()
+        without_addresses(&self.to_string())
     }
 }
 
@@ -4256,6 +4244,10 @@ mod tests {
             OutgoingMessage::reread(Some("moi@example.com"), Some(&good), None);
         assert!(!readable, "contenu illisible");
         assert!(message.recipients.is_empty() && message.raw.is_empty());
+        let (message, readable) =
+            OutgoingMessage::reread(Some("moi@example.com"), Some(&good), Some(Vec::new()));
+        assert!(!readable, "contenu vide");
+        assert!(message.recipients.is_empty());
     }
 
     #[test]
@@ -4274,7 +4266,7 @@ mod tests {
             ),
             (
                 SendError::InvalidAddress("bob sans arobase".into()),
-                "adresse invalide",
+                "adresse ou contenu invalide",
             ),
         ] {
             assert_eq!(error.for_log(), logged);

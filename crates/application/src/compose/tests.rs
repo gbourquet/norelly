@@ -680,11 +680,75 @@ async fn permanent_refusal_fails_the_message() {
     );
 }
 
+/// Journal capturé pendant un test.
+#[derive(Clone, Default)]
+struct CapturedLogs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLogs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl CapturedLogs {
+    fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        let logs = Self::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        (logs, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn text(&self) -> String {
+        let bytes = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+/// Le serveur cite le destinataire dans son refus : le journal garde le
+/// code, pas l'adresse.
+#[tokio::test]
+async fn a_refused_send_is_logged_without_addresses() {
+    let w = world(true).await;
+    w.queue()
+        .execute(None, &draft_to("bob@example.com"), &me(), NOW)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.smtp.reply(Err(SendError::Rejected(
+        "permanent error (550): 5.1.1 <bob@example.com>: inconnu".into(),
+    )));
+    let (logs, _guard) = CapturedLogs::start();
+    w.deliver()
+        .execute(&request(), NOW)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = logs.text();
+    assert!(
+        text.contains("envoi en échec") && text.contains("550"),
+        "{text}"
+    );
+    assert!(!text.contains("bob@example.com"), "{text}");
+}
+
 /// Copie illisible (vide) d'un message parti : rien n'est déposé dans
-/// « Envoyés », le message quitte la file.
+/// « Envoyés », le message quitte la file, le journal le dit.
 #[tokio::test]
 async fn an_empty_sent_copy_is_not_filed() {
     let w = world(true).await;
+    let (logs, _guard) = CapturedLogs::start();
     let message = OutgoingMessage {
         from: "moi@example.com".into(),
         recipients: vec!["a@example.com".into()],
@@ -708,6 +772,7 @@ async fn an_empty_sent_copy_is_not_filed() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(filed, 0);
     assert!(w.entries().await.is_empty());
+    assert!(logs.text().contains("copie dans Envoyés illisible"));
 }
 
 /// Adresses illisibles : échec définitif signalé, sans connexion pour ce

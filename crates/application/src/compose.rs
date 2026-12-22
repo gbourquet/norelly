@@ -24,7 +24,7 @@ use norelly_domain::compose::{
     ReplyKind, Threading, forward_subject, quote, reply_recipients, reply_subject, reply_threading,
     resumed_threading,
 };
-use norelly_domain::connection::ConnectionError;
+use norelly_domain::connection::{ConnectionError, without_addresses};
 use norelly_domain::fetch_policy::BodyFetch;
 use norelly_domain::mailbox::{Correspondent, MailboxName, MailboxRole};
 use norelly_domain::ports::{
@@ -510,16 +510,18 @@ impl<O: OutboxStore, F: PendingOpStore> FileSentCopies<'_, O, F> {
         };
         let mut filed = 0;
         for item in sent {
-            // Copie vide : illisible en base, rien à déposer.
-            if let Some(name) = &target
-                && !item.sent_copy.is_empty()
-            {
+            if item.sent_copy.is_empty() {
+                // Illisible en base : rien à déposer, le message est parti.
+                if target.is_some() {
+                    tracing::warn!(account = %self.account, id = item.id.get(), "copie dans Envoyés illisible");
+                }
+            } else if let Some(name) = &target {
                 match session.append(name, &item.sent_copy, false).await {
                     Ok(_) => filed += 1,
                     // Refus (quota…) : la copie est abandonnée, le message
                     // est bien parti.
                     Err(ConnectionError::Rejected(reason)) => {
-                        tracing::warn!(account = %self.account, %reason, "copie dans Envoyés refusée");
+                        tracing::warn!(account = %self.account, reason = %without_addresses(&reason), "copie dans Envoyés refusée");
                     }
                     Err(e) => return Err(e.into()),
                 }
@@ -593,7 +595,7 @@ where
                 // Refus pour ce seul brouillon (quota, message refusé) :
                 // nouvel essai bien plus tard, les suivants continuent.
                 Err(ConnectionError::Rejected(reason)) => {
-                    tracing::warn!(account = %self.account, %reason, "copie du brouillon refusée");
+                    tracing::warn!(account = %self.account, reason = %without_addresses(&reason), "copie du brouillon refusée");
                     self.drafts
                         .set_remote(self.account, stored.id, refused, None)
                         .await?;
@@ -619,7 +621,7 @@ where
                 // Boîte disparue ou refusée : ses copies sont oubliées (au
                 // pire, une copie reste sur le serveur).
                 Err(ConnectionError::Rejected(reason)) => {
-                    tracing::warn!(account = %self.account, mailbox = %name, %reason, "corbeille des brouillons inaccessible");
+                    tracing::warn!(account = %self.account, mailbox = %name, reason = %without_addresses(&reason), "corbeille des brouillons inaccessible");
                     None
                 }
                 Err(e) => return Err(e.into()),

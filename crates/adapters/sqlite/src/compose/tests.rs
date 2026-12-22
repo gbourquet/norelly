@@ -100,6 +100,7 @@ async fn hand_modified_outbox_addresses_only_affect_their_message() -> Result<()
         "UPDATE outbox SET recipients = x'ff' WHERE id = 1",
         "UPDATE outbox SET recipients = '[]' WHERE id = 1",
         "UPDATE outbox SET raw = 'texte' WHERE id = 1",
+        "UPDATE outbox SET raw = x'' WHERE id = 1",
     ];
     for update in tampered {
         let (store, db, a, _) = setup().await?;

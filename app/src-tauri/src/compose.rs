@@ -559,17 +559,20 @@ pub async fn cancel_send(
 ) -> Result<(), IpcError> {
     let account = account_of(account)?;
     let item = outbox_item(&state, account, id).await?;
+    cancel_item(&*state.mail.compose, &item).await
+}
+
+/// Retire `item`, tel qu'il vient d'être lu.
+async fn cancel_item(outbox: &impl OutboxStore, item: &OutboxItem) -> Result<(), IpcError> {
     if !matches!(
         item.entry.state,
         OutboxState::Queued { .. } | OutboxState::Failed(_)
     ) {
         return Err(IpcError::new(ErrorCodeDto::OutboxBusy));
     }
-    // Retiré seulement s'il est encore dans l'état vérifié : le travailleur
-    // ou une relance ne peut pas le prendre entre-temps.
-    if !state
-        .mail
-        .compose
+    // Seulement s'il est encore dans l'état lu : le travailleur ou une
+    // relance ne peut pas le prendre entre-temps.
+    if !outbox
         .remove_if(item.id, item.entry)
         .await
         .map_err(IpcError::storage)?
@@ -738,6 +741,43 @@ mod tests {
 
     use super::*;
     use norelly_domain::compose::draft::MAX_RECIPIENTS;
+
+    /// Message relancé, puis pris par le travailleur, après la lecture faite
+    /// par l'annulation : il reste en file, l'utilisateur en est averti.
+    #[tokio::test]
+    async fn a_message_relaunched_meanwhile_is_not_cancelled() -> Result<(), StoreError> {
+        let store = norelly_test_support::compose_contracts::InMemoryComposeStore::default();
+        let account = AccountId::new(1).map_err(|e| StoreError(e.to_string()))?;
+        let message = OutgoingMessage {
+            from: "alice@example.com".into(),
+            recipients: vec!["bob@example.com".into()],
+            raw: b"corps".to_vec(),
+        };
+        let id = store
+            .enqueue(account, &message, b"copie", "Sujet", None, 10)
+            .await?;
+        let failed = OutboxEntry {
+            state: OutboxState::Failed(SendFailure::Rejected),
+            attempts: 1,
+        };
+        assert!(
+            store
+                .transition(id, OutboxEntry::queued(10), failed)
+                .await?
+        );
+        let read = store.outbox(account).await?.remove(0);
+        let sending = OutboxEntry {
+            state: OutboxState::Sending,
+            attempts: 1,
+        };
+        assert!(store.transition(id, failed, sending).await?);
+        assert_eq!(
+            cancel_item(&store, &read).await.map_err(|e| e.code),
+            Err(ErrorCodeDto::OutboxBusy)
+        );
+        assert_eq!(store.outbox(account).await?.len(), 1, "gardé en file");
+        Ok(())
+    }
 
     fn dto() -> DraftDto {
         DraftDto {

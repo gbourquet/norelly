@@ -320,7 +320,8 @@ async fn run<C, S, St, F, B, M>(
                     // Un envoi a pu avoir lieu avant l'échec du travail
                     // distant.
                     let _ = events.send(ComposeEvent::OutboxChanged { account });
-                    tracing::warn!(%account, error = %e, "rédaction : nouvel essai plus tard");
+                    let error = norelly_domain::connection::without_addresses(&e.to_string());
+                    tracing::warn!(%account, %error, "rédaction : nouvel essai plus tard");
                     IDLE_TICK
                 }
             },

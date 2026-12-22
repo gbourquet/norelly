@@ -18,6 +18,8 @@ tracing.workspace = true
 # Horloge virtuelle (expiration des jetons OAuth).
 tokio = { workspace = true, features = ["test-util"] }
 norelly-test-support.workspace = true
+# Contenu du journal (aucune adresse).
+tracing-subscriber.workspace = true
 # Tests d'intégration de bout en bout (Dovecot, Toxiproxy).
 norelly-imap.workspace = true
 norelly-tls.workspace = true

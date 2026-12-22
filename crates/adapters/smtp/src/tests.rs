@@ -1335,3 +1335,42 @@ async fn cut_during_auth_login_steps_is_an_interrupted_authentication() -> TestR
     }
     Ok(())
 }
+
+/// Adresse d'enveloppe hostile (saut de ligne qui injecterait une commande
+/// SMTP, NUL, caractère de mise en forme) : refusée avant toute connexion.
+#[tokio::test]
+async fn hostile_envelope_addresses_are_rejected_before_connecting() -> TestResult {
+    let ca = TestCa::new()?;
+    let hostile = [
+        "a@b.fr>\r\nRCPT TO:<x@y.fr",
+        "a\r\n@b.fr",
+        "a\0b@b.fr",
+        "a\u{202E}b@exemple.fr",
+    ];
+    for raw in hostile {
+        for message in [
+            OutgoingMessage {
+                from: raw.into(),
+                recipients: vec!["bob@example.com".into()],
+                raw: vec![],
+            },
+            OutgoingMessage {
+                from: "alice@example.com".into(),
+                recipients: vec![raw.into()],
+                raw: vec![],
+            },
+        ] {
+            let result = sender(&ca)
+                .send(
+                    &request(1, Security::Tls, PlaintextPolicy::deny_all()),
+                    &message,
+                )
+                .await;
+            assert!(
+                matches!(result, Err(SendError::InvalidAddress(_))),
+                "{raw:?} : {result:?}"
+            );
+        }
+    }
+    Ok(())
+}

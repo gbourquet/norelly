@@ -26,7 +26,7 @@ norelly-test-support = { path = "crates/test-support" }
 # Domaine : seules dépendances autorisées (voir scripts/check-domain-deps.sh)
 thiserror = "2.0"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"
 # Vérification en CI de la signature de mise à jour (même format que
 # tauri-plugin-updater, qui en dépend déjà).
 minisign-verify = "0.3"
@@ -75,7 +75,7 @@ ammonia = "4.2"
 # Aléa du système (Message-ID des messages rédigés).
 getrandom = "0.3.4"
 sha2 = "0.10"
-lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1"] }
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1"] }
 # Réponses SASL XOAUTH2 en SMTP (déjà présent par imap-codec).
 base64 = { version = "0.22.1", default-features = false, features = ["std"] }
 # Trousseau : keyring-core et magasins natifs choisis explicitement (le

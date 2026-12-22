@@ -37,7 +37,7 @@ Description complète, modules et flux : `docs/technique/architecture.md`.
 |---|---|---|
 | `crates/domain` | Règles métier pures, valeurs validées, ports (traits). **Aucune E/S**, ni async runtime, ni horloge, ni aléa : ce qui en a besoin le reçoit en paramètre. Zone de relecture prioritaire du mainteneur. | `thiserror`, `serde` seulement (`scripts/check-domain-deps.sh`) |
 | `crates/application` | Cas d'usage async qui orchestrent les ports (acteur par compte, synchronisation, rédaction, actions). **Aucune règle métier propre.** | `domain` (+ `tokio`, `tracing`) |
-| `crates/adapters/*` | Implémentations des ports : `tls`, `imap`, `smtp`, `sqlite` (seul à dépendre de `rusqlite`), `blobs`, `keyring`, `discovery`, `oauth`, `render`, `contacts-io`. Traduisent entre le monde extérieur et les types du domaine, sans décider. | `domain` ; `tls` pour `imap`, `smtp`, `discovery`, `oauth` ; jamais un autre adaptateur |
+| `crates/adapters/*` | Implémentations des ports : `tls`, `imap`, `smtp`, `sqlite` (seul à dépendre de `rusqlite`), `blobs`, `keyring`, `discovery`, `oauth`, `render`, `contacts-io`, `calendar`, `webdav`. Traduisent entre le monde extérieur et les types du domaine, sans décider. | `domain` ; `tls` pour `imap`, `smtp`, `discovery`, `oauth`, `webdav` ; jamais un autre adaptateur |
 | `app/src-tauri` | Adaptateur entrant (commandes IPC, protocoles `mailview://`, `mailpart://`, `remote-img://`) et point d'assemblage : `state.rs` est le **seul** endroit qui choisit les implémentations. | tout |
 | `app/src` | Interface Svelte 5. Présentation seulement : **toute décision de sécurité est prise en Rust.** | IPC seulement |
 | `crates/test-support` | Conteneurs, faux serveurs IMAP/SMTP, faux des ports, suites de contrat. | dev-dependency uniquement |
@@ -57,7 +57,6 @@ Où mettre quoi :
   curseur), implémentés en SQL.
 - Ports async en `impl Future + Send` (dispatch statique dans les chemins
   chauds) ; `dyn` seulement au point d'assemblage.
-- Une entorse à ces règles est une dérogation : à faire valider avant.
 
 Documentation : `docs/technique/` (architecture, données, sécurité, tests,
 pas à pas dans `premiers-pas.md`), `docs/fonctionnel/` (une fiche par
@@ -91,15 +90,11 @@ fonctionnalité), `docs/utilisateur/{fr,en}/`.
   ne les commiter que si le changement d'interface le justifie.
 
 ## Méthode : TDD obligatoire
-Tout développement suit le cycle rouge → vert → refactor :
-1. ROUGE : écris d'abord le ou les tests décrivant le comportement attendu.
-   Lance-les et montre-moi qu'ils échouent, pour la bonne raison (une
-   assertion qui échoue, pas une erreur de compilation ou d'import).
-2. VERT : écris le code minimal pour les faire passer. Relance les tests.
-3. REFACTOR : nettoie le code, les tests doivent rester verts.
-
-Règles :
-- Interdit d'écrire du code de production sans test rouge préalable.
+Cycle rouge → vert → refactor. Interdit d'écrire du code de production
+sans test rouge préalable.
+- ROUGE : écris d'abord le ou les tests, lance-les et montre-moi qu'ils
+  échouent pour la bonne raison (une assertion qui échoue, pas une erreur
+  de compilation ou d'import).
 - Un test qui passe dès sa première exécution est suspect : vérifie qu'il
   teste vraiment quelque chose avant de continuer.
 - Correction de bug = d'abord un test qui reproduit le bug.
@@ -108,9 +103,7 @@ Règles :
   visuel pur est couvert par des tests e2e écrits après coup.
 - Tests réseau contre les serveurs de test en conteneur (Dovecot, Mailpit,
   Toxiproxy), jamais contre un vrai serveur ni avec de vrais identifiants.
-- Tests d'intégration dans des fichiers `tests/integration*.rs` ; chaque
-  port a une suite de contrat jouée contre son faux et son implémentation
-  réelle.
+- Tests d'intégration dans des fichiers `tests/integration*.rs`.
 
 ## Règles non négociables
 - **Ne jamais ramollir, désactiver ou contourner un test**, ni affaiblir
@@ -148,7 +141,7 @@ Règles :
   `app/src-tauri/ipc-commands.rs`, `app/src-tauri/permissions/main-window.toml`
   (`acl_tests` échoue sinon). Puis `./scripts/gen-bindings.sh` et
   l'enveloppe dans `app/src/lib/ipc/api.ts`.
-- **Migration SQLite** : nouveau fichier `migrations/00NN_<sujet>.sql`
+- **Migration SQLite** : nouveau fichier `crates/adapters/sqlite/migrations/00NN_<sujet>.sql`
   déclaré à la fin de `migrations()` (`crates/adapters/sqlite/src/lib.rs`) ;
   **ne jamais modifier une migration publiée**. Documenter dans
   `docs/technique/donnees.md`.
@@ -204,10 +197,10 @@ Règles :
   ADR, objectifs plutôt que seuils), `docs/technique/tracabilite.md`,
   `docs/utilisateur/{fr,en}/` (mêmes pages dans les deux langues). Les
   captures sont régénérées par les e2e, jamais retouchées à la main.
-- Linear : lier la PR au ticket traité et le passer en `In Review`. Ce
-  qui reste à faire pour la PR se traite
-  dans la même PR : ticket repassé en `In Progress`, ajustements sur la
-  même branche, PR mise à jour, ticket repassé en `In Review`.
+- Linear : lier la PR au ticket traité et le passer en `In Review`. Ce qui
+  reste à faire pour la PR se traite dans la même PR : ticket repassé en
+  `In Progress`, ajustements sur la même branche, PR mise à jour, ticket
+  repassé en `In Review`.
 - Revue de sécurité : lancer le sous-agent `security-reviewer` dès que la
   branche touche une zone sensible (rendu HTML et protocoles, TLS, IMAP,
   SMTP, autodécouverte, trousseau, SQL, pièces jointes et fichiers, IPC et
@@ -215,11 +208,15 @@ Règles :
   dans `docs/technique/securite.md#fichiers-sensibles`). **Tous** les
   constats, quelle que soit leur gravité, se corrigent dans la PR du
   ticket, avant de la proposer ; le rapport est résumé dans sa
-  description.
+  description. Seule exception : un constat de gravité moyenne, basse ou
+  info que le mainteneur accepte explicitement de laisser de côté devient
+  un ticket au label `revue-sécurité` avec sa `Gravité` ; l'agent ne
+  décide jamais seul de reporter un constat.
 - **Pas de ticket par réflexe** : tout ce qui est découvert pendant un
   ticket (constat de revue, défaut voisin, robustesse, test manquant) se
   traite dans ce ticket et sa PR. Ne devient un ticket que ce qu'un agent
-  ne peut pas faire (`tâche-humaine`, décision `à-trancher`), et seulement
+  ne peut pas faire (`tâche-humaine`, décision `à-trancher`) ou un constat
+  de sécurité reporté (`revue-sécurité`, voir ci-dessus), et seulement
   après accord du mainteneur ; la partie faisable par l'agent reste dans
   la PR.
 - Récapitulatif : fait, reste, fichiers à relire en priorité (y compris les

@@ -30,6 +30,27 @@ pub fn server_text(raw: &[u8]) -> String {
     out.trim().to_owned()
 }
 
+/// Texte d'un serveur pour le journal : chaque adresse citée en entier est
+/// remplacée par « … », de même que le dernier mot d'un texte raccourci
+/// ([`server_text`]), qui peut être une adresse coupée. Un nom cité sans son
+/// domaine n'est pas reconnu.
+#[must_use]
+pub fn without_addresses(text: &str) -> String {
+    let separator = |c: char| {
+        c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '"' | ',' | ';' | ':')
+    };
+    text.split_inclusive(separator)
+        .map(|part| {
+            let word = part.trim_end_matches(separator);
+            if word.contains('@') || word.ends_with('…') {
+                format!("…{}", &part[word.len()..])
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect()
+}
+
 /// Caractères de mise en forme invisibles ou bidirectionnels (catégorie
 /// Unicode Cf usuelle) : ils permettent de maquiller un texte affiché
 /// (U+202E retourne la suite du texte).
@@ -441,6 +462,22 @@ mod tests {
             server_text("mot\u{202E}gnp.exe\u{200B}\u{2066}x\u{FEFF}".as_bytes()),
             "mot gnp.exe  x"
         );
+    }
+
+    #[test]
+    fn addresses_are_removed_from_a_logged_text() {
+        assert_eq!(
+            without_addresses("[ALERT] compte <moi@example.com> bloqué: voir (aide@example.com)"),
+            "[ALERT] compte <…> bloqué: voir (…)"
+        );
+        assert_eq!(without_addresses("550 5.7.1 refusé"), "550 5.7.1 refusé");
+        // Adresse coupée avant son « @ » par la borne de longueur.
+        let cut =
+            server_text(format!("550 {} jean.dupont@example.com", "x".repeat(191)).as_bytes());
+        assert!(cut.ends_with(" jean…"), "{cut}");
+        let logged = without_addresses(&cut);
+        assert!(!logged.contains("jean"), "{logged}");
+        assert!(logged.starts_with("550 ") && logged.ends_with(" …"));
     }
 
     #[test]

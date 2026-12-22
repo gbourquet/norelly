@@ -348,6 +348,30 @@ pub async fn outbox_store_contract<S: OutboxStore + DraftStore>(
     assert_eq!(item.queued_at, 100);
     assert_eq!(store.outbox(other).await?.len(), 1);
 
+    // --- Adresses illisibles : ce seul message est rendu sans adresses,
+    // dans son état réel, que les transitions reconnaissent ---
+    let hostile = OutgoingMessage {
+        recipients: vec!["dest@example.com".into(), "a@b.fr>\r\nDATA".into()],
+        ..message(4)
+    };
+    let trapped = store
+        .enqueue(account, &hostile, b"copie 4", "Sujet 4", None, 250)
+        .await?;
+    let items = store.outbox(account).await?;
+    assert_eq!(
+        items.iter().map(|i| i.readable).collect::<Vec<_>>(),
+        [true, true, false]
+    );
+    let item = items.last().ok_or_else(|| fail("message"))?;
+    assert_eq!((item.id, item.message.from.as_str()), (trapped, ""));
+    assert!(item.message.recipients.is_empty());
+    assert_eq!(item.message.raw, hostile.raw);
+    assert_eq!(item.subject, "Sujet 4");
+    assert_eq!(item.entry, OutboxEntry::queued(250));
+    let started = item.entry.start().map_err(|e| fail(&e.to_string()))?;
+    assert!(store.transition(trapped, item.entry, started).await?);
+    assert!(store.remove(trapped).await?);
+
     // --- Transitions conditionnelles ---
     let queued = OutboxEntry::queued(100);
     let sending = queued.start().map_err(|e| fail(&e.to_string()))?;
@@ -395,6 +419,23 @@ pub async fn outbox_store_contract<S: OutboxStore + DraftStore>(
     assert!(!store.transition(ghost, queued, sending).await?);
 
     // --- Retrait ---
+    let current = store
+        .outbox(account)
+        .await?
+        .first()
+        .map(|i| i.entry)
+        .ok_or_else(|| fail("message"))?;
+    assert!(
+        !store.remove_if(first, queued).await?,
+        "état changé entre-temps : gardé"
+    );
+    assert_eq!(store.outbox(account).await?.len(), 2);
+    let third = store
+        .enqueue(account, &message(5), b"copie 5", "Sujet 5", None, 400)
+        .await?;
+    assert!(store.remove_if(third, OutboxEntry::queued(400)).await?);
+    assert!(!store.remove_if(third, OutboxEntry::queued(400)).await?);
+    assert_ne!(current, queued);
     assert!(store.remove(first).await?);
     assert!(!store.remove(first).await?);
     let ids: Vec<OutboxId> = store.outbox(account).await?.iter().map(|i| i.id).collect();
@@ -724,6 +765,7 @@ impl OutboxStore for InMemoryComposeStore {
                 id,
                 account,
                 message: message.clone(),
+                readable: true,
                 sent_copy: sent_copy.to_vec(),
                 subject: subject.to_owned(),
                 entry: OutboxEntry::queued(now),
@@ -786,6 +828,16 @@ impl OutboxStore for InMemoryComposeStore {
             .values()
             .filter(|i| i.account == account)
             .cloned()
+            .map(|item| {
+                let m = item.message;
+                let (message, readable) =
+                    OutgoingMessage::reread(Some(&m.from), Some(&m.recipients), Some(m.raw));
+                OutboxItem {
+                    message,
+                    readable,
+                    ..item
+                }
+            })
             .collect())
     }
 
@@ -807,6 +859,14 @@ impl OutboxStore for InMemoryComposeStore {
 
     async fn remove(&self, id: OutboxId) -> Result<bool, StoreError> {
         Ok(lock(&self.state).outbox.remove(&id).is_some())
+    }
+
+    async fn remove_if(&self, id: OutboxId, entry: OutboxEntry) -> Result<bool, StoreError> {
+        let mut s = lock(&self.state);
+        if s.outbox.get(&id).is_none_or(|i| i.entry != entry) {
+            return Ok(false);
+        }
+        Ok(s.outbox.remove(&id).is_some())
     }
 }
 

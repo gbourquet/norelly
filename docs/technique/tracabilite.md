@@ -436,7 +436,9 @@ Queued ──start──▶ Sending ──succeeded──▶ Sent
 | Refus définitif (5xx), authentification, sécurité : échec immédiat | `outbox.rs` |
 | Envoi interrompu par l'arrêt de l'application (`Sending` au démarrage) ou transmission interrompue sans réponse : **incertain**, jamais renvoyé automatiquement ; l'utilisateur décide | `outbox.rs` (`SendFailure::Uncertain`), `crates/application/src/compose_worker.rs` (`RecoverOutbox`) |
 | Envoi différé : un an au plus ; brouillon gardé avec le message ; repris d'un bloc seulement s'il est encore en attente | `outbox.rs` (`MAX_SCHEDULE_SECS`), migration 10 |
-| Annuler : seulement si le message n'est pas en cours d'envoi | `app/src-tauri/src/compose.rs` (`cancel_send`) |
+| Adresses et contenu relus dans la file revalidés ; illisibles (base altérée) : message rendu sans adresses, dans son état réel (annulable, modifiable s'il est programmé), en échec à son échéance sans connexion ; les autres partent | `crates/domain/src/ports.rs` (`OutgoingMessage::reread`, `OutboxItem::readable`), `crates/application/src/compose.rs` (`DeliverOutbox`) |
+| Annuler : seulement si le message n'est pas en cours d'envoi, retiré d'un bloc s'il est encore dans l'état vérifié | `app/src-tauri/src/compose.rs` (`cancel_send`), `OutboxStore::remove_if` |
+| Échec d'envoi journalisé sans adresses, code de réponse gardé | `crates/domain/src/ports.rs` (`SendError::for_log`) |
 | Connexion SMTP : TLS implicite (465) ou STARTTLS exigé (587), TLS négocié par `norelly-tls` | ADR-002, `crates/adapters/smtp` |
 | Copie dans Envoyés : APPEND, sauf serveurs qui la font eux-mêmes (Gmail, `X-GM-EXT-1`) | `crates/application/src/compose.rs` (`FileSentCopies`) |
 

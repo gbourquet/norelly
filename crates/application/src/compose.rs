@@ -24,7 +24,7 @@ use norelly_domain::compose::{
     ReplyKind, Threading, forward_subject, quote, reply_recipients, reply_subject, reply_threading,
     resumed_threading,
 };
-use norelly_domain::connection::ConnectionError;
+use norelly_domain::connection::{ConnectionError, without_addresses};
 use norelly_domain::fetch_policy::BodyFetch;
 use norelly_domain::mailbox::{Correspondent, MailboxName, MailboxRole};
 use norelly_domain::ports::{
@@ -369,7 +369,12 @@ impl<O: OutboxStore, S: MailSender> DeliverOutbox<'_, O, S> {
             if !self.outbox.transition(item.id, item.entry, started).await? {
                 continue;
             }
-            let errors = self.send_with_retries(request, &item.message).await;
+            // Adresses ou contenu illisibles : échec définitif sans connexion.
+            let errors = if item.readable {
+                self.send_with_retries(request, &item.message).await
+            } else {
+                vec![SendError::InvalidAddress("illisible".into())]
+            };
             let failure = SendFailure::of_attempt(&errors, provider);
             let next = match failure {
                 None => started.succeeded(),
@@ -382,7 +387,7 @@ impl<O: OutboxStore, S: MailSender> DeliverOutbox<'_, O, S> {
             self.outbox.transition(item.id, started, next).await?;
             match (failure, errors.last()) {
                 (Some(failure), Some(e)) => {
-                    tracing::warn!(account = %self.account, error = %e, ?failure, "envoi en échec");
+                    tracing::warn!(account = %self.account, error = %e.for_log(), ?failure, "envoi en échec");
                     report.failed.push((item.id, failure));
                     // Même cause pour tous les messages (hors ligne, serveur
                     // muet, identifiants ou connexion refusés) : inutile de
@@ -434,7 +439,7 @@ impl<O: OutboxStore, S: MailSender> DeliverOutbox<'_, O, S> {
             };
             let wait = next_send_connection(errors.len() + 1, &error);
             if wait.is_some() {
-                tracing::debug!(account = %self.account, %error, "connexion d'envoi refaite");
+                tracing::debug!(account = %self.account, error = %error.for_log(), "connexion d'envoi refaite");
             }
             errors.push(error);
             let Some(wait) = wait else { return errors };
@@ -505,13 +510,18 @@ impl<O: OutboxStore, F: PendingOpStore> FileSentCopies<'_, O, F> {
         };
         let mut filed = 0;
         for item in sent {
-            if let Some(name) = &target {
+            if item.sent_copy.is_empty() {
+                // Illisible en base : rien à déposer, le message est parti.
+                if target.is_some() {
+                    tracing::warn!(account = %self.account, id = item.id.get(), "copie dans Envoyés illisible");
+                }
+            } else if let Some(name) = &target {
                 match session.append(name, &item.sent_copy, false).await {
                     Ok(_) => filed += 1,
                     // Refus (quota…) : la copie est abandonnée, le message
                     // est bien parti.
                     Err(ConnectionError::Rejected(reason)) => {
-                        tracing::warn!(account = %self.account, %reason, "copie dans Envoyés refusée");
+                        tracing::warn!(account = %self.account, reason = %without_addresses(&reason), "copie dans Envoyés refusée");
                     }
                     Err(e) => return Err(e.into()),
                 }
@@ -585,7 +595,7 @@ where
                 // Refus pour ce seul brouillon (quota, message refusé) :
                 // nouvel essai bien plus tard, les suivants continuent.
                 Err(ConnectionError::Rejected(reason)) => {
-                    tracing::warn!(account = %self.account, %reason, "copie du brouillon refusée");
+                    tracing::warn!(account = %self.account, reason = %without_addresses(&reason), "copie du brouillon refusée");
                     self.drafts
                         .set_remote(self.account, stored.id, refused, None)
                         .await?;
@@ -611,7 +621,7 @@ where
                 // Boîte disparue ou refusée : ses copies sont oubliées (au
                 // pire, une copie reste sur le serveur).
                 Err(ConnectionError::Rejected(reason)) => {
-                    tracing::warn!(account = %self.account, mailbox = %name, %reason, "corbeille des brouillons inaccessible");
+                    tracing::warn!(account = %self.account, mailbox = %name, reason = %without_addresses(&reason), "corbeille des brouillons inaccessible");
                     None
                 }
                 Err(e) => return Err(e.into()),

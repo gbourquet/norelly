@@ -31,7 +31,7 @@ use crate::capabilities::ServerCapabilities;
 use crate::compose::ReplySource;
 use crate::compose::draft::{ComposeError, Draft, DraftSync, Recipient, RemoteCopy};
 use crate::compose::outbox::OutboxEntry;
-use crate::connection::ConnectionError;
+use crate::connection::{ConnectionError, without_addresses};
 use crate::contact_duplicates::DismissedPair;
 use crate::contact_export::{ContactSelection, ExportCard, ExportFormat, ExportList, ExportMember};
 use crate::contact_import::{ContactCompletion, DecodedContacts, ListImport, PlacedPhoto};
@@ -587,6 +587,46 @@ pub struct OutgoingMessage {
     pub raw: Vec<u8>,
 }
 
+impl OutgoingMessage {
+    /// Message relu d'un stockage (`None` : valeur illisible) : enveloppe
+    /// revalidée et rendue sous sa forme normalisée (une base altérée ne
+    /// transmet jamais au transport une adresse hors des invariants). Le
+    /// second membre vaut `false` dès qu'une adresse n'est pas valide,
+    /// qu'aucun destinataire n'est donné ou que le contenu manque : le
+    /// message ne porte alors aucune adresse, pour ne partir ni vide, ni à
+    /// une partie de ses destinataires.
+    #[must_use]
+    pub fn reread(
+        from: Option<&str>,
+        recipients: Option<&[String]>,
+        raw: Option<Vec<u8>>,
+    ) -> (Self, bool) {
+        let address = |raw: &str| EmailAddress::parse(raw).ok().map(|a| a.to_string());
+        let recipients = recipients
+            .filter(|r| !r.is_empty())
+            .and_then(|r| r.iter().map(|a| address(a)).collect::<Option<Vec<_>>>());
+        let raw = raw.filter(|r| !r.is_empty());
+        match (from.and_then(address), recipients, raw) {
+            (Some(from), Some(recipients), Some(raw)) => (
+                Self {
+                    from,
+                    recipients,
+                    raw,
+                },
+                true,
+            ),
+            (_, _, raw) => (
+                Self {
+                    from: String::new(),
+                    recipients: Vec::new(),
+                    raw: raw.unwrap_or_default(),
+                },
+                false,
+            ),
+        }
+    }
+}
+
 impl fmt::Debug for OutgoingMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OutgoingMessage")
@@ -614,6 +654,18 @@ pub enum SendError {
     /// réponse du serveur : le message est peut-être parti.
     #[error("transmission interrompue, issue incertaine : {0}")]
     Interrupted(String),
+}
+
+impl SendError {
+    /// Texte pour le journal : la réponse du serveur, qui cite souvent un
+    /// destinataire, y perd ses adresses (remplacées par « … »).
+    #[must_use]
+    pub fn for_log(&self) -> String {
+        if matches!(self, Self::InvalidAddress(_)) {
+            return "adresse ou contenu invalide".to_owned();
+        }
+        without_addresses(&self.to_string())
+    }
 }
 
 /// Envoi de messages (SMTP).
@@ -3099,7 +3151,10 @@ pub struct OutboxItem {
     pub account: AccountId,
     /// Enveloppe et message transmis (sans `Bcc`).
     pub message: OutgoingMessage,
-    /// Copie pour « Envoyés » (avec `Bcc`).
+    /// `false` : adresses ou contenu illisibles à la relecture (base altérée).
+    /// `message` n'en porte alors aucune et ne doit jamais être transmis.
+    pub readable: bool,
+    /// Copie pour « Envoyés » (avec `Bcc`) ; vide : aucune copie à déposer.
     pub sent_copy: Vec<u8>,
     /// Sujet, pour l'affichage de la file.
     pub subject: String,
@@ -3149,7 +3204,9 @@ pub trait OutboxStore: Send + Sync {
         now: i64,
     ) -> impl Future<Output = Result<Option<StoredDraft>, StoreError>> + Send;
 
-    /// Messages d'un compte, dans l'ordre de mise en file.
+    /// Messages d'un compte, dans l'ordre de mise en file. Un message aux
+    /// adresses illisibles n'empêche pas de lire les autres : il est rendu
+    /// dans son état réel, sans adresses ([`OutboxItem::readable`]).
     fn outbox(
         &self,
         account: AccountId,
@@ -3168,6 +3225,15 @@ pub trait OutboxStore: Send + Sync {
 
     /// Retire un message de la file. `false` s'il n'existait plus.
     fn remove(&self, id: OutboxId) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Retire un message seulement si son état courant est encore `entry`
+    /// (annulation : jamais un envoi commencé entre-temps). `false` sinon,
+    /// ou s'il n'existait plus.
+    fn remove_if(
+        &self,
+        id: OutboxId,
+        entry: OutboxEntry,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 // ---------------------------------------------------------------------------
@@ -4145,6 +4211,67 @@ pub trait TaskQuery: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reread_message_keeps_all_its_addresses_or_none() {
+        let to = |raw: &[&str]| raw.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+        let good = to(&["bob@example.com", "x'--@example.com"]);
+        let (message, readable) = OutgoingMessage::reread(
+            Some("moi@example.com"),
+            Some(&good),
+            Some(b"corps".to_vec()),
+        );
+        assert!(readable);
+        assert_eq!(message.from, "moi@example.com");
+        assert_eq!(message.recipients, good);
+        assert_eq!(message.raw, b"corps");
+
+        let bad = to(&["bob@example.com", "a@b.fr>\r\nRCPT TO:<x@y.fr"]);
+        for (from, recipients) in [
+            (Some("moi@example.com"), Some(bad.as_slice())),
+            (Some("moi@example.com\nDATA"), Some(good.as_slice())),
+            (None, Some(good.as_slice())),
+            (Some("moi@example.com"), None),
+            (Some("moi@example.com"), Some(&[])),
+        ] {
+            let (message, readable) =
+                OutgoingMessage::reread(from, recipients, Some(b"corps".to_vec()));
+            assert!(!readable, "{from:?} {recipients:?}");
+            assert_eq!((message.from.as_str(), message.recipients.len()), ("", 0));
+            assert_eq!(message.raw, b"corps");
+        }
+        let (message, readable) =
+            OutgoingMessage::reread(Some("moi@example.com"), Some(&good), None);
+        assert!(!readable, "contenu illisible");
+        assert!(message.recipients.is_empty() && message.raw.is_empty());
+        let (message, readable) =
+            OutgoingMessage::reread(Some("moi@example.com"), Some(&good), Some(Vec::new()));
+        assert!(!readable, "contenu vide");
+        assert!(message.recipients.is_empty());
+    }
+
+    #[test]
+    fn a_send_error_is_logged_without_addresses() {
+        for (error, logged) in [
+            (
+                SendError::Rejected(
+                    "permanent error (550): 5.1.1 <bob@example.com>: Recipient address rejected"
+                        .into(),
+                ),
+                "message refusé par le serveur : permanent error (550): 5.1.1 <…>: Recipient address rejected",
+            ),
+            (
+                SendError::Deferred("451 mailto:o'neil@example.com, réessayez".into()),
+                "message différé par le serveur : 451 mailto:…, réessayez",
+            ),
+            (
+                SendError::InvalidAddress("bob sans arobase".into()),
+                "adresse ou contenu invalide",
+            ),
+        ] {
+            assert_eq!(error.for_log(), logged);
+        }
+    }
 
     #[test]
     fn page_size_is_capped_at_max() {

@@ -43,6 +43,7 @@ use norelly_domain::actions::{MessageAction, OpKind};
 use norelly_domain::address::EmailAddress;
 use norelly_domain::compose::ReplyKind;
 use norelly_domain::compose::draft::{Draft, Recipient, RemoteCopy};
+use norelly_domain::compose::outbox::OutboxEntry;
 use norelly_domain::conversation::ConversationScope;
 use norelly_domain::fetch_policy::FetchPolicy;
 use norelly_domain::mailbox::{Flags, Keyword, header_text};
@@ -417,11 +418,41 @@ async fn trapped_messages_cannot_alter_the_database() -> Result<(), Box<dyn std:
             NOW,
         )
         .await?;
+    // Adresses hors des invariants : jamais rendues au transport (leur
+    // stockage tel quel est vérifié dans l'adaptateur SQLite) ; le reste est
+    // relu à l'identique.
+    let queued = compose.outbox(l.account).await?;
+    assert_eq!(queued.len(), 1);
+    assert!(!queued[0].readable);
+    assert_eq!(queued[0].entry, OutboxEntry::queued(NOW));
+    assert_eq!(queued[0].message.from, "");
+    assert!(queued[0].message.recipients.is_empty());
+    assert_eq!(queued[0].message.raw, outgoing.raw);
+    assert_eq!(queued[0].sent_copy, b"\0'); DROP TABLE outbox; --");
+    assert_eq!(queued[0].subject, PAYLOADS[2]);
+    assert!(compose.draft(saved.id).await?.is_none());
+    assert!(compose.remove(queued[0].id).await?);
+    // Adresses valides mais piégées : relues à l'identique.
+    let outgoing = OutgoingMessage {
+        from: "x'--@example.com".to_owned(),
+        recipients: vec!["x'--@example.com".to_owned(), "'||'@example.com".to_owned()],
+        raw: PAYLOADS.join("\r\n").into_bytes(),
+    };
+    compose
+        .enqueue(
+            l.account,
+            &outgoing,
+            PAYLOADS[0].as_bytes(),
+            PAYLOADS[2],
+            None,
+            NOW,
+        )
+        .await?;
     let queued = compose.outbox(l.account).await?;
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].message, outgoing);
+    assert_eq!(queued[0].sent_copy, PAYLOADS[0].as_bytes());
     assert_eq!(queued[0].subject, PAYLOADS[2]);
-    assert!(compose.draft(saved.id).await?.is_none());
 
     // Recherche : chaque charge comme requête, sans effet ; les
     // messages piégés sont retrouvés par leur texte, relus comme données.

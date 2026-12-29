@@ -71,7 +71,7 @@ test("date dans le futur : erreur", () => {
 });
 
 test("lancé par un chemin qui traverse un lien symbolique, le contrôle s'exécute", async () => {
-  const { execFileSync } = await import("node:child_process");
+  const { spawnSync } = await import("node:child_process");
   const { mkdtempSync, symlinkSync, rmSync } = await import("node:fs");
   const os = await import("node:os");
   const path = await import("node:path");
@@ -85,10 +85,13 @@ test("lancé par un chemin qui traverse un lien symbolique, le contrôle s'exéc
     } catch {
       return; // pas de lien symbolique possible (Windows sans droits)
     }
-    const out = execFileSync(process.execPath, [path.join(link, "check-apt-snapshot.mjs")], {
+    const run = spawnSync(process.execPath, [path.join(link, "check-apt-snapshot.mjs")], {
       encoding: "utf8",
     });
-    assert.match(out, /Instantané apt de l'e2e/);
+    // Date réelle du Dockerfile : récente, message sur la sortie standard ;
+    // ancienne, avertissement sur la sortie d'erreur. Succès dans les deux cas.
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout + run.stderr, /instantané apt de l'e2e/i);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
